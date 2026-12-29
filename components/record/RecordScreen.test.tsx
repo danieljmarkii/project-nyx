@@ -1565,34 +1565,36 @@ describe('the largest text: the page scrolls as one', () => {
     expect(text('record-caption')).toContain('Sep 13 to 19');
   });
 
-  /** Where the page's one warning strip stands. */
+  /** What the page's one warning strip stands in. */
   const strip = (): string => {
     const all = (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root.findAll((n) => n.type === WarningStrip);
     if (all.length !== 1) return `${all.length} strips`;
     let up = (all[0] as unknown as { parent: AnyNode | null }).parent;
-    while (up && !['record-state-scroll', 'record-list'].includes(up.props.testID)) up = (up as unknown as { parent: AnyNode | null }).parent;
-    return up ? (up.props.testID as string) : 'pinned';
+    while (up && !['record-state-scroll', 'record-list', 'record-warning-box'].includes(up.props.testID)) up = (up as unknown as { parent: AnyNode | null }).parent;
+    return up ? (up.props.testID as string) : 'the page';
   };
-  it('the warning goes up with the page while it waits, and once it is read', async () => {
+  it('the warning never goes up with the page: it keeps to half of it, and scrolls inside that', async () => {
     let release: () => void = () => {};
     mockGate = new Promise((r) => { release = r; });
     await open();
-    expect(strip()).toBe('record-state-scroll');
+    expect(strip()).toBe('record-warning-box');
     release();
     mockGate = null;
     await settle();
-    expect(strip()).toBe('record-list');
+    expect(strip()).toBe('record-warning-box');
+    expect(inList('record-warning-box')).toBe(false);
+    expect(flat(screen.getByTestId('record-warning-box'))).toMatchObject({ maxHeight: '50%', flexGrow: 0 });
   });
-  it('and when the record cannot be read', async () => {
+  it('nor when the record cannot be read', async () => {
     mockFail = () => true;
     await open();
     expect(screen.getByTestId('record-failed')).toBeTruthy();
-    expect(strip()).toBe('record-state-scroll');
+    expect(strip()).toBe('record-warning-box');
   });
-  it('at ordinary text it stays pinned over everything', async () => {
+  it('at ordinary text it is pinned whole', async () => {
     mockScale = 1;
     await open();
-    expect(strip()).toBe('pinned');
+    expect(strip()).toBe('the page');
   });
 
   it('a search is one page too: its pills and its words go up with it, from the top, and no date sheet counts it', async () => {

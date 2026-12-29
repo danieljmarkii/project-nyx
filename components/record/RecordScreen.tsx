@@ -5,13 +5,12 @@
 // WHAT IS PINNED. The header, the icons and the chart stand still above the list, so the day
 // under the marker and the day at the top of the entries are on screen together. AT THE LARGEST
 // TEXT they would fill the phone, so there they scroll away with the entries, as one page (§7).
-// The warning goes with them, first in every state of the page: pinned there, a long one would
-// run past the phone's foot with no way to reach its last words.
+// The warning never does (§4).
 //
 // THE PAGE IS KEYED BY THE PET. A switch starts it from nothing, on All and on today (§2.1), and
 // no read for one pet has another's page to land in.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from 'expo-router';
 import { ChevronDown } from 'lucide-react-native';
@@ -42,19 +41,40 @@ export function RecordScreen() {
   // Every link into History lands here (T-2: the route is the same).
   useHistoryDoor();
   const pet = usePetStore((s) => s.activePet);
-  const onePage = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
   return (
     <SafeAreaView style={styles.page} edges={['top', 'left', 'right']} testID="record-screen">
       {pet ? (
         <>
           <PetHeader pet={pet} />
-          {onePage ? null : <WarningStrip petId={pet.id} />}
+          <Warning petId={pet.id} />
           <Page key={pet.id} pet={pet} />
         </>
       ) : (
         <StateScroll><NothingLogged petName="your pet" /></StateScroll>
       )}
     </SafeAreaView>
+  );
+}
+
+/** The warning, over everything and always on screen (§4). At the largest text a long one is
+ *  taller than the phone: it keeps to half the page and scrolls inside that, so its last words,
+ *  which can be the ask to call, are reached and the page under it still works. */
+function Warning({ petId }: { petId: string }) {
+  const large = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
+  const box = useRef<ScrollViewInstance>(null);
+  if (!large) return <WarningStrip petId={petId} />;
+  return (
+    <ScrollView
+      ref={box}
+      style={styles.warning}
+      alwaysBounceVertical={false}
+      persistentScrollbar
+      // The bar shows for a moment when a warning lands, so the rest of it reads as there.
+      onContentSizeChange={() => box.current?.flashScrollIndicators()}
+      testID="record-warning-box"
+    >
+      <WarningStrip petId={petId} />
+    </ScrollView>
   );
 }
 
@@ -251,18 +271,15 @@ function Page({ pet }: { pet: Pet }) {
   }, [searching, filter, windowKey, search, ask, ready, show, find]);
 
   const asking = searching && ask !== null;
-  const warning = onePage ? <WarningStrip petId={pet.id} /> : null;
 
   if (data === null || view === null) {
-    if (page.status === 'failed') return <StateScroll>{warning}<RecordFailed petName={petName} onRetry={page.retry} /></StateScroll>;
-    return onePage ? <StateScroll>{warning}<RecordWaiting /></StateScroll> : <RecordWaiting />;
+    return page.status === 'failed' ? <StateScroll><RecordFailed petName={petName} onRetry={page.retry} /></StateScroll> : <RecordWaiting />;
   }
   // No entry yet, whatever has been looked at: a visit already entered is shown (CUL-1242).
   const nothing = data.facts.firsts.record === null;
   const behind = page.behind && !page.listFailed ? <RecordBehind onRetry={page.retry} /> : null;
   const top = (
     <>
-      {warning}
       {onePage ? behind : null}
       {searching ? (
         <SearchPills pet={pet} data={data} />
@@ -294,6 +311,7 @@ function Page({ pet }: { pet: Pet }) {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: theme.colorNeutralLight },
+  warning: { flexGrow: 0, flexShrink: 0, maxHeight: '50%' },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: theme.hitTarget, paddingHorizontal: theme.space2 },
   petDoor: { flexDirection: 'row', alignItems: 'center', minHeight: theme.hitTarget, flexShrink: 1, minWidth: 0 },
   petName: { flexShrink: 1, minWidth: 0, fontSize: theme.textXL, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },
