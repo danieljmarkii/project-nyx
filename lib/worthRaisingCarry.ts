@@ -1,4 +1,4 @@
-import type { WorthRaising, WorthRaisingRow } from './getReady';
+import { placeSafetyRows, type WorthRaising, type WorthRaisingRow } from './getReady';
 import { intakeSentenceAt, isStoodDown, stoodDownExpired } from './signalCopy';
 import { worthRaisingChangesAtMs } from './visitClock';
 
@@ -48,6 +48,15 @@ function carried(row: WorthRaisingRow, clock: CarryClock | undefined): WorthRais
   return { ...row, text, id: `before-${row.id}`, sourceLabel: `${row.sourceLabel}${READ_EARLIER}`, fromBefore: true };
 }
 
+/**
+ * The list with its safety rows placed again, by the build's own rule (`placeSafetyRows`), for
+ * rows whose words were just firmed (CUL-3506): a row that now says to call is not left where
+ * its softer sentence stood. The optional rows keep their order, under the band.
+ */
+function placedAgain(rows: readonly WorthRaisingRow[], clock: CarryClock | undefined): WorthRaisingRow[] {
+  return [...placeSafetyRows(rows.filter((r) => r.isSafety), clock?.nowMs), ...rows.filter((r) => !r.isSafety)];
+}
+
 /** The earliest future instant among `own` and the given rows' findings (CUL-2954). */
 function changesAt(
   own: number | null | undefined,
@@ -68,7 +77,7 @@ function changesAt(
 
 /** A rebuild that threw: every row of the last answer stays, each marked as read earlier. */
 export function allFromBefore(previous: WorthRaising, clock?: CarryClock): WorthRaising {
-  const rows = previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock));
+  const rows = placedAgain(previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock)), clock);
   return { ...previous, rows, changesAtMs: changesAt(previous.changesAtMs, rows, clock) };
 }
 
@@ -77,12 +86,13 @@ export function allFromBefore(previous: WorthRaising, clock?: CarryClock): Worth
  * when a build commits (it read its clock before its awaits, so a mark can pass while it is
  * out) and when the page's timer fires (before the rebuild, which may never answer). Each
  * intake row is firmed to the floor once due, an expired stood-down line goes, and every
- * row's remaining future mark is named. Never softer: `intakeSentenceAt` returns the sentence
- * unchanged unless the floor is met. Labels stay as they are: a current row stays current.
+ * row's remaining future mark is named. A firmed row takes the call's place (CUL-3506). Never
+ * softer: `intakeSentenceAt` returns the sentence unchanged unless the floor is met. Labels stay
+ * as they are: a current row stays current.
  */
 export function atTheClock(raised: WorthRaising, clock: CarryClock): WorthRaising {
   let changed = false;
-  const rows: WorthRaisingRow[] = [];
+  const timed: WorthRaisingRow[] = [];
   for (const r of raised.rows) {
     if (expiredAt(r, clock)) {
       changed = true;
@@ -90,8 +100,10 @@ export function atTheClock(raised: WorthRaising, clock: CarryClock): WorthRaisin
     }
     const text = textAt(r, clock);
     if (text !== r.text) changed = true;
-    rows.push(text === r.text ? r : { ...r, text });
+    timed.push(text === r.text ? r : { ...r, text });
   }
+  const rows = placedAgain(timed, clock);
+  if (rows.some((r, i) => r !== timed[i])) changed = true;
   const changesAtMs = changesAt(raised.changesAtMs, rows, clock, () => true);
   if (!changed && changesAtMs === raised.changesAtMs) return raised;
   return { ...raised, rows, changesAtMs };
@@ -111,8 +123,9 @@ export function atTheClock(raised: WorthRaising, clock: CarryClock): WorthRaisin
  * the very decline that withheld it. An optional row that goes missing is named by the gap
  * line, which is the louder side.
  *
- * Carried rows sit AFTER the new answer's own safety rows and before its optional ones: what
- * the record says now leads, and an earlier sentence never outranks a current one.
+ * Carried rows join the new answer's safety rows by the build's own rule, the ask and then the
+ * kind (CUL-3506, PM ruling A), above its optional ones: an earlier "call your vet today" is not
+ * printed under a current row that asks for less. On a tie what the record says now leads.
  */
 export function carryUnanswered(previous: WorthRaising | null, next: WorthRaising, clock?: CarryClock): WorthRaising {
   if (!previous) return next;
@@ -131,7 +144,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const carriedRows = kept.map((r) => carried(r, clock));
   return {
     ...next,
-    rows: [...next.rows.filter((r) => r.isSafety), ...carriedRows, ...next.rows.filter((r) => !r.isSafety)],
+    rows: placedAgain([...next.rows, ...carriedRows], clock),
     changesAtMs: changesAt(next.changesAtMs, carriedRows, clock),
   };
 }

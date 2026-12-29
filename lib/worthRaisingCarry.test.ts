@@ -1,3 +1,6 @@
+// The carry places rows by the build's own rule, so the build's imports come with it.
+jest.mock('./supabase', () => ({ supabase: {} }));
+
 import type { WorthRaising, WorthRaisingRow } from './getReady';
 import { allFromBefore, atTheClock, carryUnanswered } from './worthRaisingCarry';
 
@@ -168,5 +171,67 @@ describe('atTheClock (CUL-2954)', () => {
     expect(atTheClock(answer({ rows: [fresh] }), clock(NOW)).rows).toHaveLength(1);
     expect(atTheClock(answer({ rows: [stale] }), clock(NOW)).rows).toHaveLength(0);
     expect(allFromBefore(answer({ rows: [stale, row({})] }), clock(NOW)).rows.map((r) => r.id)).toEqual(['before-signal-0']);
+  });
+});
+
+// CUL-3506: a row whose words firm to the call takes the call's place, by the build's own rule.
+describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', () => {
+  const HOUR = 3_600_000;
+  const NOW = new Date(2026, 11, 2, 8, 0, 0).getTime();
+  const LATER = NOW + 5 * HOUR;
+  const signal = (id: string, text: string, finding: object, over: Partial<WorthRaisingRow> = {}) =>
+    row({ id, text, finding: { priorityClass: 'safety', ...finding } as unknown as WorthRaisingRow['finding'], ...over });
+  const PHOTO = signal('signal-p', 'PHOTO.', { type: 'incident_red_flag', incidentType: 'vomit', flags: ['blood'] });
+  const BURDEN = signal('signal-b', 'BURDEN.', { type: 'symptom_burden', tier: 'today' });
+  const BOOKS = signal('signal-s', 'BOOKS.', { type: 'symptom_burden', tier: 'soon' });
+  /** Reaches the 24 hours between NOW and LATER. */
+  const CAT = signal('signal-c', 'CAT eats less.', {
+    type: 'intake_decline', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, refusedFoodLabel: null,
+    allRefused: false, noGoodMeal24h: false, lastGoodMealIso: new Date(NOW - 20 * HOUR).toISOString(),
+  });
+  const device = (urgency: number, over: Partial<WorthRaisingRow> = {}) =>
+    row({ id: 'intake-consecutive_low', text: 'DEVICE.', source: 'intake', sourceLabel: 'from the record', devicePlace: { urgency, trigger: 2 }, ...over });
+  const TRIAL = row({ id: 'trial', text: 'TRIAL.', source: 'trial', sourceLabel: 'from the trial' });
+  const clock = (nowMs: number) => ({ petName: 'CAT', nowMs });
+  const order = (w: WorthRaising) => w.rows.map((r) => r.text.split(/[ .]/)[0]);
+  const page = answer({ rows: [PHOTO, BURDEN, CAT, BOOKS, TRIAL, COURSE] });
+  const FIRMED = ['PHOTO', 'CAT', 'BURDEN', 'BOOKS', 'TRIAL', 'Cerenia'];
+
+  it('atTheClock: the cat keeps her place before the mark and leads the burden card after it', () => {
+    expect(order(atTheClock(page, clock(NOW)))).toEqual(['PHOTO', 'BURDEN', 'CAT', 'BOOKS', 'TRIAL', 'Cerenia']);
+    const late = atTheClock(page, clock(LATER));
+    expect(late.rows[1].text).toMatch(/call your vet today\.$/);
+    expect(order(late)).toEqual(FIRMED);
+    expect(atTheClock(late, clock(LATER))).toBe(late);
+  });
+
+  it('allFromBefore: the same place when the build threw, and no row goes', () => {
+    expect(order(allFromBefore(page, clock(LATER)))).toEqual(FIRMED);
+  });
+
+  it('carryUnanswered: the same place when the Signal did not answer', () => {
+    const out = carryUnanswered(page, answer({ rows: [TRIAL, COURSE], signalUnavailable: true }), clock(LATER));
+    expect(order(out)).toEqual(FIRMED);
+    expect(atTheClock(out, clock(LATER)).rows).toEqual(out.rows);
+  });
+
+  it('a call read earlier is not printed under a current row that asks for less', () => {
+    const out = carryUnanswered(page, answer({ rows: [device(1)], signalUnavailable: true }), clock(LATER));
+    expect(order(out)).toEqual(['PHOTO', 'CAT', 'BURDEN', 'DEVICE', 'BOOKS']);
+  });
+
+  it('on a tie the current row leads the one read earlier', () => {
+    const out = carryUnanswered(answer({ rows: [CAT] }), answer({ rows: [device(0)], signalUnavailable: true }), clock(LATER));
+    expect(order(out)).toEqual(['DEVICE', 'CAT']);
+    expect(order(atTheClock(out, clock(LATER)))).toEqual(['DEVICE', 'CAT']);
+  });
+
+  it('a device row carried with the floor’s words takes the call’s place over a current burden card', () => {
+    const soft = device(1, { floorIfUnread: 'DEVICE. Call your vet today.' });
+    expect(order(carryUnanswered(answer({ rows: [BURDEN, soft] }), answer({ rows: [PHOTO, BURDEN, BOOKS], intakeUnavailable: true }), clock(NOW))))
+      .toEqual(['PHOTO', 'DEVICE', 'BURDEN', 'BOOKS']);
+    // A dog's row has no floor to take: it stays under the call.
+    expect(order(carryUnanswered(answer({ rows: [device(1)] }), answer({ rows: [BURDEN, BOOKS], intakeUnavailable: true }), clock(NOW))))
+      .toEqual(['BURDEN', 'DEVICE', 'BOOKS']);
   });
 });
