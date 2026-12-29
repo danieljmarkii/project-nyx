@@ -96,6 +96,8 @@ it('a meal this phone can’t show to be one says so, whichever part has not com
   expect(await unsure(`DELETE FROM meals WHERE event_id = 'treat'`)).toEqual(['treat']);
   expect(await unsure(`DELETE FROM meal_components WHERE event_id = 'treatmix'`)).toEqual(['treatmix']);
   expect(await unsure(`DELETE FROM meal_components WHERE id = 'mix-1'`)).toEqual(['mix']);
+  // Changed to one treat elsewhere: the meal says so, and its old parts are still here.
+  expect(await unsure(`UPDATE meals SET food_item_id = 't1', component_count = NULL WHERE event_id = 'mix'`)).toEqual(['mix']);
   // A food that is here with no type is a meal, as it is on the server.
   expect(await unsure(`UPDATE food_items_cache SET food_type = NULL WHERE id = 't1'`)).toEqual([]);
 });

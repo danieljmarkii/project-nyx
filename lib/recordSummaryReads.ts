@@ -89,9 +89,10 @@ export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]>
     const e: SummaryEntry = { id: r.id, type: r.event_type, ms, note: r.notes, touchedMs: touched(r, ms) };
     if (r.event_type === 'meal') {
       const bowl = bowls.get(r.id);
-      // Shown by what is here, never by what is missing: each row is pulled in its own step.
+      // Shown by what is here, never by what is missing: each row is pulled in its own step. A
+      // bowl's parts must be the ones its meal counts, or they may be from before it was changed.
       const sure = bowl
-        ? bowl.status === 'mix' && bowl.components.some((c) => c.foodItemId === null || (c.food !== null && c.food.foodType !== 'treat'))
+        ? bowl.status === 'mix' && bowl.consistent && bowl.components.some((c) => c.foodItemId === null || (c.food !== null && c.food.foodType !== 'treat'))
         : r.meal_row_id !== null && (r.food_item_id === null || r.food_row_id !== null);
       e.meal = bowl
         ? {
