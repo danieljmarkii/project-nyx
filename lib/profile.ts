@@ -4,7 +4,7 @@
 
 import { supabase } from './supabase';
 import type { User } from '@supabase/supabase-js';
-import { ownerNameFromMetadata } from './emailConfirm';
+import { ownerNameFromMetadata, type OwnerNameMetadata } from './emailConfirm';
 import { dropTypedName, readTypedName } from './typedName';
 
 // A row of user_profiles as the app consumes it. Replaces the ad-hoc inlined
@@ -284,6 +284,27 @@ export async function claimSignUpName(
   }
 }
 
+// True when it filled the profile. Throws when it could not tell, and the claim is tried again.
+async function fillEmptyProfile(userId: string, name: OwnerNameMetadata, displayName: string): Promise<boolean> {
+  const { data: pets, error: petsError } = await supabase
+    .from('pets').select('id').eq('user_id', userId).limit(1);
+  if (petsError || !pets) throw new Error(petsError?.message ?? 'no answer about her pets');
+  if (pets.length > 0) return false;
+  // One statement checks and fills, so a name saved, or cleared, on another phone a moment ago
+  // is not undone.
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .update({ first_name: name.firstName || null, last_name: name.lastName || null, display_name: displayName })
+    .eq('id', userId)
+    .is('onboarding_completed_at', null)
+    .is('display_name', null)
+    .is('first_name', null)
+    .is('last_name', null)
+    .select('id');
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
+}
+
 async function claimName(userId: string): Promise<ClaimNameResult> {
   const user = await readParkedUser(userId);
   if (!user) return { status: 'error' };
@@ -291,38 +312,17 @@ async function claimName(userId: string): Promise<ClaimNameResult> {
   const name = (await readTypedName(user.email)) ?? ownerNameFromMetadata(user.user_metadata);
   const displayName = name && deriveDisplayName(name.firstName, name.lastName);
   let written = false;
-  const { data: pets, error: petsError } = await supabase
-    .from('pets').select('id').eq('user_id', userId).limit(1);
-  if (petsError || !pets) {
-    console.warn('[profile] pets read failed:', petsError?.message ?? 'no answer');
-    return { status: 'error' };
-  }
-  if (name && displayName && pets.length === 0) {
-    // One statement checks and fills, so a name saved, or cleared, on another phone a moment
-    // ago is not undone.
-    const { data, error } = await supabase
-      .from('user_profiles')
-      .update({ first_name: name.firstName || null, last_name: name.lastName || null, display_name: displayName })
-      .eq('id', userId)
-      .is('onboarding_completed_at', null)
-      .is('display_name', null)
-      .is('first_name', null)
-      .is('last_name', null)
-      .select('id');
-    if (error) {
-      console.warn('[profile] owner name write failed:', error.message);
-      return { status: 'error' };
-    }
-    written = (data ?? []).length > 0;
-    // No row filled must mean her profile already answers, not that it could not be seen (a
-    // request sent without her session matches nothing and reports no error).
+  if (name && displayName) {
+    written = await fillEmptyProfile(userId, name, displayName);
     if (!written) {
-      const { data: row, error: readError } = await supabase
-        .from('user_profiles').select('id').eq('id', userId).maybeSingle();
-      if (readError || !row) {
-        console.warn('[profile] owner name not written:', readError?.message ?? 'no profile row seen');
-        return { status: 'error' };
-      }
+      // Not filled must mean her profile already answers, not that it could not be seen (a
+      // request sent without her session matches nothing and reports no error).
+      const { data: row, error } = await supabase
+        .from('user_profiles').select('display_name, first_name, last_name').eq('id', userId).maybeSingle();
+      if (error || !row) throw new Error(error?.message ?? 'no profile row seen');
+      // Still empty: lost or cleared, and nothing says which. Not printed, and not erased
+      // either: it may be the only copy of a name she gave. A clear in Settings removes it.
+      if (![row.display_name, row.first_name, row.last_name].some(textOf)) return { status: 'settled' };
     }
   }
   if (!(await removeSignUpCopies(user))) return { status: 'error' };

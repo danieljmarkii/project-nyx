@@ -25,7 +25,7 @@ import { Divider } from '../../components/ui/Divider';
 import { emailError, passwordError } from '../../lib/authValidation';
 import { authErrorCopy } from '../../lib/authErrors';
 import { confirmRedirectUrl } from '../../lib/emailConfirm';
-import { dropTypedName, holdTypedName } from '../../lib/typedName';
+import { holdTypedName } from '../../lib/typedName';
 import { ThemedText } from '../../components/ui/ThemedText';
 
 // Account creation — the first screen that captures OWNER identity (B-251 PR 6,
@@ -114,7 +114,6 @@ export default function SignupScreen() {
       // probe which emails have accounts).
       const alreadyRegistered = !!data.user && (data.user.identities?.length ?? 0) === 0;
       if (alreadyRegistered) {
-        await dropTypedName(cleanEmail).catch((e) => console.warn('[signup] typed name not dropped:', e));
         Alert.alert(
           'You already have an account',
           'That email is already set up. Try logging in instead.',

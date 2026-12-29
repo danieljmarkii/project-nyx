@@ -201,6 +201,11 @@ describe('SignupScreen — no session (email confirmation on)', () => {
     await waitFor(() => expect(mockSignUp).toHaveBeenCalledTimes(2));
     expect(await readTypedName('Jordan@Email.com')).toEqual({ firstName: 'Jordan', lastName: 'Riviera' });
     expect(await readTypedName('someone.else@email.com')).toBeNull();
+    // She confirms from the first email elsewhere, then presses sign up again as the alert said.
+    mockSignUp.mockResolvedValueOnce({ data: { session: null, user: { id: 'u1', identities: [] } }, error: null });
+    fireEvent.press(utils.getByTestId('signup-submit'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/(auth)/login'));
+    expect(await readTypedName('jordan@email.com')).toEqual({ firstName: 'Jordan', lastName: 'Riviera' });
   });
 
   // B-401: the tertiary action used to read "Verify later · continue for now"

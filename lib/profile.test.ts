@@ -424,8 +424,9 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     await holdTypedName(EMAIL, { firstName: 'Ada', lastName: 'Okafor' });
     expect(await claimSignUpName(USER_ID, session())).toEqual({ status: 'settled' });
     expect(a.row).toEqual(row);
-    expect(a.parked).toEqual({});
-    expect(await readTypedName(EMAIL)).toBeNull();
+    // And not on any later launch either.
+    expect(await claimSignUpName(USER_ID, session())).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(row);
   });
 
   it('with a pet and onboarding never marked done, Settings has been open, so nothing is filled', async () => {
@@ -433,7 +434,8 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     a.pets = [{ id: 'p1' }];
     expect(await claimSignUpName(USER_ID, session())).toEqual({ status: 'settled' });
     expect(a.row).toEqual(EMPTY);
-    expect(a.parked).toEqual({});
+    // Lost or cleared, nothing says which: not printed, and not erased.
+    expect(a.parked).toEqual(ADA);
   });
 
   it.each([
