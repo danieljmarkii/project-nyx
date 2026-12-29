@@ -101,6 +101,8 @@ import {
   WORDS_UNREAD_HEADLINE,
   EARLIER_ANSWER_WITHHELD,
   dropWordsDenials,
+  asksAboutWords,
+  screenedClarifier,
 } from './answer.ts'
 // CUL-3032 (§6.6): the visit summary, read by visits.ts with this caller's own client. This file
 // names no vet table (guards/visitReaders.test.ts MUST_STAY_CLEAN).
@@ -356,7 +358,10 @@ export async function runAskLoop(
       if (terminal.name === 'decline') {
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
         const clarifier = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
-        return done(buildDeflection(normalizeDeclineReason(reason), petName, clarifier))
+        const declined = buildDeflection(normalizeDeclineReason(reason), petName, clarifier)
+        // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
+        const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
+        return done(inItsWords ? { ...declined, detail: `${declined.detail} ${WORDS_UNREAD_LINE}` } : declined)
       }
       // provide_answer — validate → maybe re-phrase → maybe template fallback.
       return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults))
@@ -458,7 +463,7 @@ function finalizeAnswer(
   const detail = typeof input.detail === 'string' ? input.detail.trim() : ''
   const featureName = typeof input.feature_tool === 'string' ? (input.feature_tool as string) : null
   // Sanitize model-authored follow-up chips (A4 adversarial #5 — they were unguarded).
-  const followups = sanitizeFollowups(input.followups)
+  const followups = sanitizeFollowups(input.followups).filter((f) => ctx.wordsAllowed === true || !asksAboutWords(f))
 
   // An answer is "grounded" iff the model actually read ≥1 tool result this turn. An
   // ungrounded answer (no tool calls) is a general-knowledge answer — permitted only in
@@ -492,8 +497,8 @@ function finalizeAnswer(
     if (mentionsPhotoAppearance(headline)) headlineOut = SCRUBBED_READ_HEADLINE
     if (mentionsPhotoAppearance(detail)) detailOut = ''
   }
-  // CUL-3340: with the owner's words unread, no sentence may say there are none.
-  const wordsUnread = !isGeneral && ctx.wordsAllowed !== true
+  // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
+  const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {
     headlineOut = dropWordsDenials(headlineOut)
     detailOut = dropWordsDenials(detailOut)

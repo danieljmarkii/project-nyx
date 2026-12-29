@@ -505,7 +505,9 @@ export const VISIT_RULE =
 // Without a yes to reading the record the words are never fetched, so nothing may read their
 // absence as "nothing was written": an owner who typed "there was blood" would be told their entry
 // has no note. The instruction is not the guarantee (rls-privacy pass 1): the server adds one fixed
-// line to every answer built on the record, and drops a model sentence that denies the words.
+// line wherever the owner reads the model's own words (an answer, a general answer, a clarifying
+// question), and drops a sentence that is only a denial. A visit answer carries no model words, so
+// it gets the line only when a photo was read.
 
 export const WORDS_UNREAD_RULE =
   " (13) WORDS YOU CANNOT SEE: the owner's notes on entries and the written description on a vomit or stool read are not given to you, and a result does not say whether an entry has any. " +
@@ -520,20 +522,23 @@ export const WORDS_UNREAD_HEADLINE = "I can't see notes on entries."
 /** Stands where an earlier answer was, so the owner's questions keep their order. */
 export const EARLIER_ANSWER_WITHHELD = '(Earlier answer not shown.)'
 
-const WORDS_REF_RE = /\b(notes?|noted|wrote|written|write|typed|jotted|describ\w+|descriptions?|comment(?:s|ed)?|mention(?:s|ed)?)\b/i
-const DENIAL_RE = /\b(no|not|nothing|none|never|without|neither|nor|cannot|empty|blank|zero)\b|n['’]t\b/i
-// A sentence that sends the owner to the vet is kept whatever else it says: the fixed line still
-// corrects it, and a dropped call would be the worse error.
-const SENDS_TO_VET_RE = /\b(vets?|call|emergency)\b/i
+// A BARE denial, the whole sentence and nothing else. Anything more is kept, whatever it says about
+// notes: "Blood was noted, and he hasn't eaten since" is a warning (rls-privacy pass 2 lost it to a
+// wider pattern). A denial this misses still has the fixed line under it, so widening buys little
+// and can cost a warning. "noted" and "described" are never triggers: they report signs.
+const WHERE = String.raw`(?: (?:on|for|with|about) (?:(?:that|this|the|it)(?: (?:one|entry|event|vomit|stool))?))?`
+const BARE_DENIAL_RE = new RegExp(
+  String.raw`^(?:(?:there(?:['’]s| is| was| are| were)|(?:that|this|the) (?:one|entry) has|it has) (?:no|not a|not any) (?:notes?|written descriptions?)|you (?:didn['’]t|did not) (?:write|note) anything(?: down)?)${WHERE}\.?$`,
+  'i',
+)
 
-/** Drops each sentence that denies the words exist or were read. */
+/** Drops each sentence that is only a denial that the owner's words exist. */
 export function dropWordsDenials(text: string): string {
-  return text
-    .split(/(?<=[.?!;])\s+/)
-    .filter((s) => !(WORDS_REF_RE.test(s) && DENIAL_RE.test(s) && !SENDS_TO_VET_RE.test(s)))
-    .join(' ')
-    .trim()
+  return text.split(/(?<=[.?!])\s+/).filter((s) => !BARE_DENIAL_RE.test(s.trim())).join(' ').trim()
 }
+
+/** A suggested question about notes Ask did not read ("Why is there no note?"). */
+export const asksAboutWords = (chip: string): boolean => /\bnotes?\b|\bwrote\b|\bwritten\b/i.test(chip)
 
 // ══════════════════════════════════════════════════════════════════════════════════
 // dispatchTool — pure execution of a model tool call against the fetched context

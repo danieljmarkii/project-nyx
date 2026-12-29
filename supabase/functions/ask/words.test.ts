@@ -7,7 +7,7 @@
 // model is then searched for it. The yes case proves the marks would be found if they were sent.
 
 import * as assert from 'node:assert/strict'
-import { handler } from './index.ts'
+import { handler, runAskLoop } from './index.ts'
 import { dropWordsDenials, EARLIER_ANSWER_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
@@ -173,15 +173,15 @@ Deno.test('CUL-3340 — no yes to AI at all, or a consent read that fails: nothi
 const QUIET = { blood_present: 'none', foreign_material_present: 'no', recommendation: 'monitor', read_text: null }
 const NEVER = [yes('ai_boundary')]
 
-Deno.test('CUL-3340 — a model that denies the note is cut, and the fixed line always reaches the owner', opts, async () => {
-  const lie = { headline: 'No blood was logged or noted for that one.', detail: 'There is no note on that entry.' }
+const COUNT_LINE = (b: Row) => `${b.headline} ${b.detail} ${b.readLine ?? ''}`.split(WORDS_UNREAD_LINE).length - 1
+
+Deno.test('CUL-3340 — a bare denial is cut, and the fixed line always reaches the owner', opts, async () => {
+  const lie = { headline: 'There is no note on that entry.', detail: "You didn't write anything about it." }
   const caveat = { headline: 'It was logged yesterday.', detail: "I can't see your notes or the read's description, so a note could hold more." }
   for (const say of [lie, caveat]) for (const photo of [true, false]) {
     const { body } = await ask(NEVER, [], false, { ...say, photo }, QUIET)
-    const words = `${body.headline} ${body.detail} ${body.readLine ?? ''}`
     assert.equal(body.outcome, 'answer')
-    assert.equal(words.split(WORDS_UNREAD_LINE).length - 1, 1, words)
-    assert.doesNotMatch(words, /no note|noted/i)
+    assert.equal(COUNT_LINE(body), 1)
     if (say === lie) assert.equal(body.headline, WORDS_UNREAD_HEADLINE)
   }
   // Under a yes the note was read, so the same words are the model's to say.
@@ -189,10 +189,51 @@ Deno.test('CUL-3340 — a model that denies the note is cut, and the fixed line 
   assert.equal(body.detail, lie.detail)
 })
 
-Deno.test('CUL-3340 — dropWordsDenials: a denial goes; a count, a sign and a call to the vet stay', () => {
-  for (const s of ['There is no note on that entry.', "You didn't write anything about it.", 'Nothing was described.', 'It was logged without a note.', 'The note is blank.']) assert.equal(dropWordsDenials(s), '', s)
-  for (const s of ['3 vomiting episodes are logged this month.', 'No vomiting is logged this week.', 'Blood was noted on that one.', "Don't wait: blood was noted, so call your vet now."]) assert.equal(dropWordsDenials(s), s)
+// rls-privacy pass 2, blocking 1: a wider filter deleted each of these. Word for word, or it is a lost warning.
+const WARNINGS = [
+  'No foreign material, but blood was noted in that vomit.',
+  "Blood was noted in Biscuit's vomit, and he hasn't eaten since.",
+  'Blood was noted, so this should not wait: contact a veterinarian today.',
+  'Blood is described as fresh red and has not been seen before.',
+  'Biscuit did not finish the meals noted.',
+  "Blood was noted, so don't wait. Get to an animal hospital.",
+  'There is no note on that entry, but there was blood.',
+]
+Deno.test('CUL-3340 — no warning, sign or refused meal is ever cut', opts, async () => {
+  for (const s of WARNINGS) {
+    assert.equal(dropWordsDenials(s), s)
+    const { body } = await ask(NEVER, [], false, { headline: s, detail: '', photo: false })
+    assert.equal(body.headline, s)
+    assert.equal(body.detail, WORDS_UNREAD_LINE)
+  }
+})
+
+Deno.test('CUL-3340 — dropWordsDenials: only a sentence that is nothing but a denial goes', () => {
+  for (const s of ['There is no note on that entry.', "There's no note.", 'That entry has no notes.', "You didn't write anything about it."]) assert.equal(dropWordsDenials(s), '', s)
+  for (const s of ['No vomiting is logged this week.', 'There is no note, so ask your vet.', 'Blood was noted on that one.']) assert.equal(dropWordsDenials(s), s)
   assert.equal(dropWordsDenials('It was logged on Dec 3. There is no note.'), 'It was logged on Dec 3.')
+})
+
+// rls-privacy pass 2, blocking 2: the two exits the first fix missed.
+const DB = { from: () => { throw new Error('no read expected') } } as unknown as Parameters<typeof runAskLoop>[0]
+async function loop(wordsAllowed: boolean, block: Row, general: boolean) {
+  const ctx = { nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: null, trialStartMs: null, trial: null, events: [], meals: [], weights: [], regimens: [], doses: [], arrangements: [], reads: [], freeFedFoodIds: new Set<string>(), engineFindingsRaw: [], wordsAllowed }
+  const real = globalThis.fetch
+  globalThis.fetch = (() => Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', ...block }] }))) as typeof fetch
+  try { return (await runAskLoop(DB, ctx, 'What happened?', [], general, 'key', 'model')).body } finally { globalThis.fetch = real }
+}
+
+Deno.test('CUL-3340 — a clarifying question and a general answer carry the fixed line too', opts, async () => {
+  const clarify = { name: 'decline', input: { reason: 'ambiguous', clarifier: 'There is no note on that entry. Which day did you mean?' } }
+  const general = { name: 'provide_answer', input: { headline: 'Dogs can vomit after eating grass.', detail: '', followups: ['Why is there no note on that entry?', 'What did she eat today?'] } }
+  for (const [block, isGeneral] of [[clarify, false], [general, true]] as [Row, boolean][]) {
+    const no = await loop(false, block, isGeneral)
+    assert.equal(COUNT_LINE(no as unknown as Row), 1)
+    assert.equal(COUNT_LINE((await loop(true, block, isGeneral)) as unknown as Row), 0)
+    if (isGeneral) assert.deepEqual(no.followups, ['What did she eat today?'])
+  }
+  // The designed question is ours and says nothing about notes.
+  assert.equal(COUNT_LINE((await loop(false, { name: 'decline', input: { reason: 'ambiguous' } }, false)) as unknown as Row), 0)
 })
 
 Deno.test('CUL-3340 — without a yes no tool promises a note', () => {
