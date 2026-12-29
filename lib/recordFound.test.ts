@@ -172,6 +172,15 @@ describe('every filter, in every date range, with and without words', () => {
             return rows;
           });
           const held = weeks.filter((n) => n > 0);
+          // A date range alone is All's own drawing over its days, never a bar of everything logged.
+          if (filter.kind === 'all' && search === null) {
+            expect([name, layout.matches.length]).toEqual([name, 0]);
+            const lead = data.views.find((v) => v.kind === 'symptom')!;
+            const logged = [...data.facts.days.values()].filter((f) => f.day >= range.fromDay && f.day <= range.toDay).reduce((n, f) => n + lead.types.reduce((k, t) => k + (f.byType[t] ?? 0), 0), 0);
+            expect(layout.chapters[0].symptom.length).toBeGreaterThanOrEqual(logged);
+            expect(layout.chapters[0].symptom.length > 0).toBe([...data.facts.days.values()].some((f) => f.day >= range.fromDay && f.day <= range.toDay && (f.byType.vomit ?? 0) + (f.byType.cough ?? 0) > 0));
+            continue;
+          }
           expect([name, layout.matches.length]).toEqual([name, held.length]);
           if (held.length > 0) holding += 1;
           // The fullest week is the darkest, and the order of shades is the order of counts.

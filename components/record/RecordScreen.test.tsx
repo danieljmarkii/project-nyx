@@ -948,10 +948,14 @@ describe('search, filters and date ranges (CUL-3331)', () => {
     fireEvent.changeText(screen.getByTestId('record-search-input'), 'salmon');
     fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
     await settle();
-    expect(text('record-found-nothing')).toMatch(/No vomits mention “salmon”.*Search all types/);
+    // What was not looked at is said, the date range first.
+    expect(text('record-found-nothing')).toMatch(/No vomits mention “salmon” in this date range.*filter and a date range are on.*Search all time/);
+    fireEvent.press(screen.getByLabelText('Search all time'));
+    await settle();
+    expect(text('record-found-nothing')).toMatch(/No vomits mention “salmon”The Vomit filter is on.*Search all types/);
     fireEvent.press(screen.getByLabelText('Search all types'));
     await settle();
-    expect(text('record-found-nothing')).toMatch(/Nothing matches “salmon” in this date range/);
+    expect(text('record-found-nothing')).toMatch(/^Nothing matches “salmon”Search looks/);
   });
 
   it('a drag over what was found moves the entries, and a scroll moves the marker', async () => {
@@ -1017,6 +1021,79 @@ describe('search, filters and date ranges (CUL-3331)', () => {
     await settle();
     expect(screen.queryByText(/Couldn't load Nyx's record/)).toBeNull();
     expect(screen.getByLabelText(/^Since the last vet visit/)).toBeTruthy();
+  });
+
+  it('a later search that fails takes the last one\'s answer off the chart too', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    await search('zzz');
+    expect(text('record-caption')).toMatch(/nothing found|nothing logged/);
+    let go = () => {};
+    mockHold = { when: (sql) => sql.includes('LIKE'), gate: new Promise<void>((r) => { go = r; }) };
+    fireEvent.changeText(screen.getByTestId('record-search-input'), 'cough');
+    fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+    await settle();
+    expect(text('record-caption')).toBe('');
+    mockFail = (sql) => sql.includes('LIKE');
+    go();
+    await settle();
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    expect(text('record-caption')).not.toMatch(/search|found/);
+    // A link out of a search that failed, and nothing brings the search back.
+    mockFail = null;
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { landOn: '2026-09-16' }); });
+    await settle();
+    expect(daysShown()[0]).toBe('2026-09-16');
+    act(() => { useEventStore.setState({ todayEvents: [{}] } as never); });
+    await settle();
+    expect(bars()).toBe(0);
+    expect(text('record-caption')).toMatch(/Sep 13 to 19/);
+  });
+
+  it('out of a date range, the marker and the entries go to one place', async () => {
+    await open();
+    await pick('eating');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { window: { kind: 'month', month: '2026-09' } }); });
+    await settle();
+    expect(text('record-caption')).toMatch(/Sep 27 to 30/);
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(text('record-caption')).toMatch(/Jan 17 to 20/);
+    expect(daysShown()[0]).toBe(TODAY);
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { window: { kind: 'last', days: 7 } }); });
+    await settle();
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { window: { kind: 'all' }, landOn: '2026-09-16' }); });
+    await settle();
+    expect(text('record-caption')).toMatch(/Sep 13 to 19/);
+    expect(daysShown()[0]).toBe('2026-09-16');
+  });
+
+  it('words cleared, then Cancel: both back where the owner was, each time', async () => {
+    await open();
+    act(() => { useHistoryScopeStore.getState().landOn(NYX.id, '2026-09-16'); });
+    await settle();
+    await search('cough');
+    fireEvent.changeText(screen.getByTestId('record-search-input'), '');
+    fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+    await settle();
+    expect([daysShown()[0], /Sep 13 to 19/.test(text('record-caption'))]).toEqual(['2026-09-16', true]);
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect([daysShown()[0], /Sep 13 to 19/.test(text('record-caption'))]).toEqual(['2026-09-16', true]);
+  });
+
+  it('Cancel back to a view whose last entry was removed meanwhile is everything', async () => {
+    await open();
+    await pick('medicine');
+    await search('cough');
+    run(`UPDATE events SET deleted_at = '2027-01-20T12:00:00.000Z' WHERE event_type = 'medication'`);
+    act(() => { useEventStore.setState({ todayEvents: [{}] } as never); });
+    await settle();
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(screen.getByTestId('record-view-all').props.accessibilityState).toEqual({ checked: true });
+    expect(bars()).toBe(0);
+    expect(screen.queryByTestId('record-found-head')).toBeNull();
   });
 
   it('another pet: no search, no filter, no date range', async () => {

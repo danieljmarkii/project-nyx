@@ -92,7 +92,7 @@ function foundCaptionOf(
   week: RecordWeek,
 ): RecordCaption | null {
   const range = weekInRange(week, found.range);
-  if (range === null) return null;
+  if (range === null || found.pending) return null;
   const dates = spanDatesText(range, today);
   if (found.search === null) return { title: view.label, count: spanCountText(facts, range, view, views, today), dates };
   return { title: 'In your search', count: foundIn(found, range) > 0 ? 'found here' : week.hatched ? 'nothing logged' : 'nothing found', dates };

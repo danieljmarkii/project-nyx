@@ -48,7 +48,7 @@ import {
 } from '../lib/recordList';
 import { NO_RECORD_ROWS, layPhotoAnswer, readPhotoAnswer, readRecordPage, readRecordRows, samePhotoReads, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
 import { readFoundView } from '../lib/recordFound';
-import type { FindAsk, RecordView } from '../lib/recordViews';
+import { pendingView, type FindAsk, type RecordView } from '../lib/recordViews';
 import type { Pet } from '../store/petStore';
 import { mayCarryRead } from '../lib/spineNode';
 import { readAnalysisRows } from '../lib/spineReads';
@@ -195,7 +195,7 @@ export function useRecordPage(pet: Pet): RecordPage {
   const viewOver = useCallback(async (data: RecordPageData, given: RecordView): Promise<RecordView> => {
     const ask = wanted.current;
     if (ask === null) return given;
-    const same = given.found?.ask === ask && current.current?.data === data;
+    const same = given.found?.ask === ask && !given.found.pending && current.current?.data === data;
     return same ? given : readFoundView(whose.current, data, ask);
   }, []);
   const reloadRef = useRef<() => Promise<boolean>>(async () => true);
@@ -229,7 +229,8 @@ export function useRecordPage(pet: Pet): RecordPage {
         console.error('[record] rows failed:', e);
         if (!live(id)) return;
         // The entries that were up are not the ones asked for: they go, and the failure is said.
-        change({ data, view: given, list: null });
+        // So does what an earlier search found: the chart goes back to everything, which is true.
+        change({ data, view: given.found ? data.views[0] : given, list: null });
         setListFailed(true);
       }
     },
@@ -434,7 +435,7 @@ export function useRecordPage(pet: Pet): RecordPage {
       const was = current.current;
       if (!was || wanted.current === ask) return;
       wanted.current = ask;
-      change({ ...was, list: null });
+      change({ ...was, view: pendingView(was.view), list: null });
       void openAt(was.data, was.view, null, was.list?.rows ?? NO_RECORD_ROWS);
     },
     [change, openAt],

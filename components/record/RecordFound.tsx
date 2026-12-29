@@ -42,7 +42,8 @@ export function FoundHead({ data, found }: { data: RecordPageData; found: FoundE
   }, [data, found, filter, search, resolved, windowFacts, range]);
   return (
     <View style={styles.head} testID="record-found-head">
-      <CountLine line={line} filter={filter} />
+      {/* *Noticed* is a view here, so History's link out to Patterns is not drawn (§0.2). */}
+      {line.kind === 'noticed' ? null : <CountLine line={line} filter={filter} />}
       {showsBowlLine(filter, search)
         ? data.arrangements.map((bowl) => (
             <View key={bowl.id} style={styles.bowl} testID={`record-found-bowl-${bowl.id}`}>
@@ -64,6 +65,17 @@ export function FoundNothing({ data, found }: { data: RecordPageData; found: Fou
   const store = useHistoryScopeStore.getState;
   if (search !== null) {
     const miss = searchInFilterMissOf(filter, search, data.courses);
+    // A date range is on: the words may well be outside it, so it is said, and it goes first.
+    if (resolved.key.kind !== 'all') {
+      return (
+        <EmptyState
+          title={`${miss?.title ?? historyNoSearchMatchTitle(search)} in this date range`}
+          body={miss === null ? HISTORY_SEARCH_LOOKS : `The ${filterLabelOf(filter, data.courses)} filter and a date range are on, so this search looked only there.`}
+          action={{ label: 'Search all time', onPress: () => void store().setWindow(data.petId, ALL_TIME) }}
+          testID="record-found-nothing"
+        />
+      );
+    }
     if (miss !== null) {
       return (
         <EmptyState
@@ -74,17 +86,7 @@ export function FoundNothing({ data, found }: { data: RecordPageData; found: Fou
         />
       );
     }
-    // A date range is on: the words may well be outside it.
-    return resolved.key.kind === 'all' ? (
-      <EmptyState title={historyNoSearchMatchTitle(search)} body={HISTORY_SEARCH_LOOKS} testID="record-found-nothing" />
-    ) : (
-      <EmptyState
-        title={`${historyNoSearchMatchTitle(search)} in this date range`}
-        body={HISTORY_SEARCH_LOOKS}
-        action={{ label: 'Search all time', onPress: () => void store().setWindow(data.petId, ALL_TIME) }}
-        testID="record-found-nothing"
-      />
-    );
+    return <EmptyState title={historyNoSearchMatchTitle(search)} body={HISTORY_SEARCH_LOOKS} testID="record-found-nothing" />;
   }
   const course = courseOf(data, found);
   const everLogged =

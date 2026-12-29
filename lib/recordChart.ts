@@ -296,7 +296,9 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   const X = (day: string) => xOfOffset(base, at(day));
   const edge = (offset: number) => (offset / 7) * weekW;
   const recordStart = weeks[0].range.fromDay;
-  const inRecord = (day: string) => day >= recordStart && day <= today;
+  // A date range alone is All's own drawing, over its days only.
+  const [oldest, latest] = view.found ? [view.found.range.fromDay, view.found.range.toDay] : [recordStart, today];
+  const inRecord = (day: string) => day >= oldest && day <= latest;
   const weekX = (w: RecordWeek) => edge(at(w.startDay));
   const mid = (w: RecordWeek) => weekX(w) + weekW / 2;
 
@@ -319,7 +321,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   const countOn = (v: RecordView, day: string): number =>
     viewFiltersOf(v).reduce((n, filter) => n + (dayCountFor(dayFactsOn(facts.days, day), filter) ?? 0), 0);
   const eachDay = (w: RecordWeek, fn: (day: string) => void): void => {
-    for (let day = w.range.fromDay; day <= w.range.toDay; day = shiftDay(day, 1)) fn(day);
+    for (let day = w.range.fromDay; day <= w.range.toDay; day = shiftDay(day, 1)) if (inRecord(day)) fn(day);
   };
   /** A view's entries by week, one day per entry. */
   const entriesOf = (v: RecordView): string[][] =>
@@ -412,7 +414,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
     if (left.length > 0) also.push(`Also ${verb}: ${left.join(', ')}`);
   };
 
-  switch (view.kind) {
+  switch (view.found && actsAs(view) === 'all' ? 'all' : view.kind) {
     case 'all': {
       const foodTop = plotH - FOOD_H;
       const lanesTop = foodTop - lanes.length * laneH - 9;

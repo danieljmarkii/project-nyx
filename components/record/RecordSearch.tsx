@@ -9,9 +9,10 @@
 // the keyboard comes up only when the owner opened it: a link's visit is not a wish to type.
 // *Cancel* ends all three.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Keyboard, StyleSheet, TextInput, TouchableOpacity, View, useWindowDimensions, type ViewInstance } from 'react-native';
 import { Search } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
 import {
   RECORD_RETRY,
@@ -41,10 +42,19 @@ import { ThemedText } from '../ui/ThemedText';
 export function RecordSearch({ petId, petName }: { petId: string; petName: string }) {
   const open = useHistoryScopeStore((s) => s.searchOpen);
   const byHand = useRef(false);
-  if (open) return <Field petId={petId} petName={petName} typing={byHand.current} />;
+  // *Cancel* takes the field away under VoiceOver, so it goes to the button that opened it.
+  const cancelled = useRef(false);
+  const button = useRef<ViewInstance>(null);
+  useEffect(() => {
+    if (open || !cancelled.current) return;
+    cancelled.current = false;
+    focusAccessibilityOnTap(button.current);
+  }, [open]);
+  if (open) return <Field petId={petId} petName={petName} typing={byHand.current} onCancel={() => { cancelled.current = true; }} />;
   byHand.current = false;
   return (
     <TouchableOpacity
+      ref={button}
       style={styles.button}
       onPress={() => {
         byHand.current = true;
@@ -60,7 +70,7 @@ export function RecordSearch({ petId, petName }: { petId: string; petName: strin
   );
 }
 
-function Field({ petId, petName, typing }: { petId: string; petName: string; typing: boolean }) {
+function Field({ petId, petName, typing, onCancel }: { petId: string; petName: string; typing: boolean; onCancel: () => void }) {
   const [text, setText] = useState(() => useHistoryScopeStore.getState().searchText);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stop = useCallback(() => {
@@ -96,7 +106,8 @@ function Field({ petId, petName, typing }: { petId: string; petName: string; typ
           timer.current = setTimeout(() => say(words), SEARCH_WRITE_DELAY_MS);
         }}
         onSubmitEditing={() => say(text)}
-        placeholder={searchPlaceholderOf(SEARCH_READS_NOTES)}
+        // The field stands where the pet's name was: a link's visit still says whose record it is.
+        placeholder={typing ? searchPlaceholderOf(SEARCH_READS_NOTES) : searchLabelOf(petName)}
         placeholderTextColor={theme.colorTextTertiary}
         accessibilityLabel={searchLabelOf(petName)}
         autoFocus={typing}
@@ -110,6 +121,7 @@ function Field({ petId, petName, typing }: { petId: string; petName: string; typ
         style={styles.cancel}
         onPress={() => {
           stop();
+          onCancel();
           Keyboard.dismiss();
           const scope = useHistoryScopeStore.getState();
           scope.setFilter(petId, ALL_TYPES);

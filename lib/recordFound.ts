@@ -79,8 +79,13 @@ function labelOf(filter: HistoryFilter, search: string | null, data: RecordPageD
 /** The view a search, a filter or a date range leaves. Rejects on a failed read. */
 export async function readFoundView(pet: DietTrialFactsPet, data: RecordPageData, ask: FindAsk): Promise<RecordView> {
   const { windowFacts } = await findFactsOf(pet, data);
-  const resolved = resolveWindow(ask.window, windowFacts);
-  const range = resolved.bounds;
+  const asked = resolveWindow(ask.window, windowFacts);
+  // An older entry can sync in between the record's read and this one. The days shown are the
+  // record's on screen; the re-read that sync brings has the rest.
+  const { fromDay, toDay } = asked.bounds;
+  const from = data.facts.range.fromDay;
+  const range = fromDay >= from ? asked.bounds : { fromDay: from, toDay: toDay < from ? from : toDay };
+  const resolved = { ...asked, bounds: range };
   const { filter, search } = ask;
   const days = await readMatches(pet.id, { range, filter, search });
   return {

@@ -50,6 +50,8 @@ export interface FoundEntries {
   claim: DayRange | null;
   /** A course's own name. */
   courseName: string | null;
+  /** A newer ask is being read: nothing of this one is drawn or said, and it holds no entry. */
+  pending?: true;
 }
 
 export interface RecordView {
@@ -145,6 +147,12 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
     out.push({ key: 'medicine', kind: 'medicine', types: ['medication'], label: 'Medicine', hasEntry: true });
   }
   return out;
+}
+
+/** What was found, emptied while the next ask is read: old bars and "nothing found" under new
+ *  words would be an answer nobody read (C-12). */
+export function pendingView(view: RecordView): RecordView {
+  return view.found === undefined ? view : { ...view, found: { ...view.found, days: new Map(), ids: new Set(), pending: true } };
 }
 
 /**
