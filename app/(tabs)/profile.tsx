@@ -1299,10 +1299,6 @@ export default function ProfileScreen() {
           </ThemedText>
         )}
 
-        {/* ── Weight trend (B-186) — descriptive, neutral; expands on the Weight
-            chip above. snapshotKg lets the card show the profile weight before any
-            weigh-in is logged, so it never contradicts the Weight chip.
-            CUL-753 anchor: the vet-visit rundown's weight tile lands here. ── */}
         {/* ── A running trial's door (round P4) — under the pet's name, above Weight,
             while a trial runs or is in its grace: for an owner in one, it is the reason
             they open this tab. The row is the trial track's, unchanged. The start card
@@ -1319,8 +1315,11 @@ export default function ProfileScreen() {
           />
         ) : null}
 
-        {/* With `record` open for the account weight lives on Record: no card, and no line in
-            its place (R-9, LW-4). */}
+        {/* ── Weight trend (B-186) — descriptive, neutral. snapshotKg lets the card show the
+            profile weight before any weigh-in is logged. CUL-753 anchor: the vet-visit
+            rundown's weight tile lands here.
+            With `record` open for the account weight lives on Record: no card, no line in
+            its place (R-9, LW-4), and the tile opens Record's Weight view. ── */}
         {recordOpen ? null : (
           <WeightTrendCard
             petId={activePet.id}
