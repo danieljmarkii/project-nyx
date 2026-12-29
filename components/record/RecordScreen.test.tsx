@@ -1119,10 +1119,11 @@ describe.each([['320pt', 320, 1], ['320pt at the largest text', 320, 3.571], ['3
       })
       .map((n) => n.props.testID ?? n.props.accessibilityLabel);
   // The entries are the shared day row's, whose line limits are Home's and History's own.
+  // The chart's names are fixed to the drawing at every text size, in a box they never fill.
   const inRow = (n: AnyNode | null): boolean => n !== null && (/^spine-/.test(n.props.testID ?? '') || inRow((n as unknown as { parent: AnyNode | null }).parent));
   const cut = () =>
     (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root
-      .findAll((n) => n.type === 'Text' && n.props.numberOfLines !== undefined && !inRow(n))
+      .findAll((n) => n.type === 'Text' && n.props.numberOfLines !== undefined && n.props.maxFontSizeMultiplier !== 1 && !inRow(n))
       .map((n) => textOf(n as unknown as RenderedNode));
 
   it.each(STATES)('%s', async (_state, id, arrange) => {
