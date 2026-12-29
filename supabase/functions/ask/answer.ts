@@ -1133,6 +1133,10 @@ const onlyQuietWords = (sentence: string, petName: string): boolean =>
 
 // "Nothing came out" is a straining pet, not a photo.
 const ABOUT_A_PHOTO_RE = /\b(?:photos?|images?|pictures?|pic|reads?|results?|scan|analysis|ones?)\b/i
+// It must call the photo quiet: "that seems to be the third one today" is a count, and "did not look
+// clear" a worry.
+const QUIET_VERDICT_RE = /\b(?:clear|clean|negative|nothing)\b/i
+const NEGATED_RE = /\bnot\b|n['’]t\b/i
 const SIGN_RE = new RegExp(String.raw`\b${SIGN}\b`, 'i')
 
 /** Is this sentence nothing but "there was no blood / foreign object"? True of a quiet photo, perhaps,
@@ -1147,7 +1151,7 @@ export function screenPhotoWords(text: string, captured: { name: string; result:
   if (featuredNonEscalatingRead(captured) && mentionsPhotoAppearance(text)) return ''
   if (!warned) return text
   const said = text.split(/(?<=[.?])\s+/)
-  const kept = said.filter((s) => !deniesSign(s, petName) && !(mentionsPhotoAppearance(s) && ABOUT_A_PHOTO_RE.test(s) && !SIGN_RE.test(s) && onlyQuietWords(s, petName)))
+  const kept = said.filter((s) => !deniesSign(s, petName) && !(mentionsPhotoAppearance(s) && ABOUT_A_PHOTO_RE.test(s) && QUIET_VERDICT_RE.test(s) && !NEGATED_RE.test(s) && !SIGN_RE.test(s) && onlyQuietWords(s, petName)))
   return kept.length === said.length ? text : kept.join(' ')
 }
 

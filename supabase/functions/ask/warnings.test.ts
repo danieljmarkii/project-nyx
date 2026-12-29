@@ -418,7 +418,7 @@ Deno.test('no sentence with a call, a refused meal or another sign is ever cut b
     'No meals since Dec 1, when blood was logged.', 'There was no blood on Friday, but Biscuit refused two meals.', 'There was no blood in it and Biscuit is weak.', 'There was blood in the one from Tuesday.',
     'The photo from Dec 1 shows blood, so call your vet today.', 'Biscuit looks weak and has not finished a meal.',
     'Biscuit seems to have skipped dinner twice this week.', "Biscuit's gums look pale.", 'This looks serious enough to get Biscuit seen right away.', "Biscuit's belly looks swollen.",
-    'Her breathing seems laboured.', 'Nothing came out.', 'That one looks painful for Biscuit.', 'No stool was seen in the last 4 days.', 'She seems to be vomiting more often.', 'Blood was not seen when Biscuit skipped dinner.', 'Biscuit seems dehydrated.\n\nStay close to your vet.',
+    'Her breathing seems laboured.', 'Nothing came out.', 'That one looks painful for Biscuit.', 'That seems to be the third one today.', 'The second photo shows an object in the vomit.', 'It looks like Biscuit has not had one today.', 'The other one did not look clear.', 'The clear one showed blood.', 'The other one looks clear but Biscuit skipped dinner.', 'No stool was seen in the last 4 days.', 'She seems to be vomiting more often.', 'Blood was not seen when Biscuit skipped dinner.', 'Biscuit seems dehydrated.\n\nStay close to your vet.',
   ]
   const reads = [stored('a', BLOOD), stored('b')]
   for (const s of kept) {
