@@ -52,4 +52,21 @@ describe('OwnerNameRow', () => {
     expect(getByText('Your name')).toBeTruthy();
     expect(fetchDisplayName).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['a saved name', { status: 'ok', displayName: 'Dan' }],
+    ['no name', { status: 'ok', displayName: null }],
+    ['a failed read', { status: 'error' }],
+  ])(
+    'says the vet report shows the account email without a name (%s)',
+    async (_case, read) => {
+      (fetchDisplayName as jest.Mock).mockResolvedValueOnce(read);
+      const { findByText } = render(<OwnerNameRow />);
+      expect(
+        await findByText(
+          'Shown as the owner on the vet report. Without a name, the report shows your account email.',
+        ),
+      ).toBeTruthy();
+    },
+  );
 });

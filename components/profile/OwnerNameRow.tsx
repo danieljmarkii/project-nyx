@@ -102,7 +102,11 @@ export function OwnerNameRow() {
           </TouchableOpacity>
         )}
       </View>
-      <ThemedText style={styles.hint}>Shown as the owner on the vet report.</ThemedText>
+      {/* The report falls back to the account email when no name is set
+          (generate-report, PM 2026-07-03), so the owner is told here (CUL-3435). */}
+      <ThemedText style={styles.hint}>
+        Shown as the owner on the vet report. Without a name, the report shows your account email.
+      </ThemedText>
     </View>
   );
 }
