@@ -10,9 +10,13 @@ jest.mock('expo-file-system', () => ({ File: class {} }));
 let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
 let mockSession: object | null = {};
 const mockAsked = jest.fn();
+const mockFilters: unknown[][] = [];
 jest.mock('../../lib/supabase', () => {
   const query: Record<string, unknown> = {};
-  for (const k of ['select', 'eq', 'is', 'limit']) query[k] = () => query;
+  for (const k of ['select', 'eq', 'is', 'limit']) query[k] = (...args: unknown[]) => {
+    mockFilters.push([k, ...args]);
+    return query;
+  };
   query.abortSignal = async () => {
     mockAsked();
     return mockServerWeighIns;
@@ -125,7 +129,6 @@ import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historySc
 import { useAuthStore } from '../../store/authStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
-import { forgetProfileWeights } from '../../lib/recordWeightReads';
 import { useSyncStore } from '../../store/syncStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
@@ -293,7 +296,7 @@ beforeEach(async () => {
   mockServerWeighIns = { data: [], error: null };
   mockSession = {};
   mockAsked.mockClear();
-  forgetProfileWeights();
+  mockFilters.length = 0;
   mockFail = null;
   mockGate = null;
   mockSlowVerdicts = null;
@@ -984,7 +987,8 @@ describe('the Weight view', () => {
   it('a phone that has not read the entries yet claims nothing about the profile\'s number, until it has', async () => {
     run('DELETE FROM sync_watermarks');
     await openWeight(lbs(8.1));
-    expect(text('record-weigh-ins-unread')).not.toMatch(/8\.1|isn’t a weigh-in|No weigh-ins/);
+    expect(text('record-weigh-ins-unread')).toMatch(/^From Mochi’s profile8\.1 lbAny weigh-ins already logged/);
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in|No weigh-ins/);
     weigh('w1', '2026-12-19', 9.7);
     weigh('w2', '2026-12-20', 8.1);
     run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('events', '2027-01-01T00:00:00Z')`);
@@ -1000,7 +1004,8 @@ describe('the Weight view', () => {
   ])('a phone that has synced before: %s, so the number is not called typed', async (_why, given) => {
     given();
     await openWeight(lbs(8.1));
-    expect(text('record-weigh-ins-unread')).not.toMatch(/8\.1|isn’t a weigh-in|No weigh-ins/);
+    expect(text('record-weigh-ins-unread')).toMatch(/^From Mochi’s profile8\.1 lbAny weigh-ins already logged/);
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in|No weigh-ins/);
   });
 
   it('a new owner, whose read of the server found nothing: the marker for this account is enough, another\'s is not', async () => {
@@ -1022,10 +1027,21 @@ describe('the Weight view', () => {
     await pick('weight');
     expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
     expect(mockAsked).toHaveBeenCalledTimes(1);
+    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check'], ['is', 'deleted_at', null]]));
+    // The answer is for that number: with no signal it still stands, and another number is asked about.
+    mockServerWeighIns = { data: null, error: new Error('offline') };
+    await pick('all');
+    await pick('weight');
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    const other = { ...MOCHI, weight_kg: lbs(9) };
+    act(() => usePetStore.setState({ activePet: other, pets: [NYX, other] }));
+    await settle();
+    expect(screen.getByTestId('record-weigh-ins-unread')).toBeTruthy();
+    expect(mockAsked).toHaveBeenCalledTimes(2);
     act(() => usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] }));
     await settle();
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
-    expect(mockAsked).toHaveBeenCalledTimes(1);
+    expect(mockAsked).toHaveBeenCalledTimes(2);
   });
 
   it('the first weigh-in, saved from here: the new number is never called one typed at setup while the page re-reads', async () => {
@@ -1048,6 +1064,14 @@ describe('the Weight view', () => {
     run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
     await openWeight(lbs(8.1));
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+  });
+
+  it('a first weigh-in undone, its removal not sent yet: the setup weight is back', async () => {
+    weigh('w1', '2027-01-20', 8.8, 9);
+    run(`UPDATE events SET deleted_at = '2027-01-20T12:00:00Z' WHERE id = 'w1'`);
+    mockServerWeighIns = { data: [{ id: 'w1' }], error: null };
+    await openWeight(lbs(12.5));
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
   });
 
   it('one weigh-in: one dot, no line, no difference, and the setup weight and the button are gone', async () => {

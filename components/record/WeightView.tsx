@@ -5,7 +5,7 @@
 // WHAT IT WAITS FOR. The profile's weight can be a weigh-in's own number, so nothing is said about
 // it until `readProfileWeightIs` has answered for the number on screen (C-12). A weigh-in the page
 // has not read yet keeps the entries' placeholder; entries this phone never finished reading are
-// said to be on their way, never missing.
+// never said to be missing: the number is then shown as the profile's and nothing more.
 import { useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
@@ -50,13 +50,15 @@ export function WeightView({ petId, petName, setupKg }: Props) {
   if (answer === null || answer.kg !== setupKg || answer.is === 'weighed') return <EntriesWaiting />;
   if (answer.is === 'failed') return <RecordFailed onRetry={() => setTries((n) => n + 1)} />;
   const unread = answer.is === 'unread';
-  const setup = answer.is === 'typed' ? setupWeightText(setupKg) : null;
+  // Not known to be typed, it is still the profile's number, and says no more than that.
+  const setup = answer.is === 'removed' ? null : setupWeightText(setupKg);
+  const arriving = `Any weigh-ins already logged for ${petName} will show here once they reach this phone. You can still log one now.`;
   return (
     <Card elevated style={styles.card} testID={unread ? 'record-weigh-ins-unread' : setup === null ? 'record-no-weigh-ins' : 'record-setup-weight'}>
-      {unread ? (
+      {unread && setup === null ? (
         <>
           <ThemedText style={styles.title}>Weigh-ins haven’t loaded yet</ThemedText>
-          <ThemedText style={styles.body}>{`Any already logged for ${petName} will show here once they reach this phone. You can still log one now.`}</ThemedText>
+          <ThemedText style={styles.body}>{arriving}</ThemedText>
         </>
       ) : setup === null ? (
         <>
@@ -71,7 +73,7 @@ export function WeightView({ petId, petName, setupKg }: Props) {
             <ThemedText style={styles.unit}>{' lb'}</ThemedText>
           </ThemedText>
           <ThemedText style={styles.body}>
-            {`Typed when you set ${petName} up. It isn’t a weigh-in, so it stays off the chart. Log one and the line starts here.`}
+            {unread ? arriving : `Typed when you set ${petName} up. It isn’t a weigh-in, so it stays off the chart. Log one and the line starts here.`}
           </ThemedText>
         </>
       )}

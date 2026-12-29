@@ -6,11 +6,12 @@
 //
 // WHY THE SERVER IS ASKED. The number comes fresh from the server at every launch and the entries
 // come later, so nothing this phone holds can vouch for it: another phone may have logged the
-// weigh-in it copies. Asked after the number is on screen, the server's answer covers it whatever
-// order things arrived in. No answer is "not known" (C-12), and the card then claims nothing.
+// weigh-in it copies. The server is asked once the number is on screen. No answer is "not known"
+// (C-12), and the card then says only where the number is from. What is left: the other phone's
+// number reached the server and its weigh-in is still stuck on that phone.
 
 import { COLD_START_HYDRATED_KEY } from './coldStart';
-import { getDb, getWatermark } from './db';
+import { getDb, getWatermark, setWatermark } from './db';
 import { supabase } from './supabase';
 
 export type ProfileWeightIs =
@@ -28,12 +29,13 @@ const SAME_KG = 0.005;
 /** How long the card's place may wait on the server before it says the weigh-ins are not here. */
 export const ASK_TIMEOUT_MS = 5_000;
 
-/** Numbers the server has answered for, so a second look costs no request. Still true after: a
- *  weigh-in logged since moves the number, or is on this phone and answers first. */
-const known = new Set<string>();
-export function forgetProfileWeights(): void {
-  known.clear();
-}
+/** The number the server has confirmed as typed, kept with the other marks of what this phone has
+ *  read: a second look costs no request, a launch with no signal still knows it, and the sign-out
+ *  wipe takes it. It vouches for that number alone, and a weigh-in logged since moves the number. */
+const typedKey = (petId: string) => `profile_weight_typed:${petId}`;
+
+/** Enough to see past any the owner has just removed. */
+const ASK_ROWS = 50;
 
 async function askServer(petId: string, giveUp: AbortSignal): Promise<boolean | null> {
   // With no session the server answers "none" to everyone (RLS), which is not an answer.
@@ -45,9 +47,18 @@ async function askServer(petId: string, giveUp: AbortSignal): Promise<boolean | 
     .eq('pet_id', petId)
     .eq('event_type', 'weight_check')
     .is('deleted_at', null)
-    .limit(1)
+    .limit(ASK_ROWS)
     .abortSignal(giveUp);
-  return error || !data ? null : data.length > 0;
+  if (error || !data) {
+    console.warn('[record] could not ask the server for weigh-ins:', error);
+    return null;
+  }
+  // One removed on this phone is still there until the removal is sent: an Undo a moment ago.
+  for (const { id } of data) {
+    const removed = await getDb().getFirstAsync<{ found: number }>('SELECT 1 AS found FROM events WHERE id = ? AND deleted_at IS NOT NULL', [id]);
+    if (!removed) return true;
+  }
+  return false;
 }
 
 /** Does the server hold a weigh-in for this pet? Null when it could not say in time: the clock
@@ -57,6 +68,7 @@ async function serverHasWeighIn(petId: string): Promise<boolean | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
+      console.warn('[record] the server did not say in time whether there are weigh-ins');
       giveUp.abort();
       resolve(null);
     }, ASK_TIMEOUT_MS);
@@ -90,9 +102,10 @@ export async function readProfileWeightIs(petId: string, kg: number | null, user
     [petId, kg, SAME_KG],
   );
   if (copy) return 'removed';
-  const key = `${userId}|${petId}|${kg}`;
-  if (known.has(key)) return 'typed';
+  if ((await getWatermark(typedKey(petId))) === String(kg)) return 'typed';
   if ((await serverHasWeighIn(petId)) !== false) return 'unread';
-  known.add(key);
+  // Signed out while the server was answering: nothing goes back into the wiped store.
+  const { data: auth } = await supabase.auth.getSession();
+  if (auth.session) await setWatermark(typedKey(petId), String(kg));
   return 'typed';
 }
