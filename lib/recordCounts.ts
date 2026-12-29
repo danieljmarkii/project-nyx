@@ -6,7 +6,7 @@
 // The line compares two equal windows either side of the last visit. Two vomits after twelve
 // reads as recovery, and it reads that way hardest when the owner simply logged less. So when
 // either window holds a day with nothing logged, both say how many days have entries and the
-// record's total says "in all"; when every such day is older than both windows, it says "before
+// record's total says "In all"; when every such day is older than both windows, it says "Before
 // that". One sentence mixing a 38 day window and a whole record must name which span each number
 // covers (C-37), or an old gap reads as belonging to the window before the visit. A today with
 // nothing in it yet is a day of the window nobody has answered, so it is said too.
@@ -339,19 +339,19 @@ export function recordCountLineOf(input: {
   // All's line is History's ruled one: everything logged, with no subset (§3.2 there).
   if (view.kind !== 'all') second.push(...subsetsOf(view, tally));
   const unlogged = unloggedIn(facts, span, today);
-  if (unlogged > 0) {
-    const where = comparison === null ? '' : comparisonHasGaps(comparison) ? ' in all' : ' before that';
-    second.push(`${unloggedDaysText(unlogged)}${where}`);
-  }
+  if (unlogged > 0 && comparison === null) second.push(unloggedDaysText(unlogged));
   const emptyToday = comparison === null ? null : emptyTodayText(facts, span, today);
   if (emptyToday !== null) second.push(emptyToday);
   const repeats = viewFiltersOf(view).reduce((n, filter) => n + (duplicatesFor(facts.duplicates, filter) ?? 0), 0);
   if (repeats > 0) second.push(possibleRepeatsText(repeats));
+  // Last, and its own sentence, with the span first: "1 day with nothing logged before that"
+  // reads as nothing having been logged before that.
+  const whole = unlogged > 0 && comparison !== null ? `${comparisonHasGaps(comparison) ? 'In all' : 'Before that'}, ${unloggedDaysText(unlogged)}` : null;
 
   return {
     strong: `${countWords(view, tally)}${onDays}`,
     tail: ` since ${historyDateFormatFor(today).day(span.fromDay)}`,
-    second: second.length > 0 ? second.join(', ') : null,
+    second: [second.join(', '), whole].filter(Boolean).join('. ') || null,
     note: view.kind === 'weight' && count === 1 ? ONE_WEIGH_IN : null,
     comparison,
   };

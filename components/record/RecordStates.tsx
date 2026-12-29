@@ -33,6 +33,11 @@ export function StateScroll({ refresh, children }: { refresh?: { refreshing: boo
   );
 }
 
+/** The entries alone did not load: the chart over them did. */
+export function EntriesFailed({ onRetry }: { onRetry: () => void }) {
+  return <EmptyState title="Couldn't load these entries" action={{ label: 'Try again', onPress: onRetry }} testID="record-failed" />;
+}
+
 export function RecordFailed({ petName, onRetry }: { petName: string; onRetry: () => void }) {
   return (
     <EmptyState
@@ -41,6 +46,19 @@ export function RecordFailed({ petName, onRetry }: { petName: string; onRetry: (
       action={{ label: 'Try again', onPress: onRetry }}
       testID="record-failed"
     />
+  );
+}
+
+/** A page that scrolls as one opened on a day in the past: nothing above its entries would say
+ *  that newer ones exist. */
+export function NewerAbove({ day, onToday }: { day: string; onToday: () => void }) {
+  return (
+    <View style={styles.failed} testID="record-newer-above">
+      <ThemedText style={styles.failedText}>{`Showing ${day} and earlier.`}</ThemedText>
+      <TouchableOpacity onPress={onToday} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Go to today" style={styles.failedDoor}>
+        <ThemedText style={styles.failedDoorText}>Go to today</ThemedText>
+      </TouchableOpacity>
+    </View>
   );
 }
 

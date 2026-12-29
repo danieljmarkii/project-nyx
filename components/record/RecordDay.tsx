@@ -6,7 +6,10 @@
 // THE ROW IS THE SHARED ONE (`DayNodeRow`), set one step larger by `SpineSettingContext`. What
 // is drawn here is what the shared row leaves to its page: a visit, a course, a bowl and a
 // look, as History draws them, on the same thread.
-import { memo } from 'react';
+//
+// AT THE LARGEST TEXT (`stacked`, CUL-3328) there is no time column: the thread runs down the
+// page's edge, and every line here moves over with the shared row (`stackedStyles`).
+import { memo, useContext } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
@@ -23,7 +26,7 @@ import { headerPartsOf, shownRowsOf } from '../../lib/recordList';
 import type { RecordView } from '../../lib/recordViews';
 import { recordNoun } from '../../lib/vetContacts';
 import { DayNodeRow } from '../dayRow/DayNodeRow';
-import { OPEN_THREAD, OPEN_TIME_W, RAIL_W, SPINE_THREAD, timeColumnText } from '../recap/DaySpine';
+import { OPEN_THREAD, OPEN_TIME_W, RAIL_W, SPINE_THREAD, SpineSettingContext, timeColumnText } from '../recap/DaySpine';
 import { NODE_DOT_RING, NODE_DOT_SIZE, NODE_TINT_DAY, nodeDotColors } from '../recap/nodeTints';
 import { ThemedText } from '../ui/ThemedText';
 
@@ -34,8 +37,14 @@ export const RECORD_SPINE_X = ROW_INSET + OPEN_THREAD.x;
 /** Where the words start, from the page's left edge. */
 const TEXT_X = ROW_INSET + OPEN_TIME_W + theme.space1 + RAIL_W + theme.space1;
 
+/** What moves over when the rows stack; null when they do not. */
+function useStacked(): typeof stackedStyles | null {
+  return useContext(SpineSettingContext) === 'stacked' ? stackedStyles : null;
+}
+
 function Thread({ half = false }: { half?: boolean }) {
-  return <View style={[styles.thread, half && styles.threadHalf]} />;
+  const stacked = useStacked();
+  return <View style={[styles.thread, stacked?.thread, half && styles.threadHalf]} />;
 }
 
 // ── A day ────────────────────────────────────────────────────────────────────────
@@ -44,6 +53,7 @@ const inkOf = (part: DayHeaderPart): object | null =>
   part.tone === 'symptom' ? styles.countSymptom : part.tone === 'unfinished' ? styles.countUnfinished : null;
 
 export const DayHeader = memo(function DayHeader({ day, today, facts, view, hasItems }: { day: string; today: string; facts: DayFacts; view: RecordView; hasItems: boolean }) {
+  const stacked = useStacked();
   const isToday = day === today;
   // Today with nothing in it says so in its own line, below.
   const parts = isToday && facts.total === 0 ? [] : headerPartsOf(facts, view, { isToday, hasItems });
@@ -52,7 +62,7 @@ export const DayHeader = memo(function DayHeader({ day, today, facts, view, hasI
     <View style={styles.header}>
       <Thread />
       <View
-        style={styles.headerRow}
+        style={[styles.headerRow, stacked?.words]}
         accessible
         accessibilityRole="header"
         accessibilityLabel={dayHeaderSpoken(date ?? day, isToday, parts.map((p) => p.text))}
@@ -104,6 +114,7 @@ export interface DayBodyProps {
 }
 
 export const DayBody = memo(function DayBody({ view, items, nodes, rows, looks, open, openRuns, onToggleRun, onOpenEntry }: DayBodyProps) {
+  const stacked = useStacked();
   const visible = view.kind === 'noticed' ? [] : visibleNodesOf(nodes, new Set(shownRowsOf(rows, view).map((r) => r.id)));
   const entries = entriesOf(visible, view.kind === 'all' || view.kind === 'noticed' ? looks : []);
   return (
@@ -126,7 +137,7 @@ export const DayBody = memo(function DayBody({ view, items, nodes, rows, looks, 
           <LookLine key={entry.row.id} row={entry.row} onOpen={onOpenEntry} />
         ),
       )}
-      {open ? <ThemedText style={styles.openLine}>Nothing logged yet today.</ThemedText> : null}
+      {open ? <ThemedText style={[styles.openLine, stacked?.inset]}>Nothing logged yet today.</ThemedText> : null}
     </View>
   );
 });
@@ -138,6 +149,7 @@ function Opens() {
 
 /** A look: the hollow bead it wears on every spine, and its own words. */
 function LookLine({ row, onOpen }: { row: HistoryRow; onOpen: (id: string) => void }) {
+  const stacked = useStacked();
   const d = describeDayEvent(row);
   return (
     <Pressable
@@ -147,11 +159,12 @@ function LookLine({ row, onOpen }: { row: HistoryRow; onOpen: (id: string) => vo
       style={({ pressed }) => [styles.line, pressed && styles.pressed]}
       testID={`record-look-${row.id}`}
     >
-      <ThemedText style={styles.time}>{timeColumnText(d.time)}</ThemedText>
+      {stacked ? null : <ThemedText style={styles.time}>{timeColumnText(d.time)}</ThemedText>}
       <View style={styles.rail}>
         <View style={styles.bead} />
       </View>
       <ThemedText style={styles.title}>
+        {stacked ? <ThemedText style={styles.timeOver}>{`${d.time}\n`}</ThemedText> : null}
         {d.title}
         {d.detail ? <ThemedText style={styles.detail}>{` · ${d.detail}`}</ThemedText> : null}
       </ThemedText>
@@ -162,6 +175,7 @@ function LookLine({ row, onOpen }: { row: HistoryRow; onOpen: (id: string) => vo
 
 /** A visit, a call, a course's start or a bowl's change: on its day, never counted. */
 function ItemLine({ item }: { item: DateOnlyItem }) {
+  const stacked = useStacked();
   const { title, detail } = dateOnlyItemText(item);
   const label = detail ? `${title}, ${detail}` : title;
   const door =
@@ -172,7 +186,7 @@ function ItemLine({ item }: { item: DateOnlyItem }) {
         : null;
   const body = (
     <>
-      <View style={styles.timeSpace} />
+      {stacked ? null : <View style={styles.timeSpace} />}
       <View style={styles.rail}>
         <View style={[styles.mark, door ? styles.markSquare : item.kind === 'bowl' ? styles.markBowl : styles.markCourse]} />
       </View>
@@ -205,9 +219,10 @@ function ItemLine({ item }: { item: DateOnlyItem }) {
 
 /** Days with nothing of this view. The thread goes to dots across them. */
 export function GapRow({ text, testID }: { text: string; testID: string }) {
+  const stacked = useStacked();
   return (
-    <View style={styles.gapRow} testID={testID}>
-      <View style={styles.gapThread} />
+    <View style={[styles.gapRow, stacked?.words]} testID={testID}>
+      <View style={[styles.gapThread, stacked?.thread]} />
       <ThemedText style={styles.gapText}>{text}</ThemedText>
     </View>
   );
@@ -215,9 +230,10 @@ export function GapRow({ text, testID }: { text: string; testID: string }) {
 
 /** Where an older chapter starts, reading down. */
 export function ChapterRow({ chapter, counts, today }: { chapter: RecordChapter; counts: string | null; today: string }) {
+  const stacked = useStacked();
   const dates = spanDatesText(chapter.range, today);
   return (
-    <View style={styles.chapter}>
+    <View style={[styles.chapter, stacked?.words]}>
       <Thread />
       <View
         accessible
@@ -238,8 +254,9 @@ export function ChapterRow({ chapter, counts, today }: { chapter: RecordChapter;
 
 /** The end of the thread. `text` is null for a view whose first entry is not the record's. */
 export function RecordStart({ text }: { text: string }) {
+  const stacked = useStacked();
   return (
-    <View style={styles.gapRow} testID="record-start">
+    <View style={[styles.gapRow, stacked?.words]} testID="record-start">
       <Thread half />
       <ThemedText style={styles.gapText}>{text}</ThemedText>
     </View>
@@ -249,9 +266,10 @@ export function RecordStart({ text }: { text: string }) {
 /** A visit, a course or a bowl dated before the first entry: under the record's start, and
  *  counted nowhere (CUL-1242). */
 export function BeforeRecord({ day, items, today }: { day: string; items: readonly DateOnlyItem[]; today: string }) {
+  const stacked = useStacked();
   return (
     <View style={styles.before}>
-      <ThemedText style={[styles.small, styles.beforeDate]}>{recordDay(day, today) ?? day}</ThemedText>
+      <ThemedText style={[styles.small, styles.beforeDate, stacked?.inset]}>{recordDay(day, today) ?? day}</ThemedText>
       {items.map((item) => <ItemLine key={`${item.kind}:${item.kind === 'course-start' ? item.courseKey : item.id}`} item={item} />)}
     </View>
   );
@@ -304,6 +322,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     color: theme.colorTextTertiary,
   },
+  timeOver: { fontSize: theme.textSM, fontWeight: theme.weightRegular, color: theme.colorTextTertiary },
   rail: { width: RAIL_W, alignItems: 'center' },
   bead: {
     marginTop: BEAD_TOP,
@@ -352,4 +371,11 @@ const styles = StyleSheet.create({
 
   before: { paddingLeft: ROW_INSET, paddingRight: theme.space2, paddingTop: theme.space1 },
   beforeDate: { paddingLeft: TEXT_X - ROW_INSET, paddingBottom: theme.space0_5 },
+});
+
+// The chapter's ring hangs off its words by the same distance either way, so it needs nothing.
+const stackedStyles = StyleSheet.create({
+  thread: { left: ROW_INSET + OPEN_THREAD.stackedX - LINE_W / 2 },
+  words: { paddingLeft: ROW_INSET + RAIL_W + theme.space1 },
+  inset: { paddingLeft: RAIL_W + theme.space1 },
 });

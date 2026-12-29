@@ -131,7 +131,19 @@ export function runStackBeads(count: number): number {
 /** One step up in the open setting (Record, CUL-3327), and otherwise nothing: a style the
  *  card's rows never receive, so what Home and History draw is what they drew. */
 function useOpen(): boolean {
-  return useContext(SpineSettingContext) === 'open';
+  return useContext(SpineSettingContext) !== 'card';
+}
+
+/** A line limit, but none in the stacked setting (Record at the largest text): cut there, a run
+ *  reads "2 meal…". */
+function useLines(limit: number): number | undefined {
+  return useContext(SpineSettingContext) === 'stacked' ? undefined : limit;
+}
+
+/** Where an opened run's rail stands, in the setting the day is drawn in. */
+function useRunRail(): object | null {
+  const setting = useContext(SpineSettingContext);
+  return setting === 'stacked' ? styles.stackedRun : setting === 'open' ? styles.openRun : null;
 }
 
 // ── The chips ─────────────────────────────────────────────────────────────────────
@@ -291,6 +303,8 @@ export function SpineEventRow({
 }) {
   const arriving = useRowArrival(arrival);
   const open = useOpen();
+  const twoLines = useLines(2);
+  const oneLine = useLines(1);
   const openRecord = () => {
     if (onOpen) onOpen(node.id);
     else router.push({ pathname: '/event/[id]', params: { id: node.id } });
@@ -326,7 +340,7 @@ export function SpineEventRow({
             <View style={styles.titleLine}>
               {/* The name takes two lines at most and never cuts inside the tags beside it:
                   the tags and the chip are siblings that follow it or wrap under it (BRK-12). */}
-              <ThemedText style={[styles.title, open && styles.openTitle]} numberOfLines={2}>
+              <ThemedText style={[styles.title, open && styles.openTitle]} numberOfLines={twoLines}>
                 {node.title}
                 {(node.detail && !node.mix) || node.timing || vehicleIntake ? (
                   <ThemedText style={styles.detail}>
@@ -343,7 +357,7 @@ export function SpineEventRow({
               </ThemedText>
               {node.mix ? <MixLine mix={node.mix} testID={`spine-mix-${node.id}`} inline /> : null}
               {node.formatTag ? (
-                <ThemedText style={styles.formatTag} numberOfLines={1}>
+                <ThemedText style={styles.formatTag} numberOfLines={oneLine}>
                   {node.formatTag}
                 </ThemedText>
               ) : null}
@@ -440,15 +454,17 @@ function NoteLine({ nodeId, note }: { nodeId: string; note: string }) {
  */
 function MemberLines({ node, chip }: { node: SpineEventNode; chip: Chip | null }) {
   const open = useOpen();
+  const twoLines = useLines(2);
+  const oneLine = useLines(1);
   return (
     <>
       <View style={styles.titleLine} testID={`spine-member-line1-${node.id}`}>
-        <ThemedText style={[styles.title, open && styles.openTitle]} numberOfLines={2}>
+        <ThemedText style={[styles.title, open && styles.openTitle]} numberOfLines={twoLines}>
           {node.title}
           {node.timing ? <ThemedText style={styles.detail}> · {node.timing}</ThemedText> : null}
         </ThemedText>
         {node.formatTag ? (
-          <ThemedText style={styles.formatTag} numberOfLines={1}>
+          <ThemedText style={styles.formatTag} numberOfLines={oneLine}>
             {node.formatTag}
           </ThemedText>
         ) : null}
@@ -485,6 +501,7 @@ function MemberLines({ node, chip }: { node: SpineEventNode; chip: Chip | null }
  */
 function MixLine({ mix, testID, inline = false }: { mix: BowlRowLabel; testID: string; inline?: boolean }) {
   const open = useOpen();
+  const oneLine = useLines(1);
   return (
     <View
       style={[styles.mixLine, inline && styles.mixInline]}
@@ -497,7 +514,7 @@ function MixLine({ mix, testID, inline = false }: { mix: BowlRowLabel; testID: s
         <View key={i} style={styles.mixSegment}>
           {i > 0 ? <ThemedText style={[styles.mixJoin, open && styles.openLine, inline && styles.mixTextInline, open && inline && styles.openTitle]}>+</ThemedText> : null}
           {s.share ? <ThemedText style={[styles.mixShare, open && styles.openLine, inline && styles.mixTextInline, open && inline && styles.openTitle]}>{s.share}</ThemedText> : null}
-          <ThemedText style={[styles.mixName, open && styles.openLine, inline && styles.mixTextInline, open && inline && styles.openTitle]} numberOfLines={1}>
+          <ThemedText style={[styles.mixName, open && styles.openLine, inline && styles.mixTextInline, open && inline && styles.openTitle]} numberOfLines={oneLine}>
             {s.name}
           </ThemedText>
         </View>
@@ -676,6 +693,8 @@ export function SpineCompactRow({
   openInPlace?: boolean;
 }) {
   const open = useOpen();
+  const twoLines = useLines(2);
+  const runRail = useRunRail();
   const reducedMotion = useReducedMotion();
   const appActive = useAppActive();
   // The reveal (CUL-1735, D3): on a fresh open the run tells the list where its first meal
@@ -792,7 +811,7 @@ export function SpineCompactRow({
                 : undefined
             }
           >
-            <ThemedText style={[styles.title, open && styles.openTitle]} numberOfLines={2}>
+            <ThemedText style={[styles.title, open && styles.openTitle]} numberOfLines={twoLines}>
               {node.title}
               <ThemedText style={styles.detail}> · {node.detail}</ThemedText>
             </ThemedText>
@@ -814,7 +833,7 @@ export function SpineCompactRow({
           testID={`spine-run-lead-${node.id}`}
           style={[
             styles.runLead,
-            open && styles.openRun,
+            runRail,
             {
               height: motion.leadHeight,
               opacity: motion.values.line,
@@ -838,7 +857,7 @@ export function SpineCompactRow({
         // Every member, each a full row in the member form: uncapped, unclipped, every
         // fact (GAP-8). The run's rail lies over the thread along them.
         <View style={styles.members} testID={`spine-members-${node.id}`}>
-          <View style={[styles.runRail, open && styles.openRun]} pointerEvents="none" testID={`spine-run-rail-${node.id}`} />
+          <View style={[styles.runRail, runRail]} pointerEvents="none" testID={`spine-run-rail-${node.id}`} />
           {members}
         </View>
       ) : null}
@@ -943,7 +962,7 @@ function RunInPlace({
   children: ReactNode[];
 }) {
   const stageY = useRef(0);
-  const open = useOpen();
+  const runRail = useRunRail();
   if (!motion.slotMounted) return null;
   return (
     <View
@@ -955,7 +974,7 @@ function RunInPlace({
         testID={`spine-run-rail-${nodeId}`}
         style={[
           styles.runLine,
-          open && styles.openRun,
+          runRail,
           motion.railBottom != null ? { bottom: motion.railBottom } : null,
           { opacity: motion.values.line },
         ]}
@@ -1027,6 +1046,7 @@ const styles = StyleSheet.create({
   // The open setting (Record): 15 for what it is, 13 for what is said under it.
   openTitle: { fontSize: theme.textMD },
   openLine: { fontSize: theme.textSM },
+  stackedRun: { left: OPEN_THREAD.stackedX - RUN_RAIL_W / 2 },
   openRun: { left: OPEN_THREAD.x - RUN_RAIL_W / 2 },
   photoGlyph: { paddingTop: 1, flexShrink: 0 },
   linkGlyph: { flexShrink: 0 },

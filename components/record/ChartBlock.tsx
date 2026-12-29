@@ -4,7 +4,7 @@
 // THE DAY UNDER THE MARKER LIVES HERE, not on the page: it changes many times a second while
 // the list scrolls or a finger drags, and all it redraws is the caption. The chart's own props
 // never change with it, so the chart does not draw again; the list never hears of it.
-import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject } from 'react';
 import { Animated, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { ChevronDown } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
@@ -35,6 +35,9 @@ interface Props {
   width: number;
   /** A drag, a tap or a swipe came to rest on a day. */
   onSettle: (day: string) => void;
+  /** The day under the marker, kept by the page: a change of text size builds the chart again,
+   *  and it starts where it was. Null before it has moved. */
+  held: RefObject<string | null>;
   /** The caption is the door to *Go to a date* (§2.3). */
   onDates: () => void;
   /** The entries start right under the chart, so the thread ties the two. */
@@ -42,14 +45,14 @@ interface Props {
   ref?: Ref<ChartBlockHandle>;
 }
 
-export function ChartBlock({ data, view, lookPet, width, onSettle, onDates, threaded, ref }: Props) {
+export function ChartBlock({ data, view, lookPet, width, onSettle, held: marker, onDates, threaded, ref }: Props) {
   const { facts, weeks, chapters, views, chapterInput, weighIns, looks, medicineNames, today } = data;
-  const [day, setDay] = useState(today);
-  const latest = useRef(day);
+  const [initialDay] = useState(() => (marker.current ??= today));
+  const [day, setDay] = useState(initialDay);
   const show = useCallback((next: string) => {
-    latest.current = next;
+    marker.current = next;
     setDay(next);
-  }, []);
+  }, [marker]);
   const chart = useRef<RecordChartHandle>(null);
   const [markerX] = useState(() => new Animated.Value(0));
   const input = useMemo<RecordChartInput>(
@@ -65,8 +68,8 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, onDates, thre
       chart.current?.moveTo(held);
       show(held);
     },
-    day: () => latest.current,
-  }), [first, today, show]);
+    day: () => marker.current ?? today,
+  }), [first, today, show, marker]);
 
   if (weeks.length === 0) return null;
   const held = day < first ? first : day > today ? today : day;
@@ -93,7 +96,7 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, onDates, thre
             </ThemedText>
           ) : null}
         </TouchableOpacity>
-        <RecordChart ref={chart} input={input} width={width - theme.space2 * 2} onDay={show} onSettle={onSettle} markerX={markerX} />
+        <RecordChart ref={chart} initialDay={initialDay} input={input} width={width - theme.space2 * 2} onDay={show} onSettle={onSettle} markerX={markerX} />
       </View>
       {threaded ? <ChartThread markerX={markerX} chartX={theme.space2} spineX={RECORD_SPINE_X} /> : null}
     </View>

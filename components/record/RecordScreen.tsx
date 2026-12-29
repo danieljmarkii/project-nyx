@@ -85,6 +85,7 @@ function Page({ pet }: { pet: Pet }) {
   const lookPet = useMemo(() => ({ species: pet.species, sex: pet.sex }), [pet.species, pet.sex]);
   const chart = useRef<ChartBlockHandle>(null);
   const list = useRef<RecordListHandle>(null);
+  const markerDay = useRef<string | null>(null);
 
   const onePage = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
   const [dates, setDates] = useState(false);
@@ -158,13 +159,16 @@ function Page({ pet }: { pet: Pet }) {
   if (data === null || view === null) {
     return page.status === 'failed' ? <StateScroll><RecordFailed petName={petName} onRetry={page.retry} /></StateScroll> : <RecordWaiting />;
   }
-  const nothing = data.facts.firsts.record === null && data.facts.firsts.look === null;
+  // No entry yet, whatever has been looked at: a visit already entered is shown (CUL-1242).
+  const nothing = data.facts.firsts.record === null;
+  const behind = page.behind && !page.listFailed ? <RecordBehind onRetry={page.retry} /> : null;
   const top = (
     <>
+      {onePage ? behind : null}
       <WrittenSummary petId={pet.id} view={view} />
       <ViewShelf data={data} view={view} width={width} onPick={onPick} />
-      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} onDates={openDates} threaded={!onePage} />
-      {page.behind && !page.listFailed ? <RecordBehind onRetry={page.retry} /> : null}
+      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} held={markerDay} onDates={openDates} threaded={!onePage} />
+      {onePage ? null : behind}
     </>
   );
   return (
