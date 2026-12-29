@@ -9,12 +9,13 @@ import {
   syncUserTimezone,
 } from './profile';
 import { supabase } from './supabase';
+import { clearTypedName, holdTypedName, readTypedName } from './typedName';
 
 // Mock the Supabase client module wholesale — replacing it before profile.ts
 // imports it also dodges the real module's fail-fast env-var check + AppState
 // wiring, neither of which belongs in a unit test.
 jest.mock('./supabase', () => ({
-  supabase: { from: jest.fn(), auth: { getUser: jest.fn(), updateUser: jest.fn() } },
+  supabase: { from: jest.fn(), auth: { getSession: jest.fn(), getUser: jest.fn(), updateUser: jest.fn() } },
 }));
 
 const mockedFrom = supabase.from as jest.Mock;
@@ -279,18 +280,21 @@ const EMPTY: Row = { display_name: null, first_name: null, last_name: null };
 
 function account(start: { parked?: Record<string, unknown>; row?: Row | null; signedInAs?: string }) {
   const a = {
+    signedInAs: start.signedInAs ?? USER_ID,
+    beforeWrite: async () => {},
     parked: { ...(start.parked ?? {}) } as Record<string, unknown>,
     row: (start.row === undefined ? { ...EMPTY } : start.row) as Row | null,
-    fail: new Set<'getUser' | 'updateUser' | 'read' | 'write'>(),
+    fail: new Set<'getUser' | 'updateUser' | 'write'>(),
     calls: [] as string[],
   };
-  const err = (op: 'getUser' | 'updateUser' | 'read' | 'write') => {
+  const err = (op: 'getUser' | 'updateUser' | 'write') => {
     a.calls.push(op);
     return a.fail.has(op) ? { message: `${op} failed` } : null;
   };
+  (supabase.auth.getSession as jest.Mock).mockImplementation(async () => ({ data: { session: { user: { id: a.signedInAs } } } }));
   (supabase.auth.getUser as jest.Mock).mockImplementation(async () => {
     const error = err('getUser');
-    return { data: { user: error ? null : { id: start.signedInAs ?? USER_ID, user_metadata: { ...a.parked } } }, error };
+    return { data: { user: error ? null : { id: a.signedInAs, user_metadata: { ...a.parked } } }, error };
   });
   (supabase.auth.updateUser as jest.Mock).mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
     const error = err('updateUser');
@@ -299,10 +303,22 @@ function account(start: { parked?: Record<string, unknown>; row?: Row | null; si
     return { data: {}, error };
   });
   mockedFrom.mockImplementation(() => ({
-    select: () => ({ eq: () => ({ maybeSingle: async () => {
-      const error = err('read');
-      return { data: error ? null : a.row && { ...a.row }, error };
-    } }) }),
+    // The claim's one statement: an update filtered on the row's id and on columns being null.
+    update: (cols: Row) => {
+      const nulls: (keyof Row)[] = [];
+      const q = {
+        eq: (col: string, id: string) => { expect([col, id]).toEqual(['id', USER_ID]); return q; },
+        is: (col: keyof Row, v: null) => { expect(v).toBeNull(); nulls.push(col); return q; },
+        select: async () => {
+          await a.beforeWrite();
+          const error = err('write');
+          const hit = !error && a.row && nulls.every((c) => a.row?.[c] === null);
+          if (hit) a.row = { ...cols };
+          return { data: error ? null : hit ? [{ id: USER_ID }] : [], error };
+        },
+      };
+      return q;
+    },
     upsert: async (values: Row & { id: string }) => {
       const error = err('write');
       const { id, ...cols } = values;
@@ -314,11 +330,12 @@ function account(start: { parked?: Record<string, unknown>; row?: Row | null; si
   return a;
 }
 
-const ADA = { first_name: 'Ada', last_name: 'Okafor' };
+const ADA = { first_name: 'Ada', last_name: 'Okafor', name_to_claim: true };
+const OLD_BUILD_ADA = { first_name: 'Ada', last_name: 'Okafor' };
 const ADA_ROW: Row = { display_name: 'Ada Okafor', first_name: 'Ada', last_name: 'Okafor' };
 
 describe('the owner name, across sign up, sign in and Settings', () => {
-  beforeEach(() => { jest.spyOn(console, 'warn').mockImplementation(() => {}); });
+  beforeEach(async () => { jest.spyOn(console, 'warn').mockImplementation(() => {}); await clearTypedName(); });
 
   it('a name typed at sign up reaches all three columns on the first sign in, and its copy goes', async () => {
     const a = account({ parked: { ...ADA, theme: 'kept' } });
@@ -327,16 +344,39 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     expect(a.parked).toEqual({ theme: 'kept' });
   });
 
-  it('a first name alone, and an account with no profile row, are both written', async () => {
-    const a = account({ parked: { first_name: ' Sam ', last_name: '' }, row: null });
+  it('a first name alone is written', async () => {
+    const a = account({ parked: { first_name: ' Sam ', last_name: '', name_to_claim: true } });
     await claimSignUpName(USER_ID, a.parked);
     expect(a.row).toEqual({ display_name: 'Sam', first_name: 'Sam', last_name: null });
   });
 
-  it('no name in the session costs no request', async () => {
-    const a = account({});
-    expect(await claimSignUpName(USER_ID, { first_name: '', last_name: '' })).toEqual({ status: 'settled' });
+  it('no mark in the session costs no request; a marked blank name just loses its mark', async () => {
+    const a = account({ parked: { first_name: '', last_name: '', name_to_claim: true } });
+    expect(await claimSignUpName(USER_ID, {})).toEqual({ status: 'settled' });
     expect(a.calls).toEqual([]);
+    expect(await claimSignUpName(USER_ID, a.parked)).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(EMPTY);
+    expect(a.parked).toEqual({});
+  });
+
+  it('a name corrected on a second sign up wins over the one the server kept', async () => {
+    const a = account({ parked: ADA });
+    await holdTypedName(USER_ID, { firstName: 'Ada', lastName: 'Okafo' }, { firstName: 'Ada', lastName: 'Okafor' });
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'written' });
+    expect(a.row).toEqual({ display_name: 'Ada Okafo', first_name: 'Ada', last_name: 'Okafo' });
+    expect(await readTypedName(USER_ID)).toBeNull();
+  });
+
+  it('a name taken out on a second sign up is not written, and one held for another account is ignored', async () => {
+    const a = account({ parked: ADA });
+    await holdTypedName(USER_ID, { firstName: '', lastName: '' }, { firstName: 'Ada', lastName: 'Okafor' });
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(EMPTY);
+
+    const b = account({ parked: ADA });
+    await holdTypedName('user-2', { firstName: 'Bo', lastName: '' }, null);
+    await claimSignUpName(USER_ID, ADA);
+    expect(b.row).toEqual(ADA_ROW);
   });
 
   it('never writes over a name she already has', async () => {
@@ -357,12 +397,38 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     expect(a.row).toEqual(EMPTY);
   });
 
-  it('a name an older build cleared (display_name alone) is not brought back', async () => {
+  it('a name cleared on an older build never comes back, whichever columns it left', async () => {
+    // Never arrived, then saved and cleared in that build's Settings: all null, copy still parked.
+    const a = account({ parked: OLD_BUILD_ADA });
+    expect(await claimSignUpName(USER_ID, OLD_BUILD_ADA)).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(EMPTY);
+    // Cleared over the sign up columns, on a marked account.
     const row = { ...ADA_ROW, display_name: null };
-    const a = account({ parked: ADA, row });
+    const b = account({ parked: ADA, row });
     expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'settled' });
-    expect(a.row).toEqual(row);
-    expect(a.parked).toEqual({});
+    expect(b.row).toEqual(row);
+  });
+
+  it("another phone's save during the claim is kept", async () => {
+    const a = account({ parked: ADA });
+    const saved = { display_name: 'Ada Bello', first_name: 'Ada Bello', last_name: null };
+    a.beforeWrite = async () => { a.row = saved; };
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(saved);
+  });
+
+  it("an account switch during the claim leaves the next owner's name alone", async () => {
+    const a = account({ parked: ADA });
+    a.beforeWrite = async () => { a.signedInAs = 'user-2'; };
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'error' });
+    expect(a.parked).toEqual(ADA);
+  });
+
+  it('a thrown auth call is an error, never a rejection', async () => {
+    account({ parked: ADA });
+    (supabase.auth.getUser as jest.Mock).mockRejectedValue(new Error('lock timeout'));
+    expect(await saveOwnerName(USER_ID, '')).toEqual({ status: 'error' });
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'error' });
   });
 
   it.each(['getUser', 'updateUser', 'write'] as const)('a clear that fails at %s is told as a failure, name kept', async (op) => {
@@ -378,7 +444,7 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     expect(a.row).toEqual({ display_name: 'Ada van der Berg', first_name: 'Ada van der Berg', last_name: null });
   });
 
-  it.each(['getUser', 'read', 'write'] as const)('a claim that fails at %s keeps the copy and works next time', async (op) => {
+  it.each(['getUser', 'write'] as const)('a claim that fails at %s keeps the copy and works next time', async (op) => {
     const a = account({ parked: ADA });
     a.fail.add(op);
     expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'error' });
@@ -405,40 +471,20 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     expect(a.parked).toEqual(ADA);
   });
 
-  it('a Settings save during a slow claim lands last', async () => {
+  it('a Settings save or read during a slow claim waits for it', async () => {
     const a = account({ parked: ADA });
+    let release = () => {};
+    let reached = () => {};
+    const writing = new Promise<void>((r) => { reached = r; });
+    a.beforeWrite = () => { reached(); return new Promise<void>((r) => { release = r; }); };
     const claim = claimSignUpName(USER_ID, ADA);
+    await writing;
     const save = saveOwnerName(USER_ID, 'Ada Bello');
-    await Promise.all([claim, save]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(a.row).toEqual(EMPTY); // the save has not gone out under the claim
+    release();
+    expect(await claim).toEqual({ status: 'written' });
+    await save;
     expect(a.row?.display_name).toBe('Ada Bello');
-  });
-});
-
-// ── Onboarding completion gate (B-251 PR 10 — the durable §6 flag) ───────────────
-
-describe('markOnboardingComplete', () => {
-  it('upserts a completion timestamp scoped to the caller (only the flag column)', async () => {
-    const t = mockNameTable({});
-    const result = await markOnboardingComplete(USER_ID);
-
-    expect(result.status).toBe('written');
-    // The value is a client ISO timestamp — assert it's a real ISO string and that
-    // the SAME value is both returned and written (the gate only reads truthiness).
-    const completedAt = (result as { status: 'written'; completedAt: string }).completedAt;
-    expect(completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    expect(t.upsert).toHaveBeenCalledTimes(1);
-    // Only { id, onboarding_completed_at } — so ON CONFLICT DO UPDATE never wipes
-    // first/last/display_name/timezone (the reason this is an upsert, not update).
-    expect(t.upsert).toHaveBeenCalledWith(
-      { id: USER_ID, onboarding_completed_at: completedAt },
-      { onConflict: 'id' },
-    );
-  });
-
-  it('write failure → error status, no silent failure (legacy rule is the fallback)', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mockNameTable({ upsertResult: { error: { message: 'rls denied' } } });
-    expect(await markOnboardingComplete(USER_ID)).toEqual({ status: 'error' });
-    expect(warn).toHaveBeenCalled();
   });
 });

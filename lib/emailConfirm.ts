@@ -207,3 +207,12 @@ export function ownerNameFromMetadata(metadata: unknown): OwnerNameMetadata | nu
   if (!firstName && !lastName) return null;
   return { firstName, lastName };
 }
+
+/**
+ * Whether sign up left a name for `claimSignUpName` to move. Sign up sets `name_to_claim`
+ * beside the name, a blank one included (she may add it on a second try), and claiming or
+ * clearing the name removes it. Older builds never set it.
+ */
+export function nameAwaitsClaim(metadata: unknown): boolean {
+  return !!metadata && typeof metadata === 'object' && (metadata as Record<string, unknown>).name_to_claim === true;
+}

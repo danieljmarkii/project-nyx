@@ -3,6 +3,7 @@ import { Linking } from 'react-native';
 import { router } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '../../constants/links';
+import { readTypedName } from '../../lib/typedName';
 import SignupScreen from './signup';
 
 // Covers the load-bearing auth path (B-251 PR 6 AC): validation gate, the
@@ -141,7 +142,7 @@ describe('SignupScreen — session present (email confirmation off)', () => {
     fireEvent.press(utils.getByTestId('signup-submit'));
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/onboarding/disclaimer'));
-    expect(mockSignUp.mock.calls[0][0].options.data).toEqual({ first_name: 'Sam', last_name: '' });
+    expect(mockSignUp.mock.calls[0][0].options.data).toEqual({ first_name: 'Sam', last_name: '', name_to_claim: true });
   });
 
   it('signs up with the trimmed email, parks the owner name, and routes to onboarding', async () => {
@@ -163,7 +164,7 @@ describe('SignupScreen — session present (email confirmation off)', () => {
         emailRedirectTo: 'nyx:///confirm',
         // Parked on the auth user because with confirmation ON there is no session
         // to write user_profiles with — claimSignUpName (lib/profile) moves it once there is.
-        data: { first_name: 'Jordan', last_name: 'Rivera' },
+        data: { first_name: 'Jordan', last_name: 'Rivera', name_to_claim: true },
       },
     });
   });
@@ -184,6 +185,30 @@ describe('SignupScreen — no session (email confirmation on)', () => {
     expect(mockReplace).not.toHaveBeenCalled();
     expect(utils.getByTestId('verify-resend')).toBeTruthy();
     expect(utils.getByTestId('verify-continue')).toBeTruthy();
+  });
+
+  it('a corrected name on a second try is held for the claim: the server keeps the first', async () => {
+    mockSignUp.mockResolvedValue({
+      data: { session: null, user: { id: 'u1', identities: [{}], user_metadata: { first_name: 'Jordan', last_name: 'Rivera' } } },
+      error: null,
+    });
+    const utils = render(<SignupScreen />);
+    fillValidForm(utils);
+    fireEvent.press(utils.getByTestId('signup-submit'));
+    await waitFor(() => expect(utils.getByTestId('verify-back')).toBeTruthy());
+    expect(await readTypedName('u1')).toBeNull();
+    fireEvent.press(utils.getByTestId('verify-back'));
+    fireEvent.changeText(utils.getByTestId('signup-last-name'), 'Riviera ');
+    fireEvent.press(utils.getByTestId('signup-submit'));
+    await waitFor(() => expect(utils.getByTestId('verify-back')).toBeTruthy());
+    expect(await readTypedName('u1')).toEqual({ firstName: 'Jordan', lastName: 'Riviera' });
+    expect(await readTypedName('someone-else')).toBeNull();
+    // Back to the first spelling: nothing is held.
+    fireEvent.press(utils.getByTestId('verify-back'));
+    fireEvent.changeText(utils.getByTestId('signup-last-name'), 'Rivera');
+    fireEvent.press(utils.getByTestId('signup-submit'));
+    await waitFor(() => expect(utils.getByTestId('verify-back')).toBeTruthy());
+    expect(await readTypedName('u1')).toBeNull();
   });
 
   // B-401: the tertiary action used to read "Verify later · continue for now"

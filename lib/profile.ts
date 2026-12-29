@@ -3,7 +3,8 @@
 // Profile tab have a small, testable seam to call.
 
 import { supabase } from './supabase';
-import { ownerNameFromMetadata } from './emailConfirm';
+import { nameAwaitsClaim, ownerNameFromMetadata } from './emailConfirm';
+import { clearTypedName, readTypedName } from './typedName';
 
 // A row of user_profiles as the app consumes it. Replaces the ad-hoc inlined
 // shapes at each call site (the report reads display_name, the engine reads
@@ -105,7 +106,13 @@ export type DisplayNameReadResult =
   | { status: 'ok'; displayName: string | null }
   | { status: 'error' };
 
-export async function fetchDisplayName(userId: string): Promise<DisplayNameReadResult> {
+// Waits for a sign up name still being claimed, so Settings never opens on an empty field
+// that is about to be filled.
+export function fetchDisplayName(userId: string): Promise<DisplayNameReadResult> {
+  return oneAtATime(() => readDisplayName(userId));
+}
+
+async function readDisplayName(userId: string): Promise<DisplayNameReadResult> {
   const { data, error } = await supabase
     .from('user_profiles')
     .select('display_name')
@@ -162,28 +169,45 @@ export function deriveDisplayName(firstName: string, lastName: string): string |
   return [firstName.trim(), lastName.trim()].filter(Boolean).join(' ') || null;
 }
 
+// Every auth call below acts on whoever is signed in NOW, so each first asks whether that is
+// still her: an account switch mid-claim must not take the next owner's name.
+async function stillSignedIn(userId: string): Promise<boolean> {
+  const { data } = await supabase.auth.getSession();
+  if (data.session?.user.id === userId) return true;
+  console.warn('[profile] owner name: the account changed');
+  return false;
+}
+
 // Read from the server, never the stored session: this phone's cached user can still hold a
-// name another phone has already used and removed. `getUser` answers for whoever is signed in
-// NOW, so an answer for another account is refused.
-async function readParkedName(userId: string) {
+// name another phone has already used and removed.
+async function readParkedUser(userId: string) {
+  if (!(await stillSignedIn(userId))) return null;
   const { data, error } = await supabase.auth.getUser();
   if (error || data.user?.id !== userId) {
     console.warn('[profile] sign up name read failed:', error?.message ?? 'the account changed');
-    return { status: 'error' as const };
+    return null;
   }
-  return { status: 'ok' as const, name: ownerNameFromMetadata(data.user.user_metadata) };
+  return data.user;
 }
 
 // Null removes a metadata key (GoTrue merges `data` into what it holds).
-async function removeParkedName(): Promise<boolean> {
-  const { error } = await supabase.auth.updateUser({ data: { first_name: null, last_name: null } });
-  if (error) console.warn('[profile] sign up name removal failed:', error.message);
-  return !error;
+async function removeParkedName(userId: string): Promise<boolean> {
+  if (!(await stillSignedIn(userId))) return false;
+  const { error } = await supabase.auth.updateUser({
+    data: { first_name: null, last_name: null, name_to_claim: null },
+  });
+  if (error) {
+    console.warn('[profile] sign up name removal failed:', error.message);
+    return false;
+  }
+  await clearTypedName();
+  return true;
 }
 
 // One name change at a time on this phone. On a slow connection the claim can still be running
 // when she saves in Settings, and landing second it would put the sign up name over the newer one.
 let nameWrites: Promise<unknown> = Promise.resolve();
+
 function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
   const result = nameWrites.then(job);
   nameWrites = result.catch(() => undefined);
@@ -198,15 +222,22 @@ function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
 // is one no sign in can undo. Upsert, not update, for the same reason as syncUserTimezone: a
 // pre-trigger account has no row. RLS (auth.uid() = id) scopes the write to her own row.
 export function saveOwnerName(userId: string, name: string): Promise<DisplayNameWriteResult> {
-  return oneAtATime(() => saveName(userId, name));
+  return oneAtATime(() => saveName(userId, name)).catch(failed);
+}
+
+// auth-js can throw as well as answer with an error (a lock timeout), and storage can too.
+function failed(e: unknown): { status: 'error' } {
+  console.warn('[profile] owner name save threw:', e);
+  return { status: 'error' };
 }
 
 async function saveName(userId: string, name: string): Promise<DisplayNameWriteResult> {
   const displayName = name.trim() || null;
   if (!displayName) {
-    const parked = await readParkedName(userId);
-    if (parked.status === 'error') return { status: 'error' };
-    if (parked.name && !(await removeParkedName())) return { status: 'error' };
+    const user = await readParkedUser(userId);
+    if (!user) return { status: 'error' };
+    const parked = nameAwaitsClaim(user.user_metadata) || ownerNameFromMetadata(user.user_metadata);
+    if (parked && !(await removeParkedName(userId))) return { status: 'error' };
   }
   const { error } = await supabase
     .from('user_profiles')
@@ -225,60 +256,52 @@ async function saveName(userId: string, name: string): Promise<DisplayNameWriteR
 export type ClaimNameResult =
   // The parked name is now her profile's name.
   | { status: 'written' }
-  // Nothing was parked, or her profile already answers (a name, or one she cleared).
+  // Nothing was waiting, or her profile already has a name.
   | { status: 'settled' }
   // Try again later. The parked copy may still be there.
   | { status: 'error' };
 
 // Moves the name typed at sign up into the profile, once, whichever way she signed in
 // (hooks/useClaimSignUpName.ts runs it; no screen does). `sessionMetadata` is the stored
-// session's copy. A copy is only ever removed after sign up, so none here means none on the
-// server, and an ordinary launch costs no request.
+// session's copy: `name_to_claim` is set at sign up and only ever removed, so none here means
+// none on the server, and an ordinary launch costs no request.
 //
-// "Never saved" is all three columns empty. An empty `display_name` over a kept `first_name`
-// or `last_name` is a name cleared by a build older than CUL-3436, and stays cleared.
+// ONLY A MARKED COPY IS CLAIMED. Accounts from builds before CUL-3440 hold a copy with no mark,
+// and nothing stored can say whether an empty profile was never filled or was cleared in
+// Settings on that build. Printing a name she removed is the worse mistake, so theirs is left
+// alone: the report shows her email, as Settings says, until she types a name.
 export function claimSignUpName(userId: string, sessionMetadata: unknown): Promise<ClaimNameResult> {
-  return oneAtATime(() => claimName(userId, sessionMetadata));
+  if (!nameAwaitsClaim(sessionMetadata)) return Promise.resolve({ status: 'settled' });
+  return oneAtATime(() => claimName(userId)).catch(failed);
 }
 
-async function claimName(userId: string, sessionMetadata: unknown): Promise<ClaimNameResult> {
-  if (!ownerNameFromMetadata(sessionMetadata)) return { status: 'settled' };
+async function claimName(userId: string): Promise<ClaimNameResult> {
+  const user = await readParkedUser(userId);
+  if (!user) return { status: 'error' };
+  if (!nameAwaitsClaim(user.user_metadata)) return { status: 'settled' };
 
-  const parked = await readParkedName(userId);
-  if (parked.status === 'error') return { status: 'error' };
-  if (!parked.name) return { status: 'settled' };
-
-  const { data, error } = await supabase
-    .from('user_profiles')
-    .select('display_name, first_name, last_name')
-    .eq('id', userId)
-    .maybeSingle();
-  if (error) {
-    console.warn('[profile] name read failed:', error.message);
-    return { status: 'error' };
-  }
-
-  const neverSaved = !textOf(data?.display_name) && !textOf(data?.first_name) && !textOf(data?.last_name);
-  if (neverSaved) {
-    const { firstName, lastName } = parked.name;
-    const { error: writeError } = await supabase
+  const name = (await readTypedName(userId)) ?? ownerNameFromMetadata(user.user_metadata);
+  const displayName = name && deriveDisplayName(name.firstName, name.lastName);
+  let written = false;
+  if (name && displayName) {
+    // Fills an empty profile and nothing else, in one statement, so a name another phone saved
+    // a moment ago is never overwritten. The row is there: the sign up trigger made it.
+    const { data, error } = await supabase
       .from('user_profiles')
-      .upsert(
-        {
-          id: userId,
-          first_name: firstName || null,
-          last_name: lastName || null,
-          display_name: deriveDisplayName(firstName, lastName),
-        },
-        { onConflict: 'id' },
-      );
-    if (writeError) {
-      console.warn('[profile] owner name write failed:', writeError.message);
+      .update({ first_name: name.firstName || null, last_name: name.lastName || null, display_name: displayName })
+      .eq('id', userId)
+      .is('display_name', null)
+      .is('first_name', null)
+      .is('last_name', null)
+      .select('id');
+    if (error) {
+      console.warn('[profile] owner name write failed:', error.message);
       return { status: 'error' };
     }
+    written = (data ?? []).length > 0;
   }
-  if (!(await removeParkedName())) return { status: 'error' };
-  return { status: neverSaved ? 'written' : 'settled' };
+  if (!(await removeParkedName(userId))) return { status: 'error' };
+  return { status: written ? 'written' : 'settled' };
 }
 
 // ── Onboarding completion gate (B-251 PR 10) ───────────────────────────────────

@@ -47,6 +47,7 @@ import { clearRemovalNotices } from './removalNotice';
 import { cancelAllAnalysisWatches } from './analysis';
 import { abortFlight } from '../components/motion/flightMotion';
 import { AUTH_STORAGE_KEY, supabase } from './supabase';
+import { clearTypedName } from './typedName';
 import { ChunkedSecureStoreAdapter, hasItem } from './secureStore';
 import { cancelAllScheduledNotifications, clearNotificationInteractions } from './notifications';
 import { fenceFollowUpNotifications, setFollowUpNotificationsOn } from './followUpNotifications';
@@ -615,6 +616,8 @@ export async function wipeLocalSession(options: WipeOptions): Promise<void> {
   // …and the in-room ticks on Home's concerns (`lib/careVisitConcerns.ts`), keyed by the
   // previous owner's appointment ids.
   await wipeStepAsync('clearing the visit concern ticks', () => clearCareVisitTicks());
+  // CUL-3440: a name corrected at sign up and not yet claimed (lib/typedName.ts).
+  await wipeStepAsync('clearing the typed sign up name', () => clearTypedName());
   // CUL-2956: LAST. Every step above is wrapped and cannot throw past here, so this always runs.
   wipeStep('lowering the write fence', () => lowerSignOutWriteFence());
 }

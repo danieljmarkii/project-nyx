@@ -111,7 +111,8 @@ jest.mock('../lib/examRoomCopy', () => ({ clearExamCopy: () => {} }));
 jest.mock('../lib/betaFeatures', () => ({ hydrateBetaOptIns: async () => {} }));
 jest.mock('../hooks/useSync', () => ({ useSync: () => {} }));
 jest.mock('../hooks/useSyncTimezone', () => ({ useSyncTimezone: () => {} }));
-jest.mock('../hooks/useClaimSignUpName', () => ({ useClaimSignUpName: () => {} }));
+const mockClaimHook = jest.fn();
+jest.mock('../hooks/useClaimSignUpName', () => ({ useClaimSignUpName: () => mockClaimHook() }));
 jest.mock('../hooks/useWidgetSnapshots', () => ({ useWidgetSnapshots: () => {} }));
 jest.mock('../hooks/useNotificationScheduling', () => ({ useNotificationScheduling: () => {} }));
 jest.mock('../hooks/useFollowUps', () => ({ useFollowUpNotificationSync: () => {} }));
@@ -238,6 +239,8 @@ afterEach(() => {
 describe('signed in', () => {
   it('goes from the launch picture to Home: the welcome screen never draws and nothing slides', async () => {
     await launch();
+    // CUL-3440: the only thing that moves a sign up name to the profile runs from here.
+    expect(mockClaimHook).toHaveBeenCalled();
     expect(hide).not.toHaveBeenCalled();
     await sessionReads(SESSION);
     expect(mockMoves).toEqual([{ to: '/(tabs)', slides: false }]);
