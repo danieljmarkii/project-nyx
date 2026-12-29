@@ -604,7 +604,6 @@ const every = (n: number, last: number, times = 8) => Array.from({ length: times
 
 Deno.test('the last meal is plain only for an owner whose own log shows they rarely log one (CUL-3457)', () => {
   assertEquals(plainOn(RARE), true)
-  assertEquals(plainOn(RARE, {}, [WARNINGS.weight]), true)
   assertEquals([every(5, 5), every(7, 7), every(10, 6), every(25, 20, 4)].map((on) => plainOn(on)), [true, true, true, true])
   // Days, not meals, and never a treat.
   assertEquals(plainOn([...RARE, ...RARE]), true)
@@ -652,6 +651,14 @@ Deno.test('a silence longer than the owner’s usual gap is not plain (CUL-3457)
     ['nothing else logged', plainOn(RARE, { away: (a) => a < 40 })],
   ]
   assertEquals(kept.filter(([, plain]) => plain), [])
+})
+
+Deno.test('a last meal is never plain beside another sign that the pet may be ill (CUL-3457)', () => {
+  for (const w of [WARNINGS.weight, WARNINGS.vomit]) assertEquals(plainOn(RARE, {}, [w]), false, w.type)
+  const and = (also: (p: Pet) => void) => plainOn(every(7, 6), { also })
+  for (const t of ['vomit', 'diarrhea', 'lethargy', 'itch', 'cough', 'sneeze']) assertEquals([and((p) => p.sign(t, 3)), and((p) => p.sign(t, 6, null, 8)), and((p) => p.sign(t, 6, null, 7))], [false, false, true], t)
+  assertEquals(['refused', 'partial', 'given', null].map((x) => and((p) => p.dose(2, 'Motozol', x))), [false, false, true, true])
+  assertEquals(and((p) => p.dose(7, 'Motozol', 'refused')), true, 'before the last meal')
 })
 
 Deno.test('food left in the weeks the habit is read from, or since, is never plain (CUL-3457)', () => {
