@@ -587,86 +587,83 @@ Deno.test('the look after pass 4: two days with no meal are said across a visit,
   assertEquals(say(build(few), 'last_meal'), 'the last meal logged on Nov 14')
 })
 
-// The last meal is 5 days ago, so the two fortnights up to it are days 5 to 18 and 19 to 32.
-const rareLogger = (o: { on?: readonly number[]; from?: number; rating?: string | null; doses?: (ago: number) => boolean } = {}): Pet => {
+/** Is the last meal plain, with meals on these days ago? A dose every day unless `away`. The line
+ *  itself must be there, the same, either way. */
+const plainOn = (on: readonly number[], o: { away?: (ago: number) => boolean; from?: number; left?: Record<number, string>; also?: (p: Pet) => void } = {}, w: readonly Warning[] = []): boolean => {
   const p = new Pet()
-  for (const a of o.on ?? [33, 27, 22, 16, 11]) p.meal(a)
-  for (let a = o.from ?? 60; a >= 0; a--) if (o.doses?.(a) ?? true) p.dose(a)
-  return p.meal(5, undefined, { rating: o.rating ?? null })
-}
-const plain = (p: Pet, w: readonly Warning[] = []): boolean => {
-  const f = fact(build(p, w), 'last_meal')!
-  assertEquals([textOf(f).startsWith('the last meal logged on Dec 16'), f.required], [true, true], 'the line itself moved')
+  for (const a of on) p.meal(a, undefined, { rating: o.left?.[a] ?? null })
+  for (let a = o.from ?? 130; a >= 0; a--) if (!o.away?.(a)) p.dose(a)
+  o.also?.(p)
+  const s = build(p, w), f = fact(s, 'last_meal')!
+  const day = Number(dayKeyFromIndex(localDayIndex(NOW, TZ) - Math.min(...on)).slice(8))
+  assert(new RegExp(`^the last meal logged on \\w+ ${day}(, which was refused)?$`).test(textOf(f)) && f.required, textOf(f))
   return f.plain === true
 }
+const RARE = [33, 27, 22, 16, 11, 5]
+const every = (n: number, last: number, times = 8) => Array.from({ length: times }, (_, i) => last + (times - 1 - i) * n)
 
 Deno.test('the last meal is plain only for an owner whose own log shows they rarely log one (CUL-3457)', () => {
-  assertEquals(plain(rareLogger()), true, 'three days in each fortnight')
-  assertEquals(plain(rareLogger(), [WARNINGS.weight]), true)
-  // One more day in any fortnight, and it is not plain that they rarely do.
-  assertEquals(plain(rareLogger({ on: [33, 27, 22, 16, 13, 11] })), false, 'four in the last fortnight')
-  assertEquals(plain(rareLogger({ on: [33, 30, 27, 22, 16, 11] })), false, 'four in the one before')
-  // The edge of a fortnight, wherever it falls: days 33 to 20 are 14 days, 34 to 20 are 15.
-  assertEquals([[33, 26, 22, 20], [34, 26, 22, 20], [40, 18, 13, 12], [40, 19, 13, 12]].map((on) => plain(rareLogger({ on }))), [false, true, false, true])
+  assertEquals(plainOn(RARE), true)
+  assertEquals(plainOn(RARE, {}, [WARNINGS.weight]), true)
+  assertEquals([every(5, 5), every(7, 7), every(10, 6), every(25, 20, 4)].map((on) => plainOn(on)), [true, true, true, true])
   // Days, not meals, and never a treat.
-  assertEquals(plain(rareLogger({ on: [33, 33, 27, 27, 22, 22, 16, 16, 11, 11] })), true)
-  const treats = rareLogger()
-  for (let a = 40; a >= 0; a--) treats.meal(a, 'Little Bites', { treat: true })
-  assertEquals(plain(treats), true)
+  assertEquals(plainOn([...RARE, ...RARE]), true)
+  assertEquals(plainOn(RARE, { also: (p) => { for (let a = 40; a >= 0; a--) p.meal(a, 'Little Bites', { treat: true }) } }), true)
+  // One more day in a fortnight, wherever it falls: days 33 to 20 are 14 days, 34 to 20 are 15.
+  assertEquals([[33, 27, 22, 16, 13, 11, 5], [33, 30, 27, 22, 16, 11, 5], [33, 26, 22, 20, 12, 5], [34, 26, 22, 20, 12, 5]].map((on) => plainOn(on)), [false, false, false, true])
 })
 
 Deno.test('meals that were being logged and stopped are never plain, nor is a doubt (CUL-3457)', () => {
-  assertEquals(plain(new Pet().meals(60, 5)), false, 'every day, then none')
-  assertEquals(plain(new Pet().meals(60, 5, undefined, { skip: (a) => a % 3 === 0 && a !== 5 })), false, 'most days, then none')
-  // Eating less is logged less: its last fortnight alone looks like a rare logger's.
-  assertEquals(plain(rareLogger({ on: [...Array.from({ length: 42 }, (_, i) => 60 - i), 16, 11] })), false, 'a slow stop')
-  // Sent home to track meals, and three days in the pet stops eating.
-  assertEquals(plain(rareLogger({ on: [40, 7, 6] })), false, 'a run that had just begun')
-  assertEquals([plain(rareLogger({ on: [40, 6] })), plain(rareLogger({ on: [40, 7] })), plain(rareLogger({ on: [40, 8] }))], [false, false, true], 'two of the last three days')
-  for (const on of [[9, 8], [10, 9], [11, 10, 6]]) assertEquals(plain(rareLogger({ on: [40, ...on] })), false, `begun ${on}`)
-  assertEquals([plain(rareLogger({ on: [40, 11, 9] })), plain(rareLogger({ on: [40, 12, 9] }))], [false, true], 'three days in the last seven')
-  // Months of meals, then four thin weeks, or four weeks away.
   const months = Array.from({ length: 88 }, (_, i) => 120 - i)
-  assertEquals(plain(rareLogger({ on: [...months, 30, 26, 22, 16, 11], from: 120 })), false, 'a slower stop')
-  assertEquals(plain(rareLogger({ on: months, from: 120, doses: (a) => a > 32 || a === 25 })), false, 'four weeks away')
-  // Too little to tell: the first meal on record, or a meal log under four weeks old, however long the record.
-  assertEquals([[], [11, 8], [16, 11], [32, 22, 16, 11], [33, 22, 16, 11]].map((on) => plain(rareLogger({ on }))), [false, false, false, false, true])
-  assertEquals(plain(rareLogger({ on: [50], doses: (a) => a > 50 })), false, 'nothing else logged between them')
+  const kept: [string, boolean][] = [
+    ['every day, then none', plainOn([...months, ...Array.from({ length: 28 }, (_, i) => 32 - i)])],
+    ['most days, then none', plainOn([...months.filter((a) => a % 3), 32, 31, 29, 28, 26, 25, 23, 22, 20, 19, 17, 16, 14, 13, 11, 10, 8, 7, 5])],
+    ['four thin weeks after months of them', plainOn([...months, 30, 26, 22, 16, 11, 5])],
+    ['four weeks away after months of them', plainOn([...months, 5], { away: (a) => a <= 32 && a !== 25 })],
+    // Tracking that has just begun, with or without an old meal.
+    ...[[7, 6, 5], [9, 8, 5], [10, 9, 5], [9, 8, 4], [11, 7, 4], [10, 6, 3], [12, 8, 4], [5]].flatMap((on): [string, boolean][] => [[`begun ${on}`, plainOn(on)], [`begun ${on} after an old one`, plainOn([50, ...on])]]),
+    ['a log a day short of four weeks', plainOn([32, 27, 22, 16, 11, 5])],
+  ]
+  assertEquals(kept.filter(([, plain]) => plain), [])
+  // Each limit alone, with a log that is a habit on either side of it.
+  assertEquals([6, 7, 8].map((a) => plainOn([...every(7, 15, 5), a, 5])), [false, false, true], 'two of the last three days')
+  assertEquals([[40, 33, 26, 19, 11, 9, 4], [40, 33, 26, 19, 11, 9, 5]].map((on) => plainOn(on)), [true, false], 'three of the last seven')
+  assertEquals([[52, 45, 38, 31, 24, 10, 8, 4], [52, 45, 38, 31, 24, 11, 8, 4]].map((on) => plainOn(on)), [false, true], 'three of the last seven')
+  assertEquals([[50, 32, 11, 7, 4], [50, 31, 11, 7, 4]].map((on) => plainOn(on)), [false, true], 'a meal in the fortnight before')
 })
 
-Deno.test('a silence longer than the owner’s own gaps is not plain (CUL-3457, adversarial pass 1)', () => {
-  const at = (last: number, on: readonly number[], away: (ago: number) => boolean = () => false): boolean | undefined => {
-    const p = new Pet()
-    for (const a of [...on, last]) p.meal(a)
-    for (let a = 90; a >= 0; a--) if (!away(a)) p.dose(a)
-    return fact(build(p), 'last_meal')!.plain
-  }
-  const every = (n: number, last: number) => Array.from({ length: 6 }, (_, i) => last + (6 - i) * n)
-  assertEquals([at(5, every(5, 5)), at(6, every(5, 6)), at(12, every(5, 12))], [true, undefined, undefined])
-  assertEquals([at(7, every(7, 7)), at(8, every(7, 8))], [true, undefined])
-  // One long gap months ago is not the habit, and with no gap to go by the four weeks are the limit.
-  assertEquals(at(12, [80, ...every(5, 12)]), undefined)
-  assertEquals(at(12, [80, 40, 34, 28, 23, 18]), undefined, 'a gap that ended four weeks before is outside them')
-  assertEquals([at(28, [58]), at(29, [58])], [true, undefined], 'a longer gap does not raise the limit')
-  // Time away is not a gap in how often they log meals (pass 2), before those weeks or inside them.
-  const five = [46, 41, 36, 31, 26]
-  assertEquals([at(9, five), at(9, five, (a) => a < 26 && a > 9), at(16, five, (a) => a < 26 && a > 16)], [true, undefined, undefined])
-  for (const last of [14, 27]) assertEquals(at(last, [65, 60, 55, 50, 45], (a) => a < 45 && a > last && a !== 35), undefined, `back ${last} days ago`)
+Deno.test('a silence longer than the owner’s usual gap is not plain (CUL-3457)', () => {
+  assertEquals([5, 6, 12].map((last) => plainOn(every(5, last))), [true, false, false])
+  assertEquals([7, 8, 19].map((last) => plainOn(every(7, last))), [true, false, false])
+  assertEquals([27, 28].map((last) => plainOn(every(27, last, 3))), [true, false], 'and never past four weeks')
+  const kept: [string, boolean][] = [
+    ['the time before they took it up', plainOn([60, 27, 22, 17, 12])], ['and with few since', plainOn([40, 13, 9, 5])],
+    ['slowing down', plainOn([50, 45, 40, 35, 30, 20, 10])], ['one gap is no habit', plainOn([50, 5])],
+    ...[9, 16].map((last): [string, boolean] => [`a trip, back ${last}`, plainOn([46, 41, 36, 31, 26, last], { away: (a) => a < 26 && a > last })]),
+    ...[14, 27].map((last): [string, boolean] => [`a long trip, back ${last}`, plainOn([65, 60, 55, 50, 45, last], { away: (a) => a < 45 && a > last && a !== 35 })]),
+    ['a trip inside a gap', plainOn([46, 41, 36, 31, 26, 9], { away: (a) => a <= 21 && a >= 14 })],
+    ['a longer one', plainOn([65, 60, 55, 50, 45, 9], { away: (a) => a <= 36 && a >= 23 })],
+    ['three weeks away', plainOn([50, 49, 48, 5], { away: (a) => a <= 32 && a >= 19 })],
+    ['a gap spent vomiting', plainOn([46, 41, 36, 31, 26, 9], { away: (a) => a <= 25 && a >= 10, also: (p) => { for (let a = 25; a >= 10; a--) p.sign('vomit', a) } })],
+    ['two trips', plainOn([58, 53, 48, 28, 23, 10], { away: (a) => (a < 48 && a > 28) || (a < 23 && a > 10) })],
+    ['one gap in those weeks', plainOn([70, 25, 5])], ['a middle two: the shorter', plainOn([40, 33, 9])],
+    ['longer gaps, before those weeks', plainOn([150, 125, 100, 75, 40, 32, 22, 12], { from: 160 })],
+    ['a day with nothing logged in every gap', plainOn(every(10, 6), { away: (a) => a % 10 === 1 })],
+    ['nothing else logged', plainOn(RARE, { away: (a) => a < 40 })],
+  ]
+  assertEquals(kept.filter(([, plain]) => plain), [])
 })
 
-Deno.test('a last meal left in any part is never plain, whatever the logging was (CUL-3457)', () => {
-  for (const r of ['refused', 'picked', 'some', 'a rating nobody knows']) assertEquals(plain(rareLogger({ rating: r })), false, r)
-  for (const r of [null, 'most', 'all']) assertEquals(plain(rareLogger({ rating: r })), true, String(r))
-  // Two bowls at one moment, either id first.
-  assertEquals([plain(rareLogger({ rating: 'refused' }).meal(5, undefined, { rating: 'all' })), plain(rareLogger({ rating: 'all' }).meal(5, undefined, { rating: 'refused' }))], [false, false])
-  assertEquals(plain(rareLogger().meal(5, undefined, { rating: 'refused', freeFed: true })), false, 'a bowl left out')
-  // Refused, then a second bowl nobody marked: that day, or across midnight.
-  assertEquals(plain(rareLogger({ rating: 'refused' }).meal(5, undefined, { hour: 18 })), false, 'later that day')
-  // Left on another day of those four weeks, or since, a treat included (pass 2). Day 32 is the first of them.
-  for (const [ago, treat] of [[8, false], [12, false], [32, false], [32, true], [5, true], [2, true]] as const) {
-    for (const [r, want] of [['refused', false], ['picked', false], ['all', true]] as const) assertEquals(plain(rareLogger({ on: [40] }).meal(ago, undefined, { rating: r, treat, hour: 18 })), want, `${ago} ${treat} ${r}`)
-  }
-  assertEquals(plain(rareLogger({ on: [40] }).meal(33, undefined, { rating: 'refused' })), true, 'before them')
+Deno.test('food left in the weeks the habit is read from, or since, is never plain (CUL-3457)', () => {
+  for (const r of ['refused', 'picked', 'some', 'a rating nobody knows']) for (const a of RARE) assertEquals(plainOn(RARE, { left: { [a]: r } }), false, `${r} ${a}`)
+  for (const r of [null, 'most', 'all']) assertEquals(plainOn(RARE, { left: Object.fromEntries(RARE.map((a) => [a, r as string])) }), true, String(r))
+  assertEquals(plainOn([47, 40, 33, 5], { left: { 47: 'refused', 40: 'refused', 33: 'refused' } }), false)
+  assertEquals(plainOn(every(7, 5), { left: { 54: 'refused' } }), false)
+  const and = (ago: number, o: { rating: string; treat?: boolean; freeFed?: boolean; hour?: number }) => plainOn(RARE, { also: (p) => p.meal(ago, undefined, { hour: 18, ...o }) })
+  // A second bowl that day, either order; a bowl left out; a treat, before it, that evening or since.
+  assertEquals([and(5, { rating: 'refused' }), and(5, { rating: 'refused', hour: 7 }), and(5, { rating: 'refused', freeFed: true })], [false, false, false])
+  for (const ago of [60, 33, 5, 2]) assertEquals([and(ago, { rating: 'refused', treat: true }), and(ago, { rating: 'all', treat: true })], [false, true], String(ago))
+  assertEquals(and(61, { rating: 'refused', treat: true }), true, 'before those weeks')
 })
 
 Deno.test('pass 4: the days and the last one belong to the meals, not the treats after them', () => {

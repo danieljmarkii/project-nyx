@@ -110,7 +110,7 @@ Deno.test('nobody but the app speaks for the vet or the owner (adversarial pass 
 })
 
 Deno.test('a plain last meal never follows the vet opener, and is said without it (CUL-3457)', () => {
-  const p = new Pet().meal(40).meal(5).sign('itch', 20)
+  const p = new Pet().meal(40).meal(20).meal(5).sign('itch', 20)
   for (let a = 60; a >= 0; a--) p.dose(a)
   const built = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
   assert(built.ok)

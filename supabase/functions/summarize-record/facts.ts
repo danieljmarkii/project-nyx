@@ -143,9 +143,11 @@ const BURST_MIN = 2
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
 const EARNED = 3
-/** `rarelyLogged`: a meal on this many days or fewer in any fortnight. */
+/** `rarelyLogged`: a meal on RARE_MAX days or fewer in any fortnight, a meal log at least four weeks old,
+ *  and the owner's usual gap read over the eight weeks up to the last meal. */
 const RARE_DAYS = 14
 const RARE_MAX = 3
+const HABIT_DAYS = 4 * RARE_DAYS
 const MAX_NOTES = 8
 const MERGE_WITHIN_DAYS = 14
 const MAX_CHAPTERS = 6
@@ -366,10 +368,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     if (last && lastMealOwed(last.ms, asOfMs, tz)) {
       // Two bowls at one moment: the refused one is said, whichever id sorts last.
       const refused = fed.some((e) => e.ms === last.ms && e.meal!.rating === 'refused')
-      // Any food left in those four weeks or since, a treat too: a log of what went wrong is about the
+      // Any food left in the weeks the habit is read from, or since, a treat too: a log of what went wrong is about the
       // pet, and a bowl nobody marked after it does not show she ate (adversarial pass 2).
-      const eaten = entries.filter((e) => e.meal && dayOf(e) > dayOf(last) - 2 * RARE_DAYS).every((e) => [null, 'most', 'all'].includes(e.meal!.rating))
-      const rarely = eaten && rarelyLogged([...new Set(fed.map(dayOf))], todayIx, loggedIn)
+      const eaten = entries.filter((e) => e.meal && dayOf(e) > dayOf(last) - HABIT_DAYS).every((e) => [null, 'most', 'all'].includes(e.meal!.rating))
+      const rarely = eaten && rarelyLogged([...new Set(fed.map(dayOf))], todayIx, loggedDays)
       // The phone reads these words to know the line is there (`lib/recordSummary.ts` `LAST_MEAL`).
       facts.push({ id: 'last_meal', classes: ['sign'], required: true, ...(rarely ? { plain: true as const } : {}), parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
     }
@@ -495,19 +497,27 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
 
 /** Is "the last meal logged on Dec 3" about the owner's habit and not the pet (CUL-3457)? `days` are
  *  the days with a meal, oldest first. Dropping the opener softens the line, so each of these keeps it
- *  (adversarial passes 1 and 2):
+ *  (adversarial passes 1 and 2, and the look after them):
  *  the first meal on record less than four weeks before that one: too little to tell;
  *  any fortnight on record with a meal on more than RARE_MAX days: they were logging, and it thinned out,
  *    as it does when a pet eats less;
- *  two of the last three days up to that meal, or three of the last seven: tracking had just begun;
- *  a silence longer than any gap they left in the four weeks up to that meal, or than four weeks. A gap
- *    counts only its days with some entry: a week away says nothing about how often they log meals (pass 2). */
-function rarelyLogged(days: readonly number[], todayIx: number, loggedIn: (from: number, to: number) => number): boolean {
+ *  two of the last three days up to that meal, or three of the last seven, or no meal in the fortnight
+ *    before the last one: tracking had just begun, whatever one old meal says;
+ *  a silence longer than their usual gap, so never plain past four weeks. The usual one is the middle of them, the
+ *    shorter of a middle two, so one trip, one illness or the time before they took it up is not a habit;
+ *    with fewer than two there is none. A gap is as long as its longest run of days that each hold some
+ *    entry: a day with nothing logged does not say a meal went unlogged. */
+function rarelyLogged(days: readonly number[], todayIx: number, loggedDays: ReadonlySet<number>): boolean {
   const last = days[days.length - 1]
   const within = (end: number, n: number): number => days.filter((d) => d > end - n && d <= end).length
-  const gaps = days.slice(1).flatMap((d, i) => (d > last - 2 * RARE_DAYS ? [1 + loggedIn(days[i] + 1, d - 1)] : []))
+  const gapTo = (from: number, to: number): number => {
+    let run = 0, longest = 0
+    for (let i = from + 1; i < to; i++) { run = loggedDays.has(i) ? run + 1 : 0; longest = Math.max(longest, run) }
+    return longest + 1
+  }
+  const gaps = days.slice(1).flatMap((d, i) => (days[i] > last - HABIT_DAYS ? [gapTo(days[i], d)] : [])).sort((a, b) => a - b)
   return last - days[0] >= 2 * RARE_DAYS && days.every((d) => within(d, RARE_DAYS) <= RARE_MAX) && within(last, 3) === 1 && within(last, 7) <= 2 &&
-    todayIx - last <= Math.min(2 * RARE_DAYS, Math.max(...gaps))
+    within(last - RARE_DAYS, RARE_DAYS) > 0 && gaps.length >= 2 && todayIx - last <= gaps[Math.floor((gaps.length - 1) / 2)]
 }
 
 interface TrialDays { first: number; last: number | null; closed: boolean; name: string }
