@@ -266,6 +266,82 @@ Deno.test('CUL-3474, passes 2 and the second look: no other kind, unmarked meal 
   assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : a === 4 ? 'refused' : { rating: 'unmarked' })), '39 meals refused in all since Nov 1, with 2 meals refused from Dec 8 to 21')
 })
 
+Deno.test('CUL-3483: with no warning about eating or weight, meals left in the last three days are said as such', () => {
+  for (const w of [[], [WARNINGS.vomit]]) {
+    const said = (rate: Parameters<typeof leftUnder>[0]) => leftUnder(rate, w)
+    // The issue's record: 48 days eaten, then breakfast refused on each of the last three.
+    assertEquals(said((a, h) => (a < 3 && h === 8 ? 'refused' : 'all')), '3 meals refused from Dec 8 to 21, 3 of them since Dec 19')
+    // Straight after the two weeks it is part of, never after the whole count.
+    assertEquals(said((a) => (a >= 20 || a < 3 ? 'refused' : 'all')), '6 meals refused from Dec 8 to 21, 6 of them since Dec 19, and 68 meals refused in all since Nov 1')
+    assertEquals(said((a, h) => (h === 8 && [9, 6, 2, 0].includes(a) ? 'some' : 'all')), '4 meals not finished from Dec 8 to 21, 2 of them since Dec 19')
+    // Two of any kind: one refused and one left, or a treat, or a bowl left out.
+    assertEquals(said((a, h) => (h !== 8 || a > 1 ? 'all' : a === 1 ? 'refused' : 'some')), '1 meal refused and 1 meal not finished from Dec 8 to 21, of them 1 meal refused and 1 meal not finished since Dec 19')
+    assertEquals(said((a, h) => (h === 8 && a === 7 ? 'some' : h === 8 && a < 2 ? 'refused' : 'all')), '2 meals refused and 1 meal not finished from Dec 8 to 21, of them 2 meals refused since Dec 19')
+    assertEquals(said((a, h) => (h !== 8 || a > 1 ? 'all' : a === 1 ? { rating: 'refused', treat: true } : { rating: 'picked', freeFed: true })), '1 treat refused or not finished and 1 meal from a bowl left out refused or not finished from Dec 8 to 21, of them 1 treat refused or not finished and 1 meal from a bowl left out refused or not finished since Dec 19')
+    // One is not two, and the fourth day back is not in the last three.
+    assertEquals(said((a, h) => (h === 8 && (a === 1 || a === 3) ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21')
+    assertEquals(said((a, h) => (h === 8 && (a === 2 || a === 3) ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21')
+    // A day with nothing logged is said beside the days it is one of.
+    assertEquals(said((a, h) => (a === 1 ? null : a < 3 && h === 8 ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 2 of 3 days)')
+  }
+})
+
+Deno.test('CUL-3483, pass 1: a dose a day does not hide the days no meal was logged, so few refused never reads as eating come back', () => {
+  // Every bowl refused for eleven days, then one day's two bowls in the last three, both refused.
+  const p = new Pet().meals(50, 14, undefined, { rating: 'all' })
+  for (const a of [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 1]) for (const hour of [8, 18]) p.meal(a, undefined, { rating: 'refused', hour })
+  for (let a = 50; a >= 0; a--) p.dose(a)
+  assertEquals(say(build(p), 'not_eaten'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19 (meals logged on 1 of 3 days)')
+  // Treats alone are not a meal.
+  const q = new Pet().meals(50, 3, undefined, { rating: 'all' })
+  for (const a of [1, 0]) q.meal(a, undefined, { rating: 'refused', treat: true })
+  assertEquals(say(build(q), 'not_eaten'), '2 treats refused or not finished from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 0 of 3 days)')
+  // The line under a weight warning is the ruled one (ask 1784), and is not this change's to word.
+  assertEquals(say(build(p, [WARNINGS.weight]), 'not_eaten'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19')
+})
+
+Deno.test('CUL-3483, pass 2: meals nobody marked never read as meals eaten beside the few refused', () => {
+  // Refused for twelve days, then four meals on the last two: marked eaten, or not marked at all.
+  const said = (rating: string, w: readonly Warning[] = []) => leftUnder((a) => (a > 13 ? 'all' : a >= 2 ? 'refused' : { rating }), w)
+  assertEquals(said('all'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19')
+  assertEquals(said('unmarked'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19, beside 4 meals with no mark for how much was eaten')
+  // After the days note, and still before the whole count.
+  assertEquals(leftUnder((a, h) => (a === 1 ? null : a === 0 ? (h === 8 ? { rating: 'unmarked' } : 'all') : a === 2 || a >= 20 ? 'refused' : 'all'), []),
+    '2 meals refused from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 2 of 3 days), beside 1 meal with no mark for how much was eaten, and 64 meals refused in all since Nov 1 (entries on 50 of 51 days)')
+  assertEquals(said('unmarked', [WARNINGS.weight]), said('all', [WARNINGS.weight]), 'the ruled line is not this change’s to word')
+})
+
+Deno.test('CUL-3483: over 300 records the last three days are said when two or more meals were left in them, and nothing else moves', () => {
+  let said = 0, silent = 0, before = 0
+  for (let seed = 1; seed <= 300; seed++) {
+    const p = randomPet(seed)
+    const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
+    const f = r.ok ? fact(r.sheet, 'not_eaten') : undefined
+    if (!f) continue
+    const left = p.entries.filter((e) => e.ms <= NOW && ['refused', 'picked', 'some'].includes(e.meal?.rating ?? ''))
+    const inDays = (n: number) => left.filter((e) => e.ms >= at(n - 1, 0)).length
+    const counted = (from: string) => f.parts.reduce((n, x) => n + (x.src?.what === 'meals' && x.src.kind !== 'unrated' && x.src.from === from ? x.n! : 0), 0)
+    assertEquals(counted('2026-12-19'), inDays(3) >= 2 ? inDays(3) : 0, `${seed}: ${textOf(f)}`)
+    // Cut the new words out, and the two weeks and the whole count are as they were.
+    const text = textOf(f)
+    const rest = text.replace(/, (?:\d+ of them|of them .+?) since Dec 19(?: \(meals logged on \d of 3 days\))?(?:, beside \d+ meals? with no mark for how much was eaten)?/, '')
+    const fed = new Set(p.entries.filter((e) => e.meal && !e.meal.treat && e.ms <= NOW && e.ms >= at(2, 0)).map((e) => dayKey(e.ms))).size
+    assertEquals(text.includes(`since Dec 19 (meals logged on ${fed} of 3 days)`), inDays(3) >= 2 && fed < 3, text)
+    const unmarked = p.entries.filter((e) => e.meal && !e.meal.treat && e.meal.rating === null && e.ms <= NOW && e.ms >= at(2, 0)).length
+    assertEquals(f.parts.find((x) => x.src?.what === 'meals' && x.src.kind === 'unrated')?.n, inDays(3) >= 2 && unmarked > 0 ? unmarked : undefined, text)
+    assertEquals(rest !== text, inDays(3) >= 2, text)
+    if (inDays(14) > 0) {
+      assertEquals(counted('2026-12-08'), inDays(14), text)
+      assert(/^\d.* from Dec 8 to 21(?: \(entries on \d+ of 14 days\))?(?:, and \d.* in all since .+)?$/.test(rest), rest)
+      assertEquals(rest.includes('in all since'), left.length > inDays(14), rest)
+      if (inDays(3) >= 2 && rest.includes('in all since')) { assert(text.indexOf('since Dec 19') < text.indexOf('in all since'), text); before++ }
+    } else assert(/^\d.* since /.test(rest) && !rest.includes('in all'), rest)
+    if (inDays(3) >= 2) said++
+    else silent++
+  }
+  assert(said > 40 && silent > 40 && before > 20, `${said} said, ${silent} silent, ${before} before a whole count`)
+})
+
 Deno.test('the last meal says it was refused only when that very one was', () => {
   const last = (rating: string | null, o: { treat?: boolean; freeFed?: boolean } = {}) => say(build(new Pet().meals(60, 5).meal(4, undefined, { rating: 'refused' }).meal(3, undefined, { rating, ...o })), 'last_meal')
   assertEquals(last('refused'), 'the last meal logged on Dec 18, which was refused')

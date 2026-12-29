@@ -320,21 +320,28 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     }
     const total = (p: readonly Part[]) => p.reduce((sum, x) => sum + (x.n ?? 0), 0)
     const lately = left(recentIx), ever = left(startIx)
+    const fortnight = ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}`
+    const burstIx = Math.max(startIx, todayIx - BURST_DAYS + 1)
+    const burst = left(burstIx)
+    // Said as part of the two weeks, or they would read as more meals on top.
+    const those = lately.length === 1 ? burst.map((x) => ({ ...x, t: `${count(x.n!)} of them` })) : [{ t: 'of them ' }, ...burst]
+    const lastDays = (days: string): Part[] => (burst.length === 0 ? [] : [{ t: ', ' }, ...those, { t: ` since ${say(burstIx)}${days}` }])
+    // Few of them can mean few meals logged or marked, not more eaten, and a dose a day hides the
+    // first from `cover` (CUL-3483, adversarial passes 1 and 2). So the days with a meal are said when
+    // any had none, and so is every meal nobody marked.
+    const fedDays = new Set(entries.filter((e) => isMeal(e) && dayOf(e) >= burstIx).map(dayOf)).size
+    const mealDays = fedDays < todayIx - burstIx + 1 ? ` (meals logged on ${count(fedDays)} of ${count(todayIx - burstIx + 1)} days)` : ''
+    const unmarked = of('unrated', burstIx)
+    const beside: Part[] = n(unmarked) === 0 ? [] : [{ t: ', beside ' }, { t: `${plural(n(unmarked), 'meal', 'meals')} with no mark for how much was eaten`, n: n(unmarked), src: unmarked }]
     // Beside a weight warning nothing recent is left out, and the whole count leads: "1 in two weeks,
     // and 62 in all" reads as eating come back, and hiding the 1 hid real refusals (CUL-3474; ruled
     // A by the PM 2026-12-29, ask 1784). The last three days are said however few they hold.
     if (held.has('eating') && lately.length > 0) {
-      const fortnight = ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}`
-      const burstIx = Math.max(startIx, todayIx - BURST_DAYS + 1)
-      const burst = left(burstIx)
-      // Said as part of the two weeks, or they would read as more meals on top.
-      const those = lately.length === 1 ? burst.map((x) => ({ ...x, t: `${count(x.n!)} of them` })) : [{ t: 'of them ' }, ...burst]
       facts.push({
         id: 'not_eaten', classes: ['sign'], required: true,
         parts: [
           ...(total(ever) > total(lately) ? [...ever, { t: ` in all since ${say(startIx)}${cover(startIx, todayIx)}, with ` }] : []),
-          ...lately, { t: fortnight },
-          ...(burst.length > 0 ? [{ t: ', ' }, ...those, { t: ` since ${say(burstIx)}${cover(burstIx, todayIx)}` }] : []),
+          ...lately, { t: fortnight }, ...lastDays(cover(burstIx, todayIx)),
         ],
       })
     } else if (ever.length > 0) {
@@ -342,7 +349,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       facts.push({
         id: 'not_eaten', classes: ['sign'], required: true,
         parts: lately.length === 0 ? whole
-          : [...lately, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}` }, ...(total(ever) > total(lately) ? [{ t: ', and ' }, ...whole] : [])],
+          // As a sign's last days are: two or more, of any kind together, straight after the two
+          // weeks they are part of (CUL-3483).
+          : [...lately, { t: fortnight }, ...(total(burst) >= BURST_MIN ? [...lastDays(mealDays), ...beside] : []), ...(total(ever) > total(lately) ? [{ t: ', and ' }, ...whole] : [])],
       })
     }
     // Meals that stopped. Owed: no count of them is, and with a dose a day every other phrase says
