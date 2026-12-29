@@ -222,6 +222,17 @@ describe('the landed day: an outline that stays, a request that fires once', () 
     expect(store().takeLanding()).toBeNull();
   });
 
+  it('every link is a new tick, whatever it asks for, and another pet\'s is none (CUL-3331)', () => {
+    const at = store().doorTick;
+    store().applyDoor(id, { filter: { kind: 'symptoms' } });
+    store().applyDoor(id, { filter: { kind: 'symptoms' } });
+    expect(store().doorTick).toBe(at + 2);
+    store().applyDoor('someone-else', { filter: { kind: 'symptoms' } });
+    store().landOn(id, '2026-08-03');
+    store().setFilter(id, { kind: 'all' });
+    expect(store().doorTick).toBe(at + 2);
+  });
+
   it('every new landing is a new tick, even to the same day', () => {
     store().landOn(id, '2026-09-16');
     store().takeLanding();

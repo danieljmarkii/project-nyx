@@ -47,6 +47,8 @@ const COPY_MODULES = [
   'lib/recordChapters.ts',
   'lib/recordChart.ts',
   'lib/recordList.ts',
+  'lib/recordFound.ts',
+  'lib/recordWeeks.ts',
 ] as const;
 
 /** Every string a source file holds, with its line: literals, template pieces, JSX text. */

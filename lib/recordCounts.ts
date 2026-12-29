@@ -44,7 +44,7 @@ import {
 } from './historyDays';
 import { historyDateFormatFor } from './historyDateFormat';
 import { RECORD_RANGE_DASH } from './recordDates';
-import { symptomViewsIn, viewFiltersOf, type RecordView } from './recordViews';
+import { actsAs, symptomViewsIn, viewFiltersOf, type RecordView } from './recordViews';
 import { dayKeyFromIndex, localDayIndexOf } from './utils';
 import type { SinceVisitDay } from './visitWindow';
 
@@ -108,6 +108,8 @@ const DOSES: HistoryFilter = { kind: 'type', type: 'medication' };
 export function viewTallyOf(days: ReadonlyMap<string, DayFacts>, range: DayRange, view: RecordView): ViewTally {
   const filters = viewFiltersOf(view);
   const parts = filters.map(() => 0);
+  // A course counts its own doses, never another's.
+  const doses = actsAs(view) === 'all' ? DOSES : filters.find(countsDoses);
   const out = { days: 0, treats: 0, refused: 0, notFinished: 0, notInFull: 0, unconfirmed: 0, logged: 0, looked: false };
   const from = localDayIndexOf(range.fromDay) ?? 0;
   for (let i = 0; i < daysInRange(range); i++) {
@@ -118,9 +120,9 @@ export function viewTallyOf(days: ReadonlyMap<string, DayFacts>, range: DayRange
       parts[k] += n;
       onDay += n;
     });
-    if (view.kind === 'all' || view.kind === 'medicine') {
-      out.notInFull += doseSubsetOf([f], DOSES, 'notInFull') ?? 0;
-      out.unconfirmed += doseSubsetOf([f], DOSES, 'unconfirmed') ?? 0;
+    if (doses !== undefined) {
+      out.notInFull += doseSubsetOf([f], doses, 'notInFull') ?? 0;
+      out.unconfirmed += doseSubsetOf([f], doses, 'unconfirmed') ?? 0;
     }
     const unfinished = unfinishedMealSplit(f);
     out.refused += unfinished.refused;
@@ -130,13 +132,14 @@ export function viewTallyOf(days: ReadonlyMap<string, DayFacts>, range: DayRange
     out.logged += f.total;
     if (f.looked) out.looked = true;
   }
-  return { range, count: view.kind === 'noticed' ? null : parts.reduce((a, b) => a + b, 0), parts, ...out };
+  return { range, count: actsAs(view) === 'noticed' ? null : parts.reduce((a, b) => a + b, 0), parts, ...out };
 }
 
 /** The view's kinds, none of them logged: 'no vomits logged', 'no coughs or sneezes logged'.
  *  About the record, never the pet: never "no vomits" (§2.2). */
 function noneLoggedText(view: RecordView): string {
-  if (view.kind === 'all') return absenceText({ kind: 'all' }) ?? '';
+  if (actsAs(view) === 'all') return absenceText({ kind: 'all' }) ?? '';
+  if (view.found !== undefined) return absenceText(view.found.filter, view.found.courseName) ?? '';
   return `no ${viewFiltersOf(view).map((filter) => filterNoun(filter, 2)).join(' or ')} logged`;
 }
 
@@ -147,9 +150,9 @@ function noneLoggedText(view: RecordView): string {
 function countWords(view: RecordView, tally: ViewTally): string {
   const count = tally.count ?? 0;
   if (count === 0) return noneLoggedText(view);
-  if (view.kind === 'eating') return mealSplitParts(count, tally.treats).join(' and ');
+  if (actsAs(view) === 'eating') return mealSplitParts(count, tally.treats).join(' and ');
   const filters = viewFiltersOf(view);
-  if (view.kind === 'all' || filters.some(countsDoses)) return `${formatCount(count)} logged`;
+  if (actsAs(view) === 'all' || filters.some(countsDoses)) return `${formatCount(count)} logged`;
   return filters
     .map((filter, k) => (tally.parts[k] > 0 ? `${formatCount(tally.parts[k])} ${filterNoun(filter, tally.parts[k])}` : null))
     .filter((part) => part !== null)
@@ -159,10 +162,11 @@ function countWords(view: RecordView, tally: ViewTally): string {
 /** What a count of meals or doses must carry: a pet refusing every bowl never reads as steady
  *  meals, nor a refused pill as one given. The day header's words. */
 function subsetsOf(view: RecordView, tally: ViewTally): string[] {
-  const meals = view.kind === 'eating' || view.kind === 'all';
+  const all = actsAs(view) === 'all';
+  const meals = all || actsAs(view) === 'eating';
   const { refused, notFinished, notInFull, unconfirmed } = tally;
   // Under Medicine the count beside them is of doses; under All the noun has to say so.
-  const doses = (n: number, text: string | null) => (text !== null && view.kind === 'all' ? text.replace(' ', n === 1 ? ' dose ' : ' doses ') : text);
+  const doses = (n: number, text: string | null) => (text !== null && all ? text.replace(' ', n === 1 ? ' dose ' : ' doses ') : text);
   return [
     meals && refused > 0 ? refusedMealsText(refused) : null,
     meals && notFinished > 0 ? `${formatCount(notFinished)} ${notFinished === 1 ? 'meal' : 'meals'} not finished` : null,
@@ -189,13 +193,13 @@ export function spanCountText(
   today: string,
   length = '',
 ): string | null {
-  if (view.kind === 'noticed') return null;
+  if (actsAs(view) === 'noticed') return null;
   const tally = viewTallyOf(facts.days, range, view);
   if (tally.logged === 0 && !tally.looked) {
     return range.fromDay === today ? 'nothing logged yet' : `nothing logged${length}`;
   }
   const parts: string[] = [];
-  if (view.kind === 'all') {
+  if (actsAs(view) === 'all') {
     const named = symptomViewsIn(views)
       .map((v) => ({ v, t: viewTallyOf(facts.days, range, v) }))
       .filter(({ t }) => (t.count ?? 0) > 0)

@@ -16,16 +16,17 @@ import { theme } from '../../constants/theme';
 import { useHistoryDoor } from '../../hooks/useHistoryDoor';
 import { useColumnWidth } from '../../hooks/useLayoutClass';
 import { useRecordPage } from '../../hooks/useRecordPage';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { HEADER_CHEVRON_GAP, HEADER_CHEVRON_SIZE, headerSwitcherLabel } from '../../lib/headerName';
 import { ALL_TIME, sameWindow } from '../../lib/historyWindows';
-import { viewFiltersOf } from '../../lib/recordViews';
-import { ALL_TYPES, sameFilter, useHistoryScopeStore } from '../../store/historyScopeStore';
+import { viewFiltersOf, type FindAsk } from '../../lib/recordViews';
+import { ALL_TYPES, effectiveSearch, sameFilter, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { PetSwitcherSheet } from '../pet/PetSwitcherSheet';
 import { ThemedText } from '../ui/ThemedText';
 import { ChartBlock, type ChartBlockHandle } from './ChartBlock';
 import { RecordList, type RecordListHandle } from './RecordList';
-import { RecordSearch } from './RecordSearch';
+import { RecordSearch, SearchPills } from './RecordSearch';
 import { NothingLogged, OnlyBefore, RecordBehind, RecordFailed, RecordWaiting } from './RecordStates';
 import { ViewShelf } from './ViewShelf';
 import { WarningStrip } from './WarningStrip';
@@ -53,29 +54,32 @@ export function RecordScreen() {
 /** Whose record it is, and the door to another's: Home's own name and sheet. */
 function PetHeader({ pet }: { pet: Pet }) {
   const several = usePetStore((s) => s.pets.length > 1);
+  const searching = useHistoryScopeStore((s) => s.searchOpen);
   const [switching, setSwitching] = useState(false);
   return (
     <View style={styles.header}>
-      <TouchableOpacity
-        style={styles.petDoor}
-        onPress={() => setSwitching(true)}
-        activeOpacity={0.7}
-        accessibilityRole="button"
-        accessibilityLabel={headerSwitcherLabel(pet.name, several)}
-        testID="record-pet"
-      >
-        <ThemedText numberOfLines={1} style={styles.petName}>{pet.name}</ThemedText>
-        {several ? <ChevronDown size={HEADER_CHEVRON_SIZE} color={theme.colorTextSecondary} strokeWidth={1.75} style={styles.chevron} /> : null}
-      </TouchableOpacity>
-      <RecordSearch petId={pet.id} />
+      {searching ? null : (
+        <TouchableOpacity
+          style={styles.petDoor}
+          onPress={() => setSwitching(true)}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={headerSwitcherLabel(pet.name, several)}
+          testID="record-pet"
+        >
+          <ThemedText numberOfLines={1} style={styles.petName}>{pet.name}</ThemedText>
+          {several ? <ChevronDown size={HEADER_CHEVRON_SIZE} color={theme.colorTextSecondary} strokeWidth={1.75} style={styles.chevron} /> : null}
+        </TouchableOpacity>
+      )}
+      <RecordSearch key={pet.id} petId={pet.id} petName={pet.name.trim() || 'your pet'} />
       <PetSwitcherSheet visible={switching} onClose={() => setSwitching(false)} />
     </View>
   );
 }
 
 function Page({ pet }: { pet: Pet }) {
-  const page = useRecordPage(pet.id);
-  const { data, view, pickView } = page;
+  const page = useRecordPage(pet);
+  const { data, view, pickView, find } = page;
   const width = useColumnWidth();
   const petName = pet.name.trim() || 'your pet';
   const lookPet = useMemo(() => ({ species: pet.species, sex: pet.sex }), [pet.species, pet.sex]);
@@ -114,32 +118,118 @@ function Page({ pet }: { pet: Pet }) {
     [navigation, today],
   );
 
-  // ── A link ──
-  // The door writes History's scope; the page takes the day it names and the kind it names, and
-  // hands both back, so the same link works twice. A link that names no day is about now: the
-  // marker and the entries both go to today, wherever they were. A kind with no icon opens All.
-  // A link's window opens All or its kind at today, and its span waits for CUL-3331.
+  const searching = useHistoryScopeStore((s) => s.searchOpen);
+  // What was found opens at its newest entry, and the marker goes there with it.
+  const found = view?.found;
+  const answered = found?.ask ?? null;
+  const newest = useRef<string | null>(null);
+  newest.current = found ? ([...found.days.keys()].sort().pop() ?? found.range.toDay) : null;
+  // Once per ask: a retry after a jump that failed opens at the jump's day, not the newest.
+  const placed = useRef<FindAsk | null>(null);
+  useEffect(() => {
+    if (answered === null || placed.current === answered) return;
+    placed.current = answered;
+    if (newest.current !== null) chart.current?.moveTo(newest.current);
+  }, [answered]);
+  // The entries change away from the field and the pills, so what came of it is said.
+  const outcome = !searching ? null : page.listFailed ? "Couldn't load the record" : !found || found.pending ? null : page.list?.sections.length ? `Showing ${view.label}` : `Nothing found${found.resolved.key.kind === 'all' ? '' : ' in this date range'}${sameFilter(found.filter, ALL_TYPES) || found.search === null ? '' : ', with a filter on'}`;
+  useEffect(() => {
+    if (outcome !== null) announceAfterFloor(outcome);
+  }, [outcome, answered]);
+
+  // ── A link, a search, a filter and a date range ──
+  // All four are History's scope. A link that names a day goes to it, under everything logged
+  // that day. One that names a kind with an icon opens that view at today. Both are handed back,
+  // so the same link works twice. Anything else a link names (a date range, a filter with no
+  // icon) stays in the scope with search open over it, so the pills say what is on and *Cancel*
+  // ends it. A link never lands inside words typed before it.
   const landTick = useHistoryScopeStore((s) => s.landTick);
+  const doorTick = useHistoryScopeStore((s) => s.doorTick);
   const filter = useHistoryScopeStore((s) => s.filter);
   const windowKey = useHistoryScopeStore((s) => s.window);
+  const search = useHistoryScopeStore(effectiveSearch);
   const ready = data !== null;
-  const latest = useRef({ data, view });
-  latest.current = { data, view };
+  const latest = useRef({ data, view, list: page.list });
+  latest.current = { data, view, list: page.list };
+  /** Where the marker goes once the view that holds that day is drawn: until then it is held
+   *  inside the date range being left. */
+  const arriving = useRef<string | null>(null);
+  /** The one way out of a search, and every link's: the view, the entries and the marker go to
+   *  one place together. A view whose icon has gone is everything. */
+  const show = useCallback(
+    (want: string, day: string | null) => {
+      const { data: at, view: on, list: entries } = latest.current;
+      if (at === null || on === null) return;
+      const key = at.views.some((v) => v.key === want) ? want : 'all';
+      if (on.key === key && entries !== null) list.current?.goTo(day);
+      else pickView(key, day);
+      chart.current?.moveTo(day ?? at.today);
+      arriving.current = on.found === undefined ? null : (day ?? at.today);
+    },
+    [pickView],
+  );
+  useEffect(() => {
+    if (arriving.current === null || view?.found !== undefined) return;
+    chart.current?.moveTo(arriving.current);
+    arriving.current = null;
+  }, [view]);
+  /** The view and the day a search was opened over: where *Cancel* goes back to. */
+  const before = useRef<{ key: string; day: string | null } | null>(null);
+  const doorSeen = useRef(doorTick);
   useEffect(() => {
     const { data: at, view: on } = latest.current;
     const scope = useHistoryScopeStore.getState();
     if (!ready || at === null || on === null || scope.petId !== pet.id) return;
+    const linked = doorSeen.current !== scope.doorTick;
+    doorSeen.current = scope.doorTick;
+    if (linked) scope.closeSearch(pet.id);
     const day = scope.takeLanding();
-    if (day === null && sameFilter(scope.filter, ALL_TYPES) && sameWindow(scope.window, ALL_TIME)) return;
-    // A day is landed on under everything logged that day.
-    const key = (day === null && at.views.find((v) => viewFiltersOf(v).some((f) => sameFilter(f, scope.filter)))?.key) || 'all';
+    const all = sameFilter(scope.filter, ALL_TYPES);
+    const allTime = sameWindow(scope.window, ALL_TIME);
+    // The owner's own pick on a pill, or nothing asked for.
+    if (day === null && !linked && (scope.searchOpen || (all && allTime))) return;
+    const icon = allTime && !all ? at.views.find((v) => viewFiltersOf(v).some((f) => sameFilter(f, scope.filter))) : undefined;
+    if (day === null && icon === undefined && !(all && allTime)) {
+      scope.openSearch(pet.id);
+      // The same link again, over what it left: back to its newest entry.
+      if (on.found !== undefined) {
+        list.current?.goTo(null);
+        if (newest.current !== null) chart.current?.moveTo(newest.current);
+      }
+      return;
+    }
     scope.setFilter(pet.id, ALL_TYPES);
     scope.setWindow(pet.id, ALL_TIME);
     scope.clearLanded(pet.id);
-    if (on.key !== key) pickView(key, day);
-    else list.current?.goTo(day);
-    chart.current?.moveTo(day ?? at.today);
-  }, [landTick, filter, windowKey, ready, pet.id, pickView]);
+    before.current = null;
+    show(day === null && icon !== undefined ? icon.key : 'all', day);
+  }, [landTick, doorTick, filter, windowKey, ready, pet.id, show]);
+
+  const ask = useMemo<FindAsk | null>(
+    () => (search === null && sameFilter(filter, ALL_TYPES) && sameWindow(windowKey, ALL_TIME) ? null : { filter, window: windowKey, search }),
+    [filter, windowKey, search],
+  );
+  useEffect(() => {
+    const { data: at, view: on } = latest.current;
+    if (!ready || at === null || on === null) return;
+    // A link the effect above just took has moved the scope on: the next pass has it.
+    const now = useHistoryScopeStore.getState();
+    if (now.searchOpen !== searching || now.filter !== filter || now.window !== windowKey || effectiveSearch(now) !== search) return;
+    if (!searching) {
+      const back = before.current;
+      before.current = null;
+      if (back !== null) show(back.key, back.day);
+      return;
+    }
+    const opening = before.current === null;
+    if (before.current === null) {
+      const day = chart.current?.day() ?? null;
+      before.current = { key: on.found === undefined ? on.key : 'all', day: day === at.today ? null : day };
+    }
+    if (ask !== null) find(ask);
+    // Open and nothing asked for: everything, which is what the pills say, where the owner was.
+    else if (!opening || on.key !== 'all') show('all', before.current.day);
+  }, [searching, filter, windowKey, search, ask, ready, show, find]);
 
   if (data === null || view === null) {
     return page.status === 'failed' ? <RecordFailed onRetry={page.retry} /> : <RecordWaiting />;
@@ -147,8 +237,14 @@ function Page({ pet }: { pet: Pet }) {
   const nothing = data.facts.firsts.record === null && data.facts.firsts.look === null;
   return (
     <>
-      <WrittenSummary petId={pet.id} view={view} />
-      <ViewShelf data={data} view={view} width={width} onPick={onPick} />
+      {searching ? (
+        <SearchPills pet={pet} data={data} />
+      ) : (
+        <>
+          <WrittenSummary petId={pet.id} view={view} />
+          <ViewShelf data={data} view={view} width={width} onPick={onPick} />
+        </>
+      )}
       <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} />
       {page.behind && !page.listFailed ? <RecordBehind onRetry={page.retry} /> : null}
       {nothing && view.kind === 'all' ? (

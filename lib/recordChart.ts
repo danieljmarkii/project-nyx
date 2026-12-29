@@ -27,8 +27,8 @@ import { lookWordKind } from '../constants/lookWords';
 import type { RecordChapter } from './recordChapters';
 import { recordDay, recordDayIndex } from './recordDates';
 import { symptomOccurrenceLabel } from './metricDetail';
-import { viewFiltersOf, type RecordView } from './recordViews';
-import { CHART_WEEKS, captionOf, type RecordWeek } from './recordWeeks';
+import { actsAs, viewFiltersOf, type FoundEntries, type RecordView } from './recordViews';
+import { CHART_WEEKS, captionOf, foundIn, weekInRange, type RecordWeek } from './recordWeeks';
 import type { WeightReading } from './weight';
 import { kgToLbs, kgToLbsNum } from './weightUnits';
 
@@ -50,6 +50,9 @@ const TALL_LANE = 22;
 /** The marker's line, and the least a dot's radius may be: always wider than the line. */
 export const MARKER_LINE = 1.5;
 const MIN_DOT = 1.6;
+/** The palest a week with a match may be: still 3:1 on the page's ground, so one match among many
+ *  is seen (`constants/theme.contrast.test.ts`). */
+export const MATCH_SHADE_FLOOR = 0.6;
 /** What a build that does not know a stored kind says for it (§8 of the history spec). */
 const UNKNOWN_KIND = 'something this version of the app can’t show yet';
 const UNKNOWN_WORD = 'a word this version of the app can’t show yet';
@@ -133,6 +136,8 @@ export interface RecordChartLayout {
   /** Row names set beside their first mark. */
   labels: ChartLabel[];
   weight: { points: WeightPoint[]; ring: { x: number; y: number } | null } | null;
+  /** A search's or a filter's weeks: a bar where one holds a match, the fullest darkest. */
+  matches: (Bar & { shade: number })[];
   /** What this view logged and does not draw, or null. */
   also: string | null;
 }
@@ -249,7 +254,7 @@ function kindsNotUnderAll(input: RecordChartInput, inRecord: (day: string) => bo
   const names = (Object.keys(EVENT_TYPES) as EventTypeKey[])
     .filter((type) => kinds.has(type))
     .map((type) => iconOf(type) ?? (SYMPTOM_TYPES.has(type) ? symptomOccurrenceLabel(type) : EVENT_TYPES[type].label));
-  if (input.looks.length > 0) names.push('Noticed');
+  if (input.looks.some((l) => inRecord(l.localDay)) || (!input.view.found && input.looks.length > 0)) names.push('Noticed');
   return unknown ? [...names, UNKNOWN_KIND] : names;
 }
 
@@ -291,11 +296,16 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   const X = (day: string) => xOfOffset(base, at(day));
   const edge = (offset: number) => (offset / 7) * weekW;
   const recordStart = weeks[0].range.fromDay;
-  const inRecord = (day: string) => day >= recordStart && day <= today;
+  // A date range alone is All's own drawing, over its days only.
+  const [oldest, latest] = view.found ? [view.found.range.fromDay, view.found.range.toDay] : [recordStart, today];
+  const inRecord = (day: string) => day >= oldest && day <= latest;
+  const anyDay = (day: string) => day >= recordStart && day <= today;
   const weekX = (w: RecordWeek) => edge(at(w.startDay));
   const mid = (w: RecordWeek) => weekX(w) + weekW / 2;
 
-  const chapters = input.chapters.map((c, i): ChapterLayer => {
+  // A search, a filter or a date range has one stretch, its own days: the band says which.
+  const spans = view.found ? [{ range: view.found.range }] : input.chapters;
+  const chapters = spans.map((c, i): ChapterLayer => {
     const from = edge(at(c.range.fromDay));
     const to = edge(at(c.range.toDay) + 1);
     const x = from + (i > 0 ? 1 : 0);
@@ -306,21 +316,21 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
     };
   });
   const layerOn = (day: string): ChapterLayer => {
-    const i = input.chapters.findIndex((c) => day <= c.range.toDay);
+    const i = spans.findIndex((c) => day <= c.range.toDay);
     return chapters[i === -1 ? chapters.length - 1 : i];
   };
   const countOn = (v: RecordView, day: string): number =>
     viewFiltersOf(v).reduce((n, filter) => n + (dayCountFor(dayFactsOn(facts.days, day), filter) ?? 0), 0);
-  const eachDay = (w: RecordWeek, fn: (day: string) => void): void => {
-    for (let day = w.range.fromDay; day <= w.range.toDay; day = shiftDay(day, 1)) fn(day);
+  const eachDay = (w: RecordWeek, fn: (day: string) => void, within = inRecord): void => {
+    for (let day = w.range.fromDay; day <= w.range.toDay; day = shiftDay(day, 1)) if (within(day)) fn(day);
   };
   /** A view's entries by week, one day per entry. */
-  const entriesOf = (v: RecordView): string[][] =>
+  const entriesOf = (v: RecordView, within = inRecord): string[][] =>
     weeks.map((w) => {
       const out: string[] = [];
       eachDay(w, (day) => {
         for (let n = countOn(v, day); n > 0; n--) out.push(day);
-      });
+      }, within);
       return out;
     });
 
@@ -328,12 +338,12 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   const symptoms = views.filter((v) => v.kind === 'symptom');
   const lanes = symptoms.slice(1).map((v) => ({ v, entries: entriesOf(v) }));
   // A name over its own dots would hide them; on a strip that slides, any name could be.
-  const covers = ({ v, entries }: (typeof lanes)[number]) =>
-    entries.some((e, i) => e.length > 0 && mid(weeks[i]) - weekW / 2 < v.label.length * XS_CHAR);
+  const covers = ({ v }: (typeof lanes)[number]) =>
+    entriesOf(v, anyDay).some((e, i) => e.length > 0 && mid(weeks[i]) - weekW / 2 < v.label.length * XS_CHAR);
   const tall = contentW > width + 0.5 || lanes.some(covers);
   const laneH = tall ? TALL_LANE : lanes.length > 2 ? 11 : 12;
-  const noticed = noticedRows(input, inRecord);
-  const medicine = medicineRows(input, inRecord);
+  const noticed = noticedRows(input, anyDay);
+  const medicine = medicineRows(input, anyDay);
   const plotH = Math.max(
     MIN_PLOT,
     68 + lanes.length * (tall ? TALL_LANE : 11),
@@ -343,6 +353,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   const pinnedLabels: ChartLabel[] = [];
   const labels: ChartLabel[] = [];
   let weight: RecordChartLayout['weight'] = null;
+  let matches: RecordChartLayout['matches'] = [];
   const also: string[] = [];
 
   /** One dot per entry, stacked up from `floor`. */
@@ -404,7 +415,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
     if (left.length > 0) also.push(`Also ${verb}: ${left.join(', ')}`);
   };
 
-  switch (view.kind) {
+  switch (view.found && actsAs(view) === 'all' ? 'all' : view.kind) {
     case 'all': {
       const foodTop = plotH - FOOD_H;
       const lanesTop = foodTop - lanes.length * laneH - 9;
@@ -442,6 +453,9 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
     case 'medicine':
       rowsAt(medicine, 'logged');
       break;
+    case 'found':
+      if (view.found) matches = matchesOf(view.found, weeks, { weekX, weekW, plotH });
+      break;
     case 'weight':
       weight = weightOf(input, { X, inRecord, plotH });
       break;
@@ -457,14 +471,33 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   }
 
   return {
-    width, plotH, weekW, contentW, firstDay, chapters, pinnedLabels, labels, weight, months,
+    width, plotH, weekW, contentW, firstDay, chapters, pinnedLabels, labels, weight, matches, months,
     also: also.length > 0 ? also.join('. ') : null,
     maxPan: Math.max(0, contentW - width),
-    minOffset: at(recordStart),
-    maxOffset: at(today),
+    minOffset: at(view.found ? view.found.range.fromDay : recordStart),
+    maxOffset: at(view.found ? view.found.range.toDay : today),
     hatches: weeks.filter((w) => w.hatched).map((w) => ({ x: weekX(w), y: 0, w: weekW, h: plotH })),
     visits: [...new Set(input.visitDays)].filter((day) => day >= firstDay && day <= today).sort().map(X),
   };
+}
+
+/** One bar per week that holds a match. Under *Noticed* every bar is one shade: how many looks
+ *  were answered is never drawn as a number (H-9). */
+function matchesOf(
+  found: FoundEntries,
+  weeks: readonly RecordWeek[],
+  g: { weekX: (w: RecordWeek) => number; weekW: number; plotH: number },
+): RecordChartLayout['matches'] {
+  const counts = weeks.map((w) => {
+    const range = weekInRange(w, found.range);
+    return range === null ? 0 : foundIn(found, range);
+  });
+  const most = Math.max(1, ...counts);
+  return counts.flatMap((n, i) => {
+    if (n === 0) return [];
+    const shade = found.filter.kind === 'noticed' ? 1 : MATCH_SHADE_FLOOR + (1 - MATCH_SHADE_FLOOR) * (n / most);
+    return [{ x: g.weekX(weeks[i]) + 1.4, y: g.plotH * 0.25, w: g.weekW - 2.8, h: g.plotH * 0.75, shade }];
+  });
 }
 
 const nextMonth = (first: string): string => `${shiftDay(first, 31).slice(0, 7)}-01`;
@@ -527,15 +560,19 @@ export function chartSpokenOf(input: RecordChartInput, day: string): string {
   const week = weeks.find((w) => day >= w.range.fromDay && day <= w.range.toDay);
   const caption = captionOf({ facts, weeks, chapters, view, views, day, today });
   if (!week || !caption) return '';
-  const inWeek = (d: string) => d >= week.range.fromDay && d <= week.range.toDay;
+  const within = view.found ? (weekInRange(week, view.found.range) ?? week.range) : week.range;
+  const inWeek = (d: string) => d >= within.fromDay && d <= within.toDay;
   const drawn: string[] = [];
-  if (view.kind === 'noticed' || view.kind === 'medicine') {
-    const words = view.kind === 'noticed' ? noticedRows(input, inWeek) : medicineRows(input, inWeek);
+  // Under a search the caption says whether it was found; what else the week holds is not it.
+  const spoken = view.found && view.found.search !== null ? 'found' : actsAs(view);
+  const one = view.found?.filter.kind === 'course';
+  if (spoken === 'noticed' || (spoken === 'medicine' && !one)) {
+    const words = spoken === 'noticed' ? noticedRows(input, inWeek) : medicineRows(input, inWeek);
     drawn.push(...words.rows.map((r) => r.text), ...words.also);
     // The caption prints nothing under Noticed, and the hatch is only ever seen.
-    if (view.kind === 'noticed' && week.hatched) drawn.push(drawn.length > 0 ? 'nothing else logged' : 'nothing logged');
+    if (spoken === 'noticed' && week.hatched) drawn.push(drawn.length > 0 ? 'nothing else logged' : 'nothing logged');
   }
-  if (view.kind === 'weight') {
+  if (spoken === 'weight') {
     drawn.push(...weighInsOf(input, inWeek).map((w) => `${w.text} on ${recordDay(w.day, today)}`));
   }
   for (const visit of [...new Set(input.visitDays)].filter((d) => inWeek(d) && d <= today).sort()) {
