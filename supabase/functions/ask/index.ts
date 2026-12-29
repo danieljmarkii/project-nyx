@@ -362,7 +362,14 @@ export async function runAskLoop(
       console.warn(`ask: Claude API ${res.status}`)
       return ended('llm_unavailable')
     }
-    const data = (await res.json()) as ClaudeResponse
+    let data: ClaudeResponse
+    try {
+      data = (await res.json()) as ClaudeResponse
+    } catch (err) {
+      // A reply cut off partway is a failed request: the warnings already read still go out.
+      console.warn('ask: Claude reply unreadable:', err instanceof Error ? err.message : String(err))
+      return ended('llm_unavailable')
+    }
     const blocks = (data.content ?? []).filter((b) => b.type === 'tool_use')
     if (blocks.length === 0) {
       // The model returned no tool call (shouldn't happen with tool_choice=any) → unsupported.
@@ -372,6 +379,16 @@ export async function runAskLoop(
     // Terminal tools win: if the model asked to answer or decline, handle that now.
     const terminal = blocks.find((b) => b.name === 'provide_answer' || b.name === 'decline')
     if (terminal) {
+      // A photo asked for in the same turn is never read, but what the record holds for it still counts.
+      const grounded = captured.length > 0
+      for (const b of blocks) {
+        if (b.name !== 'read_photo') continue
+        const plan = planPhotoRead(ctx, String((b.input?.event_id as string) ?? ''), liveReadsUsed)
+        const result = plan.action === 'run'
+          ? photoReadOutcome(plan.eventId, plan.eventType, plan.incidentType, 'unavailable')
+          : buildPhotoReadResult(plan)
+        captured.push({ name: 'read_photo', result: withStoredWarning(result, ctx) })
+      }
       if (terminal.name === 'decline') {
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
         const clarifier = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
@@ -383,7 +400,7 @@ export async function runAskLoop(
         return done(withWarningsInHand(said, captured, ctx, !wordsAllowed && !inItsWords))
       }
       // provide_answer — validate → maybe re-phrase → maybe template fallback.
-      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults))
+      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, grounded))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -477,7 +494,9 @@ function finalizeAnswer(
   generalEnabled: boolean,
   sawSafetyFinding: boolean,
   question: string,
-  visitResults: readonly VisitRecallResult[] = [],
+  visitResults: readonly VisitRecallResult[],
+  // The model saw at least one tool result. Not `captured`, which also holds photos it never heard back on.
+  grounded: boolean,
 ): AskAnswerBody {
   const petName = ctx.petName
   const input = terminal.input ?? {}
@@ -490,12 +509,12 @@ function finalizeAnswer(
   // An answer is "grounded" iff the model actually read ≥1 tool result this turn. An
   // ungrounded answer (no tool calls) is a general-knowledge answer — permitted only in
   // general mode (§7.5); otherwise it is the flag-off general deflection.
-  const isGeneral = captured.length === 0
+  const isGeneral = !grounded
 
   // An ungrounded answer is only permitted when general mode is on (§7.5); otherwise it is
   // the general deflection (the flag-off redirect, §7.4 #3) — never an unsourced opinion.
   if (isGeneral && !generalEnabled) {
-    return buildDeflection('general', petName)
+    return withWarningsInHand(buildDeflection('general', petName), captured, ctx, ctx.wordsAllowed !== true)
   }
 
   const mode: 'data' | 'general' = isGeneral ? 'general' : 'data'
@@ -518,9 +537,8 @@ function finalizeAnswer(
   let detailOut = detail
   const barred = featuredNonEscalatingRead(captured)
   const headlineCut = barred && mentionsPhotoAppearance(headline)
-  const detailCut = barred && mentionsPhotoAppearance(detail)
   if (headlineCut) headlineOut = SCRUBBED_READ_HEADLINE
-  if (detailCut) detailOut = ''
+  if (barred && mentionsPhotoAppearance(detail)) detailOut = ''
   // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
   const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {
@@ -562,8 +580,8 @@ function finalizeAnswer(
 
   // The photo read's owner-facing content is DETERMINISTIC (never the model's prose — the
   // §7.7 structural fix), built from every photo this question asked to read, the full un-redacted
-  // results, regardless of which tool the model featured. No call and no flag among them is left out.
-  const photo = photoLineFor(captured, ctx, headlineCut || detailCut || visitResults.length > 0)
+  // results, regardless of which tool the model featured. No call and no flag in hand is left out.
+  const photo = photoLineFor(captured, ctx, visitResults.length > 0)
   const photoLine = photo.line
   // A cut headline may have been the warning: the loudest one takes its place.
   if (headlineCut && photo.warnings.length > 0) headlineOut = photo.warnings[0].lead

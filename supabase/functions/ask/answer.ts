@@ -778,15 +778,15 @@ export function planPhotoRead(
  *  one" as a recount; being deterministic it can never drift to a wellness verdict). */
 function recountReadFacts(read: ProjectedRead): string {
   const f = read.fields
-  // Beside a call, what was not found is never said: a finished row can hold a call over a photo
-  // nothing read (a run the daily limit stopped writes one), and it would soften the call anyway.
-  const callStands = callWordsOf(read.tierWords) !== null
+  // What was not found is said only where the read looked for it and answered no: an unread photo leaves
+  // these empty and a doubtful one says unsure, on a finished row too (CUL-2209). Never beside a call.
+  const quiet = callWordsOf(read.tierWords) === null
   const parts: string[] = []
   if (read.incidentType === 'stool_normal' || read.incidentType === 'diarrhea') {
     if (f.stoolConsistency) parts.push(`${f.stoolConsistency.replace(/_/g, ' ')} stool`)
     if (read.flags.includes('stool_blood')) parts.push('with blood present')
     if (f.stoolMucusPresent === 'yes') parts.push('with mucus present')
-    if (!callStands && !read.flags.includes('stool_blood')) parts.push('with no blood flagged')
+    if (quiet && f.stoolBloodPresent === 'no') parts.push('with no blood flagged')
   } else {
     const desc: string[] = []
     if (f.colour) desc.push(f.colour.replace(/_/g, ' '))
@@ -794,9 +794,9 @@ function recountReadFacts(read: ProjectedRead): string {
     if (desc.length) parts.push(desc.join(' '))
     if (read.flags.includes('blood')) parts.push('with what looks like blood')
     if (read.flags.includes('foreign_material')) parts.push(read.fields.foreignMaterialNote ? `with ${read.fields.foreignMaterialNote}` : "with something that doesn't look like food")
-    if (!callStands && !read.flags.includes('blood') && !read.flags.includes('foreign_material')) parts.push('with no blood or foreign material flagged')
+    if (quiet && f.bloodPresent === 'none_visible' && f.foreignMaterialPresent === 'no') parts.push('with no blood or foreign material flagged')
   }
-  return parts.length ? `Logged as ${parts.join(', ')}.` : ''
+  return parts.length ? `Logged ${parts[0].startsWith('with ') ? '' : 'as '}${parts.join(', ')}.` : ''
 }
 
 /** Build the DETERMINISTIC owner-facing read line for a featured read_photo result. Never
@@ -969,12 +969,10 @@ export interface WarningInHand {
 /** Every warning Ask has in hand, one dated statement per entry, loudest first, then newest; all of
  *  them, so a softer call never stands in for a louder one. PRESENCE ONLY: never what was not found,
  *  since an entry can hold a call over a photo nothing read. A photo attempt that brought nothing back
- *  falls back to the read already stored. `from` picks the entries: every one the question opened, or
- *  only those whose photo it asked to read. */
+ *  falls back to the read already stored. */
 function warningsInHand(
   captured: readonly { name: string; result: unknown }[],
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
-  from: 'opened' | 'photos',
 ): WarningInHand[] {
   // Every entry this question opened, with the freshest read of it.
   const reads = new Map<string, ProjectedRead | null>()
@@ -986,8 +984,7 @@ function warningsInHand(
       for (const e of [...(r.events ?? []), r.event]) if (e) reads.set(e.id, reads.get(e.id) ?? e.cachedRead)
     }
   }
-  const photos = photosAsked(captured)
-  return [...reads].filter(([id]) => from === 'opened' || photos.has(id)).flatMap(([id, inHand]) => {
+  return [...reads].flatMap(([id, inHand]) => {
     const read = inHand ?? storedRead(ctx, id)
     if (!holdsWarning(read)) return []
     const call = callWordsOf(read.tierWords)
@@ -1032,7 +1029,7 @@ export function withWarningsInHand(
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
   wordsUnread: boolean,
 ): AskAnswerBody {
-  const warnings = warningsInHand(captured, ctx, 'opened')
+  const warnings = warningsInHand(captured, ctx)
   if (warnings.length === 0) return body
   return {
     ...body,
@@ -1041,30 +1038,40 @@ export function withWarningsInHand(
   }
 }
 
-/** A finished answer's photo line, and the warnings it carries (CUL-2209). `wordsCut`: some or all of
- *  the model's words were dropped (a visit, or a sentence the bar cut), so nothing else says a warning
- *  from an entry it only recalled, and those are listed too. While the model's words stand they carry
- *  their own recalled entries (rule 11), and this lists only the photos asked for. */
+/** A finished answer's photo line, and the warnings it carries (CUL-2209). Once a photo was asked for,
+ *  or the model's words were dropped whole beside a visit (`wordsDropped`), it lists every warning on every entry the
+ *  question opened. The entries only recalled count: "what did the last two look like" recalls the one
+ *  already read and asks for the photo of the other, and a quiet line about that one, with the model
+ *  silent on the first, reads as the answer to both. With no photo asked for and the model's words
+ *  standing, this says nothing: they carry what they recalled (rule 11). */
 export function photoLineFor(
   captured: readonly { name: string; result: unknown }[],
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone' | 'petName'>,
-  wordsCut: boolean,
+  wordsDropped: boolean,
 ): { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough'] } {
   const photos = photosAsked(captured)
-  const last = [...photos.values()].at(-1) ?? null
-  const warnings = warningsInHand(captured, ctx, wordsCut ? 'opened' : 'photos')
+  const warnings = photos.size > 0 || wordsDropped ? warningsInHand(captured, ctx) : []
   const tapThrough = warnings.length > 0 ? tapToWarnings(warnings) : null
-  const lastLine = last ? buildReadLine(last, ctx.petName) : null
-  // With several photos a line about one of them names its day, or it reads as the answer to them all.
-  const day = last && photos.size > 1 ? `${entryDay(ctx.events.find((e) => e.id === last.eventId), ctx.timezone)}: ` : ''
-  if (warnings.length === 0) return { line: lastLine && `${day}${lastLine}`, warnings, tapThrough }
-  const onlyThisOne = last !== null && photos.size === 1 && warnings.length === 1 && warnings[0].id === last.eventId
-  if (onlyThisOne && readCameBack(last)) return { line: lastLine, warnings, tapThrough }
-  // The warnings alone: a quiet photo beside them goes unsaid. An attempt that brought nothing back is
-  // said last, so the warning is never taken for what a new read found.
+  // Each photo's own line. With several a line names its day, or it reads as the answer to them all.
+  const lines = [...photos.values()].flatMap((r) => {
+    const own = buildReadLine(r, ctx.petName)
+    if (own === null) return []
+    const day = photos.size > 1 ? `${entryDay(ctx.events.find((e) => e.id === r.eventId), ctx.timezone)}: ` : ''
+    return [{ r, text: `${day}${own}` }]
+  })
+  const last = lines.at(-1) ?? null
+  // Every attempt that brought nothing back is said, so one photo's line never covers for another.
+  const unread = lines.filter((l) => !readCameBack(l.r))
+  if (warnings.length === 0) {
+    const said = last && readCameBack(last.r) ? [...unread, last] : unread
+    return { line: said.map((l) => l.text).join(' ') || null, warnings, tapThrough }
+  }
+  const onlyThisOne = last !== null && photos.size === 1 && warnings.length === 1 && warnings[0].id === last.r.eventId
+  if (onlyThisOne && readCameBack(last.r)) return { line: last.text, warnings, tapThrough }
+  // The warnings, and a quiet photo beside them goes unsaid. What was not read comes after, so a
+  // warning is never taken for what a new read found.
   const said = warnings.map((w) => [w.text, photos.has(w.id) ? w.readText : null].filter(Boolean).join(' '))
-  const outcome = last && !readCameBack(last) && lastLine ? `${day}${lastLine}` : null
-  return { line: [...said, outcome].filter(Boolean).join(' '), warnings, tapThrough }
+  return { line: [...said, ...unread.map((l) => l.text)].join(' '), warnings, tapThrough }
 }
 
 /** The entry's day where the pet lives, or no day at all when it can't be placed on one. */
@@ -1709,7 +1716,7 @@ export function buildDeflection(reason: DeflectionReason, petName: string, clari
     component: null,
     provenance: null,
     safetyLead: null, // set structurally by the I/O layer from the engine's live findings
-    readLine: null, // a deflection features no photo read
+    readLine: null, // withWarningsInHand adds what Ask already read
     followups,
     conversationCredited: false,
     generalMode: false,

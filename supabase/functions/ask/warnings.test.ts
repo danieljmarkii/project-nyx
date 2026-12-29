@@ -45,7 +45,7 @@ const recall = (id: string): [string, Row] => ['recall_event', { event_id: id }]
 const answer = (headline: string, detail = '', feature = 'read_photo'): Turn => [['provide_answer', { headline, detail, feature_tool: feature }]]
 const decline = (reason: string, clarifier?: string): Turn => [['decline', { reason, clarifier }]]
 
-async function run(world: World, ...script: Turn[]) {
+async function run(world: World, ...script: (Turn | 'cut off')[]) {
   const sent: string[] = []
   const invoked: string[] = []
   const ctx = {
@@ -67,6 +67,7 @@ async function run(world: World, ...script: Turn[]) {
   globalThis.fetch = ((_: unknown, init?: RequestInit) => {
     sent.push(String(init?.body))
     const turn = script[sent.length - 1] ?? []
+    if (turn === 'cut off') return Promise.resolve(new Response('{"content":[{"type":"tool_u'))
     return Promise.resolve(Response.json({ content: turn.map(([name, input], i) => ({ type: 'tool_use', id: `t${sent.length}-${i}`, name, input })) }))
   }) as typeof fetch
   console.warn = () => {}
@@ -146,6 +147,9 @@ Deno.test('two quiet photos: the line names the day it is about', async () => {
   const { body, line } = await run({ reads: [stored('a'), stored('b')] }, [photo('a'), photo('b')], answer('Both are in the record.'))
   assert.match(line, /^Dec 4, 2026: Logged as yellow, with no blood or foreign material flagged\./)
   assert.equal(body.headline, 'Both are in the record.')
+  // Asked for again, the first is the last one asked.
+  const again = await run({ reads: [stored('a'), stored('b')] }, [photo('a'), photo('b'), photo('a')], answer('Both are in the record.'))
+  assert.match(again.line, /^Dec 1, 2026: Logged as yellow/)
   // One photo asked for twice is one photo, and its line is what it was.
   const once = await run({ reads: [stored('a')] }, [photo('a'), photo('a')], answer('It is in the record.'))
   assert.match(once.line, /^Logged as yellow/)
@@ -159,10 +163,17 @@ Deno.test('a quiet photo that cuts the model\'s sentence does not lose the call 
   const detailOnly = await run({ reads }, [recall('a'), photo('b')], answer('It was on Friday.', 'The read on Tuesday says "Call your vet now".'))
   assert.equal(detailOnly.body.headline, 'It was on Friday.')
   assert.match(detailOnly.line, /Call your vet now/)
-  // The model's own words stand, so they carry it, and the photo keeps its own line.
-  const stands = await run({ reads }, [recall('a'), photo('b')], answer('Call your vet now about Tuesday.'))
-  assert.equal(stands.body.headline, 'Call your vet now about Tuesday.')
-  assert.match(stands.line, /^Logged as yellow/)
+  // The model's words stand, whether or not they carry the call: the code says it, and nothing about the quiet one.
+  for (const said of ['Call your vet now about Tuesday.', 'Biscuit vomited twice this month.']) {
+    for (const opened of [recall('a'), ['recent_events', { window: 'all', type: 'vomit' }] as [string, Row]]) {
+      const stands = await run({ reads }, [opened, photo('b')], answer(said))
+      assert.equal(stands.body.headline, said)
+      assert.equal(stands.line, 'Dec 1, 2026: Call your vet now.')
+      assert.deepEqual(stands.tap, ['a'])
+    }
+  }
+  // No photo asked for, so the model's words carry what they recalled.
+  assert.equal((await run({ reads }, [recall('a')], answer('Call your vet now about Tuesday.'))).body.readLine, null)
   // No warning anywhere: the headline is the fixed one.
   const quiet = await run({ reads: [stored('b')] }, [photo('b')], answer('The photo looks clear.'))
   assert.equal(quiet.body.headline, SCRUBBED_READ_HEADLINE)
@@ -258,6 +269,9 @@ Deno.test('beside a visit, where the model\'s words are dropped, every call in h
   assert.ok('visit' in body)
   assert.ok(line.startsWith(`Dec 1, 2026: Call your vet now. ${CALL_TEXT} Dec 8, 2026: Worth a call.`))
   assert.ok(line.endsWith(WORDS_UNREAD_LINE))
+  // No photo asked for: the recalled entry's call still outlives the words.
+  const recalled = await run({ reads, visit: true }, [['visit_summary', {}], recall('a')], answer('Call your vet now about Tuesday.'))
+  assert.equal(recalled.line, 'Dec 1, 2026: Call your vet now.')
   const declined = await run({ reads, visit: true }, [['visit_summary', {}], photo('a')], decline('clinical_judgment'))
   assert.ok('visit' in declined.body)
   assert.match(declined.line, /Call your vet now/)
@@ -271,4 +285,46 @@ Deno.test('one photo with a call: the call leads, and what was not found is neve
     assert.doesNotMatch(line, NOT_FOUND_WORDS)
     assert.equal(validateAnswer({ text: line, allowedNumerals: new Set(), mode: 'data' }).ok, true)
   }
+})
+
+Deno.test('what was not found is said only where the read answered no', () => {
+  const lineOf = (over: Partial<AskCachedReadRow>) => buildReadLine({ kind: 'read_photo', eventId: 'a', eventType: 'vomit', incidentType: 'vomit', status: 'cached', ranLiveRead: false, read: projectCachedRead(stored('a', over)) }, 'Biscuit')!
+  const stool = { incidentType: 'diarrhea', stoolConsistency: 'watery' }
+  // Never read, unsure of either, and a call the owner has since hidden over a photo nothing read.
+  const none = { colour: null, bloodPresent: null, foreignMaterialPresent: null }
+  for (const over of [
+    { ...none, status: 'uncertain', readText: "I couldn't read this photo." }, { bloodPresent: 'unsure' }, { foreignMaterialPresent: 'unsure' }, { bloodPresent: null },
+    { ...CALL, ...none, dismissedAt: '2026-12-02T00:00:00Z' }, { ...stool, stoolBloodPresent: null }, { ...stool, stoolBloodPresent: 'unsure' },
+  ]) assert.doesNotMatch(lineOf(over), NOT_FOUND_WORDS, JSON.stringify(over))
+  assert.match(lineOf({}), /with no blood or foreign material flagged/)
+  assert.match(lineOf({ ...stool, stoolBloodPresent: 'no' }), /^Logged as watery stool, with no blood flagged\./)
+  assert.match(lineOf({ colour: null, ...BLOOD }), /^Logged with what looks like blood\./)
+})
+
+Deno.test('every photo that was not read is said, wherever it was asked', async () => {
+  const world = { reads: [stored('a', { ...CALL, status: 'failed' }), stored('b'), stored('c', { status: 'failed' })], after: null }
+  for (const order of [['a', 'b', 'c'], ['c', 'a', 'b'], ['b', 'c', 'a']]) {
+    const { line } = await run(world, order.map(photo), answer('They are in the record.'))
+    assert.ok(line.startsWith(`Dec 1, 2026: Call your vet now. ${CALL_TEXT}`))
+    for (const day of ['Dec 1', 'Dec 8']) assert.ok(line.includes(`${day}, 2026: I couldn't read that photo just now`), `${order} ${day}`)
+    assert.doesNotMatch(line, NOT_FOUND_WORDS)
+  }
+  const quiet = await run(world, [photo('c'), photo('b'), photo('nope')], answer('They are in the record.'))
+  assert.match(quiet.line, /^Dec 8, 2026: I couldn't read that photo just now.*Dec 4, 2026: Logged as yellow/)
+})
+
+Deno.test('a photo asked for in the turn that ends the question still says its held call, unread', async () => {
+  for (const reads of [HELD, [stored('a', { ...CALL, ...BLOOD })]]) for (const end of [decline('clinical_judgment'), answer('It is in the record.')]) {
+    const { line, invoked } = await run({ reads }, [photo('a'), ...end])
+    assert.deepEqual(invoked, [])
+    assert.match(line, LEADS)
+  }
+  // The model read nothing, so its answer is still an ungrounded one.
+  assert.equal((await run({ reads: HELD }, [photo('a'), ...answer('It is in the record.')])).body.outcome, 'general')
+})
+
+Deno.test('a model reply cut off partway keeps the warnings already read', async () => {
+  const { body, line } = await run({ reads: [stored('a', CALL)] }, [photo('a')], 'cut off')
+  assert.equal(body.outcome, 'llm_unavailable')
+  assert.equal(line, 'Dec 1, 2026: Call your vet now.')
 })
