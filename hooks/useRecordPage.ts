@@ -152,7 +152,10 @@ export function useRecordPage(petId: string): RecordPage {
         if (owed.current) void reloadRef.current();
       } catch (e) {
         console.error('[record] rows failed:', e);
-        if (live(id)) setListFailed(true);
+        if (!live(id)) return;
+        // The entries that were up are not the ones asked for: they go, and the failure is said.
+        commit({ data, view, list: null });
+        setListFailed(true);
       }
     },
     [petId, commit],

@@ -20,31 +20,39 @@ const HALF = -LINE / 2;
 /** Wider than any column, so the stretch never runs past its range. */
 const FAR = 2000;
 
-export function ChartThread({ markerX, spineX }: { markerX: Animated.Value; spineX: number }) {
+interface Props {
+  /** The marker's place across the chart. */
+  markerX: Animated.Value;
+  /** Where the chart starts, and where the list's spine runs, both from the page's left edge. */
+  chartX: number;
+  spineX: number;
+}
+
+export function ChartThread({ markerX, chartX, spineX }: Props) {
   return (
     <View style={styles.box} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID="record-thread">
-      <Side markerX={markerX} spineX={spineX} side={1} />
-      <Side markerX={markerX} spineX={spineX} side={-1} />
+      <Side markerX={markerX} chartX={chartX} spineX={spineX} side={1} />
+      <Side markerX={markerX} chartX={chartX} spineX={spineX} side={-1} />
     </View>
   );
 }
 
-function Side({ markerX, spineX, side }: { markerX: Animated.Value; spineX: number; side: 1 | -1 }) {
+function Side({ markerX, chartX, spineX, side }: Props & { side: 1 | -1 }) {
   const moves = useMemo(() => {
     // How far out the marker stands on this side of the spine.
-    const out = Animated.multiply(Animated.subtract(markerX, spineX), side);
+    const out = Animated.multiply(Animated.subtract(markerX, spineX - chartX), side);
     return {
       opacity: out.interpolate({ inputRange: [BEND, BEND * 2], outputRange: [0, 1], extrapolate: 'clamp' }),
       bar: out.interpolate({ inputRange: [BEND * 2, FAR], outputRange: [0, FAR - BEND * 2], extrapolate: 'clamp' }),
       bend: out.interpolate({ inputRange: [BEND * 2, FAR], outputRange: [BEND, FAR - BEND], extrapolate: 'clamp' }),
     };
-  }, [markerX, spineX, side]);
+  }, [markerX, chartX, spineX, side]);
   return (
     <Animated.View style={[styles.side, { left: spineX, opacity: moves.opacity }]}>
       <View style={side === -1 ? styles.mirror : null}>
         <Animated.View style={[styles.bar, { transform: [{ translateX: BEND }, { scaleX: moves.bar }] }]} />
         <Bend d={`M0 ${HEIGHT}V${MID + BEND}Q0 ${MID} ${BEND} ${MID}`} />
-        <Animated.View style={[styles.bend, { transform: [{ translateX: moves.bend }] }]}>
+        <Animated.View style={[styles.slide, { transform: [{ translateX: moves.bend }] }]}>
           <Bend d={`M0 ${MID}Q${BEND} ${MID} ${BEND} ${MID - BEND}V0`} />
         </Animated.View>
       </View>
@@ -61,9 +69,11 @@ function Bend({ d }: { d: string }) {
 }
 
 const styles = StyleSheet.create({
-  box: { height: HEIGHT, overflow: 'hidden' },
+  // Quieter than the marker's own line, and one shade where the pieces meet.
+  box: { height: HEIGHT, overflow: 'hidden', opacity: 0.55 },
   side: { position: 'absolute', top: 0, width: 0, height: HEIGHT },
   mirror: { transform: [{ scaleX: -1 }] },
+  slide: { position: 'absolute', top: 0, left: 0 },
   bend: { position: 'absolute', top: 0, left: 0, marginLeft: HALF },
   bar: {
     position: 'absolute',

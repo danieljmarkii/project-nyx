@@ -320,6 +320,17 @@ describe('the page', () => {
     expect(router.push).toHaveBeenCalledWith({ pathname: '/event/[id]', params: { id: expect.stringMatching(/^vomit/), view: 'vomit' } });
   });
 
+  it('Weight: each weigh-in is a dot on the chart and a row that says it, with no chapter between them', async () => {
+    await open();
+    await pick('weight');
+    expect(screen.getAllByTestId('record-chart-weight-dots', { includeHiddenElements: true })).toHaveLength(1);
+    expect(screen.queryByTestId('record-chart-weight-ring', { includeHiddenElements: true })).toBeNull();
+    const rows = screen.getAllByTestId(/^spine-node-weight_check/).map((n) => textOf(n as unknown as RenderedNode));
+    expect(rows.length).toBeGreaterThan(0);
+    rows.forEach((r) => expect(r).toContain('8.8 lb'));
+    expect(screen.queryAllByTestId(/^record-chapter-/)).toEqual([]);
+  });
+
   it('a refused, picked at or part eaten meal is always its own row (criterion 8)', async () => {
     for (const [i, rating] of ['all', 'refused', 'all', 'picked', 'some', 'all', 'all'].entries()) meal(`today-${i}-${rating}`, at(TODAY, 1 + i).toISOString(), rating);
     await open();
@@ -492,6 +503,15 @@ describe('the place is kept (criterion 4)', () => {
     expect(screen.getByTestId('spine-node-late')).toBeTruthy();
   });
 
+  it('past midnight, a marker on today is on the new today', async () => {
+    await open();
+    jest.setSystemTime(at(shiftDay(TODAY, 4), 0, 5));
+    await comeBack();
+    jest.setSystemTime(at(TODAY, 12));
+    expect(text('record-caption')).toMatch(/Jan 24/);
+    expect(daysShown()[0]).toBe(shiftDay(TODAY, 4));
+  });
+
   it('a second tap on the tab goes to today, in the same view', async () => {
     await open();
     await pick('vomit');
@@ -557,6 +577,37 @@ describe('a read that fails, and a record with nothing in it', () => {
     fireEvent.press(screen.getByText('Try again'));
     await settle();
     expect(screen.queryAllByTestId(/^spine-node-vomit/).length).toBeGreaterThan(0);
+  });
+
+  it('a jump that cannot be read takes down the days it left, and opens where it was asked to', async () => {
+    await open();
+    mockFail = (sql) => sql.includes('look_outcome');
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    expect(daysShown()).toEqual([]);
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    mockFail = null;
+    fireEvent.press(screen.getByText('Try again'));
+    await settle();
+    expect(daysShown()[0] < '2026-11').toBe(true);
+  });
+
+  it('a visit and nothing else: the visit, never "Nothing logged yet" over it', async () => {
+    run(`INSERT INTO vet_visits (id, pet_id, visited_at, clinic_name, reason, channel) VALUES ('mv', ?, '2027-01-05', 'Riverside', 'First check', 'in_clinic')`, MOCHI.id);
+    usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
+    await open();
+    expect(screen.queryByTestId('record-empty')).toBeNull();
+    expect(text('record-only-before')).toMatch(/Mochi's record starts with the first log.*Vet visit/);
+  });
+
+  it('a look and nothing else: All says so, and Noticed holds it', async () => {
+    event('ml', 'check_in', at('2027-01-05', 20).toISOString(), MOCHI.id);
+    run(`INSERT INTO looks (id, event_id, pet_id, outcome, words, local_day, created_at) VALUES ('mll', 'ml', ?, 'observed', '["hiding"]', '2027-01-05', '2027-01-05T20:00:00Z')`, MOCHI.id);
+    usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
+    await open();
+    expect(screen.getByTestId('record-empty')).toBeTruthy();
+    await pick('noticed');
+    expect(screen.getByTestId('record-look-ml')).toBeTruthy();
   });
 
   it('nothing logged: the two icons, the first log line, and no chart', async () => {

@@ -7,6 +7,7 @@
 
 import { symptomViewsIn, type RecordView } from './recordViews';
 import { viewTallyOf, type RecordCountFacts } from './recordCounts';
+import { MIN_WEEKS } from './recordChart';
 import { CHART_WEEKS, type RecordWeek } from './recordWeeks';
 
 export const MINI_W = 46;
@@ -40,7 +41,8 @@ export function miniDrawingOf(input: {
   if (view.kind === 'weight' && !view.hasEntry) return { marks: [], ring: true };
   const weeks = input.weeks.slice(-CHART_WEEKS);
   const skipped = input.weeks.length - weeks.length;
-  const colW = MINI_W / CHART_WEEKS;
+  // The chart's own width of a week: a short record fills the box as it fills the chart.
+  const colW = MINI_W / Math.max(MIN_WEEKS, weeks.length);
   const x = (i: number): number => MINI_W - (weeks.length - i) * colW;
   /** Columns of a count by week, standing on `base` or hanging from it. */
   const columns = (counts: readonly number[], base: number, height: number, up: boolean): string => {

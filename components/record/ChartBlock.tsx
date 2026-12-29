@@ -80,7 +80,7 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, ref }: Props)
         </View>
         <RecordChart ref={chart} input={input} width={width - theme.space2 * 2} onDay={show} onSettle={onSettle} markerX={markerX} />
       </View>
-      <ChartThread markerX={markerX} spineX={RECORD_SPINE_X - theme.space2} />
+      <ChartThread markerX={markerX} chartX={theme.space2} spineX={RECORD_SPINE_X} />
     </View>
   );
 }

@@ -74,6 +74,7 @@ export function ViewShelf({ data, view, width, onPick }: Props) {
     <ScrollView
       ref={scroller}
       horizontal
+      style={styles.shelf}
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.row}
       accessibilityRole="radiogroup"
@@ -115,6 +116,8 @@ function Mini({ drawing, on }: { drawing: MiniDrawing; on: boolean }) {
 }
 
 const styles = StyleSheet.create({
+  // A sideways scroll fills the page's height unless told not to.
+  shelf: { flexGrow: 0, flexShrink: 0 },
   row: { paddingLeft: theme.space1, paddingRight: theme.space1, paddingVertical: theme.space0_5 },
   icon: {
     height: 58,

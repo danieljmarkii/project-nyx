@@ -25,7 +25,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { ChartBlock, type ChartBlockHandle } from './ChartBlock';
 import { RecordList, type RecordListHandle } from './RecordList';
 import { RecordSearch } from './RecordSearch';
-import { NothingLogged, RecordFailed, RecordWaiting } from './RecordStates';
+import { NothingLogged, OnlyBefore, RecordFailed, RecordWaiting } from './RecordStates';
 import { ViewShelf } from './ViewShelf';
 import { WarningStrip } from './WarningStrip';
 import { WrittenSummary } from './WrittenSummary';
@@ -93,6 +93,14 @@ function Page({ pet }: { pet: Pet }) {
     [pickView, today],
   );
 
+  // Past midnight a marker left on today is on today still.
+  const lastToday = useRef(today);
+  useEffect(() => {
+    const was = lastToday.current;
+    lastToday.current = today;
+    if (today !== null && was !== null && was !== today && chart.current?.day() === was) chart.current.moveTo(today);
+  }, [today]);
+
   // A second tap on the tab: today, in the view the owner is in.
   const navigation = useNavigation() as unknown as { isFocused: () => boolean; addListener: (event: 'tabPress', fn: () => void) => () => void };
   useEffect(
@@ -144,7 +152,7 @@ function Page({ pet }: { pet: Pet }) {
       <ViewShelf data={data} view={view} width={width} onPick={onPick} />
       <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} />
       {nothing && view.kind === 'all' ? (
-        <NothingLogged petName={petName} />
+        data.preRecord.length > 0 ? <OnlyBefore petName={petName} days={data.preRecord} today={data.today} /> : <NothingLogged petName={petName} />
       ) : (
         <RecordList ref={list} page={page} data={data} view={view} petName={petName} onLead={onLead} />
       )}
