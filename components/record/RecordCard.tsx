@@ -2,14 +2,20 @@
 // line two of them draw. A card with a screen behind it is one button that says all of it; a card
 // without one is plain, so nothing looks tappable that is not.
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import { shadows, theme } from '../../constants/theme';
 import { formatCount } from '../../lib/historyDays';
+import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 import { ThemedText } from '../ui/ThemedText';
 
 /** What the frame takes from a card's width: a drawing inside it is this much narrower. */
 export const CARD_INSET = theme.space2 * 2;
+
+/** At these text sizes a line's parts go under one another: side by side, its words would break. */
+export function useLargeText(): boolean {
+  return useWindowDimensions().fontScale >= STACK_FONT_SCALE;
+}
 
 interface Door {
   onPress: () => void;
@@ -49,15 +55,22 @@ export function CardNote({ children }: { children: string }) {
 
 /** A name, a bar as long as its share of the longest, and its count. */
 export function CountedLine({ label, tag, count, most, color }: { label: string; tag?: string; count: number; most: number; color: string }) {
+  const large = useLargeText();
+  const bar = (
+    <View style={styles.track}>
+      <View style={[styles.bar, { width: Math.max(BAR_MIN, (count / Math.max(1, most)) * BAR_W), backgroundColor: color }]} />
+    </View>
+  );
   return (
     <View style={styles.line} accessible accessibilityLabel={`${label}${tag ? `, ${tag}` : ''}, ${formatCount(count)}`}>
-      <ThemedText style={styles.lineLabel}>
-        {label}
-        {tag ? <ThemedText style={styles.lineTag}>{` · ${tag}`}</ThemedText> : null}
-      </ThemedText>
-      <View style={styles.track}>
-        <View style={[styles.bar, { width: Math.max(BAR_MIN, (count / Math.max(1, most)) * BAR_W), backgroundColor: color }]} />
+      <View style={styles.lineWords}>
+        <ThemedText style={styles.lineLabel}>
+          {label}
+          {tag ? <ThemedText style={styles.lineTag}>{` · ${tag}`}</ThemedText> : null}
+        </ThemedText>
+        {large ? bar : null}
       </View>
+      {large ? null : bar}
       <ThemedText style={styles.count}>{formatCount(count)}</ThemedText>
     </View>
   );
@@ -74,7 +87,8 @@ const styles = StyleSheet.create({
   title: { flexShrink: 1, fontSize: theme.textSM, lineHeight: theme.lineHeightSM, fontWeight: theme.weightMedium, color: theme.colorTextTertiary },
   note: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
   line: { flexDirection: 'row', alignItems: 'center', gap: theme.space1, minHeight: theme.space4 },
-  lineLabel: { flex: 1, fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
+  lineWords: { flex: 1, minWidth: 0, gap: theme.space0_5 },
+  lineLabel: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
   lineTag: { fontWeight: theme.weightRegular, color: theme.colorTextTertiary },
   track: { width: BAR_W },
   bar: { height: BAR_H, borderRadius: BAR_MIN },

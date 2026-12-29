@@ -102,7 +102,9 @@ describe('Not finished', () => {
       expect(m.refused + m.picked + m.someLeft + m.finished + m.unmarked).toBe(mealsOnly.length);
       expect(m.unmarked).toBe(mealsOnly.filter((r) => r.intakeRating === null).length);
       expect(m.finished).toBe(mealsOnly.filter((r) => r.intakeRating === 'most' || r.intakeRating === 'all').length);
-      expect(m.apart).toBe(rows.filter((r) => r.foodType === 'treat' && ['refused', 'picked', 'some'].includes(r.intakeRating ?? '')).length);
+      expect(m.apart.treats).toBe(rows.length - mealsOnly.length);
+      expect(m.apart.bowls).toBe(0);
+      expect(m.apart.left).toBe(rows.filter((r) => r.foodType === 'treat' && ['refused', 'picked', 'some'].includes(r.intakeRating ?? '')).length);
     }
   });
 
@@ -119,9 +121,9 @@ describe('Not finished', () => {
 
   it('a refused treat, and a refused bowl that was always down, are said even when they are all there is', () => {
     const down = [{ foodItemId: 'bowl', fromMs: at('2027-01-01', 0).getTime(), untilMs: Infinity }];
-    const m = notFinishedOf([meal(1, 'refused', { foodType: 'treat' }), meal(2, 'picked', { foodItemId: 'bowl' }), meal(3, null, { foodItemId: 'bowl' }), meal(4, null)], down, RANGE)!;
-    expect(m).toMatchObject({ refused: 0, picked: 0, unmarked: 1, apart: 2 });
-    expect(notFinishedNotes(m).join(' ')).toContain('2 treats or always available bowls marked refused');
+    const m = notFinishedOf([meal(1, 'refused', { foodType: 'treat' }), meal(2, 'picked', { foodItemId: 'bowl' }), meal(3, null, { foodItemId: 'bowl' }), meal(5, 'all', { foodItemId: 'bowl' }), meal(4, null)], down, RANGE)!;
+    expect(m).toMatchObject({ refused: 0, picked: 0, unmarked: 1, apart: { treats: 1, bowls: 3, left: 2 } });
+    expect(notFinishedNotes(m)).toEqual(['Counted apart from meals: 1 treat and 3 from an always available bowl.', '2 of these were marked refused, picked at or some left.']);
   });
 });
 
@@ -133,7 +135,7 @@ describe('Most logged foods', () => {
     const rows = ['a', 'a', 'a', 'b', 'b', 'c', 'd', 'e', 'f', null, 'gone'].map((id, i) => fed(i, id));
     const m = topFoodsOf(rows, NAMES, new Map(), RANGE)!;
     expect(m.foods.map((f) => [f.key, f.count, f.treat])).toEqual([['a', 3, false], ['b', 2, true], ['c', 1, false], ['d', 1, false]]);
-    expect(topFoodsNotes(m)).toBe('2 more foods logged. 2 entries name no food.');
+    expect(topFoodsNotes(m)).toBe('Of 11 meals and treats. 2 more foods logged. 2 entries name no food.');
   });
 
   it('a mixed bowl counts once for each food in it, and says so', () => {
@@ -141,7 +143,7 @@ describe('Most logged foods', () => {
     const bowls = new Map([['f1', { components: [part('a'), part('c'), part('a')] } as unknown as AppBowl]]);
     const m = topFoodsOf([fed(0, 'a'), fed(1, null)], NAMES, bowls, RANGE)!;
     expect(m.foods.map((f) => [f.key, f.count])).toEqual([['a', 2], ['c', 1]]);
-    expect(topFoodsNotes(m)).toBe('A mixed bowl counts once for each food in it.');
+    expect(topFoodsNotes(m)).toBe('Of 2 meals and treats. A mixed bowl counts once for each food in it.');
   });
 
   it('no food named anywhere is no card', () => {
@@ -171,6 +173,13 @@ describe('Last given', () => {
     ]);
     expect(line.last?.id).toBe('1');
     expect(lastGivenNote(line)).toBe('2 doses since not confirmed. 1 dose since missed or refused');
+  });
+
+  it('a whole and a part dose at one instant: the part is said, whichever was read first', () => {
+    for (const order of [['given', 'partial'], ['partial', 'given']]) {
+      const [line] = lines(order.map((a, i) => dose(`${i}`, '2027-01-02', 8, a)));
+      expect(line.last?.partial).toBe(true);
+    }
   });
 
   it('none given is never a date', () => {

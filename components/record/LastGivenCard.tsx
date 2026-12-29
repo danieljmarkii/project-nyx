@@ -8,7 +8,7 @@ import { theme } from '../../constants/theme';
 import type { MedicineLastGiven } from '../../lib/recordCards';
 import type { RecordView } from '../../lib/recordViews';
 import { ThemedText } from '../ui/ThemedText';
-import { RecordCard } from './RecordCard';
+import { RecordCard, useLargeText } from './RecordCard';
 import { LAST_GIVEN, lastGivenDate, lastGivenNote, medicineName } from './cardWords';
 
 export function LastGivenCard({ medicines, view, today }: { medicines: readonly MedicineLastGiven[]; view: RecordView; today: string }) {
@@ -21,6 +21,7 @@ export function LastGivenCard({ medicines, view, today }: { medicines: readonly 
 
 function Medicine({ medicine, view, today }: { medicine: MedicineLastGiven; view: RecordView; today: string }) {
   const { last } = medicine;
+  const large = useLargeText();
   const name = medicineName(medicine);
   const date = lastGivenDate(medicine, today);
   const note = lastGivenNote(medicine);
@@ -29,9 +30,10 @@ function Medicine({ medicine, view, today }: { medicine: MedicineLastGiven; view
     <>
       <View style={styles.words}>
         <ThemedText style={styles.name}>{name}</ThemedText>
+        {large ? <ThemedText style={styles.date} testID={`record-last-given-date-${medicine.key}`}>{date}</ThemedText> : null}
         {note !== null ? <ThemedText style={styles.note}>{note}</ThemedText> : null}
       </View>
-      <ThemedText style={styles.date}>{date}</ThemedText>
+      {large ? null : <ThemedText style={[styles.date, styles.dateBeside]}>{date}</ThemedText>}
       {last !== null ? <ChevronRight size={15} color={theme.colorTextDisabled} strokeWidth={2} /> : null}
     </>
   );
@@ -56,5 +58,7 @@ const styles = StyleSheet.create({
   words: { flex: 1, minWidth: 0 },
   name: { fontSize: theme.textMD, lineHeight: theme.lineHeightBody, color: theme.colorTextSecondary },
   note: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
-  date: { flexShrink: 1, textAlign: 'right', fontSize: theme.textMD, lineHeight: theme.lineHeightBody, fontWeight: theme.weightSemibold, color: theme.colorTextPrimary },
+  // Never so wide that the medicine's name is squeezed out.
+  dateBeside: { maxWidth: '45%', textAlign: 'right' },
+  date: { fontSize: theme.textMD, lineHeight: theme.lineHeightBody, fontWeight: theme.weightSemibold, color: theme.colorTextPrimary },
 });

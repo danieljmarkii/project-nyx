@@ -121,7 +121,7 @@ describe('a symptom', () => {
     expect(quarters).toBe(7);
     expect(card.getAllByTestId('record-time-dot', { includeHiddenElements: true })).toHaveLength(7);
     expect(card.getByText(/^7 of 8 vomits since/)).toBeTruthy();
-    expect(card.getByText("1 was found later or has only a rough time, so it isn't drawn.")).toBeTruthy();
+    expect(card.getByText("1 was found later or has no exact time, so it isn't drawn.")).toBeTruthy();
     fireEvent.press(screen.getByTestId('record-card-time-of-day'));
     expect(router.push).toHaveBeenCalledWith({ pathname: '/insights/[metric]', params: { metric: 'vomit' } });
   });
@@ -137,6 +137,21 @@ describe('a symptom', () => {
     expect(card.getByText(/count as one episode/)).toBeTruthy();
     fireEvent.press(screen.getByTestId('record-card-time-since-food'));
     expect(router.push).toHaveBeenCalledWith('/insights/timing');
+  });
+
+  it('a long gap that followed a refused bowl says so, on the card and to VoiceOver', async () => {
+    mockRaw.exec('DELETE FROM meals; DELETE FROM events');
+    for (let i = 0; i < 5; i++) {
+      meal(`ate${i}`, back(i), 6, 'all');
+      meal(`no${i}`, back(i), 12, 'refused');
+      event(`v${i}`, 'vomit', back(i), 12, 10);
+    }
+    await show('vomit');
+    const card = screen.getByTestId('record-card-time-since-food');
+    expect(num(within(card).getByTestId('record-band-long').props.children)).toBe(5);
+    expect(within(card).getByText(/^5 of the 5 episodes 6h or more after eating followed a refused meal\. /)).toBeTruthy();
+    expect(card.props.accessibilityLabel).toContain('followed a refused meal');
+    expect(within(card).queryByText(/count as one episode/)).toBeNull();
   });
 
   it('coughs and sneezes together have no one screen, so their card opens nothing', async () => {
@@ -170,7 +185,8 @@ describe('Eating', () => {
     expect(card.getByLabelText(`Some left, ${tally.notFinished}`)).toBeTruthy();
     expect(card.getByText('Of 4 meals: 2 not finished, 2 with no mark.')).toBeTruthy();
     expect(card.getByText("A meal with no mark isn't counted as finished.")).toBeTruthy();
-    expect(card.getByText(/^Not in these numbers: 1 treat/)).toBeTruthy();
+    expect(card.getByText('Not in these numbers: 1 treat.')).toBeTruthy();
+    expect(card.getByText('1 of these was marked refused, picked at or some left.')).toBeTruthy();
     const foods = within(screen.getByTestId('record-card-foods'));
     expect(foods.getByLabelText('Royal Canin · Rabbit, 4')).toBeTruthy();
     expect(foods.getByLabelText('Tiki · Tuna, treat, 1')).toBeTruthy();
@@ -185,7 +201,7 @@ describe('Eating', () => {
     await show('eating');
     const card = within(screen.getByTestId('record-card-not-finished'));
     expect(card.queryByLabelText(/^Refused/)).toBeNull();
-    expect(card.getByText(/^Counted apart from meals: 1 treat or always available bowl marked refused/)).toBeTruthy();
+    expect(card.getByText('Counted apart from meals: 1 from an always available bowl.')).toBeTruthy();
   });
 
   it('nothing marked as left: no card', async () => {
@@ -255,6 +271,15 @@ describe('a read that fails', () => {
     expect(screen.getByTestId('record-cards-failed')).toBeTruthy();
     quiet.mockRestore();
   });
+});
+
+it('at the largest text a medicine\'s date goes under its name, never beside it', async () => {
+  mockScale = 2;
+  event('d1', 'medication', back(1), 20);
+  run(`INSERT INTO medication_administrations (id, event_id, pet_id, adherence) VALUES ('a', 'd1', 'pet-1', 'missed')`);
+  await show('medicine');
+  expect(screen.getByTestId(/^record-last-given-date-/).props.children).toBe('None marked given');
+  expect(screen.getAllByText('None marked given')).toHaveLength(1);
 });
 
 it('at the largest text the cards stack, across the page', async () => {

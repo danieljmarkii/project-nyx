@@ -115,6 +115,8 @@ export interface LoggedFood {
 
 export interface TopFoodsModel {
   range: DayRange;
+  /** Every meal and treat they were counted over. */
+  entries: number;
   foods: readonly LoggedFood[];
   /** Foods logged and not listed. */
   more: number;
@@ -161,7 +163,7 @@ export function topFoodsOf(
   }
   if (byFood.size === 0) return null;
   const foods = [...byFood.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  return { range, foods: foods.slice(0, TOP_FOODS_SHOWN), more: Math.max(0, foods.length - TOP_FOODS_SHOWN), unnamed, mixed };
+  return { range, entries: meals.length, foods: foods.slice(0, TOP_FOODS_SHOWN), more: Math.max(0, foods.length - TOP_FOODS_SHOWN), unnamed, mixed };
 }
 
 async function readTopFoods(data: CardData): Promise<TopFoodsModel | null> {
@@ -190,15 +192,16 @@ export interface NotFinishedModel {
   finished: number;
   /** Meals with no mark: how much was eaten is not known. */
   unmarked: number;
-  /** Treats and always available bowls marked refused, picked at or some left: in no number
-   *  above, as in the day header, so they are said. */
-  apart: number;
+  /** What is in no number above, as in the day header, so it is said: treats, and meals from an
+   *  always available bowl, whatever their mark. `left` of the two were refused, picked at or
+   *  some left. */
+  apart: { treats: number; bowls: number; left: number };
 }
 
 /** The day header's own meals (`buildDayFacts`), split by their mark. Null when nothing was
  *  marked as left. */
 export function notFinishedOf(meals: readonly PopulationRow[], bowlsDown: FreeFedExclusion, range: DayRange): NotFinishedModel | null {
-  const out: NotFinishedModel = { range, refused: 0, picked: 0, someLeft: 0, finished: 0, unmarked: 0, apart: 0 };
+  const out: NotFinishedModel = { range, refused: 0, picked: 0, someLeft: 0, finished: 0, unmarked: 0, apart: { treats: 0, bowls: 0, left: 0 } };
   for (const row of meals) {
     const meal: AnalyticsMeal = {
       ms: Date.parse(row.occurredAt),
@@ -211,14 +214,15 @@ export function notFinishedOf(meals: readonly PopulationRow[], bowlsDown: FreeFe
     const marked = meal.intakeRating !== null;
     // The one predicate asks for a mark first, so an unmarked meal is placed by a stand-in.
     if (qualifyingIntakeMeals([marked ? meal : { ...meal, intakeRating: 'all' }], bowlsDown).length === 0) {
-      if (marked && (INTAKE_SCORE[row.intakeRating!] ?? FINISHED_SCORE) < FINISHED_SCORE) out.apart += 1;
+      out.apart[row.foodType === 'treat' ? 'treats' : 'bowls'] += 1;
+      if (marked && (INTAKE_SCORE[row.intakeRating!] ?? FINISHED_SCORE) < FINISHED_SCORE) out.apart.left += 1;
     } else if (!marked) out.unmarked += 1;
     else if (isFinishedMeal(meal)) out.finished += 1;
     else if (isRefusedMeal(meal)) out.refused += 1;
     else if (meal.intakeRating === 'picked') out.picked += 1;
     else out.someLeft += 1;
   }
-  return out.refused + out.picked + out.someLeft + out.apart === 0 ? null : out;
+  return out.refused + out.picked + out.someLeft + out.apart.left === 0 ? null : out;
 }
 
 async function readNotFinished(data: CardData): Promise<NotFinishedModel | null> {
@@ -255,7 +259,8 @@ export function lastGivenOf(data: Pick<CardData, 'facts' | 'today' | 'medicineNa
   return [...byMedicine]
     .map(([key, { name, doses }]) => {
       const went = doses.filter((d) => d.adherence === 'given' || d.adherence === 'partial');
-      const last = went.reduce<PopulationRow | null>((newest, d) => (newest === null || at(d) > at(newest) ? d : newest), null);
+      const last = went.reduce<PopulationRow | null>((newest, d) => (newest === null || at(d) > at(newest) || (at(d) === at(newest) && d.adherence === 'partial') ? d : newest), null);
+      // Two at one instant: the part dose is the one that has to be said.
       // One logged at the same minute is counted too: it may be a second dose.
       const later = doses.filter((d) => !went.includes(d) && (last === null || at(d) >= at(last)));
       return {

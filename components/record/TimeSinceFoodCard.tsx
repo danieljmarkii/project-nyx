@@ -1,15 +1,20 @@
 // How long after eating (CUL-3330; docs/nyx-record-requirements.md §2.5): the shipped timing
 // lane, its three counts and its own words, handed the model its screen reads. Nothing here
 // works out a time (Signals v2 G9).
+//
+// A LONG GAP AFTER A REFUSED BOWL SAYS SO, in the trial card's own sentence (CUL-1195). The gap is
+// timed from the last meal eaten, so without it a cat who turns dinner down and vomits minutes
+// later reads as one with an empty stomach.
 import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { theme } from '../../constants/theme';
 import { formatCount } from '../../lib/historyDays';
 import { timingBandLabel, timingNoneTimeableLine, timingSampleLine, timingUntimedLine, type TimingPanelModel } from '../../lib/patternsTiming';
+import { trialPhenotypeRefusalLine } from '../../lib/patternsTrial';
 import { TimingDistribution } from '../dashboard/TimingDistribution';
 import { ThemedText } from '../ui/ThemedText';
 import { CardNote, RecordCard } from './RecordCard';
-import { EPISODES_NOTE, TIME_SINCE_FOOD } from './cardWords';
+import { EPISODES_NOTE, TIME_SINCE_FOOD, spoken } from './cardWords';
 
 /** `entries` is how many vomits the view counts: the lane counts episodes, and says so. */
 export function TimeSinceFoodCard({ model, petName, entries }: { model: TimingPanelModel; petName: string; entries: number }) {
@@ -17,14 +22,15 @@ export function TimeSinceFoodCard({ model, petName, entries }: { model: TimingPa
   const bands = some ? model.bandRows.map((b) => ({ band: b.band, name: timingBandLabel(b.band, model.config), count: b.count })) : [];
   const notes = [
     some ? timingSampleLine(model) : timingNoneTimeableLine(petName, model.totalCount),
+    trialPhenotypeRefusalLine(model, model.config),
     some ? timingUntimedLine(model) : null,
-    entries !== model.totalCount ? EPISODES_NOTE : null,
+    entries > model.totalCount ? EPISODES_NOTE : null,
   ].filter((n) => n !== null);
   return (
     <RecordCard
       title={TIME_SINCE_FOOD}
       testID="record-card-time-since-food"
-      door={{ label: [...bands.map((b) => `${b.name}, ${formatCount(b.count)}`), ...notes].join('. '), hint: 'Opens the full timing distribution', onPress: () => router.push('/insights/timing') }}
+      door={{ label: spoken([...bands.map((b) => `${b.name}, ${formatCount(b.count)}`), ...notes]), hint: 'Opens the full timing distribution', onPress: () => router.push('/insights/timing') }}
     >
       {some ? <TimingDistribution model={model} /> : null}
       {bands.map((b) => (

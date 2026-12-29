@@ -9,8 +9,8 @@ import { formatCount } from '../../lib/historyDays';
 import type { TimeOfDayModel } from '../../lib/recordCards';
 import type { RecordView } from '../../lib/recordViews';
 import { ThemedText } from '../ui/ThemedText';
-import { CardNote, RecordCard } from './RecordCard';
-import { QUARTERS, TIME_OF_DAY, timeOfDayLine, untimedLine } from './cardWords';
+import { CardNote, RecordCard, useLargeText } from './RecordCard';
+import { QUARTERS, TIME_OF_DAY, spoken, timeOfDayLine, untimedLine } from './cardWords';
 
 const PLOT_H = 66;
 /** The most room one dot takes; a fuller hour draws smaller ones, never fewer. */
@@ -31,10 +31,11 @@ interface Props {
 export function TimeOfDayCard({ model, view, start, today, width }: Props) {
   const line = timeOfDayLine(model, view, start, today);
   const left = untimedLine(model);
+  const large = useLargeText();
   const quarters = QUARTERS.map((name, i) => ({ name, count: model.quarters[i] }));
   // Two kinds share this view and no one screen, so there is nothing to open.
   const metric = view.types.length === 1 ? view.types[0] : null;
-  const label = [line, model.timed > 0 ? quarters.map((q) => `${q.name}, ${formatCount(q.count)}`).join('; ') : null, left].filter((s) => s !== null).join('. ');
+  const label = spoken([line, model.timed > 0 ? quarters.map((q) => `${q.name}, ${formatCount(q.count)}`).join('; ') : null, left]);
   return (
     <RecordCard
       title={TIME_OF_DAY}
@@ -44,9 +45,9 @@ export function TimeOfDayCard({ model, view, start, today, width }: Props) {
       {model.timed > 0 ? (
         <>
           <Dots hours={model.hours} width={width} />
-          <View style={styles.quarters}>
+          <View style={large ? undefined : styles.quarters}>
             {quarters.map((q) => (
-              <View key={q.name} style={styles.quarter} accessible accessibilityLabel={`${q.name}, ${formatCount(q.count)}`}>
+              <View key={q.name} style={large ? styles.quarterLine : styles.quarter} accessible accessibilityLabel={`${q.name}, ${formatCount(q.count)}`}>
                 <ThemedText style={styles.quarterCount} testID={`record-quarter-${q.name}`}>{formatCount(q.count)}</ThemedText>
                 <ThemedText style={styles.quarterName}>{q.name}</ThemedText>
               </View>
@@ -81,6 +82,8 @@ function Dots({ hours, width }: { hours: readonly number[]; width: number }) {
 const styles = StyleSheet.create({
   quarters: { flexDirection: 'row' },
   quarter: { flex: 1, alignItems: 'center' },
+  // At the largest text four words no longer fit across, so each quarter is a line of its own.
+  quarterLine: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: theme.space1 },
   quarterCount: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, fontWeight: theme.weightSemibold, color: theme.colorTextPrimary, fontVariant: ['tabular-nums'] },
   quarterName: { fontSize: theme.textXS, lineHeight: theme.lineHeightXS, color: theme.colorTextTertiary, textAlign: 'center' },
 });

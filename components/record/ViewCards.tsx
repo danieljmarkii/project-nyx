@@ -26,6 +26,8 @@ import { TimeSinceFoodCard } from './TimeSinceFoodCard';
 import { TopFoodsCard } from './TopFoodsCard';
 
 const CARD_W = 282;
+/** How much of the next card shows at the narrowest width, so the scroll is plain. */
+const PEEK = theme.space4;
 const WAITING_H = 150;
 
 interface Answer {
@@ -76,7 +78,7 @@ export function ViewCards({ view, data }: { view: RecordView; data: RecordPageDa
   const has = (key: CardKey) => keys.includes(key) && models[key] != null;
   const shown = keys.filter(has);
   const stacked = shown.length < 2 || fontScale >= STACK_FONT_SCALE;
-  const width = stacked ? across : Math.min(CARD_W, across);
+  const width = stacked ? across : Math.min(CARD_W, across - PEEK);
   const draw: Record<CardKey, () => ReactNode> = {
     timeOfDay: () => <TimeOfDayCard model={models.timeOfDay!} view={view} start={facts.firsts.record ?? facts.range.fromDay} today={today} width={width - CARD_INSET} />,
     timing: () => <TimeSinceFoodCard model={models.timing!} petName={resolveRecordPetName(pets, data.petId)} entries={viewTallyOf(facts.days, facts.range, view).count ?? 0} />,
@@ -93,7 +95,7 @@ export function ViewCards({ view, data }: { view: RecordView; data: RecordPageDa
       ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{cards}</ScrollView>
       )}
-      {failed.length > 0 ? <FailedLine text="Couldn't load all of what goes here." onRetry={() => void retry()} testID="record-cards-failed" /> : null}
+      {failed.length > 0 ? <FailedLine text="Couldn't load everything here. The newest entries may be missing." onRetry={() => void retry()} testID="record-cards-failed" /> : null}
     </View>
   );
 }
