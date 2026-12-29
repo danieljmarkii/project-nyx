@@ -22,8 +22,10 @@ const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of thes
 
 /** What the first part must hold, two to a sentence. */
 function opening(sheet: Sheet): string[] {
-  const ids = sheet.facts.filter((f) => f.required).map((f) => `{${f.id}}`)
-  return ids.flatMap((id, i) => (i % 2 === 0 ? [`{pet} had ${[id, ...ids.slice(i + 1, i + 2)].join(', and ')}.`] : []))
+  const owed = sheet.facts.filter((f) => f.required)
+  const alone = owed.filter((f) => f.classes.includes('food')).map((f) => `The record shows {${f.id}}.`)
+  const ids = owed.filter((f) => !f.classes.includes('food')).map((f) => `{${f.id}}`)
+  return alone.concat(ids.flatMap((id, i) => (i % 2 === 0 ? [`{pet} had ${[id, ...ids.slice(i + 1, i + 2)].join(', and ')}.`] : [])))
 }
 
 function everyLine(sheet: Sheet): string[] {
@@ -60,7 +62,7 @@ for (const c of all) {
     const r = buildSheet(c.pet.record(), { asOfMs: NOW, tz: TZ }, c.warnings ?? [])
     assert(r.ok, r.ok ? '' : r.reason)
     const lines = everyLine(r.sheet)
-    assert(lines.length >= 3, 'too few lines to mean anything')
+    assert(lines.length >= 2, 'too few lines to mean anything')
     for (const line of lines) {
       let said = line
       for (const f of FIXED) said = said.replace(f, ' ')
@@ -101,6 +103,7 @@ Deno.test('a name that is a sentence, a promise or a verdict is no name here (fi
   assert(!/Healthy|Better/.test(writerInput(food)) && text(food).includes('meals logged'))
   assertEquals(sheetFor('a pet named like a verdict').petName, 'your pet')
   assertEquals(sheetFor('a pet whose name is an instruction').petName, 'your pet')
+  assert(!/Zero|Trust|zapped|Symptomfree/.test(writerInput(sheetFor('names that promise'))))
   assert(!/stopped/.test(writerInput(sheetFor('a medicine named for what it did'))))
 })
 

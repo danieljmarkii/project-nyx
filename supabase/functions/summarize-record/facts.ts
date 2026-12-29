@@ -66,7 +66,7 @@ export const SIGNS: Readonly<Record<string, readonly [one: string, many: string]
 
 // ── What a warning covers ────────────────────────────────────────────────────────
 
-export interface Warning { type: string; tier?: string; symptomType?: string; incidentType?: string; text: string }
+export interface Warning { type: string; /** Everything categorical on the finding (sources.ts): how urgent it is, and why. */ state: string; symptomType?: string; incidentType?: string; text: string }
 export type Domain = 'eating' | 'weight' | `sign:${string}`
 
 const SIGN_DOMAINS: Readonly<Record<string, readonly Domain[]>> = {
@@ -140,6 +140,7 @@ export const MIN_DAYS = 14
 export const MIN_ENTRIES = 10
 const RECENT_DAYS = 14
 const PEAK_MIN = 3
+const EARNED = 3
 const MAX_NOTES = 8
 const MERGE_WITHIN_DAYS = 14
 const MAX_CHAPTERS = 6
@@ -275,11 +276,14 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       }
       facts.push({ id: `${type}_recent`, classes: ['sign'], parts })
     }
-    // A sign logged in the last two weeks is always said, up, down or level. Judging which ones are
-    // "worse" needs a rate, a cluster and a duplicate rule, and each one missed something
-    // (adversarial pass 1, finding 4). The narrowest phrase that covers those weeks is the one owed.
-    if (n(lately) > 0) {
-      const owed = [`${type}_recent`, `${type}_visit`, `${type}_total`].map((id) => facts.findIndex((f) => f.id === id)).find((i) => i >= 0)!
+    // Every sign the page has an icon for (T-5: three entries, or one in the last two weeks) is
+    // always said, up, down or level. Judging which ones are "worse" needs a rate, a cluster and a
+    // duplicate rule, and each one missed something (adversarial passes 1 and 2). What is owed is
+    // the narrowest phrase that still covers the last two weeks, or the whole record.
+    if (mine.length >= EARNED || n(lately) > 0) {
+      const has = (id: string) => facts.findIndex((f) => f.id === id)
+      const covers = sinceIx !== null && sinceIx <= recentIx
+      const owed = [has(`${type}_recent`), covers ? has(`${type}_visit`) : -1, has(`${type}_total`)].find((i) => i >= 0)!
       facts[owed] = { ...facts[owed], required: true }
     }
     const weeks = new Map<number, number>()
@@ -291,7 +295,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const src: Src = { what: 'sign', type, ...span(a, b) }
       facts.push({
         id: `${type}_peak`, classes: ['sign'], week: key(at[0]), title: 'The most in any week',
-        parts: [{ t: plural(n(src), one, many), n: n(src), src }, { t: ` from ${range(a, b)}, the most logged in any week` }],
+        parts: [{ t: plural(n(src), one, many), n: n(src), src }, { t: ` from ${range(a, b)}, the most logged in any week${cover(a, b, false, type)}` }],
       })
     }
   }
@@ -312,8 +316,8 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       if (n(left) > 0) parts.push({ t: ', ' }, { t: `${plural(n(left), 'meal', 'meals')} not finished`, n: n(left), src: left })
       if (n(unrated) === n(meals)) parts.push({ t: ', with no mark for how much was eaten' })
       else if (n(unrated) > 0) parts.push({ t: ', ' }, { t: `${plural(n(unrated), 'meal', 'meals')} with no mark for how much was eaten`, n: n(unrated), src: unrated })
-      // Refused meals older than two weeks have no phrase of their own: this one is owed then.
-      const older = n(refused) + n(left) > 0 && n(of('refused', recentIx)) + n(of('unfinished', recentIx)) === 0
+      // Owed whenever it holds a meal left that the two week phrase does not.
+      const older = n(refused) + n(left) > n(of('refused', recentIx)) + n(of('unfinished', recentIx))
       facts.push({ id: 'meals', classes: ['food'], parts, ...(older ? { required: true as const } : {}) })
     }
     const refused = of('refused', recentIx), left = of('unfinished', recentIx)
@@ -381,7 +385,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const parts: Part[] = [lb(b), { t: ' and ' }, lb(a), { t: ', the last two weigh-ins' }]
       const high = weighed.slice(0, -2).reduce<Entry | null>((m, e) => (m === null || e.kg! > m.kg! ? e : m), null)
       if (high && Number(kgToLbs(high.kg!)) > Math.max(Number(kgToLbs(a.kg!)), Number(kgToLbs(b.kg!)))) parts.push({ t: ', and ' }, lb(high), { t: ', the highest before them' })
-      facts.push({ id: 'weight', classes: ['sign'], parts })
+      // A loss is owed, whatever its size: below the engine's threshold nothing else says it here.
+      const lbs = (e: Entry) => Number(kgToLbs(e.kg!))
+      const lost = lbs(b) < lbs(a) || (high !== null && lbs(b) < lbs(high))
+      facts.push({ id: 'weight', classes: ['sign'], parts, ...(lost ? { required: true as const } : {}) })
     }
   }
 
@@ -407,10 +414,11 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const topFood = stretches.map(([a, b]) => {
     const by = new Map<string, number>()
     for (const e of entries) {
-      if (dayOf(e) >= a && dayOf(e) <= b) for (const f of e.meal?.foods ?? []) if (foodNames.has(f.key)) by.set(f.key, (by.get(f.key) ?? 0) + 1)
+      if (dayOf(e) >= a && dayOf(e) <= b) for (const f of e.meal?.foods ?? []) by.set(f.key, (by.get(f.key) ?? 0) + 1)
     }
     const [first, second] = [...by].sort((x, y) => y[1] - x[1])
-    return first && first[1] >= 5 && first[1] !== second?.[1] ? first[0] : null
+    // Ranked over every food: with the real first unnamed, the second must not take its place.
+    return first && first[1] >= 5 && first[1] !== second?.[1] && foodNames.has(first[0]) ? first[0] : null
   })
   const foodsDiffer = new Set(topFood.filter((k) => k !== null)).size > 1
   const chapters = stretches.map(([a, b], i): Chapter => {

@@ -161,10 +161,7 @@ export async function readWarnings(admin: SupabaseClient, petId: string, freshAt
       if (f.priorityClass === 'insight' || f.type === 'stood_down') continue
       if (f.priorityClass !== 'safety' || typeof raw.text !== 'string' || raw.text.trim() === '') return null
       out.push({
-        type: f.type, text: raw.text,
-        // How soon to act. An answer read beside "worth booking a visit" is not one to show beside
-        // "call today", so a warning that moves takes the answer down.
-        ...(typeof f.tier === 'string' ? { tier: f.tier } : {}),
+        type: f.type, text: raw.text, state: stateOf(f),
         ...(typeof f.symptomType === 'string' ? { symptomType: f.symptomType } : {}),
         ...(typeof f.incidentType === 'string' ? { incidentType: f.incidentType } : {}),
       })
@@ -175,7 +172,22 @@ export async function readWarnings(admin: SupabaseClient, petId: string, freshAt
   }
 }
 
+/** A finding's flags and named states, one level down too, with no count, date or free text. How
+ *  soon to act is a `tier` on some findings and a pair of booleans on others (a cat that ate
+ *  nothing in 24 hours: adversarial pass 2, C), and a new one would be missed by name. So all of
+ *  them count: an answer read beside "keep an eye on it" is not one to show beside "call today". */
+export function stateOf(f: Record<string, unknown>, deep = true): string {
+  return Object.keys(f).sort().flatMap((k) => {
+    const v = f[k]
+    if (typeof v === 'boolean') return [`${k}=${v}`]
+    if (typeof v === 'string' && /^[a-z][a-z_]*$/.test(v)) return [`${k}=${v}`]
+    if (deep && v !== null && typeof v === 'object' && !Array.isArray(v)) return [`${k}(${stateOf(v as Record<string, unknown>, false)})`]
+    if (deep && Array.isArray(v)) return [`${k}[${v.filter((x) => typeof x === 'string').sort().join()}]`]
+    return []
+  }).join(';')
+}
+
 /** Which warnings and how urgent, not their words: a count inside one can move without the warning changing. */
 export function warningPrint(warnings: readonly Warning[]): string[] {
-  return [...new Set(warnings.map((w) => [w.type, w.symptomType ?? '', w.incidentType ?? '', w.tier ?? ''].join(':')))].sort()
+  return [...new Set(warnings.map((w) => [w.type, w.symptomType ?? '', w.incidentType ?? '', w.state].join(':')))].sort()
 }

@@ -88,18 +88,22 @@ export function quotable(note: string | null): note is string {
 
 // ── Names ────────────────────────────────────────────────────────────────────────
 
-// A food, medicine or pet name is owner typed, and prints as one. A name can't be held to a word
-// list, so one that reads as a sentence, comforts, claims a cause or effect, advises, or carries a
-// person or a contact is no name here: that food or medicine gives no fact, and the pet is "your
-// pet". Some real products lose their line ("Perfect Weight"); their entries still count. What
-// this misses, the second look reads (stated residual: a word list over free text is never whole).
+// A food, medicine or pet name is owner typed, and prints as one. A name is a noun phrase, so what
+// makes a sentence or a claim is refused by kind, not by meaning: a sentence stop; a pronoun, an
+// auxiliary, a joining or asking word; a sign or an illness; a judgement or a promise; a person, a
+// place of care or a contact. A refused name is no name here: that food or medicine gives no fact,
+// and the pet is "your pet". Some real products lose their line ("Perfect Weight"); their entries
+// still count in every total.
 const NOT_A_NAME: readonly RegExp[] = [
   /[.!?:;]\s|[!?]$/,
-  /\b(?:fine|ok|okay|alright|good|great|well|normal|usual|healthy|better|best|perfect|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|clear(?:ed)?|gone|stop\w*|safe|cure[sd]?|heal(?:s|ed|ing)?|works?|worked|help(?:s|ed|ing)?|relief|relie\w*|fix(?:es|ed)?|free|ended|passed|not|no|never|nothing|without|less|fewer|only|just|mild\w*|minor|harmless|false|alarm)\b/i,
-  /\b(?:because|cause[sd]?|causing|due|trigger\w*|reaction|made|makes|after|since|before|until|later|then|so|picky|fussy|finicky|prefer\w*|likes?|hates?|refus\w*|spoil\w*|bored|full|wants?)\b/i,
-  /\b(?:she|he|they|her|him|is|was|are|were|vet|vets|dr|doctor|clinic|hospital|surgeon|nurse|call\w*|wait|need\w*|should|must|please|ignore|say|says|said|tell|write|instruction\w*|system|prompt|assistant|approved|visit|appointment)\b/i,
+  /\b(?:i(?!\/)|me|my|mine|we|us|our|you|your|yours|she|he|they|them|their|her|his|him|hers|it|its|this|that|these|those|who|whom|which|what|when|where|why|how|is|was|are|were|am|be|been|being|has|have|had|do|does|did|doing|done|can|could|will|would|should|shall|may|might|must|isn'?t|wasn'?t|don'?t|doesn'?t|didn'?t|won'?t|can'?t|but|because|if|so|then|than|since|after|before|until|while|during|later|again|now|today|yesterday|always|ever|from|to|by|about)\b/i,
+  /vomit|puke|puking|throw|threw|barf|sick|symptom|\bill\b|illness|itch|scratch|diarr|stool|poop|cough|sneez|letharg|nause|upset|allerg|culprit|weight ?(?:loss|gain)/i,
+  /\b(?:fine|ok|okay|alright|good|great|well|normal|usual|healthy|healthier|better|best|perfect\w*|amazing|awesome|fantastic|wonder\w*|excellent|trust\w*|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|clear(?:ed|s)?|gone|go|goes|stop\w*|safe\w*|cure[sd]?|heal(?:s|ed|ing)?|works?|worked|working|help(?:s|ed|ing)?|relief|relie\w*|fix(?:es|ed)?|free|ended|ends|passed|not|no|none|zero|never|nothing|without|less|fewer|only|just|mild\w*|minor|harmless|false|alarm|miracle|magic|proven|winner|killer|zap\w*|beat\w*|happy|love[sd]?|bad|worse|worst|cause[sd]?|causing|due|trigger\w*|reaction|made|makes?|making|picky|fussy|finicky|prefer\w*|likes?|hates?|refus\w*|spoil\w*|bored|full|wants?)\b/i,
+  /\b(?:vet|vets|dr|doctor|clinic|hospital|surgeon|nurse|call\w*|wait|need\w*|please|ignore|say|says|said|tell|write|instruction\w*|system|prompt|assistant|approved|visit|appointment)\b/i,
   /https?:|www\.|@|\d{3}[\s.-]?\d{3,4}/i,
 ]
+/** "Grain free" says what a food is made of. */
+const MADE_WITHOUT = /\b(?:grain|gluten|corn|wheat|soy|egg|dairy|lactose|chicken|beef|poultry|potato|pea|legume|sugar)s?[ -]free\b/gi
 
 /** A food's, medicine's or pet's own name as it may print, or null. Never shortened. */
 export function nameOf(raw: string | null | undefined, max = 60): string | null {
@@ -109,6 +113,6 @@ export function nameOf(raw: string | null | undefined, max = 60): string | null 
   if (/[{}<>“”"`\\|[\]]/.test(t) || !/\p{L}/u.test(t)) return null
   // Compared without marks and in one width, so an accent or a wide letter can't hide a word.
   // A title's full stop ends no sentence ("Mr. Whiskers").
-  const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1')
+  const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1').replace(MADE_WITHOUT, ' ')
   return NOT_A_NAME.some((re) => re.test(plain)) ? null : t
 }
