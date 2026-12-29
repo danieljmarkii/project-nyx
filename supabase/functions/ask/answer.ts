@@ -81,6 +81,8 @@ import {
   type AskFeedingArrangementRow,
   type AskCachedReadRow,
   type ProjectedRead,
+  type RecalledEvent,
+  type DerivedFlag,
 } from './tools.ts'
 import {
   careClaimReason,
@@ -231,6 +233,9 @@ export interface AskAnswerBody {
    *  of every visit read this turn. Built by the server from the captured visit_summary results
    *  and the ids the model picked; never model prose. Absent when no visit was read. */
   visit?: VisitBlock | null
+  /** CUL-3456: true when notes could be read while this was written, so a suggestion in it may
+   *  quote one. The phone marks a tapped suggestion by it (`AskTurn.mayQuoteNotes`). */
+  notesReadable?: boolean
 }
 
 // ══════════════════════════════════════════════════════════════════════════════════
@@ -521,6 +526,18 @@ export const WORDS_UNREAD_LINE = "Notes you typed on entries aren't part of this
 export const WORDS_UNREAD_HEADLINE = "I can't see notes on entries."
 /** Stands where an earlier answer was, so the owner's questions keep their order. */
 export const EARLIER_ANSWER_WITHHELD = '(Earlier answer not shown.)'
+/** Stands where a tapped suggestion that may quote a note was (CUL-3456). A stub, never a gap: an
+ *  answer keeps a question before it, and the turn counts do not move. */
+export const EARLIER_QUESTION_WITHHELD = '(Earlier question not shown.)'
+
+/** What an earlier turn says to the model. Without a standing yes, nothing AI wrote while it could
+ *  read notes goes back: every earlier answer, and a tapped suggestion the phone marked. A turn with
+ *  no mark (a typed question, or any question from a build older than the mark) is the owner's own. */
+export function priorTurnContent(turn: AskTurn, wordsAllowed: boolean): string {
+  if (wordsAllowed) return turn.content
+  if (turn.role === 'assistant') return EARLIER_ANSWER_WITHHELD
+  return turn.mayQuoteNotes === true ? EARLIER_QUESTION_WITHHELD : turn.content
+}
 
 // A BARE denial, the whole sentence and nothing else. Anything more is kept, whatever it says about
 // notes: "Blood was noted, and he hasn't eaten since" is a warning (rls-privacy pass 2 lost it to a
@@ -906,6 +923,68 @@ export function featuredNonEscalatingRead(captured: { name: string; result: unkn
     return !isEscalation
   }
   return false
+}
+
+/** How loud each call is, loudest first; a flag with no call comes after them all. */
+const CALL_LOUDNESS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.label, DEFERENTIAL_ASK.label, TIER_WORDS.worth_a_call.label]
+const FLAG_WORDS: Readonly<Record<DerivedFlag, string>> = {
+  blood: 'what looks like blood',
+  foreign_material: "something that doesn't look like food",
+  stool_blood: 'blood in the stool',
+}
+
+/** A question that ended without the model's words (a stop, a failed request, a refused draft)
+ *  still says every warning Ask has in hand: it never goes missing with the sentence that would have
+ *  carried it (CUL-3456). One dated statement per entry, loudest first, then newest; all of them, so
+ *  a softer call never stands in for a louder one. PRESENCE ONLY: never what was not found, since an
+ *  entry can hold a call over a photo nothing read. With no warning in hand, nothing is added. A
+ *  fresh photo read that failed falls back to the read already stored. Sends nothing to the model. */
+export function withWarningsInHand(
+  body: AskAnswerBody,
+  captured: readonly { name: string; result: unknown }[],
+  ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
+  wordsUnread: boolean,
+): AskAnswerBody {
+  // Every entry this question opened, with the freshest read of it.
+  const reads = new Map<string, ProjectedRead | null>()
+  for (const c of captured) {
+    const r = (c.result ?? {}) as { eventId?: string | null; read?: ProjectedRead | null; event?: RecalledEvent | null; events?: RecalledEvent[] }
+    if (c.name === 'read_photo') {
+      if (r.eventId) reads.set(r.eventId, r.read ?? reads.get(r.eventId) ?? null)
+    } else if (c.name === 'recent_events' || c.name === 'recall_event' || c.name === 'last_symptom') {
+      for (const e of [...(r.events ?? []), r.event]) if (e) reads.set(e.id, reads.get(e.id) ?? e.cachedRead)
+    }
+  }
+  const warnings = [...reads].flatMap(([id, inHand]) => {
+    const stored = ctx.reads.find((r) => r.eventId === id)
+    const read = inHand ?? (stored ? projectCachedRead(stored) : null)
+    const call = callWordsOf(read?.tierWords ?? null)
+    const flags = read?.flags ?? []
+    if (call === null && flags.length === 0) return []
+    const event = ctx.events.find((e) => e.id === id)
+    // A call word this list does not rank is still a call: it goes first, never last.
+    const loudness = call === null ? CALL_LOUDNESS.length : CALL_LOUDNESS.indexOf(call)
+    const found = flags.length > 0 ? `Logged with ${flags.map((f) => FLAG_WORDS[f]).join(' and ')}.` : null
+    return [{ id, loudness, at: event?.occurredAt ?? '', text: `${entryDay(event, ctx.timezone)}: ${[call && `${call}.`, found].filter(Boolean).join(' ')}` }]
+  }).sort((a, b) => a.loudness - b.loudness || b.at.localeCompare(a.at))
+  if (warnings.length === 0) return body
+  return {
+    ...body,
+    readLine: [...warnings.map((w) => w.text), ...(wordsUnread ? [WORDS_UNREAD_LINE] : [])].join(' '),
+    provenance: { window: null, denominator: null, tapThrough: { kind: 'events', eventIds: warnings.map((w) => w.id) } },
+  }
+}
+
+/** The entry's day where the pet lives, or no day at all when it can't be placed on one. */
+function entryDay(event: AskDataContext['events'][number] | undefined, timezone: string | null): string {
+  const at = event ? new Date(event.occurredAt) : null
+  if (!event || !at || Number.isNaN(at.getTime()) || !timezone) return 'One entry'
+  try {
+    const day = new Intl.DateTimeFormat('en-US', { timeZone: timezone, month: 'short', day: 'numeric', year: 'numeric' }).format(at)
+    return event.occurredAtConfidence === 'witnessed' ? day : `Around ${day}`
+  } catch {
+    return 'One entry'
+  }
 }
 
 /** The deterministic, guaranteed-clean headline a photo-referencing model sentence is scrubbed
@@ -1509,6 +1588,8 @@ type DeflectionReason =
   | 'consent_off'
   | 'unsent_rows'
   | 'refused_rows'
+  | 'withheld_suggestion'
+  | 'consent_unconfirmed'
 
 /** The four-way plan contract's non-answer outcomes, rendered as designed deflections
  *  (§7.4). Never blank, never an error toast; every one offers a next step (the rundown,
@@ -1622,6 +1703,26 @@ export function buildDeflection(reason: DeflectionReason, petName: string, clari
         `An entry on this phone couldn't be saved.`,
         `I'd be answering about ${p} without it, so I won't guess. Open that entry and save it again, or remove it, then ask again. The vet-visit rundown works in the meantime.`,
         ['Put together a vet-visit rundown'],
+      )
+    case 'withheld_suggestion':
+      // CUL-3456: the owner tapped a suggestion written while Ask could read notes, and there is no
+      // yes now, so the question itself may quote one and was not sent. No chips: the way on is
+      // the owner's own words. 'unsupported' so every shipped build renders it.
+      return base(
+        'unsupported',
+        `I can't use that suggestion now.`,
+        `I wrote it when I could read your notes, so it may repeat one, and I can't confirm your yes to read them now. Nothing was sent. Type the question yourself and I'll answer from the rest of ${p}'s record.`,
+        [],
+      )
+    case 'consent_unconfirmed':
+      // CUL-3456: a yes this question was running on could not be confirmed again partway through,
+      // so no further request was made. True of a no and of a failed read, and of every yes Ask
+      // runs on; "nothing more", since an earlier request may have gone.
+      return base(
+        'unsupported',
+        `I stopped partway through that.`,
+        `I couldn't confirm what you've said AI can read, so I sent nothing more. Your choices are in Settings.`,
+        [],
       )
     case 'consent_off':
       // CUL-552 PR 2: the owner has not said yes to sending data to Anthropic (a recorded no,
@@ -1770,6 +1871,8 @@ export interface AskTurn {
   role: 'user' | 'assistant'
   content: string
   substantive?: boolean
+  /** CUL-3456: a suggestion the owner tapped, from an answer whose `notesReadable` was true. */
+  mayQuoteNotes?: boolean
 }
 
 /** Has this conversation already committed its free `ask_conversation` credit? True iff any

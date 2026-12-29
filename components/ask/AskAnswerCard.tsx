@@ -34,8 +34,9 @@ import { useHistoryTrialOffered } from '../../hooks/useHistoryTrialOffered';
 interface Props {
   body: AskAnswerBody;
   petName: string;
-  /** Send a follow-up question (a tapped follow-up chip). */
-  onAsk: (question: string) => void;
+  /** Send a follow-up question (a tapped follow-up chip). `mayQuoteNotes`: AI wrote it while it
+   *  could read notes (CUL-3456). */
+  onAsk: (question: string, mayQuoteNotes: boolean) => void;
   /** Open a provenance tap-through target (resolved to a router nav descriptor). */
   onTapThrough: (nav: AskNav) => void;
   /** Open a visit quote's source (CUL-3033). Absent, the quotes still render. */
@@ -116,7 +117,7 @@ export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQ
       {body.followups.length > 0 ? (
         <View style={styles.followups}>
           {body.followups.map((f, i) => (
-            <AskChip key={`${f}-${i}`} label={f} onPress={() => onAsk(f)} />
+            <AskChip key={`${f}-${i}`} label={f} onPress={() => onAsk(f, body.notesReadable === true)} />
           ))}
         </View>
       ) : null}

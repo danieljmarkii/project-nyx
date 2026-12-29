@@ -157,7 +157,7 @@ export default function AskScreen() {
   }, [messages.length, thinking]);
 
   const send = useCallback(
-    async (raw: string) => {
+    async (raw: string, mayQuoteNotes = false) => {
       const question = raw.trim();
       if (!question || thinking || !petId || consentDoor.settling) return;
 
@@ -201,7 +201,7 @@ export default function AskScreen() {
       // Snapshot the PRIOR turns before the optimistic push — the server takes the new
       // question separately and `conversation` as prior context only (D8/D9).
       const prior = useAskStore.getState().askTurns();
-      pushQuestion(question);
+      pushQuestion(question, mayQuoteNotes);
       const { conversation: asked } = useAskStore.getState();
 
       // Online-only (§3.2): offline, don't burn a round-trip — answer with the honest,
@@ -211,7 +211,7 @@ export default function AskScreen() {
         return;
       }
 
-      const res = await askQuestion({ petId, question, conversation: prior });
+      const res = await askQuestion({ petId, question, conversation: prior, mayQuoteNotes });
       // Ended while this was out: by ＋, a pet switch, or a no to AI reading notes, which this may quote.
       if (useAskStore.getState().conversation !== asked) return;
       if (!res.ok) {
@@ -427,7 +427,7 @@ function Conversation({
   thinking,
 }: {
   petName: string;
-  onAsk: (q: string) => void;
+  onAsk: (q: string, mayQuoteNotes: boolean) => void;
   onTapThrough: (nav: AskNav) => void;
   thinking: boolean;
 }) {

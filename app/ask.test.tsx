@@ -187,3 +187,25 @@ describe('Ask: an answer to a conversation that was ended', () => {
     expect(useAskStore.getState().askTurns()).toHaveLength(left);
   });
 });
+
+// CUL-3456: from the tap to the wire. A suggestion AI wrote while it could read notes is marked, as
+// the question and in the turns after it; a starter chip and a suggestion written without them are not.
+describe('Ask: a tapped suggestion that may quote a note', () => {
+  it.each([[true], [false], [undefined]])('notesReadable %s', async (notesReadable) => {
+    useAuthStore.setState({ user: { id: 'u' } } as never);
+    useAiConsentStore.setState({ userId: 'u', row: { granted: true, copyVersion: '', source: 'settings', decidedAt: '' } } as never);
+    mockedSuggestions.mockImplementation(() => ({ total: 1, chips: ['When did Nyx last vomit?'], hasLooks: false }));
+    (askQuestion as jest.Mock).mockResolvedValue({
+      ok: true,
+      answer: { outcome: 'answer', headline: 'Tuesday.', detail: '', substantive: true, component: null, provenance: null, safetyLead: null, readLine: null, followups: ['Was there blood?'], conversationCredited: true, generalMode: false, notesReadable },
+    });
+    render(<AskScreen />);
+    await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    await act(async () => { fireEvent.press(screen.getByText('When did Nyx last vomit?')); });
+    await act(async () => { fireEvent.press(screen.getByText('Was there blood?')); });
+    const marked = notesReadable === true;
+    expect((askQuestion as jest.Mock).mock.calls.map(([p]) => p.mayQuoteNotes)).toEqual([false, marked]);
+    const users = useAskStore.getState().askTurns().filter((t) => t.role === 'user');
+    expect(users.map((t) => t.mayQuoteNotes === true)).toEqual([false, marked]);
+  });
+});

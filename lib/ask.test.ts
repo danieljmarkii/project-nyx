@@ -193,7 +193,7 @@ describe('askQuestion — the network call', () => {
     mockedInvoke.mockResolvedValue({ data: { outcome: 'answer', headline: 'ok', detail: '', followups: [] }, error: null });
     const res = await askQuestion({ petId: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }] });
     expect(mockedInvoke).toHaveBeenCalledWith('ask', {
-      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false, renders_visit: true },
+      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false, renders_visit: true, question_may_quote_notes: false },
     });
     expect(res.ok).toBe(true);
   });
@@ -229,6 +229,18 @@ describe('askQuestion — the network call', () => {
     const res = await askQuestion({ petId: 'p1', question: 'q', conversation: [] });
     expect(sentFlags()).toEqual({ unsent_rows: true, refused_rows: false });
     expect(res.ok).toBe(true);
+  });
+
+  // CUL-3456: both halves of the mark on the wire. Either one lost switches the server's check off.
+  it('sends the mark on a tapped suggestion and on the turns, and reads notesReadable back', async () => {
+    mockedInvoke.mockResolvedValue({ data: { outcome: 'answer', headline: 'ok', detail: '', followups: [], notesReadable: true }, error: null });
+    const turn = { role: 'user' as const, content: 'Was there blood like you noted?', mayQuoteNotes: true };
+    const res = await askQuestion({ petId: 'p1', question: 'q', conversation: [turn], mayQuoteNotes: true });
+    expect((mockedInvoke.mock.calls[0][1] as { body: unknown }).body).toMatchObject({ question_may_quote_notes: true, conversation: [turn] });
+    expect(res).toMatchObject({ ok: true, answer: { notesReadable: true } });
+    for (const notesReadable of [false, undefined, 'true']) {
+      expect(parseAskResponse({ outcome: 'answer', headline: 'ok', notesReadable })).toMatchObject({ answer: { notesReadable: false } });
+    }
   });
 
   it('resolves to !ok on a transport error (never throws — the online-only designed state)', async () => {
