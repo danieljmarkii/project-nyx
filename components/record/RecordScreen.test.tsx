@@ -9,18 +9,14 @@ jest.mock('expo-file-system', () => ({ File: class {} }));
 /** What the server says of this pet's weigh-ins: some, none, or it cannot be reached. */
 let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
 let mockSession: object | null = {};
-const mockAsked = jest.fn();
 const mockFilters: unknown[][] = [];
 jest.mock('../../lib/supabase', () => {
   const query: Record<string, unknown> = {};
-  for (const k of ['select', 'eq', 'is', 'limit']) query[k] = (...args: unknown[]) => {
+  for (const k of ['select', 'eq', 'lte', 'limit']) query[k] = (...args: unknown[]) => {
     mockFilters.push([k, ...args]);
     return query;
   };
-  query.abortSignal = async () => {
-    mockAsked();
-    return mockServerWeighIns;
-  };
+  query.abortSignal = async () => mockServerWeighIns;
   return { supabase: { auth: { getSession: async () => ({ data: { session: mockSession } }) }, from: () => query } };
 });
 jest.mock('react-native-safe-area-context', () => ({
@@ -308,7 +304,6 @@ beforeEach(async () => {
   await seed();
   mockServerWeighIns = { data: [], error: null };
   mockSession = {};
-  mockAsked.mockClear();
   mockFilters.length = 0;
   mockFail = null;
   mockGate = null;
@@ -1339,27 +1334,34 @@ describe('the Weight view', () => {
     act(() => useAuthStore.setState({ user: null }));
   });
 
-  it('the server is asked once for a number, and never for a pet with none', async () => {
-    await openWeight(lbs(12.5));
+  it('the server is asked each time, for this pet\'s weigh-ins, and an old answer is never kept', async () => {
+    await openWeight(lbs(8.1));
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check']]));
+    // Another phone has since weighed the pet, back at the number that was typed.
+    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
     await pick('all');
     await pick('weight');
-    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
-    expect(mockAsked).toHaveBeenCalledTimes(1);
-    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check'], ['is', 'deleted_at', null]]));
-    // The answer is for that number: with no signal it still stands, and another number is asked about.
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
+  });
+
+  it('with no number on the profile the server is asked too; with no signal, what this phone has read stands', async () => {
+    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
+    await openWeight();
+    expect(text('record-weigh-ins-unread')).toContain('Weigh-ins haven’t loaded yet');
     mockServerWeighIns = { data: null, error: new Error('offline') };
     await pick('all');
     await pick('weight');
-    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
-    const other = { ...MOCHI, weight_kg: lbs(9) };
-    act(() => usePetStore.setState({ activePet: other, pets: [NYX, other] }));
-    await settle();
-    expect(screen.getByTestId('record-weigh-ins-unread')).toBeTruthy();
-    expect(mockAsked).toHaveBeenCalledTimes(2);
-    act(() => usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] }));
-    await settle();
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
-    expect(mockAsked).toHaveBeenCalledTimes(2);
+  });
+
+  it('one removed here, and others logged on another phone since: never "No weigh-ins yet"', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
+    mockServerWeighIns = { data: [{ id: 'w1' }, { id: 'x' }], error: null };
+    await openWeight(lbs(8.1));
+    expect(screen.queryByTestId('record-no-weigh-ins')).toBeNull();
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
   });
 
   it('the first weigh-in, saved from here: the new number is never called one typed at setup while the page re-reads', async () => {
@@ -1417,6 +1419,10 @@ describe('the Weight view', () => {
   });
 
   it('a Weight filter over a month follows this view: its first weigh-in is measured from the one before the month, by date', async () => {
+    // Corrected a second later, with both numbers on this phone and neither day in the month.
+    const at0 = at('2026-12-31', 12);
+    weigh('wrong', '2026-12-31', 97);
+    run('UPDATE events SET occurred_at = ?, created_at = ? WHERE id = ?', new Date(at0.getTime() - 1000).toISOString(), new Date(at0.getTime() - 1000).toISOString(), 'wrong');
     weigh('w1', '2026-12-31', 9.7);
     weigh('w2', '2027-01-01', 8.2);
     await openWeight();
@@ -1428,6 +1434,21 @@ describe('the Weight view', () => {
     await settle();
     expect(screen.queryByTestId('spine-node-w1')).toBeNull();
     expect(row('w2')).toContain('1.5 lb less than on Dec 31, 2026');
+  });
+
+  it('a correction whose number has not arrived, before the month: nothing is measured from what it may replace', async () => {
+    weigh('w1', '2026-12-31', 8.2);
+    event('late', 'weight_check', new Date(at('2026-12-31', 12).getTime() + 1000).toISOString(), MOCHI.id);
+    weigh('w2', '2027-01-01', 8.2);
+    await openWeight();
+    act(() => {
+      useHistoryScopeStore.getState().setFilter(MOCHI.id, { kind: 'type', type: 'weight_check' });
+      useHistoryScopeStore.getState().setWindow(MOCHI.id, { kind: 'month', month: '2027-01' });
+      useHistoryScopeStore.setState({ searchOpen: true });
+    });
+    await settle();
+    expect(row('w2')).toContain('8.2 lb');
+    expect(row('w2')).not.toMatch(/Same|than/);
   });
 
   it('a big loss, a big gain and no change wear one style', async () => {

@@ -7,7 +7,7 @@
 // has not read yet keeps the entries' placeholder; entries this phone never finished reading are
 // never said to be missing: the number is then shown as the profile's and nothing more.
 import { useEffect, useState } from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { theme } from '../../constants/theme';
 import { setupWeightText } from '../../lib/recordWeight';
 import { readProfileWeightIs, type ProfileWeightIs } from '../../lib/recordWeightReads';
@@ -48,7 +48,15 @@ export function WeightView({ petId, petName, setupKg }: Props) {
   }, [petId, setupKg, userId, hydrationTick, tries]);
   const openLogSheet = useUiStore((s) => s.openLogSheet);
   if (answer === null || answer.kg !== setupKg || answer.is === 'weighed') return <EntriesWaiting />;
-  if (answer.is === 'failed') return <RecordFailed onRetry={() => setTries((n) => n + 1)} />;
+  const log = <PrimaryButton label="Log a weight" onPress={() => openLogSheet('weight_check')} style={styles.button} testID="record-log-weight" />;
+  if (answer.is === 'failed') {
+    return (
+      <View style={styles.failed}>
+        <RecordFailed onRetry={() => setTries((n) => n + 1)} />
+        {log}
+      </View>
+    );
+  }
   const unread = answer.is === 'unread';
   // Not known to be typed, it is still the profile's number, and says no more than that.
   const setup = answer.is === 'removed' ? null : setupWeightText(setupKg);
@@ -77,13 +85,14 @@ export function WeightView({ petId, petName, setupKg }: Props) {
           </ThemedText>
         </>
       )}
-      <PrimaryButton label="Log a weight" onPress={() => openLogSheet('weight_check')} style={styles.button} testID="record-log-weight" />
+      {log}
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
   card: { marginHorizontal: theme.space2, marginTop: theme.space1 },
+  failed: { alignItems: 'center' },
   title: { fontFamily: theme.fontDisplay, fontSize: theme.textXL, lineHeight: theme.lineHeightXL, color: theme.colorTextPrimary },
   from: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextTertiary },
   number: { fontSize: theme.text2XL, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },

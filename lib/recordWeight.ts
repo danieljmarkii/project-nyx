@@ -13,7 +13,7 @@
 // at setup is not a weigh-in, so nothing here takes one.
 
 import type { DayNode } from './dayNodes';
-import { dayOfInstant, type PopulationRow } from './historyDays';
+import { dayOfInstant } from './historyDays';
 import type { HistoryRow } from './historyQueries';
 import { recordDay } from './recordDates';
 import type { WeightReading } from './weight';
@@ -45,18 +45,13 @@ export function weighInDifference(now: WeightReading, before: WeightReading, tod
 /**
  * Each weigh-in's difference, by reading. The first has none.
  *
- * `rows` are the weigh-ins loaded so far; `entries` is every entry in the record. A weigh-in whose
- * number has not reached this phone may be the correction of one beside it, so a reading is
- * measured only when everything under a minute from it is loaded with its number.
+ * `unread` is when each weigh-in whose number is not on this phone was taken, over the whole record.
+ * One may be the correction of a reading beside it, so a reading under a minute from one is not
+ * measured. `rows` are the weigh-ins on screen, one replaced within its minute among them.
  */
-function differencesOf(weighIns: readonly WeightReading[], rows: readonly HistoryRow[], entries: readonly PopulationRow[], today: string): ReadonlyMap<string, string> {
+function differencesOf(weighIns: readonly WeightReading[], rows: readonly HistoryRow[], unread: readonly string[], today: string): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
-  const valued = new Set(rows.flatMap((r) => (r.weight_kg == null ? [] : [r.id])));
-  const entered = entries.flatMap((e) => (e.eventType === 'weight_check' ? [{ id: e.id, ms: Date.parse(e.occurredAt) }] : []));
-  const unsure = (w: WeightReading) => {
-    const beside = entered.filter((e) => Math.abs(e.ms - Date.parse(w.occurredAt)) < SAME_WEIGH_IN_MS);
-    return beside.length > 1 && beside.some((e) => !valued.has(e.id));
-  };
+  const unsure = (w: WeightReading) => unread.some((at) => Math.abs(Date.parse(at) - Date.parse(w.occurredAt)) < SAME_WEIGH_IN_MS);
   const rowBetween = (a: WeightReading, b: WeightReading) =>
     rows.some((r) => {
       const row = { occurredAt: r.occurred_at, createdAt: r.created_at };
@@ -81,14 +76,15 @@ export function withWeighInWords(input: {
   nodes: ReadonlyMap<string, DayNode[]>;
   rows: ReadonlyMap<string, readonly HistoryRow[]>;
   weighIns: readonly WeightReading[];
-  entries: readonly PopulationRow[];
+  /** `RecordPageData.weighInsUnread`. */
+  unread: readonly string[];
   /** The Weight view: only there are the weigh-ins next to each other. */
   differences: boolean;
   today: string;
 }): Map<string, DayNode[]> {
   const { nodes, rows, weighIns, today } = input;
   const weighed = [...rows.values()].flat().filter((r) => r.event_type === 'weight_check');
-  const differences = input.differences ? differencesOf(weighIns, weighed, input.entries, today) : null;
+  const differences = input.differences ? differencesOf(weighIns, weighed, input.unread, today) : null;
   const out = new Map<string, DayNode[]>();
   for (const [day, list] of nodes) {
     const byId = new Map((rows.get(day) ?? []).filter((r) => r.event_type === 'weight_check').map((r) => [r.id, r]));

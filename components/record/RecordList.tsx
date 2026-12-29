@@ -100,7 +100,7 @@ const MORE_ROW = theme.hitTarget;
 
 export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
-  const { today, facts, items, weighIns } = data;
+  const { today, facts, items, weighIns, weighInsUnread } = data;
   // A date range on its own shows everything logged in it, as All does.
   const kind = actsAs(view);
   const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
@@ -124,8 +124,8 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
       timing: rows.timing,
       looks: kind === 'all' ? rows.looks : undefined,
     });
-    return withWeighInWords({ nodes, rows: days, weighIns, entries: facts.population, differences: kind === 'weight', today });
-  }, [rows, sections, kind, working, readingOff, weighIns, facts.population, today]);
+    return withWeighInWords({ nodes, rows: days, weighIns, unread: weighInsUnread, differences: kind === 'weight', today });
+  }, [rows, sections, kind, working, readingOff, weighIns, weighInsUnread, today]);
 
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
   const toggleRun = useCallback((id: string) => {

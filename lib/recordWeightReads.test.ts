@@ -1,8 +1,7 @@
 // The clock on the one question Record asks the server (CUL-3353). What each answer draws is held
 // over the real reads in components/record/RecordScreen.test.tsx.
 jest.mock('./db', () => ({
-  getWatermark: jest.fn(async (key: string) => (key === 'events' ? '2027-01-01T00:00:00Z' : null)),
-  setWatermark: jest.fn(),
+  getWatermark: jest.fn(async () => '2027-01-01T00:00:00Z'),
   getDb: () => ({ getFirstAsync: async () => null }),
 }));
 const mockGetSession = jest.fn();

@@ -94,6 +94,7 @@ it('says nothing about a number until it has been asked about, and nothing false
   screen.rerender(<WeightView petId="p1" petName="Juniper" setupKg={3} />);
   await act(async () => {});
   expect(screen.getByTestId('record-failed')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Log a weight' })).toBeTruthy();
   expect(screen.queryByText(/lb|isn’t a weigh-in|No weigh-ins/)).toBeNull();
   isAnswer.mockResolvedValue('typed');
   fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
