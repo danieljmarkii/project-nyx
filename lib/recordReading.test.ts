@@ -23,6 +23,7 @@ jest.mock('./supabase', () => ({
 }));
 
 import { RECORD_READING_COPY_VERSION, recordReadingCopy } from '../constants/aiConsentCopy';
+import { useAskStore } from '../store/askStore';
 import { useAuthStore } from '../store/authStore';
 import { loadRecordReading, saveRecordReading, useRecordReadingStore } from '../store/recordReadingStore';
 import { useRecordSummaryStore } from '../store/recordSummaryStore';
@@ -105,6 +106,32 @@ describe('the phone’s copy', () => {
     mockRead = async () => ({ data: dbRow(false), error: null });
     await loadRecordReading('u');
     expect(useRecordSummaryStore.getState().slot).toBeNull();
+  });
+
+  // CUL-3456: a tapped suggestion can quote a note, and is sent again as the owner's own question.
+  it('a yes taken back here or on another phone ends the open Ask conversation; a failed no and an owner with no yes keep it', async () => {
+    const talk = () => { useAskStore.getState().startNew(); useAskStore.getState().pushQuestion('Was there blood like you noted on Tuesday?'); };
+    const turns = () => useAskStore.getState().askTurns().length;
+    talk();
+    mockSaved = { data: null, error: { message: 'offline' } };
+    await saveRecordReading('u', false, 'settings');
+    await loadRecordReading('u');
+    expect(turns()).toBe(1);
+    mockSaved = { data: dbRow(false), error: null };
+    await saveRecordReading('u', false, 'settings');
+    expect(turns()).toBe(0);
+
+    mockRead = async () => ({ data: dbRow(true), error: null });
+    await loadRecordReading('u');
+    talk();
+    await loadRecordReading('u');
+    expect(turns()).toBe(1);
+    mockRead = async () => ({ data: dbRow(false), error: null });
+    await loadRecordReading('u');
+    expect(turns()).toBe(0);
+    talk();
+    await loadRecordReading('u');
+    expect(turns()).toBe(1);
   });
 
   it('a read that began before a write never puts the older answer back, and another account’s never lands', async () => {

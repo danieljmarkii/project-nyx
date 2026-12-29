@@ -4,8 +4,8 @@
 //
 // ALL OF IT IS ALWAYS IN REACH, the line about cause above all: where the entries are shorter than
 // the note it rises over the chart, and past that its sentence scrolls with that line still under it.
-import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, TouchableOpacity, View, type ScrollViewInstance } from 'react-native';
 import { X } from 'lucide-react-native';
 import { WRITTEN_BY_AI } from '../../constants/aiConsentCopy';
 import { shadows, theme } from '../../constants/theme';
@@ -30,6 +30,7 @@ export function ChartNote({ petId, note, asOfDay, today, onClose }: Props) {
   // It opens away from the chart, where VoiceOver's focus stays.
   useEffect(() => announceAfterFloor(spoken), [spoken]);
   const room = useRecordSummaryStore((s) => (s.room === null ? null : s.room - FOOT));
+  const sentence = useRef<ScrollViewInstance>(null);
   const [chart, setChart] = useState<number | null>(null);
   const [tall, setTall] = useState<number | null>(null);
   const rise = room === null || tall === null ? 0 : Math.max(0, tall - room);
@@ -41,7 +42,7 @@ export function ChartNote({ petId, note, asOfDay, today, onClose }: Props) {
         onLayout={(e) => setTall(e.nativeEvent.layout.height)}
         testID="record-chart-note"
       >
-        <ScrollView style={styles.sentence} bounces={false} persistentScrollbar>
+        <ScrollView ref={sentence} style={styles.sentence} onLayout={() => sentence.current?.flashScrollIndicators()} bounces={false} persistentScrollbar>
           <ThemedText style={styles.title} accessibilityRole="header">{note.title}</ThemedText>
           <SummaryText petId={petId} line={note.body} size="note" />
         </ScrollView>
