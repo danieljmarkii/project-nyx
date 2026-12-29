@@ -18,7 +18,7 @@ import {
   type SignalCacheRow,
 } from '../lib/signal';
 import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
-import { holdsWarning } from '../lib/signalKept';
+import { holdsWarning, raises } from '../lib/signalKept';
 import { QUIET_STRETCH_MS } from '../lib/signalWatching';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
 
@@ -150,10 +150,10 @@ function getLocalSignalContext(petId: string): LocalSignalContext {
   }
 }
 
-/** True when the row holds a warning Home can draw, one stored without its class included. An entry
- *  or a list it cannot read has nothing to draw, so it does not count here. */
+/** True when the row holds a warning, one stored without its class or its type included. Any other
+ *  entry or list it cannot read has nothing to draw, so it does not count here. */
 function warns(row: SignalCacheRow): boolean {
-  return holdsWarning({ ...row, findingsUnreadable: undefined, findings: row.findings.filter((f) => typeof f?.finding?.type === 'string') });
+  return holdsWarning({ ...row, findingsUnreadable: undefined, findings: row.findings.filter((f) => typeof f?.finding?.type === 'string' || raises(f)) });
 }
 
 // Home Signal surface state. CACHE-ONLY on open — reads the findings set the
@@ -271,7 +271,7 @@ export function useSignal(): SignalState {
           if (fromLast && !drawnRef.current && !(row && warns(row))) {
             heldBack = row;
             hold(row);
-            // No warning stood in the last row read, so one that lands next is an arrival, and spoken.
+            // No warning it could read stood in the last row, so one that lands next is an arrival, and spoken.
             if (resetPetRef.current === petId) setAnswered(true);
             return;
           }

@@ -175,6 +175,7 @@ describe('useSignal follows the row every screen shares', () => {
   describe('its own read fails, for a pet Home has not drawn', () => {
     const recheck = { rank: 1, text: 'placeholder', finding: { type: 'weight_recheck', priorityClass: 'insight' } };
     const correlation = { rank: 0, text: 'placeholder', finding: { type: 'food_symptom_correlation', priorityClass: 'insight' } };
+    const untyped = { rank: 0, text: 'placeholder', finding: { priorityClass: 'safety' } };
     const unclassed = { rank: 0, text: 'placeholder', finding: { ...warning.finding, priorityClass: undefined } };
 
     it.each([
@@ -206,6 +207,7 @@ describe('useSignal follows the row every screen shares', () => {
       ['a warning', [warning, steady]],
       ['a rise that is not safety class', [rising, steady]],
       ['a warning stored without its class', [unclassed, steady]],
+      ['a warning stored without its type', [untyped, steady]],
     ])('%s still draws, with its whole row', async (_loud, findings) => {
       await anotherScreenReads(PET_A.id, built(5, findings), fails);
       const { result } = await mount(useSignal);
@@ -248,13 +250,14 @@ describe('useSignal follows the row every screen shares', () => {
       }],
     ])('and when %s with its read hanging', (_when, sequence) => {
       it.each([
-        ['a warning stored without its class', [unclassed, steady], [unclassed, steady]],
-        ['a request to weigh again', [stoodDown, recheck], [recheck]],
-        ['a calm row, over a held request to weigh again', [stoodDown], []],
-      ])('%s from another screen shows what it asks', async (_what, lands, shown) => {
-        await anotherScreenReads(PET_A.id, built(5, [recheck]), fails);
+        ['a warning stored without its class', [], [unclassed, steady], [unclassed, steady]],
+        ['a warning stored without its type', [], [untyped, steady], [untyped, steady]],
+        ['a request to weigh again', [], [stoodDown, recheck], [recheck]],
+        ['a calm row, over a held request to weigh again', [recheck], [stoodDown], []],
+      ])('%s from another screen shows what it asks', async (_what, first, lands, shown) => {
+        await anotherScreenReads(PET_A.id, built(5, [stoodDown, ...first]), fails);
         const { result, focus } = await mount(useSignal);
-        expect(result.current.findings).toEqual([recheck]);
+        expect(result.current.findings).toEqual(first);
         server[PET_A.id] = hang;
         await sequence(focus, () => anotherScreenReads(PET_A.id, built(1, lands)));
         expect(result.current.findings).toEqual(shown);
