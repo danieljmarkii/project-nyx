@@ -12,7 +12,10 @@
 // path, and a client can hang its own meal, dose or weigh-in on an event id, or name a food it
 // does not own, because a foreign key check ignores RLS. So each child row carries its own
 // `pet_id` and one that is not this pet's is read as absent, and a food or medicine whose creator
-// is not this caller has no name here.
+// is not this caller gives nothing of its own here.
+//
+// NO FOOD'S NAME AND NO TRIAL'S PROTEIN IS READ (CUL-3445). A bowl's `food_label` and a medicine's name
+// are, for the key that counts one food or medicine as one; no fact is made of either (facts.ts).
 //
 // NEVER A PART RECORD. Each pull pages to its counted end (`fetchAll`, C-42); one that can't say
 // it reached it refuses the summary.
@@ -30,7 +33,7 @@ const first = <T>(v: One<T>): T | null => (Array.isArray(v) ? v[0] ?? null : v ?
 
 const LOOK_PARENT = 'check_in'
 
-interface FoodRow { id: string; brand: string | null; product_name: string | null; food_type: string | null; created_by_user_id: string | null }
+interface FoodRow { id: string; food_type: string | null; created_by_user_id: string | null }
 export interface EntryRow {
   id: string
   event_type: string
@@ -44,14 +47,13 @@ export interface EntryRow {
 interface CourseRow { id: string; medication_item_id: string | null; drug_name: string | null }
 interface BowlRow { id: string; food_item_id: string | null; active_from: string | null; active_until: string | null; created_at: string | null; ended_at: string | null }
 interface VisitRow { id: string; visited_at: string }
-interface TrialRow { id: string; started_at: string; ended_at: string | null; completed_at: string | null; target_duration_days: number | null; target_protein: string | null }
+interface TrialRow { id: string; started_at: string; ended_at: string | null; completed_at: string | null; target_duration_days: number | null }
 
 export function entryOf(r: EntryRow, who: { petId: string; uid: string }, courses: ReadonlyMap<string, CourseRow>, spans: ReturnType<typeof parseFreeFedIntakeSpans>): Entry | null {
   const ms = Date.parse(r.occurred_at)
   if (!Number.isFinite(ms)) return null
   const mine = <T extends { pet_id: string }>(v: One<T>): T | null => { const c = first(v); return c && c.pet_id === who.petId ? c : null }
   const own = (f: FoodRow | null): FoodRow | null => (f && f.created_by_user_id === who.uid ? f : null)
-  const label = (f: FoodRow | null) => (f ? `${f.brand ?? ''} ${f.product_name ?? ''}`.trim() || null : null)
   const e: Entry = { id: r.id, type: r.event_type, ms, note: r.notes }
   if (r.event_type === 'meal') {
     const m = mine(r.meals)
@@ -60,7 +62,7 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
       // A mixed bowl is one meal of several foods (T2): each was logged that day, so each counts
       // as logged, and a food's first day can be one it shared a bowl on.
       e.meal = {
-        foods: bowl.components.map((c) => ({ key: c.foodItemId ?? c.foodKey, name: c.food ? label(own(c.food)) : c.foodLabel })),
+        foods: bowl.components.map((c) => ({ key: c.foodItemId ?? c.foodKey, name: null })),
         treat: bowlFoodType(bowl.components.map((c) => own(c.food)?.food_type)) === 'treat',
         rating: m?.intake_rating ?? null, freeFed: false,
       }
@@ -68,7 +70,7 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
       const f = own(first(m?.food_items))
       const foodId = m?.food_item_id ?? null
       e.meal = {
-        foods: foodId ? [{ key: foodId, name: label(f) }] : [],
+        foods: foodId ? [{ key: foodId, name: null }] : [],
         treat: f?.food_type === 'treat', rating: m?.intake_rating ?? null, freeFed: isFreeFedIntakeMeal(foodId, ms, spans),
       }
     }
@@ -106,8 +108,8 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
     const [events, courses, bowls, visits, trials] = await Promise.all([
       fetchAll<EntryRow>('events', (r) => r.id, (from, to) => admin.from('events').select(
         'id, event_type, occurred_at, notes, ' +
-          'meals(pet_id, food_item_id, intake_rating, component_count, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
-          'meal_components(pet_id, id, position, food_item_id, food_label, share, share_source, amount_value, amount_unit, updated_at, deleted_at, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
+          'meals(pet_id, food_item_id, intake_rating, component_count, food_items(id, food_type, created_by_user_id)), ' +
+          'meal_components(pet_id, id, position, food_item_id, food_label, share, share_source, amount_value, amount_unit, updated_at, deleted_at, food_items(id, food_type, created_by_user_id)), ' +
           'weight_checks(pet_id, weight_kg), ' +
           'medication_administrations!medication_administrations_event_id_fkey(pet_id, medication_id, medication_item_id, adherence, medication_items(generic_name, created_by_user_id))',
         { count: 'exact' })
@@ -120,7 +122,7 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
       // visit-read: exam — "since the last visit" is the page's own window: a call or a text never starts it
       fetchAll<VisitRow>('vet_visits', (r) => r.id, (from, to) => admin.from('vet_visits').select('id, visited_at', { count: 'exact' })
         .eq('pet_id', petId).is('deleted_at', null).eq('channel', 'in_clinic').order('visited_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
-      fetchAll<TrialRow>('diet_trials', (r) => r.id, (from, to) => admin.from('diet_trials').select('id, started_at, ended_at, completed_at, target_duration_days, target_protein', { count: 'exact' })
+      fetchAll<TrialRow>('diet_trials', (r) => r.id, (from, to) => admin.from('diet_trials').select('id, started_at, ended_at, completed_at, target_duration_days', { count: 'exact' })
         .eq('pet_id', petId).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
     ])
     if (![events, courses, bowls, visits, trials].every((p) => p.complete)) return null
@@ -134,7 +136,7 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
     return {
       petName: owned.petName, sex: owned.sex, entries: entries as Entry[],
       exams: visits.rows.map((v) => v.visited_at),
-      trials: trials.rows.map((t): Trial => ({ startedAt: t.started_at, endedAt: t.ended_at ?? t.completed_at, targetDurationDays: t.target_duration_days, protein: t.target_protein })),
+      trials: trials.rows.map((t): Trial => ({ startedAt: t.started_at, endedAt: t.ended_at ?? t.completed_at, targetDurationDays: t.target_duration_days })),
     }
   } catch {
     return null
@@ -170,8 +172,10 @@ export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: 
       if (!f || typeof f.type !== 'string') return null
       if (f.priorityClass === 'insight' || f.type === 'stood_down') continue
       if (f.priorityClass !== 'safety' || typeof raw.text !== 'string' || raw.text.trim() === '') return null
+      const text = unnamed(f, raw.text)
+      if (text === null) return null
       out.push({
-        type: f.type, text: raw.text, state: `${stateOf(f)};${agedOut(f, nowMs)}`,
+        type: f.type, text, state: `${stateOf(f)};${agedOut(f, nowMs)}`,
         ...(typeof f.symptomType === 'string' ? { symptomType: f.symptomType } : {}),
         ...(typeof f.incidentType === 'string' ? { incidentType: f.incidentType } : {}),
       })
@@ -180,6 +184,19 @@ export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: 
   } catch {
     return null
   }
+}
+
+/** A warning's words with no food or medicine named, for the second model (CUL-3445). The engine
+ *  prints a typed name in two sentences (`phrasing.ts` `templateIntakeDecline`, `careState.ts`
+ *  `sourceSentence`), and each has its own words for when there is none: those stand in. Null when a
+ *  food's name is there and that sentence is not: the warning is then unread. */
+export function unnamed(f: Record<string, unknown>, text: string): string | null {
+  const out = text.replace(/( vet started ).+( for it\.)/s, (all, a: string, b: string) => (all === `${a}the trial${b}` ? all : `${a}the medication${b}`))
+  const food = f.refusedFoodLabel
+  if (typeof food !== 'string' || food === '') return out
+  const said = `turned down ${food}, which`
+  if (out.includes(said)) return out.replace(said, 'turned down a food they usually finish, which')
+  return out.includes(food) ? null : out
 }
 
 /** A finding's flags and named states, one level down too, with no count, date or free text. How

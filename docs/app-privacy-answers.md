@@ -187,16 +187,18 @@ Both need the `ai_boundary` yes **and** the `record_reading` yes under today's w
 | `pet.name`, `pet.pronouns` (from the pet's sex) | "your pet's name, and whether to say she, he or they" |
 | Sign facts: counts, days, windows, possible repeats, days with entries | "counts and dates worked out from what you logged" |
 | Meal facts: meals, treats, refused, not finished, no mark, bowls left out, the last meal's day | the same line: "meals and treats and how much was eaten" |
-| Food facts: brand and product name, times logged, refused, first logged | "food and medicine names, as they are saved in the app" |
-| Medicine facts: drug name, doses logged, not given in full, unconfirmed, first logged | "medicines and doses" and the names line |
+| Food facts: the days a food was first logged | "counts and dates worked out from what you logged" |
+| Medicine facts: the day each was first logged, doses logged, not given in full, unconfirmed | the same line: "medicines and doses" |
 | Weight fact: the last two weigh-ins and a higher earlier one, with days | "weights and their dates" |
-| Trial facts: the protein in the trial's name, first and last day | "a diet trial's name and dates" |
+| Trial facts: first and last day | "a diet trial's name and dates" (the name is no longer sent) |
 | Chapter `from` and `to`, "since the last visit" windows (visits in the clinic only) | "the dates of vet visits" |
 | Note facts: up to eight short notes on symptoms (none while a warning shows) | "short notes you wrote on symptoms, word for word" |
-| `<warning>`: the live warnings' words (second look only) | "when a warning about your pet is showing, its words" |
+| `<warning>`: the live warnings' words, with any food or medicine they name replaced by plain words (second look only) | "when a warning about your pet is showing, its words" |
 | `<draft>`, `<broken_rules>`, `<lines>` | "the AI's own draft" |
 
-Never in it: a photo, a Noticed answer (`check_in` is excluded in the query), a note on a meal, dose, weigh-in or visit, an id, the owner's name or email, a clinic or vet's name.
+**No food, medicine or trial protein is named in either request since CUL-3445 (2026-12-30).** Policy §3 and the consent wording still list "food and medicine names" and a trial's name, so they say more than is sent; correcting them is the PM's.
+
+Never in it: a food's, medicine's or protein's name, a photo, a Noticed answer (`check_in` is excluded in the query), a note on a meal, dose, weigh-in or visit, an id, the owner's name or email, a clinic or vet's name.
 
 **What `ask` sends** (`index.ts` `runAskLoop`; results from `tools.ts`):
 

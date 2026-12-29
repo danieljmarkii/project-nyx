@@ -102,7 +102,7 @@ it('a meal this phone can’t show to be one says so, whichever part has not com
   expect(await unsure(`UPDATE food_items_cache SET food_type = NULL WHERE id = 't1'`)).toEqual([]);
 });
 
-it('every entry reads the same on both sides, but for names, which only the server prints', async () => {
+it('every entry reads the same on both sides, but for a food’s name, which only the phone reads', async () => {
   const spans = parseFreeFedIntakeSpans([{ foodItemId: 'f1', activeFrom: '2026-12-10', activeUntil: '2026-12-12', createdAt: T(10, 0), endedAt: T(12, 23) }]);
   const courses = new Map([['c1', { id: 'c1', medication_item_id: null, drug_name: ' Motozol ' }]]);
   const bare = (e: Entry) => ({ id: e.id, type: e.type, ms: e.ms, note: e.note, kg: e.kg, dose: e.dose, meal: e.meal && { ...e.meal, foods: e.meal.foods.map((f) => f.key) } });

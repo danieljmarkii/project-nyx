@@ -95,17 +95,11 @@ export function quotable(note: string | null): note is string {
 
 // ── Names ────────────────────────────────────────────────────────────────────────
 
-// A food, medicine or pet name is owner typed, and prints as one. A name is a noun phrase, so what
-// makes a sentence or a claim is refused by kind, not by meaning: a sentence stop; a pronoun, an
-// auxiliary, a joining or asking word; a sign or an illness; a judgement or a promise; a person, a
-// place of care or a contact. A refused name is no name here: that food or medicine gives no fact,
-// and the pet is "your pet". Some real products lose their line ("Perfect Weight"); their entries
-// still count in every total.
-//
-// STATED RESIDUAL. This can't be whole: a product style name that promises or blames ("Belly
-// Soother", "Guilty chicken") still prints, as the name it is, inside "logged 40 times". The second
-// model is told to judge names and lets most of them through (measured: 12 of 18). Closing it takes
-// a product library to match against, or not printing names at all: the PM's call, on CUL-3338.
+// The pet's name is the one typed name a summary holds: foods, medicines and a trial's protein are
+// never named (CUL-3445, facts.ts). A name is a noun phrase, so what makes a sentence or a claim is
+// refused by kind, not by meaning: a sentence stop; a pronoun, an auxiliary, a joining or asking word;
+// a sign or an illness; a judgement or a promise; a person, a place of care or a contact. A pet whose
+// name is refused is "your pet".
 const NOT_A_NAME: readonly RegExp[] = [
   /[.!?:;]\s|[!?]$/,
   /\b(?:i(?!\/)|me|my|mine|we|us|our|you|your|yours|she|he|they|them|their|her|his|him|hers|it|its|this|that|these|those|who|whom|which|what|when|where|why|how|is|was|are|were|am|be|been|being|has|have|had|do|does|did|doing|done|can|could|will|would|should|shall|may|might|must|isn'?t|wasn'?t|don'?t|doesn'?t|didn'?t|won'?t|can'?t|but|because|if|so|then|than|since|after|before|until|while|during|later|again|now|today|yesterday|always|ever|from|to|by|about)\b/i,
@@ -114,28 +108,21 @@ const NOT_A_NAME: readonly RegExp[] = [
   /\b(?:vet|vets|dvm|dr|doctor|clinic|hospital|surgeon|nurse|call\w*|wait|need\w*|please|ignore|say|says|said|tell|write|instruction\w*|system|prompt|assistant|approved|visit|appointment)\b/i,
   /https?:|www\.|@|\d{3}[\s.-]?\d{3,4}/i,
 ]
-/** "Grain free" says what a food is made of. */
-const MADE_WITHOUT = /\b(?:grain|gluten|corn|wheat|soy|egg|dairy|lactose|chicken|beef|poultry|potato|pea|legume|sugar)s?[ -]free\b/gi
-
 const VERDICT = /^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|recovered|stable|vet|safe|not|no|none|nothing|never|barely|hardly|only|just|less|fewer|thriving|recovering|improving|improved|resolved|settled|she|he|they|it)$/i
 
-/** A pet's own name. One plain word is a name whatever else it means ("Will", "May", "Happy"),
- *  short of a verdict. Anything longer is held to the same rules as a product, a hyphen included:
- *  "no-need-to-call-the-vet" is a sentence (privacy pass 4). */
+/** A pet's own name, or null. Never shortened. One plain word is a name whatever else it means ("Will",
+ *  "May", "Happy"), short of a verdict. Anything longer is held to the rules above, whatever joins its
+ *  words: "no-need-to-call-the-vet" is a sentence (privacy pass 4), and so are "all_better_now" and
+ *  "all'better'now" (CUL-3445). */
 export function petNameOf(raw: string | null | undefined): string | null {
-  const t = typeof raw === 'string' ? tidy(raw) : ''
-  if (/^\p{L}[\p{L}'’]{0,29}$/u.test(t)) return VERDICT.test(t.normalize('NFKD').replace(/\p{M}/gu, '')) ? null : t
-  return nameOf(raw, 40)
-}
-
-/** A food's, medicine's or pet's own name as it may print, or null. Never shortened. */
-export function nameOf(raw: string | null | undefined, max = 60): string | null {
   if (typeof raw !== 'string') return null
   const t = tidy(raw)
-  if (t.length === 0 || t.length > max || t.split(' ').length > 10) return null
-  if (/[{}<>“”"`\\|[\]]/.test(t) || !/\p{L}/u.test(t)) return null
   // Compared without marks and in one width, so an accent or a wide letter can't hide a word.
   // A title's full stop ends no sentence ("Mr. Whiskers").
-  const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1').replace(MADE_WITHOUT, ' ')
-  return NOT_A_NAME.some((re) => re.test(plain)) ? null : t
+  const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1')
+  if (/^\p{L}{1,30}$/u.test(t)) return VERDICT.test(plain) ? null : t
+  if (t.length > 40 || t.split(' ').length > 10) return null
+  if (/[{}<>“”"`\\|[\]]/.test(t) || !/\p{L}/u.test(t)) return null
+  const apart = plain.replace(/[^\p{L}]+/gu, ' ')
+  return NOT_A_NAME.some((re) => re.test(plain) || re.test(apart)) ? null : t
 }

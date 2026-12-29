@@ -8,7 +8,7 @@ import { RECORD_READING_COPY_VERSION } from './gate.ts'
 import { DAY_MS, makeHandler, MAX_AGE_MS } from './index.ts'
 import { logEvent } from './log.ts'
 import { callModel, SECOND_LOOK_MODEL, secondLookPasses, WRITER_MODEL } from './model.ts'
-import { stateOf } from './sources.ts'
+import { stateOf, unnamed } from './sources.ts'
 import { NOW, Pet, rowOf, TZ } from './pets.testutil.ts'
 
 type Row = Record<string, unknown>
@@ -77,7 +77,7 @@ class Query {
 const signal = (findings: unknown[], hours = 5): Row => ({ pet_id: PET, findings, generated_at: new Date(NOW - 3_600_000).toISOString(), expires_at: new Date(NOW + hours * 3_600_000).toISOString() })
 const WEIGHT = { rank: 0, text: '8.1 lb on Nov 14, down from 9.7 lb on Jun 15. Worth booking a vet visit.', finding: { type: 'weight_loss', priorityClass: 'safety' } }
 
-const DRAFT = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: ['You wrote {note_1}.', "{pet}'s record also lists {food_1}."], notes: [], chapters: [] }
+const DRAFT = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: ['You wrote {note_1}.', "{pet}'s record also lists {meals}."], notes: [], chapters: [] }
 const usual = () => new Pet().meals(90, 0).signs('vomit', [70, 60, 50, 45]).sign('vomit', 20, 'Yellow with foam').exam('2026-11-14')
 
 function scene(p: Pet = usual(), over: Partial<State> = {}): State {
@@ -140,7 +140,7 @@ Deno.test('writes a checked answer, and read returns it without a model call', a
   assertEquals(s.sent.map((x) => x.model), [WRITER_MODEL, SECOND_LOOK_MODEL])
   const row = stored(s)!
   assertEquals((row.note_quotes as Row[]).map((q) => q.quote), ['Yellow with foam'])
-  assert((row.facts as Row[]).slice(1).every((f) => ['vomit_visit', 'vomit_total', 'note_1', 'food_1'].includes(String(f.id))), 'a fact nobody cited was stored')
+  assert((row.facts as Row[]).slice(1).every((f) => ['vomit_visit', 'vomit_total', 'note_1', 'meals'].includes(String(f.id))), 'a fact nobody cited was stored')
   s.sent = []
   const r = await ask(s, 'read')
   assertEquals(r.body.ok, true)
@@ -180,7 +180,7 @@ Deno.test('with no yes on file, nothing of the owner’s is read, nothing is sen
 })
 
 Deno.test('a yes withdrawn, or a quoted note deleted, while the model writes: no further request and no row (B1)', async () => {
-  const refusedDraft = { ...DRAFT, more: ['{pet} is fine, {food_1}.'] }
+  const refusedDraft = { ...DRAFT, more: ['{pet} is fine, {meals}.'] }
   const quoted = (s: State) => mine(s).find((e) => e.notes === 'Yellow with foam')!
   const stops: [string, string, (s: State) => void][] = [
     ['the reading', 'consent_needed', (s) => { s.tables.ai_consent[1].granted = false }],
@@ -232,12 +232,13 @@ Deno.test('a mixed bowl: a component on another pet is absent, and another accou
     return s
   }
   const food = (id: string, name: string, owner = UID) => ({ food_item_id: id, food_label: name, food_items: { id, brand: null, product_name: name, food_type: 'meal', created_by_user_id: owner } })
-  const good = bowl([food('f1', 'Golden Hen'), food('f2', 'Fieldstone Rabbit')])
+  const good = bowl([food('f1', 'PLANTED Hen'), food('f2', 'PLANTED Rabbit')])
   assertEquals((await ask(good, 'write')).body.ok, true)
-  assert(/Golden Hen, logged \d+ times/.test(good.sent[0].body) && good.sent[0].body.includes('Fieldstone Rabbit'), 'the bowl is not read: the case is vacuous')
-  const bad = bowl([food('f1', 'Golden Hen'), food('f2', 'PLANTED food', OTHER), { ...food('f3', 'PLANTED bowl'), pet_id: OTHERS_PET }])
+  assert(good.sent[0].body.includes('foods first logged on Nov'), 'the bowl is not read: the case is vacuous')
+  const bad = bowl([food('f1', 'PLANTED Hen'), { ...food('f3', 'PLANTED bowl'), pet_id: OTHERS_PET }])
   assertEquals((await ask(bad, 'write')).body.ok, true)
-  assert(bad.sent[0].body.includes('Golden Hen') && !/PLANTED/.test(bad.sent.map((x) => x.body).join() + JSON.stringify(stored(bad))))
+  assert(bad.sent[0].body.includes('a food first logged on Nov'), 'another pet’s component was counted')
+  for (const x of [good, bad]) assert(!/PLANTED/.test(x.sent.map((y) => y.body).join() + JSON.stringify(stored(x))))
 })
 
 Deno.test('the exact columns read, so a new one is argued here', async () => {
@@ -246,15 +247,15 @@ Deno.test('the exact columns read, so a new one is argued here', async () => {
   const cols = (t: string) => [...new Set(s.calls.filter((c) => c.table === t && c.op === 'select').map((c) => c.columns))]
   assertEquals(cols('events'), [
     'id, event_type, occurred_at, notes, ' +
-    'meals(pet_id, food_item_id, intake_rating, component_count, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
-    'meal_components(pet_id, id, position, food_item_id, food_label, share, share_source, amount_value, amount_unit, updated_at, deleted_at, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
+    'meals(pet_id, food_item_id, intake_rating, component_count, food_items(id, food_type, created_by_user_id)), ' +
+    'meal_components(pet_id, id, position, food_item_id, food_label, share, share_source, amount_value, amount_unit, updated_at, deleted_at, food_items(id, food_type, created_by_user_id)), ' +
     'weight_checks(pet_id, weight_kg), ' +
     'medication_administrations!medication_administrations_event_id_fkey(pet_id, medication_id, medication_item_id, adherence, medication_items(generic_name, created_by_user_id))',
     'id, notes',
   ])
   assertEquals(['medications', 'feeding_arrangements', 'vet_visits', 'diet_trials', 'ai_signals', 'pets'].map(cols), [
     ['id, medication_item_id, drug_name'], ['id, food_item_id, active_from, active_until, created_at, ended_at'], ['id, visited_at'],
-    ['id, started_at, ended_at, completed_at, target_duration_days, target_protein'], ['findings, expires_at, generated_at'], ['id, user_id, name, sex'],
+    ['id, started_at, ended_at, completed_at, target_duration_days'], ['findings, expires_at, generated_at'], ['id, user_id, name, sex'],
   ])
 })
 
@@ -339,6 +340,36 @@ Deno.test('the second look reads the warning’s own words, and what the warning
   assert(s.sent[1].body.includes('8.1 lb on Nov 14'))
 })
 
+Deno.test('CUL-3445: a food or medicine a warning names is not named to the second model, and the rest of its words stand', async () => {
+  const eating = { type: 'intake_decline', priorityClass: 'safety', refusedFoodLabel: 'Belly $& Soother' }
+  const ate = 'Juniper just turned down Belly $& Soother, which Juniper normally eats, and hasn’t eaten well in 24 hours — call your vet today.'
+  const care = { type: 'symptom_worsening', symptomType: 'itch', priorityClass: 'safety', careState: { source: 'vet_started_course' } }
+  const said = 'Juniper’s itching, your vet knows. You said Juniper’s vet started Belly Soother for it. 3 since Dec 1.'
+  const s = scene()
+  s.tables.ai_signals = [signal([{ text: ate, finding: eating }, { text: said, finding: care }])]
+  s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assertEquals(s.sent.length, 2)
+  assert(!/Soother/.test(s.sent.map((x) => x.body).join()))
+  assert(s.sent[1].body.includes('just turned down a food they usually finish, which Juniper normally eats, and hasn’t eaten well in 24 hours — call your vet today.'))
+  assert(s.sent[1].body.includes('your vet knows. You said Juniper’s vet started the medication for it. 3 since Dec 1.'))
+  // Nothing else moves, and a name that is there but not where the engine puts it leaves the warning unread.
+  for (const t of ['You said Juniper’s vet started the trial for it.', 'Vomiting on 6 of the last 14 days.']) assertEquals(unnamed({}, t), t)
+  assertEquals(unnamed({ refusedFoodLabel: 'a' }, 'Juniper just turned down a, which Juniper normally eats.'), 'Juniper just turned down a food they usually finish, which Juniper normally eats.')
+  assertEquals(unnamed(eating, 'Juniper left the Belly $& Soother.'), null)
+})
+
+Deno.test('CUL-3445: an answer stored with a name in it goes at its first read', async () => {
+  const s = await written()
+  const row = stored(s)!
+  // As main wrote it: the same answer over a sheet that named the food, so another hash.
+  row.answer = JSON.parse(JSON.stringify(row.answer).replace('meals', 'Belly Soother meals'))
+  row.facts_hash = 'f'.repeat(64)
+  const r = await ask(s, 'read')
+  assertEquals(r.body, { ok: false, reason: 'facts_changed' })
+  assertEquals([stored(s), s.sent.length], [undefined, 0])
+})
+
 Deno.test('one line the second look objects to, or a reply it can’t trust, and nothing is written', async () => {
   const none = (n: number) => Array.from({ length: n }, (_, i) => ({ line: i + 1, problem: 'none' }))
   const looks: State['look'][] = [
@@ -360,7 +391,7 @@ Deno.test('one line the second look objects to, or a reply it can’t trust, and
 // ── The draft ────────────────────────────────────────────────────────────────────
 
 Deno.test('a draft that breaks a rule is thrown away, three times at most, and never stored', async () => {
-  const s = scene(undefined, { draft: { ...DRAFT, more: ['{pet} is fine, {food_1}.'] } })
+  const s = scene(undefined, { draft: { ...DRAFT, more: ['{pet} is fine, {meals}.'] } })
   assertEquals((await ask(s, 'write')).body, { ok: false, reason: 'rejected' })
   assertEquals(s.sent.map((x) => x.model), [WRITER_MODEL, WRITER_MODEL, WRITER_MODEL])
   assert(s.sent[1].body.includes('is not an allowed word'))
@@ -412,7 +443,6 @@ Deno.test('a stored answer goes, row and all, once its words are no longer true'
     ['the quoted note changed', 'quote_gone', (s) => { quoted(s).notes = 'Yellow' }],
     ['a counted entry deleted', 'facts_changed', (s) => { mine(s).filter((e) => e.event_type === 'vomit')[0].deleted_at = 'x' }],
     ['a counted entry moved', 'facts_changed', (s) => { mine(s).filter((e) => e.event_type === 'vomit')[0].occurred_at = '2026-12-01T15:00:00Z' }],
-    ['a food renamed', 'facts_changed', (s) => { for (const e of mine(s)) for (const m of (e.meals ?? []) as { food_items: Row }[]) m.food_items.product_name = 'Another' }],
     ['a late entry inside the span', 'facts_changed', (s) => { s.tables.events.push({ ...rowOf(new Pet().sign('vomit', 6).entries[0], PET, UID), id: 'late' }) }],
     ['a visit removed', 'facts_changed', (s) => { s.tables.vet_visits = [] }],
     ['an answer from other code', 'malformed', (s) => { (stored(s)!.answer as Row).version = 'record-0' }],
@@ -427,6 +457,12 @@ Deno.test('a stored answer goes, row and all, once its words are no longer true'
     assertEquals(stored(s), undefined, `${name}: the row stayed`)
     assertEquals(s.sent, [])
   }
+})
+
+Deno.test('a food renamed changes nothing: no answer holds its name (CUL-3445)', async () => {
+  const s = await written()
+  for (const e of mine(s)) for (const m of (e.meals ?? []) as { food_items: Row }[]) m.food_items.product_name = 'Another'
+  assertEquals((await ask(s, 'read')).body.ok, true)
 })
 
 Deno.test('a stored answer hides, and stays, when something newer would make it comfort', async () => {
@@ -659,7 +695,7 @@ Deno.test('no log line and no refusal holds a word of the owner’s, the model�
   try {
     const go = async (s: State, action = 'write') => { const r = await ask(s, action); if (!r.body.ok) said.push(JSON.stringify(r.body)) }
     await go(scene())
-    await go(scene(undefined, { draft: { ...DRAFT, more: ['PLANTED-DRAFT {food_1}.'] } }))
+    await go(scene(undefined, { draft: { ...DRAFT, more: ['PLANTED-DRAFT {meals}.'] } }))
     await go(scene(undefined, { status: 500 }))
     await go(scene(undefined, { look: () => ({ lines: 'PLANTED' }) }))
     for (const t of ['app_config', 'pets', 'ai_signals', 'events', 'record_summaries']) await go(scene(undefined, { fail: new Set([t]) }))
