@@ -11,11 +11,16 @@ const mockOnPull: { fn: ((table: string) => void) | null } = { fn: null };
 
 function mockQueryFor(table: string): unknown {
   mockOnPull.fn?.(table);
+  let counting = false;
   const q: Record<string, unknown> = {};
   for (const m of ['select', 'order', 'range', 'gte', 'eq', 'is', 'in', 'not', 'lte', 'limit', 'delete', 'or', 'lt']) q[m] = () => q;
+  q.select = (_columns: string, opts?: { head?: boolean }) => {
+    counting = opts?.head === true;
+    return q;
+  };
   q.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
     Promise.resolve(
-      mockFailing.has(table) ? { data: null, error: { message: 'Network request failed' } } : { data: [], error: null, count: mockCounts.get(table) ?? 0 },
+      mockFailing.has(table) || (counting && mockFailing.has(`${table}:count`)) ? { data: null, error: { message: 'Network request failed' } } : { data: [], error: null, count: mockCounts.get(table) ?? 0 },
     ).then(res, rej);
   return q;
 }
@@ -68,7 +73,7 @@ describe('pullToRefresh answers whether it read the server', () => {
     expect(await pullToRefresh()).toBe(true);
   });
 
-  it.each(['events', 'meals', 'vet_visits', 'notification_preferences', 'event_ai_analysis', 'food_items', 'medication_items'])(
+  it.each(['events', 'meals', 'vet_visits', 'notification_preferences', 'event_ai_analysis', 'food_items', 'medication_items', 'meals:count'])(
     'false when %s could not be read, and true again once it can',
     async (table) => {
       mockFailing.add(table);

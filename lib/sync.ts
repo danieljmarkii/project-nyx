@@ -5676,6 +5676,7 @@ async function reconcileByAbsence(db: Db, table: 'meals' | 'meal_components', st
     .select('id', { count: 'exact', head: true });
   if (countErr || count === null) {
     console.warn(`[hydrate] ${table} count failed, skipping absence pass:`, countErr?.message);
+    if (countErr) pullMisses += 1;
     return;
   }
   const remote = await fetchAllRows<{ id: string }>(table, 'id');
@@ -5713,6 +5714,7 @@ async function reconcileByAbsence(db: Db, table: 'meals' | 'meal_components', st
     const { data: still, error: checkErr } = await supabase.from(table).select('id').in('id', [...chunk, canary]);
     if (checkErr || !still) {
       console.warn(`[hydrate] ${table} absence re-check failed, skipping absence pass:`, checkErr?.message);
+      if (checkErr) pullMisses += 1;
       return;
     }
     const present = new Set((still as { id: string }[]).map((r) => r.id));
