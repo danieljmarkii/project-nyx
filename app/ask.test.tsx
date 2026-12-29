@@ -40,7 +40,9 @@ jest.mock('../lib/ask', () => ({
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import AskScreen from './ask';
-import { loadAskSuggestions } from '../lib/ask';
+import { askQuestion, loadAskSuggestions } from '../lib/ask';
+import { useAiConsentStore } from '../store/aiConsentStore';
+import { useAuthStore } from '../store/authStore';
 import { usePetStore } from '../store/petStore';
 import { useUiStore } from '../store/uiStore';
 import { useAskStore } from '../store/askStore';
@@ -149,5 +151,27 @@ describe('Ask — a log saved from the empty record’s door', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+// CUL-3456: a no to AI reading notes ends the conversation, and so does ＋. An answer still being
+// written then may quote a note, and its suggestions with it.
+describe('Ask: an answer to a conversation that was ended', () => {
+  const answer = { ok: true, answer: { headline: 'Late', detail: '', substantive: true } };
+  it.each([['ended', true, 0], ['left alone', false, 2]])('%s while it was out', async (_name, ended, left) => {
+    useAuthStore.setState({ user: { id: 'u' } } as never);
+    useAiConsentStore.setState({ userId: 'u', row: { granted: true, copyVersion: '', source: 'settings', decidedAt: '' } } as never);
+    mockedSuggestions.mockImplementation(() => ({ total: 1, chips: ['When did Nyx last vomit?'], hasLooks: false }));
+    let land: (v: unknown) => void = () => {};
+    (askQuestion as jest.Mock).mockImplementation(() => new Promise((r) => { land = r; }));
+    const view = render(<AskScreen />);
+    // The permission door answers from the yes in hand before anything can be sent.
+    await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    await act(async () => { fireEvent.press(screen.getByText('When did Nyx last vomit?')); });
+    expect(askQuestion).toHaveBeenCalledTimes(1);
+    view.unmount();
+    if (ended) act(() => useAskStore.getState().startNew());
+    await act(async () => { land(answer); });
+    expect(useAskStore.getState().askTurns()).toHaveLength(left);
   });
 });

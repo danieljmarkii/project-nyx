@@ -113,9 +113,24 @@ describe('the phone’s copy', () => {
     const talk = () => { useAskStore.getState().startNew(); useAskStore.getState().pushQuestion('Was there blood like you noted on Tuesday?'); };
     const turns = () => useAskStore.getState().askTurns().length;
     talk();
+    // Not read yet, so there may be a yes to take back.
+    mockSaved = { data: dbRow(false), error: null };
+    await saveRecordReading('u', false, 'settings');
+    expect(turns()).toBe(0);
+
+    // *Not now* with no answer on file, and a no said again.
+    talk();
+    await loadRecordReading('u');
+    for (let i = 0; i < 2; i++) {
+      useRecordReadingStore.getState().set('u', i === 0 ? null : (useRecordReadingStore.getState().row as null));
+      await saveRecordReading('u', false, 'backstop');
+      expect(turns()).toBe(1);
+    }
+
+    mockSaved = { data: dbRow(true), error: null };
+    await saveRecordReading('u', true, 'settings');
     mockSaved = { data: null, error: { message: 'offline' } };
     await saveRecordReading('u', false, 'settings');
-    await loadRecordReading('u');
     expect(turns()).toBe(1);
     mockSaved = { data: dbRow(false), error: null };
     await saveRecordReading('u', false, 'settings');

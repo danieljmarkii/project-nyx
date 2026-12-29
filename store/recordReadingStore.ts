@@ -77,12 +77,15 @@ export async function loadRecordReading(userId: string): Promise<void> {
 /** True when it landed. A no takes the summary off this phone at once; the database deletes the
  *  stored one (137 §3). */
 export async function saveRecordReading(userId: string, granted: boolean, source: AiConsentSource): Promise<boolean> {
+  const { userId: account, row: held } = useRecordReadingStore.getState();
   const row = await writeRecordReading(userId, granted, source);
   if (row === null) return false;
   writes += 1;
   if (!isCurrent(userId)) return true;
   useRecordReadingStore.getState().set(userId, row);
   if (row.granted) useRecordSummaryStore.getState().allowed();
+  // *Not now* by an owner known to have no yes takes nothing back, so their conversation stays.
+  else if (account === userId && (held === null || (held !== undefined && held !== 'unread' && !held.granted))) useRecordSummaryStore.getState().clear();
   else takeBack();
   return true;
 }
