@@ -53,6 +53,7 @@ const built = (hoursAgo: number, findings: unknown[]) => ({
 const rising = { rank: 0, text: 'placeholder', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial' } };
 const falling = { ...rising, finding: { ...rising.finding, comparisonDirection: 'fewer_during_trial' } };
 const steady = { rank: 1, text: 'placeholder', finding: { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', direction: 'flat' } };
+const stoodDown = { rank: 0, text: 'placeholder', finding: { type: 'stood_down', priorityClass: 'insight' } };
 const CALM = built(5, []);
 const WARNED = built(1, [warning]);
 
@@ -141,9 +142,18 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current.findings).toEqual([rising, steady]);
   });
 
+  it('so is a shortening gap, which this build has no type for', async () => {
+    const shortening = { rank: 0, text: 'placeholder', finding: { type: 'gap_shortening', priorityClass: 'insight' } };
+    await anotherScreenReads(PET_A.id, built(1, [shortening]));
+    const { result } = await mount(useSignal);
+    expect(result.current.findings).toEqual([shortening]);
+  });
+
   it.each([
     ['empty', []],
     ['falling', [falling, steady]],
+    ['stood down', [stoodDown]],
+    ['correlation', [{ rank: 0, text: 'placeholder', finding: { type: 'correlation', priorityClass: 'insight' } }]],
   ])('an old %s row never stands in for the first read of a pet Home has not drawn', async (_calm, findings) => {
     await anotherScreenReads(PET_A.id, built(5, findings));
     const { result } = await mount(useSignal);
@@ -218,6 +228,28 @@ describe('the banner about another pet follows it too', () => {
     const { result } = await mount(useCrossPetSafetyBanner);
     expect(result.current?.petId).toBe(PET_B.id);
     await anotherScreenReads(PET_B.id, built(-0.01, []));
+    expect(result.current).toBeNull();
+  });
+
+  it.each([['hangs', hang], ['fails', fails]])('and keeps saying it when Home is reopened and the next read %s', async (_how, reply) => {
+    await anotherScreenReads(PET_B.id, built(0, []), says(WARNED));
+    const { result, focus } = await mount(useCrossPetSafetyBanner);
+    server[PET_B.id] = reply;
+    await focus(false);
+    await focus(true);
+    expect(result.current?.petId).toBe(PET_B.id);
+    act(() => cancelPendingSignalRegens());
+    expect(result.current).toBeNull();
+  });
+
+  it('a read still out at a switch never brings back a banner about the pet now in front', async () => {
+    await anotherScreenReads(PET_B.id, WARNED);
+    let answer: (r: Reply) => void = () => {};
+    server[PET_B.id] = () => new Promise((r) => { answer = r; });
+    const { result } = await mount(useCrossPetSafetyBanner);
+    act(() => usePetStore.setState({ activePet: PET_B }));
+    await act(async () => answer({ data: WARNED, error: null }));
+    await settle();
     expect(result.current).toBeNull();
   });
 
