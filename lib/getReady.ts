@@ -640,7 +640,8 @@ function mergeIntake(
  * a row whose words firm to the call takes the call's place. Every row given comes back.
  */
 export function placeSafetyRows(rows: readonly WorthRaisingRow[], nowMs?: number): WorthRaisingRow[] {
-  // Stable: the Signal's rows arrive in this order, so only a row firmed since can move.
+  // Stable: the Signal's rows arrive in Home's order, so only a row firmed since can move, and two
+  // that tie on the ask and the kind keep the order they came in.
   const placed = rows
     .filter((r) => r.source === 'signal')
     .map((r) => placeOf(r, nowMs))
@@ -658,8 +659,17 @@ export function placeSafetyRows(rows: readonly WorthRaisingRow[], nowMs?: number
     );
     placed.splice(at === -1 ? placed.length : at, 0, d);
   }
-  // The trial's own safety row closes the band, as the build puts it.
-  return [...placed.map((p) => p.row), ...rows.filter((r) => r.source !== 'signal' && r.source !== 'intake')];
+  // The trial's own safety row closes the band, as the build puts it (vet-visits spec §4.1 B1,
+  // ruling 4), except that placing the rows again never lowers it: a cat's trial refusal asks for a
+  // call today, so a row that asks for less and stood under it stays under it (adversarial pass 1).
+  const out = placed.map((p) => p.row);
+  rows.forEach((row, i) => {
+    if (row.source === 'signal' || row.source === 'intake') return;
+    const under = new Set(rows.slice(i + 1));
+    const at = placed.findIndex((p) => p.urgency !== WARNING_URGENCY.call && under.has(p.row));
+    out.splice(at === -1 ? out.length : at, 0, row);
+  });
+  return out;
 }
 
 function placeOf(row: WorthRaisingRow, nowMs: number | undefined): PlacedRow {

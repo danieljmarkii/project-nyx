@@ -211,13 +211,36 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
 
   it('carryUnanswered: the same place when the Signal did not answer', () => {
     const out = carryUnanswered(page, answer({ rows: [TRIAL, COURSE], signalUnavailable: true }), clock(LATER));
-    expect(order(out)).toEqual(FIRMED);
+    // The trial row is the current answer's, so the carried card that only books joins under it.
+    expect(order(out)).toEqual(['PHOTO', 'CAT', 'BURDEN', 'TRIAL', 'BOOKS', 'Cerenia']);
     expect(atTheClock(out, clock(LATER)).rows).toEqual(out.rows);
   });
 
   it('a call read earlier is not printed under a current row that asks for less', () => {
     const out = carryUnanswered(page, answer({ rows: [device(1)], signalUnavailable: true }), clock(LATER));
     expect(order(out)).toEqual(['PHOTO', 'CAT', 'BURDEN', 'DEVICE', 'BOOKS']);
+  });
+
+  // Adversarial pass 1: the trial's refusal row asks for a call today, and a rebuild that lost the
+  // Signal put a carried card that only books above it.
+  it('a current trial row is never lowered under a carried row that asks for less', () => {
+    const next = answer({ rows: [TRIAL, COURSE], signalUnavailable: true });
+    const quieted = signal('signal-q', 'QUIETED.', { type: 'symptom_chronicity', tier: 'firm', careState: { state: 'with_vet' } });
+    const first = carryUnanswered(answer({ rows: [PHOTO, BOOKS, quieted, TRIAL] }), next, clock(NOW));
+    const want = ['PHOTO', 'TRIAL', 'BOOKS', 'QUIETED', 'Cerenia'];
+    expect(order(first)).toEqual(want);
+    // And it stays there: the next tick, the next unanswered rebuild, and one that throws.
+    expect(order(atTheClock(first, clock(LATER)))).toEqual(want);
+    expect(order(carryUnanswered(first, next, clock(LATER)))).toEqual(want);
+    expect(order(allFromBefore(first, clock(LATER)))).toEqual(want);
+  });
+
+  it('two device rows on a tie: the current one leads', () => {
+    const old = device(0, { id: 'intake-old', text: 'OLD.' });
+    const out = carryUnanswered(answer({ rows: [old] }), answer({ rows: [device(0)], intakeUnavailable: true }), clock(NOW));
+    expect(order(out)).toEqual(['DEVICE', 'OLD']);
+    // Whatever order they stand in when they are placed.
+    expect(order(atTheClock({ ...out, rows: [...out.rows].reverse() }, clock(NOW)))).toEqual(['DEVICE', 'OLD']);
   });
 
   it('on a tie the current row leads the one read earlier', () => {
