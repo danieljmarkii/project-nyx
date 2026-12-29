@@ -229,7 +229,8 @@ Deno.test('CUL-3340 — dropWordsDenials: only a sentence that is nothing but a 
     "There isn't a note on that entry.", 'There isn’t a note on that entry.', 'No note was left on that entry.', "There is no note on yesterday's vomit.", "There is no note on today's stool.", 'The note is blank.']) assert.equal(dropWordsDenials(s), '', s)
   for (const s of ['No vomiting is logged this week.', 'There is no note, so ask your vet.', 'Blood was noted on that one.']) assert.equal(dropWordsDenials(s), s)
   assert.equal(dropWordsDenials('It was logged on Dec 3. There is no note.'), 'It was logged on Dec 3.')
-  assert.equal(dropWordsDenials('One line.\nAnother.'), 'One line.\nAnother.')
+  // One space between sentences, denial or not: a blank line would count toward the reply limit.
+  assert.equal(dropWordsDenials('One line.\n\nAnother.'), 'One line. Another.')
 })
 
 // Adversarial pass 1: with the denial deleted, "That's common." was about the blood before it.
@@ -309,6 +310,10 @@ Deno.test('CUL-3468 — the stand-in never costs a long reply its warning', opts
       assert.ok(`${headline} ${detail}`.includes(warning), headline)
     }
   }
+  // Blank lines between sentences do not count either.
+  const spaced = own.replace('walk. ', 'walk.\n\n')
+  assert.equal(spaced.length, 601)
+  assert.ok((await loop(false, { name: 'provide_answer', input: { headline: spaced, detail: '' } }, true)).headline.includes(warning))
   // The model's own words keep their limit.
   assert.equal((await loop(false, { name: 'provide_answer', input: { headline: long(660), detail: '' } }, true)).headline.includes(warning), false)
 })

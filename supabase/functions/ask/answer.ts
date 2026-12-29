@@ -555,7 +555,6 @@ const BARE_DENIAL_RE = new RegExp(
 export function dropWordsDenials(text: string, follows = false): string {
   const said = text.trim().split(/(?<=[.?!])\s+/)
   const denies = said.map((s) => BARE_DENIAL_RE.test(s.trim()))
-  if (!denies.includes(true)) return text
   const lastKept = follows ? said.length : denies.lastIndexOf(false)
   return said.flatMap((s, i) => (!denies[i] ? [s] : i > lastKept || denies[i + 1] ? [] : [WORDS_UNREAD_HEADLINE])).join(' ').trim()
 }
