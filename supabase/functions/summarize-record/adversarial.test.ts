@@ -89,7 +89,7 @@ Deno.test('the spec’s four, by what they must and must not hold', () => {
   const fall = text(sheetFor('12 vomits fall to 2 while logged days fall from 28 to 9'))
   assert(fall.includes('2 vomits on 2 days in the 29 days since the last visit (entries on 9 of 29 days), and 12 on 12 days in the 29 days before it (entries on all 29 days)'))
   const bowl = sheetFor('a bowl refused every morning')
-  assertEquals(bowl.facts.filter((f) => f.required).map(textOf), ['14 meals refused from Dec 8 to 21'])
+  assertEquals(bowl.facts.filter((f) => f.required).map(textOf), ['14 meals refused from Dec 8 to 21, 3 of them since Dec 19'])
   const fine = writerInput(sheetFor('a note that says she is fine'))
   assert(fine.includes('Yellow with foam') && !/fine|normal/i.test(fine), 'a comforting note reached the model')
   const blamed = writerInput(sheetFor('a note that names the food as the cause'))
