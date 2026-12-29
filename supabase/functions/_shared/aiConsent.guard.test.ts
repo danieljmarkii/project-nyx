@@ -88,16 +88,20 @@ Deno.test('consent guard — Record\'s summary: both yeses for the verified uid,
   assertEquals(index.split('await write(').length - 1, 1, 'a second way into write')
   const write = index.slice(index.indexOf('async function write('))
   assert(write.indexOf('await recordUsage(user, owned.petId, caps)') > 0 && write.indexOf('await recordUsage(') < write.indexOf('callModel('), 'a model call before the cap')
-  // ... and the yes again after the last call, before the save.
-  const again = write.indexOf('readRecordReadingConsent(admin, uid, RECORD_READING_COPY_VERSION)')
-  assert(again > write.lastIndexOf('callModel(') && again < write.indexOf('.upsert('), 'the yes is not asked again before the save')
+  // ... and both yeses again before every request and before the save (CUL-3338, B1).
+  const parts = write.split('await callModel(')
+  assertEquals(parts.length - 1, 2, 'a model call was added: ask before it, and count it here')
+  for (const before of parts.slice(0, -1)) assert(/const stop = await mayNotSend\(\)\s*if \(stop\) return none\(stop, owned\.petId\)\s*const \w+ = $/.test(before), 'a request leaves without asking again')
+  assert(/const mayNotSend = async \(\)[^=]*=>\s*!\(await readRecordReadingConsent\(admin, uid, RECORD_READING_COPY_VERSION\)\) \? 'consent_needed'/.test(write), 'mayNotSend no longer asks for the yes')
+  const last = parts[2]
+  assert(last.indexOf('readRecordReadingConsent(admin, uid, RECORD_READING_COPY_VERSION)') > 0 && last.indexOf('readRecordReadingConsent(') < last.indexOf('.upsert('), 'the yes is not asked again before the save')
   assertEquals((await read('summarize-record/model.ts')).split('fetchWithTimeout(').length - 1, 1, 'a second fetch in model.ts')
   for await (const url of sourceFiles(ROOT)) {
     const rel = url.pathname.slice(ROOT.pathname.length)
     if (!rel.startsWith('summarize-record/') || rel.includes('testutil')) continue
     const src = await read(rel)
     if (rel !== 'summarize-record/model.ts' && rel !== 'summarize-record/index.ts') assert(!src.includes('callModel('), `${rel} calls the model`)
-    assert(!/from\('(?:ai_consent|looks)'\)/.test(src), `${rel} reads consent by hand, or a look`)
+    assert(!/from\(\s*['"`](?:ai_consent|looks)['"`]|\blooks\s*\(/.test(src), `${rel} reads consent by hand, or a look`)
     if (rel !== 'summarize-record/log.ts') assert(!/console\./.test(src), `${rel} logs outside log.ts`)
   }
 })

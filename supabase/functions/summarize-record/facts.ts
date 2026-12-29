@@ -27,7 +27,7 @@ import { recordDay } from '../../../lib/recordDates.ts'
 import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/utils.ts'
 import { kgToLbs } from '../../../lib/weightUnits.ts'
 import { latestVisitBefore } from '../../../lib/visitWindow.ts'
-import { GENERIC_DRUGS, GENERIC_FOODS } from '../generate-report/aiLead/verifyCore.ts'
+import { collapseSameMinute } from '../../../lib/sameMinuteDuplicates.ts'
 import { nameOf, quotable, type Sex } from './words.ts'
 
 // ── The record ───────────────────────────────────────────────────────────────────
@@ -38,7 +38,8 @@ export interface Entry {
   /** When it happened. */
   ms: number
   note: string | null
-  meal?: { foodKey: string | null; food: string | null; treat: boolean; rating: string | null; freeFed: boolean }
+  /** Every food in it: one, or each food of a mixed bowl. */
+  meal?: { foods: readonly { key: string; name: string | null }[]; treat: boolean; rating: string | null; freeFed: boolean }
   dose?: { drugKey: string; drug: string | null; adherence: string | null }
   kg?: number
 }
@@ -65,7 +66,7 @@ export const SIGNS: Readonly<Record<string, readonly [one: string, many: string]
 
 // ── What a warning covers ────────────────────────────────────────────────────────
 
-export interface Warning { type: string; symptomType?: string; incidentType?: string; text: string }
+export interface Warning { type: string; tier?: string; symptomType?: string; incidentType?: string; text: string }
 export type Domain = 'eating' | 'weight' | `sign:${string}`
 
 const SIGN_DOMAINS: Readonly<Record<string, readonly Domain[]>> = {
@@ -80,9 +81,8 @@ const SIGN_DOMAINS: Readonly<Record<string, readonly Domain[]>> = {
 export function domainsOf(warnings: readonly Warning[]): Set<Domain> | null {
   const out = new Set<Domain>()
   for (const w of warnings) {
-    if (w.type === 'intake_decline') out.add('eating')
-    // Meals beside a weight loss read as "she's eating plenty", so both leave.
-    else if (w.type === 'weight_loss') { out.add('weight'); out.add('eating') }
+    // Each comforts under the other: meals logged under a weight loss, a gain under a cat not eating.
+    if (w.type === 'intake_decline' || w.type === 'weight_loss') { out.add('weight'); out.add('eating') }
     else if (w.type === 'symptom_worsening' || w.type === 'symptom_burden' || w.type === 'symptom_chronicity') {
       const d = SIGN_DOMAINS[w.symptomType ?? '']
       if (!d) return null
@@ -102,7 +102,7 @@ export interface Span { from: string; to: string }
 export type Src =
   | ({ what: 'sign'; type: string } & Span)
   | ({ what: 'meals'; kind: 'meal' | 'treat' | 'refused' | 'unfinished' | 'unrated' } & Span)
-  | ({ what: 'food'; food: string } & Span)
+  | ({ what: 'food'; food: string; kind: 'logged' | 'refused' | 'unfinished' } & Span)
   | ({ what: 'doses'; drug: string; kind: 'logged' | 'short' | 'unmarked' } & Span)
   | { what: 'entry'; id: string }
 
@@ -128,6 +128,9 @@ export interface Sheet {
   today: string
   facts: readonly Fact[]
   chapters: readonly Chapter[]
+  /** A warning stands over this page. It is about the pet, so it counts as a sign on screen: the
+   *  cause line is owed beside it even when no sign is named below. */
+  warned: boolean
 }
 export type SheetResult = { ok: true; sheet: Sheet } | { ok: false; reason: 'thin' | 'warning_unknown' }
 
@@ -169,7 +172,9 @@ export function matching(src: Src, entries: readonly Entry[], tz: string): Entry
     if (day < src.from || day > src.to) return false
     switch (src.what) {
       case 'sign': return e.type === src.type
-      case 'food': return e.meal?.foodKey === src.food
+      case 'food':
+        if (!e.meal?.foods.some((f) => f.key === src.food)) return false
+        return src.kind === 'logged' ? true : src.kind === 'refused' ? counted(e) && e.meal.rating === 'refused' : isUneaten(e) && e.meal.rating !== 'refused'
       case 'doses':
         if (e.dose?.drugKey !== src.drug) return false
         return src.kind === 'logged' ? true : src.kind === 'unmarked' ? e.dose.adherence === null : e.dose.adherence !== null && e.dose.adherence !== 'given'
@@ -189,9 +194,6 @@ export function matching(src: Src, entries: readonly Entry[], tz: string): Entry
 const count = (n: number): string => n.toLocaleString('en-US')
 const plural = (n: number, one: string, many: string): string => `${count(n)} ${n === 1 ? one : many}`
 
-const FOOD_WORDS = new RegExp(`\\b(?:food|kibble|ate|eat\\w*|meals?|dinner|breakfast|treats?|wet|dry|can|snack\\w*|bowl|${GENERIC_FOODS.join('|')})\\b`, 'i')
-const DRUG_WORDS = new RegExp(`\\b(?:pills?|tablets?|dose[sd]?|meds?|medicine\\w*|medication\\w*|drops|${GENERIC_DRUGS.join('|')})\\b`, 'i')
-
 export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, warnings: readonly Warning[]): SheetResult {
   const held = domainsOf(warnings)
   if (held === null) return { ok: false, reason: 'warning_unknown' }
@@ -205,6 +207,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   if (entries.length < MIN_ENTRIES || todayIx - dayOf(entries[0]) + 1 < MIN_DAYS) return { ok: false, reason: 'thin' }
   const startIx = dayOf(entries[0])
   const loggedDays = new Set(entries.map(dayOf))
+  const repeats = new Set(collapseSameMinute(entries.filter((e) => e.type in SIGNS).map((e) => ({ id: e.id, type: e.type, occurredAt: new Date(e.ms).toISOString(), foodItemId: null, bowlKey: null }))).droppedEventIds)
 
   const say = (i: number): string => recordDay(key(i), today) ?? key(i)
   const range = (a: number, b: number): string => {
@@ -214,10 +217,15 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const loggedIn = (a: number, b: number): number => { let n = 0; for (let i = a; i <= b; i++) if (loggedDays.has(i)) n++; return n }
   /** How many of a window's days hold an entry. Always said in a comparison; elsewhere, whenever
    *  a day is empty. */
-  const cover = (a: number, b: number, always = false): string => {
+  const cover = (a: number, b: number, always = false, repeatsOf: string | null = null): string => {
     const days = b - a + 1, on = loggedIn(a, b)
-    if (on === days) return always ? ` (entries on all ${count(days)} days)` : ''
-    return ` (entries on ${count(on)} of ${count(days)} days)`
+    const said: string[] = []
+    if (on < days) said.push(`entries on ${count(on)} of ${count(days)} days`)
+    else if (always) said.push(`entries on all ${count(days)} days`)
+    // The page's own disclosure: one bout logged four times must not make a later rise a fall.
+    const again = repeatsOf === null ? 0 : entries.filter((e) => repeats.has(e.id) && e.type === repeatsOf && dayOf(e) >= a && dayOf(e) <= b).length
+    if (again > 0) said.push(`${plural(again, 'possible repeat', 'possible repeats')} within a minute`)
+    return said.length > 0 ? ` (${said.join(', ')})` : ''
   }
   const span = (a: number, b: number): Span => ({ from: key(a), to: key(b) })
   const n = (src: Src): number => matching(src, entries, tz).length
@@ -239,42 +247,41 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const all: Src = { what: 'sign', type, ...span(startIx, todayIx) }
     facts.push({
       id: `${type}_total`, classes: ['sign'],
-      parts: [{ t: plural(n(all), one, many), n: n(all), src: all }, { t: ` on ${plural(on, 'day', 'days')} since ${say(startIx)}${cover(startIx, todayIx)}` }],
+      parts: [{ t: plural(n(all), one, many), n: n(all), src: all }, { t: ` on ${plural(on, 'day', 'days')} since ${say(startIx)}${cover(startIx, todayIx, false, type)}` }],
     })
-    // One rise per sign must be said: the last two weeks' when that is up, else the visit's.
-    let rising = false
-    let sinceVisit: Fact | null = null
     if (sinceIx !== null) {
       const days = todayIx - sinceIx + 1
       const now: Src = { what: 'sign', type, ...span(sinceIx, todayIx) }
       if (n(now) > 0) {
-        const parts: Part[] = [{ t: plural(n(now), one, many), n: n(now), src: now }, { t: ` in the ${plural(days, 'day', 'days')} since the last visit${cover(sinceIx, todayIx, true)}` }]
+        const parts: Part[] = [{ t: plural(n(now), one, many), n: n(now), src: now }, { t: ` in the ${plural(days, 'day', 'days')} since the last visit${cover(sinceIx, todayIx, true, type)}` }]
         if (sinceIx - days >= startIx) {
           const was: Src = { what: 'sign', type, ...span(sinceIx - days, sinceIx - 1) }
-          rising = n(now) > n(was)
           parts.push({ t: ', and ' }, n(was) > 0 ? { t: count(n(was)), n: n(was), src: was } : { t: 'none' },
-            { t: ` in the ${plural(days, 'day', 'days')} before it${cover(sinceIx - days, sinceIx - 1, true)}` })
+            { t: ` in the ${plural(days, 'day', 'days')} before it${cover(sinceIx - days, sinceIx - 1, true, type)}` })
         }
-        sinceVisit = { id: `${type}_visit`, classes: ['sign'], parts }
+        facts.push({ id: `${type}_visit`, classes: ['sign'], parts })
       }
     }
     // The last two weeks against the two before, whatever the visit's windows say: a count can be
-    // down since a visit and climbing again since last week, and only the climb is news.
+    // down since a visit and climbing again since last week.
     const lately: Src = { what: 'sign', type, ...span(recentIx, todayIx) }
     if (n(lately) > 0 && recentIx > startIx && recentIx !== sinceIx) {
       const before = recentIx - RECENT_DAYS >= startIx
-      const parts: Part[] = [{ t: plural(n(lately), one, many), n: n(lately), src: lately }, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx, before)}` }]
-      let up = false
+      const parts: Part[] = [{ t: plural(n(lately), one, many), n: n(lately), src: lately }, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx, before, type)}` }]
       if (before) {
         const prior: Src = { what: 'sign', type, ...span(recentIx - RECENT_DAYS, recentIx - 1) }
-        up = n(lately) > n(prior)
         parts.push({ t: ', and ' }, n(prior) > 0 ? { t: count(n(prior)), n: n(prior), src: prior } : { t: 'none' },
-          { t: ` in the ${RECENT_DAYS} days before${cover(recentIx - RECENT_DAYS, recentIx - 1, true)}` })
+          { t: ` in the ${RECENT_DAYS} days before${cover(recentIx - RECENT_DAYS, recentIx - 1, true, type)}` })
       }
-      facts.push({ id: `${type}_recent`, classes: ['sign'], parts, ...(up ? { required: true as const } : {}) })
-      if (up) rising = false
+      facts.push({ id: `${type}_recent`, classes: ['sign'], parts })
     }
-    if (sinceVisit) facts.push(rising ? { ...sinceVisit, required: true } : sinceVisit)
+    // A sign logged in the last two weeks is always said, up, down or level. Judging which ones are
+    // "worse" needs a rate, a cluster and a duplicate rule, and each one missed something
+    // (adversarial pass 1, finding 4). The narrowest phrase that covers those weeks is the one owed.
+    if (n(lately) > 0) {
+      const owed = [`${type}_recent`, `${type}_visit`, `${type}_total`].map((id) => facts.findIndex((f) => f.id === id)).find((i) => i >= 0)!
+      facts[owed] = { ...facts[owed], required: true }
+    }
     const weeks = new Map<number, number>()
     for (const e of mine) weeks.set(weekOf(dayOf(e)), (weeks.get(weekOf(dayOf(e))) ?? 0) + 1)
     const top = Math.max(...weeks.values())
@@ -287,8 +294,6 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
         parts: [{ t: plural(n(src), one, many), n: n(src), src }, { t: ` from ${range(a, b)}, the most logged in any week` }],
       })
     }
-    const last = mine[mine.length - 1]
-    facts.push({ id: `${type}_latest`, classes: ['sign'], parts: [{ t: `${/^[aeiou]/.test(one) ? 'an' : 'a'} ${one} on ${say(dayOf(last))}`, src: { what: 'entry', id: last.id } }, { t: ', the latest logged' }] })
   }
 
   // Eating.
@@ -307,7 +312,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       if (n(left) > 0) parts.push({ t: ', ' }, { t: `${plural(n(left), 'meal', 'meals')} not finished`, n: n(left), src: left })
       if (n(unrated) === n(meals)) parts.push({ t: ', with no mark for how much was eaten' })
       else if (n(unrated) > 0) parts.push({ t: ', ' }, { t: `${plural(n(unrated), 'meal', 'meals')} with no mark for how much was eaten`, n: n(unrated), src: unrated })
-      facts.push({ id: 'meals', classes: ['food'], parts })
+      // Refused meals older than two weeks have no phrase of their own: this one is owed then.
+      const older = n(refused) + n(left) > 0 && n(of('refused', recentIx)) + n(of('unfinished', recentIx)) === 0
+      facts.push({ id: 'meals', classes: ['food'], parts, ...(older ? { required: true as const } : {}) })
     }
     const refused = of('refused', recentIx), left = of('unfinished', recentIx)
     if (n(refused) + n(left) > 0) {
@@ -320,17 +327,19 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // Foods by name.
     const firsts = new Map<string, number>()
     const tally = new Map<string, number>()
-    for (const e of entries) {
-      const k = e.meal?.foodKey
-      const name = k ? nameOf(e.meal!.food) : null
-      if (!k || !name) continue
-      foodNames.set(k, name)
-      if (!firsts.has(k)) firsts.set(k, dayOf(e))
-      if (dayOf(e) >= mealsIx) tally.set(k, (tally.get(k) ?? 0) + 1)
+    for (const e of entries) for (const f of e.meal?.foods ?? []) {
+      const name = nameOf(f.name)
+      if (!name) continue
+      foodNames.set(f.key, name)
+      if (!firsts.has(f.key)) firsts.set(f.key, dayOf(e))
+      if (dayOf(e) >= mealsIx) tally.set(f.key, (tally.get(f.key) ?? 0) + 1)
     }
     ;[...tally].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3).forEach(([k], i) => {
-      const src: Src = { what: 'food', food: k, ...span(mealsIx, todayIx) }
-      facts.push({ id: `food_${i + 1}`, classes: ['food'], parts: [{ t: `${foodNames.get(k)}, logged ` }, { t: plural(n(src), 'time', 'times'), n: n(src), src }, { t: ` ${mealsWhen}` }] })
+      const of = (kind: 'logged' | 'refused' | 'unfinished'): Src => ({ what: 'food', food: k, kind, ...span(mealsIx, todayIx) })
+      const parts: Part[] = [{ t: `${foodNames.get(k)}, logged ` }, { t: plural(n(of('logged')), 'time', 'times'), n: n(of('logged')), src: of('logged') }, { t: ` ${mealsWhen}${cover(mealsIx, todayIx)}` }]
+      if (n(of('refused')) > 0) parts.push({ t: ', ' }, { t: `${count(n(of('refused')))} refused`, n: n(of('refused')), src: of('refused') })
+      if (n(of('unfinished')) > 0) parts.push({ t: ', ' }, { t: `${count(n(of('unfinished')))} not finished`, n: n(of('unfinished')), src: of('unfinished') })
+      facts.push({ id: `food_${i + 1}`, classes: ['food'], parts })
     })
     ;[...firsts].filter(([, d]) => d >= startIx + RECENT_DAYS).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3).forEach(([k, d], i) => {
       facts.push({ id: `new_food_${i + 1}`, classes: ['food'], week: key(weekOf(d)), title: 'A food first logged', parts: [{ t: `${foodNames.get(k)}, first logged on ${say(d)}` }] })
@@ -362,40 +371,32 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     })
   })
 
-  // Weight: always the last two together, each with its day. One is a number, not a line.
+  // Weight: always the last two together, each with its day, and the highest before them when it
+  // stands above both. Without it a loss that has levelled off reads as no change.
   if (!held.has('weight')) {
-    const weighed = entries.filter((e) => e.type === 'weight_check' && typeof e.kg === 'number').slice(-2).reverse()
-    if (weighed.length === 2) {
-      const [b, a] = weighed
-      facts.push({
-        id: 'weight', classes: ['sign'],
-        parts: [{ t: `${kgToLbs(b.kg!)} lb on ${say(dayOf(b))}`, src: { what: 'entry', id: b.id } }, { t: ' and ' },
-          { t: `${kgToLbs(a.kg!)} lb on ${say(dayOf(a))}`, src: { what: 'entry', id: a.id } }, { t: ', the last two weigh-ins' }],
-      })
+    const weighed = entries.filter((e) => e.type === 'weight_check' && typeof e.kg === 'number')
+    const [a, b] = weighed.slice(-2)
+    if (b) {
+      const lb = (e: Entry): Part => ({ t: `${kgToLbs(e.kg!)} lb on ${say(dayOf(e))}`, src: { what: 'entry', id: e.id } })
+      const parts: Part[] = [lb(b), { t: ' and ' }, lb(a), { t: ', the last two weigh-ins' }]
+      const high = weighed.slice(0, -2).reduce<Entry | null>((m, e) => (m === null || e.kg! > m.kg! ? e : m), null)
+      if (high && Number(kgToLbs(high.kg!)) > Math.max(Number(kgToLbs(a.kg!)), Number(kgToLbs(b.kg!)))) parts.push({ t: ', and ' }, lb(high), { t: ', the highest before them' })
+      facts.push({ id: 'weight', classes: ['sign'], parts })
     }
   }
 
-  // Notes, newest first. None at all beside a warning about eating: "had all her dinner" would
-  // contradict it, and no word list can be trusted to catch every way of saying so.
-  //
-  // A note on a symptom that names a food or a medicine is never sent. "The chicken did this" and
-  // "Chicken pieces in it" set the same two things side by side, and in the owner's own words no
-  // rule can tell the claim from the sight. It stays on its entry (found in this row's real runs).
-  if (!held.has('eating')) {
-    const named = new Set([...foodNames.values(), ...[...drugs.values()].map((d) => d.name)].flatMap((x) => x.toLowerCase().match(/[a-z]{4,}/g) ?? []))
-    const exposed = (words: string) => FOOD_WORDS.test(words) || DRUG_WORDS.test(words) || (words.toLowerCase().match(/[a-z]{4,}/g) ?? []).some((w) => named.has(w) || named.has(w.replace(/s$/, '')))
+  // Notes on symptoms, newest first. None under any warning: a note is about whatever the owner
+  // was thinking of, not about the entry it hangs on ("Kept it all down", on a meal).
+  if (warnings.length === 0) {
     let i = 0
     for (const e of [...entries].reverse()) {
       if (i >= MAX_NOTES) break
-      if (held.has(`sign:${e.type}`) || !quotable(e.note)) continue
+      if (!(e.type in SIGNS) || !quotable(e.note)) continue
       const words = e.note.trim()
-      const sign = e.type in SIGNS
-      if (sign && exposed(words)) continue
-      const classes: FactClass[] = sign ? ['sign'] : e.type === 'medication' ? ['medicine'] : e.type === 'meal' || exposed(words) ? ['food'] : []
-      const about = sign ? `about ${e.type === 'lethargy' ? 'lethargy' : `${/^[aeiou]/.test(SIGNS[e.type][0]) ? 'an' : 'a'} ${SIGNS[e.type][0]}`} ` : ''
+      const one = SIGNS[e.type][0]
       facts.push({
-        id: `note_${++i}`, classes, quote: { event_id: e.id, quote: words },
-        parts: [{ t: `“${words}”`, src: { what: 'entry', id: e.id } }, { t: ` ${about}on ${say(dayOf(e))}` }],
+        id: `note_${++i}`, classes: ['sign'], quote: { event_id: e.id, quote: words },
+        parts: [{ t: `“${words}”`, src: { what: 'entry', id: e.id } }, { t: ` about ${e.type === 'lethargy' ? 'lethargy' : `${/^[aeiou]/.test(one) ? 'an' : 'a'} ${one}`} on ${say(dayOf(e))}` }],
       })
     }
   }
@@ -406,8 +407,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const topFood = stretches.map(([a, b]) => {
     const by = new Map<string, number>()
     for (const e of entries) {
-      const k = e.meal?.foodKey
-      if (k && foodNames.has(k) && dayOf(e) >= a && dayOf(e) <= b) by.set(k, (by.get(k) ?? 0) + 1)
+      if (dayOf(e) >= a && dayOf(e) <= b) for (const f of e.meal?.foods ?? []) if (foodNames.has(f.key)) by.set(f.key, (by.get(f.key) ?? 0) + 1)
     }
     const [first, second] = [...by].sort((x, y) => y[1] - x[1])
     return first && first[1] >= 5 && first[1] !== second?.[1] ? first[0] : null
@@ -425,7 +425,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     return { id, from: key(a), to: key(b), names }
   })
 
-  return { ok: true, sheet: { petName: nameOf(rec.petName, 40) ?? 'your pet', sex: rec.sex, today, facts, chapters } }
+  return { ok: true, sheet: { petName: nameOf(rec.petName, 40) ?? 'your pet', sex: rec.sex, today, facts, chapters, warned: warnings.length > 0 } }
 }
 
 interface TrialDays { first: number; last: number | null; closed: boolean; name: string }

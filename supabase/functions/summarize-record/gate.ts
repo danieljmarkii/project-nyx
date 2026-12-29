@@ -21,7 +21,8 @@ export const RECORD_AI_FLAG = 'record_ai'
 export const USAGE_KEY = 'record_summary'
 
 // The wording of the ask a yes must have been given to. The client constant ships with the ask
-// (PR-17) and the two change in one commit. Until then no account can hold this yes.
+// (PR-17) and the two change in one commit. A client can write a yes to any wording it likes, so
+// until the ask exists it is the flag that keeps this closed.
 export const RECORD_READING_COPY_VERSION = '2026-12-29'
 
 export interface Caps { daily: number; monthly: number }
@@ -53,7 +54,7 @@ export async function readConfig(admin: SupabaseClient, uid: string): Promise<Co
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export interface Owned { petId: string; petName: string | null; sex: Sex }
+export interface Owned { petId: string; uid: string; petName: string | null; sex: Sex }
 
 export async function readOwnership(admin: SupabaseClient, uid: string, petId: unknown): Promise<Owned | 'not_found'> {
   if (typeof petId !== 'string' || !UUID.test(petId)) return 'not_found'
@@ -61,7 +62,7 @@ export async function readOwnership(admin: SupabaseClient, uid: string, petId: u
     const { data, error } = await admin.from('pets').select('id, user_id, name, sex').eq('id', petId).eq('user_id', uid).maybeSingle()
     const p = data as { id?: unknown; user_id?: unknown; name?: unknown; sex?: unknown } | null
     if (error || !p || p.user_id !== uid || typeof p.id !== 'string') return 'not_found'
-    return { petId: p.id, petName: typeof p.name === 'string' ? p.name : null, sex: p.sex === 'male' || p.sex === 'female' ? p.sex : 'unknown' }
+    return { petId: p.id, uid, petName: typeof p.name === 'string' ? p.name : null, sex: p.sex === 'male' || p.sex === 'female' ? p.sex : 'unknown' }
   } catch {
     return 'not_found'
   }

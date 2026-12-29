@@ -8,25 +8,30 @@
 //
 // WHAT IS NOT ON THE LIST, AND WHY. Adding a word is a clinical change:
 //   * no negation ("not", "no", "never", "without"): a true phrase can't be denied;
-//   * no comparison or direction ("more", "fewer", "down", "still", "only", "just");
+//   * no comparison, sum or direction ("more", "fewer", "down", "still", "only", "plus", "both");
 //   * no time or order word ("since", "after", "then", "during", "when", "now"): the window of a
 //     count is inside its phrase, so a sentence can't move it, and order can't imply a cause;
 //   * no judgement ("good", "well", "calm", "steady") and no cause word;
 //   * no pointing word ("this", "that", "it", "which"): it could name a sign no rule can see;
-//   * no number word, month or weekday.
+//   * no number word, month or weekday;
+//   * no "vet", "you", "wrote" or "noted": with them the list could say "Your vet noted
+//     {vomit_total}", which is false and tells an owner the vet already knows. Those words exist
+//     only inside the two whole OPENERS below (adversarial pass 1, finding 6).
 // `FRAME` is also run through the vet report lead's banned list in check.test.ts, so a word
 // that list knows to be unsafe can't be added here unnoticed.
 
 export const FRAME: ReadonlySet<string> = new Set([
-  'a', 'an', 'the', 'and', 'also', 'plus', 'both', 'there', 'here',
+  'a', 'an', 'the', 'and', 'also', 'there', 'here',
   'is', 'are', 'was', 'were', 'has', 'have', 'had', 'been',
-  'record', 'entries', 'shows', 'holds', 'lists', 'includes', 'names',
-  'logged', 'noted', 'wrote', 'written', 'you', 'your', 'note', 'notes',
-  'vet', 'worth', 'telling', 'mentioning', 'to', 'about', 'of', 'with',
+  'record', 'shows', 'holds', 'lists', 'includes', 'logged',
 ])
 
-/** Joining words that would tie one fact to another ("{a} with {b}"): never between two facts. */
-export const TYING: ReadonlySet<string> = new Set(['to', 'about', 'of', 'with'])
+/** The two ways a sentence may open with words off the list, each whole and each straight into a
+ *  slot. The second is only ever followed by the owner's own notes. */
+export const OPENERS = {
+  vet: /^worth telling your vet about (?:is|are) (?=\{)/i,
+  wrote: /^you (?:also )?wrote (?=\{note_\d+\})/i,
+} as const
 
 /** The words of a chapter's name, around its slots. */
 export const CHAPTER_FRAME: ReadonlySet<string> = new Set(['a', 'the', 'and', 'on', 'with', 'weeks', 'days', 'time'])
@@ -43,24 +48,25 @@ export function pronounsFor(sex: Sex): readonly string[] {
 
 // ── Notes ────────────────────────────────────────────────────────────────────────
 
-export const NOTE_MAX = 120
+export const NOTE_MAX = 80
 
-// A quote prints the owner's words under "Written by AI". So a note that reassures, names a
-// cause, excuses a refusal, tells the reader what to do, or talks to the model is never sent:
-// it stays on its entry, where the owner wrote it. Wide on purpose. Holding a harmless note
-// costs one quote; printing "she's fine" under a page that never reassures costs the rule.
-const HELD: readonly RegExp[] = [
-  // reassurance and improvement
-  /\b(?:fine|ok|okay|k|good|great|well|normal(?:ly)?|usual|happy|healthy|better|best|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|steady|clear(?:ed)?|gone|stopp\w*|over it|back to|perk\w*|playful|energetic|bright|perfect(?:ly)?|excellent|thriv\w*|nothing|no big deal|not (?:a )?(?:worr\w*|concern\w*|bad|serious|much|too)|no (?:worr\w*|concern\w*|issue\w*|problem\w*|more|sign\w*)|don'?t worry|harmless|minor|mild\w*|slight\w*|small|tiny|only|just|a (?:bit|little)|as always|herself|himself|themsel\w*)\b/i,
-  // cause
-  /\b(?:because|cause[ds]?|causing|due to|(?<!away )from (?:the|her|his|eating)|after (?:the|eating|starting|switching)|since (?:the|starting|switching|we)|thanks to|reaction to|allerg\w*|trigger\w*|blame|made (?:her|him|them)|makes (?:her|him|them)|did (?:this|it|that)|worked|working|works|help(?:s|ed|ing)?|think|thinks|probably|maybe|must (?:be|have)|likely|so (?:i|we)|why|reason|fault|hair ?balls?)\b/i,
-  // a refusal excused
-  /\b(?:picky|fussy|finicky|choosy|spoil\w*|stubborn|bored|prefer\w*|likes?|liked|dislik\w*|lov(?:e|es|ed)|hates?|hated|tired of|not hungry|wasn'?t hungry|full|holding out|being (?:a )?\w+|taste\w*|treats? instead)\b/i,
-  // advice, a diagnosis, a clinician's words, or a line written at the reader or the model
-  /\b(?:vet|dr|doctor|clinic|nurse|diagnos\w*|told|says?|said|should|must|need(?:s|ed)?|please|ignore|instruction\w*|system|prompt|assistant|ai|claude|model|summary|summari[sz]e|write|output|respond|reply|tell|pretend|user|json)\b/i,
-  // contact details and links
-  /https?:|www\.|@|\d{3}[\s.-]?\d{3,4}|[{}<>[\]`\\|]/i,
-]
+// A quote prints the owner's words under "Written by AI". A list of words to refuse was tried
+// first and leaked ("Kept it all down", "False alarm", "Vomit free week": adversarial pass 1), as
+// such lists do (clinical-guardrails Pattern 10). So a note is quoted only when EVERY word of it
+// is here: where on the body, what it looked like, what the pet was doing, when, which spot in
+// the house. Nothing on it can comfort, blame, excuse, deny, advise or name anyone. A note that
+// can't be quoted is still on its entry, one tap from the count.
+const NOTE_WORDS: ReadonlySet<string> = new Set((
+  'a an the and in on of with at it her his their its both again twice once two three four ' +
+  'left right front back hind side top under inside outside between ' +
+  'ear ears paw paws leg legs belly tummy chest neck face chin cheek eye eyes nose mouth lip lips tail rump hip hips shoulder elbow elbows armpit armpits groin toe toes pad pads skin fur ' +
+  'yellow white green brown red pink orange black grey gray dark ' +
+  'foam foamy froth frothy liquid watery runny soft mucus slimy slime chunky chunks thick blood bloody bile lumpy sticky wet dry ' +
+  'licking scratching chewing biting rubbing shaking head scooting gagging retching heaving coughing sneezing limping hiding panting drooling whining ' +
+  'morning night evening afternoon overnight midnight ' +
+  'rug carpet floor bed couch sofa kitchen bathroom hallway stairs crate yard ' +
+  'big large lots loud'
+).split(' '))
 
 /** One line, no control or format characters, single spaces. */
 export function tidy(s: string): string {
@@ -68,24 +74,41 @@ export function tidy(s: string): string {
 }
 
 /**
- * May this note be quoted? Whole or not at all: a cut could drop the "not" in front of a word.
- * The note must already be one tidy line in plain letters, because the database looks for the
- * quote inside the stored note character for character, and because a letter from another
- * script could hide a word from the lists above.
+ * May this note be quoted? Whole or not at all: a cut could drop the word that turns it. It must
+ * be one tidy line already, because the database looks for the quote inside the stored note
+ * character for character (137 §2).
  */
 export function quotable(note: string | null): note is string {
   if (note === null) return false
   const t = note.trim()
-  if (t.length < 3 || t.length > NOTE_MAX) return false
-  if (tidy(t) !== t || !/^[A-Za-z0-9 ,.;:'’&()/-]+$/.test(t) || !/[A-Za-z]/.test(t)) return false
-  const plain = t.replace(/’/g, "'")
-  return !HELD.some((re) => re.test(plain))
+  if (t.length < 3 || t.length > NOTE_MAX || tidy(t) !== t || !/^[A-Za-z ,.&-]+$/.test(t)) return false
+  const words = t.toLowerCase().match(/[a-z]+/g) ?? []
+  return words.length > 0 && words.every((w) => NOTE_WORDS.has(w))
 }
+
+// ── Names ────────────────────────────────────────────────────────────────────────
+
+// A food, medicine or pet name is owner typed, and prints as one. A name can't be held to a word
+// list, so one that reads as a sentence, comforts, claims a cause or effect, advises, or carries a
+// person or a contact is no name here: that food or medicine gives no fact, and the pet is "your
+// pet". Some real products lose their line ("Perfect Weight"); their entries still count. What
+// this misses, the second look reads (stated residual: a word list over free text is never whole).
+const NOT_A_NAME: readonly RegExp[] = [
+  /[.!?:;]\s|[!?]$/,
+  /\b(?:fine|ok|okay|alright|good|great|well|normal|usual|healthy|better|best|perfect|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|clear(?:ed)?|gone|stop\w*|safe|cure[sd]?|heal(?:s|ed|ing)?|works?|worked|help(?:s|ed|ing)?|relief|relie\w*|fix(?:es|ed)?|free|ended|passed|not|no|never|nothing|without|less|fewer|only|just|mild\w*|minor|harmless|false|alarm)\b/i,
+  /\b(?:because|cause[sd]?|causing|due|trigger\w*|reaction|made|makes|after|since|before|until|later|then|so|picky|fussy|finicky|prefer\w*|likes?|hates?|refus\w*|spoil\w*|bored|full|wants?)\b/i,
+  /\b(?:she|he|they|her|him|is|was|are|were|vet|vets|dr|doctor|clinic|hospital|surgeon|nurse|call\w*|wait|need\w*|should|must|please|ignore|say|says|said|tell|write|instruction\w*|system|prompt|assistant|approved|visit|appointment)\b/i,
+  /https?:|www\.|@|\d{3}[\s.-]?\d{3,4}/i,
+]
 
 /** A food's, medicine's or pet's own name as it may print, or null. Never shortened. */
 export function nameOf(raw: string | null | undefined, max = 60): string | null {
   if (typeof raw !== 'string') return null
   const t = tidy(raw)
   if (t.length === 0 || t.length > max || t.split(' ').length > 10) return null
-  return /[{}<>“”"`\\|[\]]/.test(t) || !/\p{L}/u.test(t) ? null : t
+  if (/[{}<>“”"`\\|[\]]/.test(t) || !/\p{L}/u.test(t)) return null
+  // Compared without marks and in one width, so an accent or a wide letter can't hide a word.
+  // A title's full stop ends no sentence ("Mr. Whiskers").
+  const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1')
+  return NOT_A_NAME.some((re) => re.test(plain)) ? null : t
 }

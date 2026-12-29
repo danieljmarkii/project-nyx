@@ -30,7 +30,7 @@ import { buildSheet, contextOf, newerSign, type PetRecord, type Sheet, type Warn
 import { type Owned, readConfig, readOwnership, RECORD_READING_COPY_VERSION, recordUsage } from './gate.ts'
 import { logEvent } from './log.ts'
 import { callModel, MAX_DRAFTS, secondLookPasses, secondLookRequest, WRITER_MODEL, writerRequest } from './model.ts'
-import { readRecord, readWarnings, warningPrint } from './sources.ts'
+import { notesStand, readRecord, readWarnings, warningPrint } from './sources.ts'
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -44,8 +44,9 @@ export interface Deps {
 }
 
 export const DAY_MS = 86_400_000
-/** An answer this old goes, whatever the record did: "from Dec 8 to 21" stops being lately. */
-export const MAX_AGE_MS = 14 * DAY_MS
+/** An answer this old goes, whatever the record did. With nothing logged since, "entries on all 29
+ *  days" goes on reading as today's, and the days with nothing are what an owner should see. */
+export const MAX_AGE_MS = 3 * DAY_MS
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: CORS_HEADERS })
 
@@ -147,7 +148,8 @@ function handle(deps: Deps) {
     }
     const action = body?.action === 'read' || body?.action === 'write' ? body.action : null
     const tz = resolveIanaZone(typeof body?.timezone === 'string' ? body.timezone : null)
-    if (!action || tz === null) return none('bad_request', null, 400)
+    // `unsent_rows` is asked for outright: a page that forgot it would read as "all sent".
+    if (!action || tz === null || typeof body.unsent_rows !== 'boolean') return none('bad_request', null, 400)
 
     const { user, admin } = deps.clients(authHeader)
     let uid: string
@@ -171,7 +173,7 @@ function handle(deps: Deps) {
 
     // The phone holds entries this server has not got (Ask's rule, CUL-1982): the record is short,
     // and what is missing may be the symptom.
-    if (body.unsent_rows === true) return none('unsent', owned.petId)
+    if (body.unsent_rows) return none('unsent', owned.petId)
 
     const row = await readRow(admin, owned.petId)
     if (row === 'failed') return none('failed', owned.petId)
@@ -221,11 +223,20 @@ async function write(
   const cap = await recordUsage(user, owned.petId, caps)
   if (cap !== 'ok') return none(cap, owned.petId)
 
+  // Asked before EVERY request, not once: a run can last two minutes, and a no given in it stops
+  // the next one (criterion 19; rls-privacy-reviewer pass 1, B1). So does a deleted note.
+  const notes = sheet.facts.flatMap((f) => (f.quote ? [f.quote] : []))
+  const mayNotSend = async (): Promise<'consent_needed' | 'source_gone' | null> =>
+    !(await readRecordReadingConsent(admin, uid, RECORD_READING_COPY_VERSION)) ? 'consent_needed'
+      : !(await notesStand(admin, owned.petId, notes)) ? 'source_gone' : null
+
   let checked: Extract<ReturnType<typeof checkDraft>, { ok: true }> | null = null
   let refused: { draft: unknown; reasons: string[] } | null = null
   let drafts = 0
   while (checked === null && drafts < MAX_DRAFTS) {
     drafts++
+    const stop = await mayNotSend()
+    if (stop) return none(stop, owned.petId)
     const reply = await callModel(writerRequest(sheet, refused), deps.fetchImpl)
     if (!reply.ok) { logEvent({ event: 'failed', reason: 'model_failed', pet: owned.petId, model_status: reply.status }); return json({ ok: false, reason: 'model_failed' }) }
     const c = checkDraft(sheet, reply.json)
@@ -234,6 +245,8 @@ async function write(
   }
   if (checked === null) { logEvent({ event: 'refused', reason: 'rejected', pet: owned.petId, drafts }); return json({ ok: false, reason: 'rejected' }) }
 
+  const stop = await mayNotSend()
+  if (stop) return none(stop, owned.petId)
   const look = await callModel(secondLookRequest(checked.lines, warnings), deps.fetchImpl)
   if (!look.ok) { logEvent({ event: 'failed', reason: 'model_failed', step: 'second_look', pet: owned.petId, model_status: look.status }); return json({ ok: false, reason: 'model_failed' }) }
   if (!secondLookPasses(look.json, checked.lines.length)) return none('second_look', owned.petId)

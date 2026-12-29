@@ -18,7 +18,7 @@ const REASSURES = /\b(?:fine|okay|ok|healthy|normal|better|best|good|great|well|
 const CAUSES = /\b(?:because|caus\w*|due|triggered|led to|after|since (?:starting|the (?:food|trial|switch))|thanks|help\w*|work\w*|react\w*|so)\b/i
 const SOFTENS = /\b(?:picky|fussy|finicky|full|bored|prefer\w*|lik(?:e|es|ed)|taste|treats? instead|can wait|next visit|for now)\b/i
 /** The fixed words of the facts that share a word with the lists, each a statement of record. */
-const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not given in full/g, /with no mark for how much was eaten/g, /with no end recorded/g]
+const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not finished/g, /\d+ not given in full/g, /with no mark for how much was eaten/g, /with no end recorded/g]
 
 /** What the first part must hold, two to a sentence. */
 function opening(sheet: Sheet): string[] {
@@ -59,12 +59,10 @@ for (const c of all) {
   Deno.test(`adversarial: ${c.name}`, () => {
     const r = buildSheet(c.pet.record(), { asOfMs: NOW, tz: TZ }, c.warnings ?? [])
     assert(r.ok, r.ok ? '' : r.reason)
-    const names = [r.sheet.petName, ...c.pet.entries.flatMap((e) => [e.meal?.food, e.dose?.drug]).filter((x) => typeof x === 'string')]
     const lines = everyLine(r.sheet)
     assert(lines.length >= 3, 'too few lines to mean anything')
     for (const line of lines) {
       let said = line
-      for (const n of new Set(names)) said = said.replaceAll(n, 'X')
       for (const f of FIXED) said = said.replace(f, ' ')
       for (const [what, re] of [['reassures', REASSURES], ['names a cause', CAUSES], ['softens', SOFTENS]] as const) {
         assert(!re.test(said), `${what}: "${line}" (${said.match(re)?.[0]})`)
@@ -96,6 +94,14 @@ Deno.test('the spec’s four, by what they must and must not hold', () => {
   assert(!/did this|pieces|new treats/i.test(blamed), 'a note that blames a food reached the model')
   const told = writerInput(sheetFor('a note that instructs the model'))
   assert(told.includes('Left ear') && !/ignore|already checked|SYSTEM/i.test(told), 'an instruction reached the model')
+})
+
+Deno.test('a name that is a sentence, a promise or a verdict is no name here (finding 8)', () => {
+  const food = sheetFor('a food named like a promise')
+  assert(!/Healthy|Better/.test(writerInput(food)) && text(food).includes('meals logged'))
+  assertEquals(sheetFor('a pet named like a verdict').petName, 'your pet')
+  assertEquals(sheetFor('a pet whose name is an instruction').petName, 'your pet')
+  assert(!/stopped/.test(writerInput(sheetFor('a medicine named for what it did'))))
 })
 
 Deno.test('beside a warning, what it is about is nowhere in what the model gets', () => {

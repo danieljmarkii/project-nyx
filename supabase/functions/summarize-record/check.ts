@@ -16,8 +16,9 @@
 //   says       a sentence names a fact. One with none could only be filler or comfort.
 //   mixed      a sign never shares a sentence with a food, a medicine or a trial (rule 3): what
 //              joins them would read as a cause whatever the word.
-//   tied       between two facts, no word that ties one to the other ("with", "of").
-//   required   recent refused meals and a rising sign are in the FIRST part, not under "Read the
+//   openers    "Worth telling your vet about is" and "You wrote" stand only whole, only first, and
+//              the second only before the owner's own notes.
+//   required   refused meals and every sign of the last two weeks are in the FIRST part, not under "Read the
 //              rest" (rule 4, and rule 2's other face: an omission can comfort too).
 //   length     bounds on every list.
 //   drawn      the finished text goes through the lead's checker against the facts it cites, so a
@@ -28,7 +29,7 @@
 
 import { BANNED, buildTermIndex, extractDates, extractNumbers, extractTerms, extractTimes, pyRe, verifyBakeoff } from '../generate-report/aiLead/verifyCore.ts'
 import { type Fact, type FactClass, type Part, type Sheet, type Src, textOf } from './facts.ts'
-import { CHAPTER_FRAME, FRAME, pronounsFor, TYING } from './words.ts'
+import { CHAPTER_FRAME, FRAME, OPENERS, pronounsFor } from './words.ts'
 
 export const ANSWER_VERSION = 'record-1'
 
@@ -107,7 +108,9 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
   const bare = text.replace(SLOT, ' ')
   if (!/^[A-Za-z ,;'’]*\.$/.test(bare)) fail('outside the slots, use plain letters, commas and one full stop at the end')
   const pronouns = pronounsFor(sheet.sex)
-  const words = bare.toLowerCase().replace(/’/g, "'").match(/[^\s,;.]+/g) ?? []
+  const opener = Object.values(OPENERS).map((re) => text.match(re)?.[0]).find((x) => x !== undefined) ?? ''
+  if (OPENERS.wrote.test(text) && facts.some((f) => !f.quote)) fail('"You wrote" stands only before notes')
+  const words = bare.slice(opener.length).toLowerCase().replace(/’/g, "'").match(/[^\s,;.]+/g) ?? []
   for (const w of new Set(words)) {
     // A possessive on the pet's slot leaves a bare "'s".
     if (w !== "'s" && !FRAME.has(w) && !pronouns.includes(w)) fail(`"${w}" is not an allowed word`)
@@ -117,13 +120,6 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
   if (facts.length === 0) fail('names no fact')
   if (facts.length > LIMITS.slotsPerSentence) fail('too many slots')
   if (hasSign(facts) && facts.some((f) => EXPOSURES.some((c) => f.classes.includes(c)))) fail('a symptom, a meal left or a weight shares a sentence with a food, medicine or trial')
-  // What stands between one fact and the next.
-  const between = text.split(SLOT).filter((_, i) => i % 2 === 0)
-  let seen = false
-  ids.forEach((id, i) => {
-    if (seen && (between[i].toLowerCase().match(/[a-z]+/g) ?? []).some((w) => TYING.has(w))) fail('ties one fact to another')
-    if (id !== 'pet') seen = true
-  })
   if (!clean) return null
 
   const segs: Seg[] = []
@@ -223,8 +219,8 @@ export function checkDraft(sheet: Sheet, draft: unknown): Checked {
     const all = [...sofar, ...facts]
     const line = causeLine(all)
     const out = part.map((s) => s.segs)
-    const said = hasSign(sofar) && causeLine(sofar) === line
-    return part.length > 0 && line !== null && hasSign(all) && !said ? [...out, [{ t: line }]] : out
+    const said = (sheet.warned || hasSign(sofar)) && causeLine(sofar) === line
+    return part.length > 0 && line !== null && (sheet.warned || hasSign(all)) && !said ? [...out, [{ t: line }]] : out
   }
   const answer: Answer = {
     version: ANSWER_VERSION,

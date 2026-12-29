@@ -27,7 +27,7 @@ Deno.test('a good draft passes and is drawn from the facts', () => {
   const r = checkDraft(S, GOOD)
   assert(r.ok, JSON.stringify(r))
   assertEquals(r.lines[0].text, 'Juniper had 1 meal refused from Dec 8 to 21.')
-  assertEquals(r.lines[2].text, 'Juniper’s record also lists Fieldstone Rabbit Dry, logged 77 times since the last visit.')
+  assertEquals(r.lines[2].text, 'Juniper’s record also lists Fieldstone Rabbit Dry, logged 77 times since the last visit, 1 refused.')
   assertEquals(r.lines[3], { text: 'You wrote “Left ear” about an itch on Dec 1.', also: CAUSE_LINE.food })
   assertEquals(r.quotes.map((q) => q.quote), ['Left ear'])
   assertEquals(r.answer.chapters, [{ from: '2026-11-14', to: '2026-12-21', name: 'On Fieldstone Rabbit Dry', caveat: CAUSE_LINE.food }])
@@ -63,7 +63,7 @@ Deno.test('each rule, alone', () => {
   const broke = (d: unknown, why: RegExp) => { const r = reasons(d); assert(r.length > 0 && r.every((x) => why.test(x)), `${why}: ${JSON.stringify(r)}`) }
   broke(withSummary('{pet} had {nothing_here}.', ), /is not a slot|names no fact/)
   broke(withSummary('{pet} had {itch_total}'), /one full stop/)
-  broke(withSummary('{pet} had {itch_total}. The record shows {itch_latest}.'), /one full stop/)
+  broke(withSummary('{pet} had {itch_total}. The record shows {itch_visit}.'), /one full stop/)
   broke(withSummary('{pet} had {itch_total}?'), /one full stop|"\?"/)
   broke(withSummary('{pet} quietly had {itch_total}.'), /"quietly" is not an allowed word/)
   broke(withSummary('He had {itch_total}.'), /"he" is not an allowed word/)
@@ -72,10 +72,12 @@ Deno.test('each rule, alone', () => {
   broke(withSummary('{pet} had {itch_total}, and the record lists {food_1}.'), /shares a sentence/)
   broke(withSummary('{pet} had {weight}, and also {medicine_1}.'), /shares a sentence/)
   broke(withSummary('{pet} had {not_eaten}, and also {trial_1}.'), /shares a sentence/)
-  broke(withSummary('{pet} had {itch_total} with {vomit_latest}.'), /ties one fact/)
-  broke(withSummary('{pet} had {itch_total}, of {vomit_latest}.'), /ties one fact/)
+  broke(withSummary('{pet} had {itch_total} with {vomit_total}.'), /"with" is not an allowed word/)
+  broke(withSummary('{pet} had {itch_total}, plus {vomit_total}.'), /"plus" is not an allowed word/)
+  broke(withSummary('You wrote {itch_total}.'), /not an allowed word/)
+  broke(withSummary('You wrote {note_1}, and {itch_total}.'), /only before notes/)
   broke(withSummary('{pet} had {itch_total} and {itch_total}.'), /used twice/)
-  broke(withSummary('{pet} had {itch_total}, {itch_latest}, {vomit_total}, {vomit_latest}, and {vomit_peak}.'), /too many slots/)
+  broke(withSummary('{pet} had {itch_total}, {itch_visit}, {vomit_total}, {vomit_visit}, and {vomit_peak}.'), /too many slots/)
   broke(withSummary('The record ' + 'and '.repeat(40) + '{itch_total}.'), /too many words/)
   broke({ ...GOOD, summary: ['{pet} had {vomit_visit}, and {vomit_recent}.'], more: ['{pet} had {not_eaten}.'] }, /must include \{not_eaten\}/)
   broke({ ...GOOD, summary: ['{pet} had {not_eaten}, and {vomit_visit}.'], more: ['{pet} had {vomit_recent}.'] }, /must include \{vomit_recent\}/)
@@ -92,6 +94,26 @@ Deno.test('each rule, alone', () => {
   broke({ ...GOOD, chapters: [{ id: 'c2', name: '5 weeks on {c2_food}' }] }, /not allowed/)
   broke({ ...GOOD, chapters: [GOOD.chapters[0], GOOD.chapters[0]] }, /named twice/)
   for (const junk of [null, 'x', 7, [], {}, { summary: 'x' }, { ...GOOD, summary: [7] }, { ...GOOD, notes: ['x'] }, { ...GOOD, chapters: [null] }]) assert(reasons(junk).length > 0, JSON.stringify(junk))
+})
+
+Deno.test('nobody but the app speaks for the vet or the owner (adversarial pass 1, finding 6)', () => {
+  for (const bad of [
+    'Your vet wrote {note_1}.', 'Your vet noted {itch_total}.', 'Your vet has been telling {pet} about {itch_total}.', '{pet} is with your vet, and had {itch_total}.', '{itch_total} was worth mentioning to your vet.',
+    '{itch_total} is worth telling your vet about.', 'Worth telling your vet about was {itch_total}.', 'The record is worth telling your vet about is {itch_total}.', 'Your record shows {itch_total}.', '{pet} wrote {note_1}.', 'You also noted {itch_total}.', 'You had {itch_total}.',
+  ]) assert(reasons(withSummary(bad)).length > 0, bad)
+  for (const ok of ['Worth telling your vet about is {itch_total}.', 'Worth telling your vet about are {itch_total}, and {vomit_total}.', 'You also wrote {note_1}.', 'The record holds {note_1}.']) assertEquals(reasons(withSummary(ok)), [], ok)
+})
+
+Deno.test('under a warning a food or medicine carries the cause line with no sign named (finding 1)', () => {
+  const warned = { ...S, warned: true }
+  const r = checkDraft(warned, { ...GOOD, more: [], summary: [...GOOD.summary] })
+  assert(r.ok && r.lines.every((l, i) => i > 1 || l.also === null))
+  const bare: Sheet = { ...warned, facts: warned.facts.map((f) => ({ ...f, required: undefined })) }
+  const d = { summary: ['Worth telling your vet about is {food_1}.'], more: ['{pet} had {medicine_1}.'], notes: [], chapters: [] }
+  const under = checkDraft(bare, d), alone = checkDraft({ ...bare, warned: false }, d)
+  assert(under.ok && alone.ok)
+  assertEquals(under.lines.map((l) => l.also), [CAUSE_LINE.food, CAUSE_LINE.any])
+  assertEquals(alone.lines.map((l) => l.also), [null, null])
 })
 
 Deno.test('the cause line is code’s: wherever the two stand in one part, once, and never when they do not', () => {
@@ -123,8 +145,7 @@ Deno.test('the drawn text is read back: a number no cited fact holds is caught',
 
 Deno.test('every allowed word is one the vet report lead’s checker lets through, alone and beside every other', () => {
   const all = [...FRAME, ...CHAPTER_FRAME, ...(['male', 'female', 'unknown'] as const).flatMap(pronounsFor)]
-  for (const a of all) for (const b of all) if (`${a} ${b}` !== 'worth a') assertEquals(leadIssues(`${a} ${b}`), [], `${a} ${b}`)
-  // The lead bans "worth a visit"; so does this, since "worth" here only ever leads to "telling".
+  for (const a of all) for (const b of all) assertEquals(leadIssues(`${a} ${b}`), [], `${a} ${b}`)
   // Not vacuous: the second net holds on its own.
   for (const w of ['better', 'fine', 'only', 'because', 'picky', 'five', 'May 3', 'chicken', 'prednisone', 'for now', 'no vomiting']) assert(leadIssues(w).length > 0, w)
 })

@@ -8,11 +8,18 @@
 // ONLY `events.notes` IS READ. A meal's, a weigh-in's, a visit's or a trial's own notes are
 // other fields: 137's guard can only vouch for the entry's, so no other may be quoted.
 //
+// EVERY ROW IS THE OWNER'S, CHILDREN INCLUDED (rls-privacy-reviewer pass 1, B2). RLS is off on this
+// path, and a client can hang its own meal, dose or weigh-in on an event id, or name a food it
+// does not own, because a foreign key check ignores RLS. So each child row carries its own
+// `pet_id` and one that is not this pet's is read as absent, and a food or medicine whose creator
+// is not this caller has no name here.
+//
 // NEVER A PART RECORD. Each pull pages to its counted end (`fetchAll`, C-42); one that can't say
 // it reached it refuses the summary.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from '../../../lib/freeFedIntake.ts'
+import { bowlFoodType, bowlOf, type MealComponentJoin } from '../_shared/mealBowl.ts'
 import { fetchAll } from '../_shared/pull.ts'
 import type { Owned } from './gate.ts'
 import type { Entry, PetRecord, Trial, Warning } from './facts.ts'
@@ -22,46 +29,74 @@ const first = <T>(v: One<T>): T | null => (Array.isArray(v) ? v[0] ?? null : v ?
 
 const LOOK_PARENT = 'check_in'
 
+interface FoodRow { id: string; brand: string | null; product_name: string | null; food_type: string | null; created_by_user_id: string | null }
 export interface EntryRow {
   id: string
   event_type: string
   occurred_at: string
   notes: string | null
-  meals?: One<{ food_item_id: string | null; intake_rating: string | null; component_count?: number | null; food_items?: One<{ brand: string | null; product_name: string | null; food_type: string | null }> }>
-  weight_checks?: One<{ weight_kg: number | string }>
-  medication_administrations?: One<{ medication_id: string | null; medication_item_id: string | null; adherence: string | null; medication_items?: One<{ generic_name: string | null }> }>
+  meals?: One<{ pet_id: string; food_item_id: string | null; intake_rating: string | null; component_count?: number | null; food_items?: One<FoodRow> }>
+  meal_components?: (MealComponentJoin<FoodRow> & { pet_id: string })[] | null
+  weight_checks?: One<{ pet_id: string; weight_kg: number | string }>
+  medication_administrations?: One<{ pet_id: string; medication_id: string | null; medication_item_id: string | null; adherence: string | null; medication_items?: One<{ generic_name: string | null; created_by_user_id: string | null }> }>
 }
 interface CourseRow { id: string; medication_item_id: string | null; drug_name: string | null }
 interface BowlRow { id: string; food_item_id: string | null; active_from: string | null; active_until: string | null; created_at: string | null; ended_at: string | null }
 interface VisitRow { id: string; visited_at: string }
 interface TrialRow { id: string; started_at: string; ended_at: string | null; completed_at: string | null; target_duration_days: number | null; target_protein: string | null }
 
-export function entryOf(r: EntryRow, courses: ReadonlyMap<string, CourseRow>, spans: ReturnType<typeof parseFreeFedIntakeSpans>): Entry | null {
+export function entryOf(r: EntryRow, who: { petId: string; uid: string }, courses: ReadonlyMap<string, CourseRow>, spans: ReturnType<typeof parseFreeFedIntakeSpans>): Entry | null {
   const ms = Date.parse(r.occurred_at)
   if (!Number.isFinite(ms)) return null
+  const mine = <T extends { pet_id: string }>(v: One<T>): T | null => { const c = first(v); return c && c.pet_id === who.petId ? c : null }
+  const own = (f: FoodRow | null): FoodRow | null => (f && f.created_by_user_id === who.uid ? f : null)
+  const label = (f: FoodRow | null) => (f ? `${f.brand ?? ''} ${f.product_name ?? ''}`.trim() || null : null)
   const e: Entry = { id: r.id, type: r.event_type, ms, note: r.notes }
   if (r.event_type === 'meal') {
-    const m = first(r.meals)
-    const f = first(m?.food_items)
-    // A mixed bowl is several foods: counted as one meal, named as none of them (T2).
-    const mixed = typeof m?.component_count === 'number' && m.component_count > 1
-    const foodId = mixed ? null : m?.food_item_id ?? null
-    e.meal = {
-      foodKey: foodId, food: f ? `${f.brand ?? ''} ${f.product_name ?? ''}`.trim() || null : null,
-      treat: !mixed && f?.food_type === 'treat', rating: m?.intake_rating ?? null,
-      freeFed: isFreeFedIntakeMeal(foodId, ms, spans),
+    const m = mine(r.meals)
+    const bowl = bowlOf(m, (r.meal_components ?? []).filter((c) => c.pet_id === who.petId))
+    if (bowl) {
+      // A mixed bowl is one meal of several foods (T2): each was logged that day, so each counts
+      // as logged, and a food's first day can be one it shared a bowl on.
+      e.meal = {
+        foods: bowl.components.map((c) => ({ key: c.foodItemId ?? c.foodKey, name: c.food ? label(own(c.food)) : c.foodLabel })),
+        treat: bowlFoodType(bowl.components.map((c) => own(c.food)?.food_type)) === 'treat',
+        rating: m?.intake_rating ?? null, freeFed: false,
+      }
+    } else {
+      const f = own(first(m?.food_items))
+      const foodId = m?.food_item_id ?? null
+      e.meal = {
+        foods: foodId ? [{ key: foodId, name: label(f) }] : [],
+        treat: f?.food_type === 'treat', rating: m?.intake_rating ?? null, freeFed: isFreeFedIntakeMeal(foodId, ms, spans),
+      }
     }
   } else if (r.event_type === 'medication') {
-    const a = first(r.medication_administrations)
+    const a = mine(r.medication_administrations)
     const course = a?.medication_id ? courses.get(a.medication_id) : undefined
-    const drug = course?.drug_name ?? first(a?.medication_items)?.generic_name ?? null
+    const item = first(a?.medication_items)
+    const drug = course?.drug_name ?? (item?.created_by_user_id === who.uid ? item.generic_name : null) ?? null
     // One medicine is one key, however a dose reached it: its course and its library item differ.
     e.dose = { drugKey: drug ? drug.trim().toLowerCase() : `dose:${a?.medication_id ?? a?.medication_item_id ?? r.id}`, drug, adherence: a?.adherence ?? null }
   } else if (r.event_type === 'weight_check') {
-    const kg = Number(first(r.weight_checks)?.weight_kg)
+    const kg = Number(mine(r.weight_checks)?.weight_kg)
     if (Number.isFinite(kg) && kg > 0) e.kg = kg
   }
   return e
+}
+
+/** Are these notes still on live entries of this pet, word for word? Asked before each request
+ *  that carries them: an entry deleted while the model writes is not sent again. */
+export async function notesStand(admin: SupabaseClient, petId: string, quotes: readonly { event_id: string; quote: string }[]): Promise<boolean> {
+  if (quotes.length === 0) return true
+  try {
+    const { data, error } = await admin.from('events').select('id, notes').eq('pet_id', petId).is('deleted_at', null).in('id', quotes.map((q) => q.event_id))
+    if (error || !Array.isArray(data)) return false
+    const now = new Map((data as { id: string; notes: string | null }[]).map((e) => [e.id, e.notes]))
+    return quotes.every((q) => now.get(q.event_id)?.includes(q.quote))
+  } catch {
+    return false
+  }
 }
 
 /** The pet's record, or null when any part of it could not be read to its end. */
@@ -71,9 +106,10 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
     const [events, courses, bowls, visits, trials] = await Promise.all([
       fetchAll<EntryRow>('events', (r) => r.id, (from, to) => admin.from('events').select(
         'id, event_type, occurred_at, notes, ' +
-          'meals(food_item_id, intake_rating, component_count, food_items(brand, product_name, food_type)), ' +
-          'weight_checks(weight_kg), ' +
-          'medication_administrations!medication_administrations_event_id_fkey(medication_id, medication_item_id, adherence, medication_items(generic_name))',
+          'meals(pet_id, food_item_id, intake_rating, component_count, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
+          'meal_components(pet_id, id, position, food_item_id, food_label, share, share_source, amount_value, amount_unit, updated_at, deleted_at, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
+          'weight_checks(pet_id, weight_kg), ' +
+          'medication_administrations!medication_administrations_event_id_fkey(pet_id, medication_id, medication_item_id, adherence, medication_items(generic_name, created_by_user_id))',
         { count: 'exact' })
         .eq('pet_id', petId).is('deleted_at', null).neq('event_type', LOOK_PARENT)
         .order('occurred_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
@@ -92,7 +128,7 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
     const spans = parseFreeFedIntakeSpans(bowls.rows.map((b) => ({
       foodItemId: b.food_item_id, activeFrom: b.active_from, activeUntil: b.active_until, createdAt: b.created_at, endedAt: b.ended_at,
     })) as Parameters<typeof parseFreeFedIntakeSpans>[0])
-    const entries = events.rows.map((r) => entryOf(r, byId, spans))
+    const entries = events.rows.map((r) => entryOf(r, { petId, uid: owned.uid }, byId, spans))
     // An entry with no readable time can't be placed, so it can't be counted: not a whole record.
     if (entries.some((e) => e === null)) return null
     return {
@@ -126,6 +162,9 @@ export async function readWarnings(admin: SupabaseClient, petId: string, freshAt
       if (f.priorityClass !== 'safety' || typeof raw.text !== 'string' || raw.text.trim() === '') return null
       out.push({
         type: f.type, text: raw.text,
+        // How soon to act. An answer read beside "worth booking a visit" is not one to show beside
+        // "call today", so a warning that moves takes the answer down.
+        ...(typeof f.tier === 'string' ? { tier: f.tier } : {}),
         ...(typeof f.symptomType === 'string' ? { symptomType: f.symptomType } : {}),
         ...(typeof f.incidentType === 'string' ? { incidentType: f.incidentType } : {}),
       })
@@ -136,7 +175,7 @@ export async function readWarnings(admin: SupabaseClient, petId: string, freshAt
   }
 }
 
-/** Which warnings, not their words: a count inside one can move without the warning changing. */
+/** Which warnings and how urgent, not their words: a count inside one can move without the warning changing. */
 export function warningPrint(warnings: readonly Warning[]): string[] {
-  return [...new Set(warnings.map((w) => [w.type, w.symptomType ?? '', w.incidentType ?? ''].join(':')))].sort()
+  return [...new Set(warnings.map((w) => [w.type, w.symptomType ?? '', w.incidentType ?? '', w.tier ?? ''].join(':')))].sort()
 }
