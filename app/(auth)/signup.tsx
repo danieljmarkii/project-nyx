@@ -310,7 +310,8 @@ export default function SignupScreen() {
 
           <ThemedText style={styles.title}>Create your account</ThemedText>
           <ThemedText style={styles.subtitle}>
-            This is you, then your pet. Your name is optional; it goes on the vet report.
+            This is you, then your pet. Your name is optional; it goes on the vet report. Without one,
+            the report shows your account email.
           </ThemedText>
 
           <View style={styles.nameRow}>

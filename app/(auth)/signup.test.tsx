@@ -49,6 +49,18 @@ describe('SignupScreen — brand mark', () => {
   });
 });
 
+describe('SignupScreen — what the vet report prints (CUL-3435)', () => {
+  it('says the account email is shown when the optional name is left blank', () => {
+    const utils = render(<SignupScreen />);
+    expect(
+      utils.getByText(
+        'This is you, then your pet. Your name is optional; it goes on the vet report. ' +
+          'Without one, the report shows your account email.',
+      ),
+    ).toBeTruthy();
+  });
+});
+
 describe('SignupScreen — legal links (B-229/B-230)', () => {
   it('opens the hosted Terms and Privacy Policy from the acceptance line — no more stubs', async () => {
     const openSpy = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
