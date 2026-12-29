@@ -103,7 +103,7 @@ import { dateTimeFormat, localDayIndex, localDayIndexOf, trialDayCounter } from 
 import { rateContrast } from '../../../lib/rateContrast.ts'
 // Engines v3 PR-19 (EN-8, CUL-1413): the weight lane's one predicate. Every weight surface calls
 // it (WG-1), so this lane never picks its own anchor or line.
-import { SAME_WEIGH_IN_MS, weightStory, WEIGHT_RULES, type WeightReading, type WeightPlan, type WeightRow } from '../../../lib/weightStory.ts'
+import { collapseWeighIns, weightStory, WEIGHT_RULES, type WeightReading, type WeightPlan, type WeightRow } from '../../../lib/weightStory.ts'
 const WEIGHT_WINDOW_DAYS = WEIGHT_RULES.windowDays
 
 // The ONE symptom-episode collapse, shared with hooks/useTrend.ts (B-067/CUL-372).
@@ -6073,16 +6073,22 @@ function lateEntryDay(
 /**
  * An end of the sentence, saying "a single reading" only when it is one. The predicate leaves an
  * exact repeat unconfirmed (its pre-fill rule), so an owner who weighed twice and got the same
- * number was told it was one reading (CUL-1414). Words only: the row and its tier are decided.
+ * number was told it was one reading (CUL-1414). A repeat is the weigh-in right before or after,
+ * on the same kind of scale, within the predicate's own 60 days and after any stand-down: an equal
+ * weight from before the pet gained says nothing about today's. Words only: the row is decided.
  */
-function repeatedEnd(p: WeightLossFinding['latest'], readings: readonly WeightReading[]): WeightLossFinding['latest'] {
+function repeatedEnd(p: WeightLossFinding['latest'], weight: WeightLaneInput, nowMs: number): WeightLossFinding['latest'] {
   if (p.confirmed) return p
-  const at = Date.parse(p.occurredAt)
-  const repeated = readings.some((r) => {
-    return r.source === p.source && Math.round(r.kg * 1000) === Math.round(p.kg * 1000) &&
-      Math.abs(Date.parse(r.occurredAt) - at) >= SAME_WEIGH_IN_MS
-  })
-  return repeated ? { ...p, confirmed: true } : p
+  const floor = Math.max(-Infinity, ...(weight.standDowns ?? []).map((iso) => Date.parse(iso)).filter((ms) => ms <= nowMs))
+  const counted = collapseWeighIns(weight.readings.filter((r) => {
+    const ms = Date.parse(r.occurredAt)
+    return r.source !== 'estimate' && r.kg > 0 && ms > floor && ms <= nowMs + WEIGHT_RULES.futureSlackMs
+  }))
+  const k = counted.findIndex((r) => r.occurredAt === p.occurredAt && r.kg === p.kg && r.source === p.source)
+  const repeats = (r: WeightReading | undefined) =>
+    r !== undefined && r.source === p.source && Math.round(r.kg * 1000) === Math.round(p.kg * 1000) &&
+    Math.abs(Date.parse(r.occurredAt) - Date.parse(p.occurredAt)) <= WEIGHT_RULES.agreeMaxDays * 86_400_000
+  return k >= 0 && (repeats(counted[k - 1]) || repeats(counted[k + 1])) ? { ...p, confirmed: true } : p
 }
 
 export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
@@ -6106,8 +6112,8 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
       priorityClass: 'safety',
       tier: row.tier,
       basis: row.basis,
-      latest: repeatedEnd(row.says.latest, input.weight.readings),
-      highBefore: repeatedEnd(row.says.highBefore, input.weight.readings),
+      latest: repeatedEnd(row.says.latest, input.weight, nowMs),
+      highBefore: repeatedEnd(row.says.highBefore, input.weight, nowMs),
       latestDay: localIsoDay(row.says.latest.occurredAt, input.timezone),
       highBeforeDay: localIsoDay(row.says.highBefore.occurredAt, input.timezone),
       ...(latestEnteredDay !== null ? { latestEnteredDay } : {}),

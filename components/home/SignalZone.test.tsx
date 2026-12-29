@@ -772,17 +772,18 @@ describe('SignalZone — the weight warning (CUL-1414)', () => {
     expect(view.getByText('Vomiting on 3 days in a row')).toBeTruthy();
   });
 
-  it('alone, keeps “Call your vet today” on a record that meets it, and no resting door on one that does not', async () => {
-    mockLoadEmergencyRead.mockResolvedValue({ status: 'ready', facts: { refusedRecently: true, vomitCount24h: 0, lethargyRecently: false } });
+  it.each([
+    ['meets a call today', { status: 'ready', facts: { refusedRecently: true, vomitCount24h: 0, lethargyRecently: false } }, SIGNAL_DOOR_CALL_TODAY],
+    ['meets nothing', { status: 'ready', facts: { refusedRecently: false, vomitCount24h: 0, lethargyRecently: false } }, SIGNAL_DOOR_LABEL],
+    ['could not be read', { status: 'failed' }, SIGNAL_DOOR_LABEL],
+  ])('alone, keeps the vet door it had, on a record that %s', async (_name, read, label) => {
+    mockLoadEmergencyRead.mockResolvedValue(read);
     mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [weight(0, { tier: 'soft' })] }));
     const view = render(<SignalZone />);
-    expect(await view.findByText(SIGNAL_DOOR_CALL_TODAY)).toBeTruthy();
-    expect(view.getByText(HEAD)).toBeTruthy();
-    view.unmount();
-    mockLoadEmergencyRead.mockResolvedValue({ status: 'ready', facts: { refusedRecently: false, vomitCount24h: 0, lethargyRecently: false } });
-    const calm = render(<SignalZone />);
     await act(async () => {});
-    expect(calm.queryByTestId('signal-zone-vet-door')).toBeNull();
+    expect(view.getByTestId('signal-zone-vet-door')).toBeTruthy();
+    expect(view.getByText(label)).toBeTruthy();
+    expect(view.getByText(HEAD)).toBeTruthy();
   });
 
   it('one with nothing but its type still draws a warning', () => {

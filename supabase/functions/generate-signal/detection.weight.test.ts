@@ -222,3 +222,19 @@ Deno.test('a weight typed on its day and copied months later is not called typed
   const [f] = detectWeightLoss(input({ weight: { readings, dateOfBirth: '2023-09-01' } }))
   assert.equal('highBeforeEnteredDay' in f, false)
 })
+
+Deno.test('an equal weight that is not the weigh-in beside it confirms nothing', () => {
+  const find = (readings: WeightReading[], standDowns: string[] = []) =>
+    detectWeightLoss(input({ weight: { readings, dateOfBirth: '2020-01-01', standDowns } }))[0]
+  // Gained, then fell back: January's 4.2 says nothing about May's.
+  assert.equal(find([home(4.2, '2026-01-01'), home(5, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+  // Older than the window, and past the 60 days two readings may support each other over.
+  assert.equal(find([home(4.2, '2023-05-01'), home(5, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+  assert.equal(find([home(5, '2026-01-01'), home(4.2, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+  // From the other kind of scale, and an estimate between two real ones is not a neighbour.
+  assert.equal(find([home(5, '2026-03-01'), { ...home(4.2, '2026-05-01'), source: 'estimate' }, home(4.2, '2026-05-08')]).latest.confirmed, false)
+  assert.equal(find([home(5, '2026-03-01'), home(4.2, '2026-05-01'), { ...home(4.4, '2026-05-04'), source: 'estimate' }, home(4.2, '2026-05-08')]).latest.confirmed, true)
+  // Taken before the owner stood the last finding down.
+  const stood = find([home(4.2, '2026-04-20'), home(5, '2026-04-28'), home(4.2, '2026-05-08')], ['2026-04-24T00:00:00Z'])
+  assert.equal(stood === undefined || stood.latest.confirmed === false, true)
+})
