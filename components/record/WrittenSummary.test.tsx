@@ -1,0 +1,522 @@
+// What AI wrote, on the whole page (CUL-3339; docs/nyx-record-requirements.md §9 criteria 15, 20
+// and 21). The real page, reads, stores, chart and list over a real SQLite record; the server, the
+// router and the sync are stubbed.
+//
+// FLAG OFF IS COMPARED WITH THE CODE'S ABSENCE (C-36): the page with `record_ai` off must equal the
+// page with this row's modules stubbed out, over a server that would answer if it were asked.
+
+jest.mock('expo-file-system', () => ({ File: class {} }));
+interface Row { granted: boolean; copy_version: string; source: string; decided_at: string }
+let mockConsent: Record<string, Row | null | 'fails'>;
+let mockSignal: Record<string, unknown> | null;
+let mockWriteFails = false;
+const mockAsked: string[] = [];
+const mockInvoke = jest.fn();
+jest.mock('../../lib/supabase', () => ({
+  supabase: {
+    auth: { getSession: async () => ({ data: { session: {} } }) },
+    functions: { invoke: (...a: unknown[]) => mockInvoke(...a) },
+    from: (table: string) => {
+      let scope = '';
+      const q: Record<string, unknown> = {
+        abortSignal: async () => ({ data: [], error: null }),
+        maybeSingle: async () => {
+          if (table === 'ai_signals') return { data: mockSignal, error: null };
+          if (table === 'ai_consent') {
+            mockAsked.push(scope);
+            const row = mockConsent[scope];
+            return row === 'fails' ? { data: null, error: { message: 'x' } } : { data: row ?? null, error: null };
+          }
+          return { data: null, error: null };
+        },
+        insert: async (row: { document: string }) => {
+          mockAsked.push(`insert ${row.document}`);
+          return { error: null };
+        },
+        upsert: (row: Row & { scope: string }) => ({ select: () => ({ single: async () => {
+          mockAsked.push(`${row.granted ? 'yes' : 'no'} ${row.scope}`);
+          if (mockWriteFails) return { data: null, error: { message: 'offline' } };
+          mockConsent[row.scope] = { ...row, decided_at: '2026-12-21T10:00:00Z' };
+          return { data: mockConsent[row.scope], error: null };
+        } }) }),
+      };
+      for (const k of ['select', 'lte', 'limit', 'order', 'gte', 'in', 'is', 'neq', 'gt']) q[k] = () => q;
+      q.eq = (column: string, value: string) => {
+        if (column === 'scope') scope = value;
+        return q;
+      };
+      return q;
+    },
+  },
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual('react-native-safe-area-context'),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+jest.mock('../../lib/sync', () => ({
+  pullToRefresh: jest.fn(async () => true), syncPendingEvents: jest.fn(async () => {}), syncPendingMeals: jest.fn(async () => {}),
+  syncPendingFeedingArrangements: jest.fn(), ensureEventAttachmentsSynced: jest.fn(), syncPendingVetVisits: jest.fn(),
+}));
+let mockGap: { text: string | null; answered: boolean; failed: boolean };
+jest.mock('../../hooks/useGapWarning', () => ({ useGapWarning: () => ({ ...mockGap, retry: () => {}, reading: false }) }));
+jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
+let mockFlags: Record<string, boolean>;
+jest.mock('../../hooks/useAppConfig', () => ({ ...jest.requireActual('../../hooks/useAppConfig'), useAllowlistFlag: (k: string) => mockFlags[k] === true, allowlistFlagNow: (k: string) => mockFlags[k] === true }));
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ __esModule: true, default: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }) }));
+let mockAbsent = false;
+jest.mock('./WrittenSummary', () => {
+  const actual = jest.requireActual('./WrittenSummary');
+  return { WrittenSummary: (p: object) => (mockAbsent ? null : actual.WrittenSummary(p)) };
+});
+jest.mock('../../hooks/useRecordSummary', () => {
+  const actual = jest.requireActual('../../hooks/useRecordSummary');
+  return {
+    ...actual,
+    useWrittenByAi: (id: string) => (mockAbsent ? null : actual.useWrittenByAi(id)),
+    useNamedChapters: (id: string, c: unknown) => (mockAbsent ? c : actual.useNamedChapters(id, c)),
+  };
+});
+// The gaps' own statement spans every queue; the entries' one is all these tests move.
+jest.mock('../../lib/ask', () => ({ readRecordGaps: async () => ({ unsentRows: mockRaw.prepare('SELECT COUNT(*) AS n FROM events WHERE synced = 0').get().n > 0, refusedRows: false }) }));
+const mockNavigation = { isFocused: () => true, addListener: () => () => {} };
+jest.mock('expo-router', () => {
+  const React = require('react');
+  return {
+    router: { push: jest.fn() }, useLocalSearchParams: () => ({}), useNavigation: () => mockNavigation,
+    useFocusEffect: (cb: () => void) => React.useEffect(cb, [cb]),
+  };
+});
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { DatabaseSync } = require('node:sqlite');
+let mockRaw: InstanceType<typeof DatabaseSync>;
+jest.mock('expo-sqlite', () => ({
+  openDatabaseSync: () => ({
+    getAllAsync: async (sql: string, p: unknown[] = []) => mockRaw.prepare(sql).all(...(p as never[])),
+    getAllSync: (sql: string, p: unknown[] = []) => mockRaw.prepare(sql).all(...(p as never[])),
+    getFirstAsync: async (sql: string, p: unknown[] = []) => mockRaw.prepare(sql).get(...(p as never[])) ?? null,
+    runAsync: async (sql: string, p: unknown[] = []) => mockRaw.prepare(sql).run(...(p as never[])),
+    execAsync: async (sql: string) => mockRaw.exec(sql),
+  }),
+}));
+
+import { AccessibilityInfo } from 'react-native';
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
+import { router } from 'expo-router';
+import { RECORD_READING_COPY_VERSION } from '../../constants/aiConsentCopy';
+import { resetSummaryWrites, useWrittenByAi } from '../../hooks/useRecordSummary';
+import { applyColumnUpgrades, BASE_SCHEMA_SQL } from '../../lib/localSchema';
+import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
+import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
+import { cancelPendingSignalRegens } from '../../lib/signal';
+import { loadAiConsent, useAiConsentStore } from '../../store/aiConsentStore';
+import { useAuthStore } from '../../store/authStore';
+import { useEventStore } from '../../store/eventStore';
+import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
+import { usePetStore, type Pet } from '../../store/petStore';
+import { useRecordReadingStore } from '../../store/recordReadingStore';
+import { useRecordSummaryStore } from '../../store/recordSummaryStore';
+import { useRecordWarningStore } from '../../store/recordWarningStore';
+import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import { useSyncStore } from '../../store/syncStore';
+import { RecordScreen } from './RecordScreen';
+
+const NOW = new Date(2026, 11, 21, 12);
+jest.useFakeTimers({
+  now: NOW,
+  doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+});
+afterAll(() => jest.useRealTimers());
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const NYX: Pet = { id: 'pet-1', name: 'Nyx', species: 'cat', breed: null, date_of_birth: null, date_of_birth_precision: 'exact', sex: 'female', weight_kg: null, photo_path: null };
+const at = (ago: number, h = 9) => new Date(2026, 11, 21 - ago, h).toISOString();
+const key = (ago: number) => { const d = new Date(2026, 11, 21 - ago); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const run = (sql: string, ...p: (string | number | null)[]) => mockRaw.prepare(sql).run(...(p as never[]));
+let n = 0;
+function event(type: string, iso: string, note: string | null = null, synced = 1): string {
+  const id = `${type}-${++n}`;
+  run(`INSERT INTO events (id, pet_id, event_type, occurred_at, occurred_at_confidence, source, notes, created_at, updated_at, synced) VALUES (?, ?, ?, ?, 'witnessed', 'manual', ?, ?, ?, ?)`, id, NYX.id, type, iso, note, iso, iso, synced);
+  return id;
+}
+/** Near enough today that its chapter is on the first screen. */
+const VISIT = 2;
+const VOMITS = [40, 39, 38, 37, 9, 4, 2];
+
+async function seed(): Promise<void> {
+  n = 0;
+  mockRaw = new DatabaseSync(':memory:');
+  for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL]) mockRaw.exec(sql);
+  await applyColumnUpgrades(async (sql: string) => {
+    try { mockRaw.exec(sql); } catch { /* another schema constant's table */ }
+  });
+  run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES ('f1', 'Harbor', 'Whitefish', 'dry_kibble', 'meal')`);
+  for (let a = 60; a >= 1; a--) {
+    const id = event('meal', at(a, 8));
+    run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating, synced) VALUES (?, ?, ?, 'f1', 'all', 1)`, `m-${id}`, id, NYX.id);
+  }
+  VOMITS.forEach((a) => event('vomit', at(a), a === 4 ? 'Yellow with foam' : null));
+  run(`INSERT INTO vet_visits (id, pet_id, visited_at, clinic_name, reason, channel, synced) VALUES ('v', ?, ?, 'Riverside', 'Recheck', 'in_clinic', 1)`, NYX.id, key(VISIT));
+}
+
+const recent = (count = 3) => ({ t: `${count} vomits`, n: count, src: { what: 'sign', type: 'vomit', from: key(13), to: key(0) } });
+/** The Sunday of the week 40 days ago (Nov 11). */
+const WEEK = '2026-11-08';
+const ANSWER = () => ({
+  version: 'record-1',
+  summary: [[{ t: 'Nyx had ' }, recent(), { t: ', and ' }, { t: '7', n: 7, src: { what: 'sign', type: 'vomit', from: key(60), to: key(0) } }, { t: ' in all.' }]],
+  more: [[{ t: 'You wrote ' }, { t: '“Yellow with foam”', src: { what: 'entry', id: 'vomit-66' } }, { t: '.' }]],
+  chapters: [{ from: key(60), to: key(VISIT + 1), name: 'On Harbor Whitefish', caveat: 'It doesn’t show the food was the cause.' }],
+  notes: [{ week: WEEK, title: 'The most in any week', body: [{ t: 'Nyx had ' }, { t: '4 vomits', n: 4, src: { what: 'sign', type: 'vomit', from: WEEK, to: '2026-11-14' } }, { t: '.' }], caveat: null }],
+});
+let mockRead: () => Promise<unknown>;
+let mockWrite: () => Promise<unknown>;
+const served = (answer: object = ANSWER(), asOf = NOW) => async () => ({ data: { ok: true, answer, as_of: asOf.toISOString(), timezone: TZ }, error: null });
+const none = (reason: string) => async () => ({ data: { ok: false, reason }, error: null });
+const calls = () => mockInvoke.mock.calls.filter((c) => c[0] === 'summarize-record').map((c) => c[1].body.action);
+
+const YES = (): Row => ({ granted: true, copy_version: RECORD_READING_COPY_VERSION, source: 'backstop', decided_at: '2026-12-20T00:00:00Z' });
+const signal = (findings: unknown[] = [], built = NOW) => ({ signal_text: '', is_building: false, findings, coverage: [], generated_at: built.toISOString(), expires_at: new Date(NOW.getTime() + 20 * 3_600_000).toISOString(), engine_flags: null });
+
+const settle = () => act(async () => {
+  for (let i = 0; i < 12; i++) await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 55));
+});
+async function open() {
+  await loadAiConsent('u');
+  const view = render(<RecordScreen />);
+  await settle();
+  await settle();
+  return view;
+}
+type Node = { children: (Node | string)[] } | string;
+const textOf = (x: Node): string => (typeof x === 'string' ? x : x.children.map(textOf).join(''));
+const shown = (id: string) => textOf(screen.getByTestId(id) as unknown as Node).replace(/\u00A0/g, ' ');
+const has = (id: string) => screen.queryAllByTestId(id).length > 0;
+type Json = { type: string; props: Record<string, unknown>; children: (Json | string)[] | null };
+const flat = (v: unknown): string => {
+  if (typeof v === 'function') return 'fn';
+  try { return JSON.stringify(v) ?? 'undefined'; } catch { return 'a component'; }
+};
+const plainly = (x: Json | Json[] | string | null): unknown =>
+  x === null || typeof x === 'string' ? x : Array.isArray(x) ? x.map(plainly)
+    // Moved on the native side alone: what is in its props is whatever the last render caught.
+    : x.props.testID === 'record-thread' ? 'the thread' : [x.type, Object.entries(x.props).map(([k, v]) => [k, flat(v)]), (x.children ?? []).map(plainly)];
+/** The whole tree, every prop of it. React numbers its own ids by the mount. */
+const tree = () => JSON.stringify(plainly(screen.toJSON() as unknown as Json)).replace(/record-hatch-\w+/g, 'record-hatch');
+const anyAi = () => /AI/.test(tree());
+
+beforeEach(async () => {
+  await seed();
+  mockFlags = { record_ai: true };
+  mockAbsent = false;
+  mockConsent = { ai_boundary: YES(), record_reading: YES() };
+  mockSignal = signal();
+  mockGap = { text: null, answered: true, failed: false };
+  mockWriteFails = false;
+  mockAsked.length = 0;
+  mockRead = served();
+  mockWrite = none('fresh');
+  mockInvoke.mockReset();
+  mockInvoke.mockImplementation((name: string, { body }: { body: { action: string } }) => (name !== 'summarize-record' ? Promise.resolve({ data: null, error: null }) : body.action === 'read' ? mockRead() : mockWrite()));
+  resetSummaryWrites();
+  (router.push as jest.Mock).mockClear();
+  useAuthStore.setState({ user: { id: 'u' } } as never);
+  useAiConsentStore.getState().reset();
+  useRecordReadingStore.getState().reset();
+  useRecordSummaryStore.getState().reset();
+  useRecordWarningStore.setState({ knownFor: null });
+  useReducedMotionStore.setState({ reducedMotion: true } as never);
+  usePetStore.setState({ activePet: NYX, pets: [NYX] });
+  useHistoryScopeStore.setState({ ...defaultHistoryScope(NYX.id), pendingLanding: null });
+  useEventStore.setState({ todayEvents: [] } as never);
+});
+afterEach(() => {
+  cancelPendingSignalRegens();
+  mockRaw.close();
+});
+
+describe('criterion 21: off, there is no trace of it', () => {
+  it('the page equals the page without this code, and nothing is asked', async () => {
+    mockFlags = {};
+    const off = await open();
+    const withIt = tree();
+    expect([calls(), mockAsked.filter((s) => s === 'record_reading')]).toEqual([[], []]);
+    expect(anyAi()).toBe(false);
+    off.unmount();
+    mockAbsent = true;
+    await open();
+    const without = tree();
+    expect(withIt === without).toBe(true);
+    // Not vacuous: a whole page, and one that differs the moment the flag is on.
+    expect(without.length).toBeGreaterThan(5000);
+    screen.unmount();
+    mockAbsent = false;
+    mockFlags = { record_ai: true };
+    await open();
+    expect(tree()).not.toBe(without);
+    expect(anyAi()).toBe(true);
+  });
+});
+
+describe('criterion 15: beside warnings that are known, or not at all', () => {
+  const plain = () => expect([has('record-summary'), has('record-chart-pin'), /On Harbor Whitefish/.test(tree()), anyAi()]).toEqual([false, false, false, false]);
+  it.each<[string, () => void]>([
+    ['the Signal has no row', () => { mockSignal = null; }],
+    ['the Signal has run out', () => { mockSignal = { ...signal(), expires_at: new Date(NOW.getTime() - 1000).toISOString() }; }],
+    ['it holds a warning the page has no words for', () => { mockSignal = signal([{ rank: 0, text: 'x', finding: { type: 'weight_loss', priorityClass: 'safety' } }]); }],
+    ['the vomiting-gap warning stands', () => { mockGap = { text: 'A gap', answered: true, failed: false }; }],
+    ['the vomiting-gap warning could not be read', () => { mockGap = { text: null, answered: false, failed: true }; }],
+  ])('%s', async (_name, break_) => {
+    break_();
+    await open();
+    plain();
+    expect(calls()).toEqual([]);
+  });
+
+  it('a summary on screen goes the moment another Signal is read, before the server answers', async () => {
+    await open();
+    expect(has('record-summary')).toBe(true);
+    mockRead = () => new Promise(() => {});
+    mockSignal = signal([], new Date(NOW.getTime() + 60_000));
+    await act(async () => { useSyncStore.getState().bumpSignalTick(); });
+    await settle();
+    expect(has('record-summary')).toBe(false);
+    expect(has('record-chart-pin')).toBe(false);
+  });
+
+  it.each<[string, () => void]>([
+    ['a warning the page cannot say arrives', () => act(() => useRecordWarningStore.setState({ knownFor: null }))],
+    ['the flag goes off', () => { mockFlags = {}; }],
+    ['the yes is taken back in Settings', () => act(() => useRecordReadingStore.getState().set('u', { granted: false, copyVersion: RECORD_READING_COPY_VERSION, source: 'settings', decidedAt: '' }))],
+  ])('the words, the names and the notes in memory go when %s', async (_name, change) => {
+    await open();
+    screen.unmount();
+    // The one gate all three draw through, over a summary still in memory.
+    act(() => useRecordWarningStore.setState({ knownFor: NYX.id }));
+    const { result, rerender } = renderHook(() => useWrittenByAi(NYX.id));
+    expect(result.current?.notes).toHaveLength(1);
+    change();
+    rerender({});
+    expect(useRecordSummaryStore.getState().slot).not.toBeNull();
+    expect(result.current).toBeNull();
+  });
+
+  it('nor is it asked for permission there', async () => {
+    mockConsent.record_reading = null;
+    mockSignal = null;
+    await open();
+    expect(has('record-reading-card')).toBe(false);
+  });
+});
+
+describe('criterion 20: a tap shows exactly that many entries', () => {
+  it('and Show everything goes back', async () => {
+    await open();
+    expect(shown('record-summary')).toContain('Nyx had 3 vomits , and 7 in all.'.replace(' ,', ','));
+    const [three] = screen.getAllByTestId('ai-number');
+    fireEvent.press(three);
+    await settle();
+    expect(shown('record-source-bar')).toContain('3 vomits, Dec 8 to 21');
+    expect(screen.getAllByTestId(/^record-day-\d/).map((d) => d.props.testID)).toEqual([2, 4, 9].map((a) => `record-day-${key(a)}`));
+    expect(has('record-summary')).toBe(false);
+    expect(has('record-search-input')).toBe(false);
+    fireEvent.press(screen.getByTestId('record-source-clear'));
+    await settle();
+    expect([has('record-source-bar'), has('record-summary')]).toEqual([false, true]);
+  });
+
+  it('a number this phone counts differently takes all of it down: words, names and notes', async () => {
+    const wrong = ANSWER();
+    wrong.summary[0][1] = recent(4);
+    mockRead = served(wrong);
+    await open();
+    expect([has('record-summary'), has('record-chart-pin'), anyAi()]).toEqual([false, false, false]);
+  });
+
+  it('so does an entry removed while it is up', async () => {
+    await open();
+    run('UPDATE events SET deleted_at = ? WHERE id = ?', NOW.toISOString(), 'vomit-67');
+    mockRead = async () => { throw new Error('offline'); };
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect(has('record-summary')).toBe(false);
+  });
+});
+
+describe('what is on the page', () => {
+  it('is headed, dated, and opens the rest; every number is a 44pt button', async () => {
+    await open();
+    expect(shown('record-summary')).toMatch(/^Written by AI.*Written Dec 21/);
+    expect(shown('record-summary')).not.toContain('Yellow');
+    fireEvent.press(screen.getByTestId('record-summary-more'));
+    expect(shown('record-summary')).toContain('You wrote “Yellow with foam”.');
+    expect(screen.getAllByTestId('ai-words')[0].props.accessibilityLabel).toBe('Nyx had 3 vomits, and 7 in all.');
+    for (const button of within(screen.getByTestId('record-summary')).getAllByTestId('ai-number')) {
+      const { hitSlop, style } = button.props as { hitSlop: { top: number; bottom: number }; style: object | object[] };
+      const { minHeight } = Object.assign({}, ...[style].flat()) as { minHeight: number };
+      expect(minHeight + hitSlop.top + hitSlop.bottom).toBeGreaterThanOrEqual(44);
+    }
+  });
+
+  it('steps aside off All, and once the entries are scrolled', async () => {
+    await open();
+    fireEvent.press(screen.getByTestId('record-view-vomit'));
+    await settle();
+    expect(has('record-summary')).toBe(false);
+    // The chart keeps the note about this symptom.
+    expect(has('record-chart-pin')).toBe(true);
+    fireEvent.press(screen.getByTestId('record-view-all'));
+    await settle();
+    act(() => useRecordSummaryStore.getState().setTucked(true));
+    expect(screen.getByTestId('record-summary-tuck', { includeHiddenElements: true }).props.pointerEvents).toBe('none');
+  });
+
+  it('a chapter wears AI’s name with who named it and what it doesn’t show, in the list', async () => {
+    await open();
+    const chapter = shown(`record-chapter-${key(VISIT + 1)}`);
+    expect(chapter).toContain('On Harbor Whitefish');
+    expect(chapter).toContain('Named by AI. It doesn’t show the food was the cause.');
+  });
+
+  it('a noted week opens its note at a VoiceOver swipe and says it, and the X closes it', async () => {
+    const said = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    await open();
+    const chart = () => screen.getByTestId('record-chart');
+    for (let i = 0; i < 9 && !has('record-chart-note'); i++) {
+      act(() => { fireEvent(chart(), 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } }); });
+      await settle();
+    }
+    expect(chart().props.accessibilityValue.text).toContain('has a note written by AI');
+    expect(shown('record-chart-note')).toContain('The most in any week');
+    expect(shown('record-chart-note')).toContain('Nyx had 4 vomits.');
+    expect(shown('record-chart-note')).toContain('Written by AI Dec 21');
+    expect(said.mock.calls.flat().join()).toContain('The most in any week. Nyx had 4 vomits.');
+    // Over the chapter AI named, the caption says so too.
+    expect(shown('record-caption')).toContain('Named by AI.');
+    fireEvent.press(screen.getByTestId('record-chart-note-close'));
+    expect(has('record-chart-note')).toBe(false);
+    said.mockRestore();
+  });
+});
+
+describe('when it is read, and when it goes', () => {
+  it('no answer is the plain page with no word said, and a new one is asked for once', async () => {
+    mockRead = none('no_summary');
+    mockWrite = none('rejected');
+    await open();
+    expect(anyAi()).toBe(false);
+    expect(calls()).toEqual(['read', 'write']);
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect(calls()).toEqual(['read', 'write', 'read']);
+  });
+
+  it('a written one is read, and only then shown', async () => {
+    mockRead = none('no_summary');
+    mockWrite = async () => { mockRead = served(); return { data: { ok: true, written: '2026-12-21' }, error: null }; };
+    await open();
+    await settle();
+    expect(calls()).toEqual(['read', 'write', 'read']);
+    expect(has('record-summary')).toBe(true);
+  });
+
+  it.each(['warning_unread', 'consent_needed', 'flag_off'])('after %s nothing is asked to be written', async (reason) => {
+    mockRead = none(reason);
+    await open();
+    expect(calls()).toEqual(['read']);
+  });
+
+  it('with no signal the last one stays, and an entry not sent yet takes it down until the server has answered', async () => {
+    await open();
+    mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect(has('record-summary')).toBe(true);
+    const id = event('meal', at(0, 10), null, 0);
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect(has('record-summary')).toBe(false);
+    const asked = calls().length;
+    // It lands, and this phone still has no answer about the record as it is now.
+    run('UPDATE events SET synced = 1 WHERE id = ?', id);
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect(has('record-summary')).toBe(false);
+    expect(calls()).toHaveLength(asked + 1);
+    mockRead = served();
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect(has('record-summary')).toBe(true);
+  });
+
+  it('a removed pet and a sign out leave nothing in memory', async () => {
+    await open();
+    expect(useRecordSummaryStore.getState().slot).not.toBeNull();
+    act(() => usePetStore.setState({ activePet: null, pets: [] }));
+    expect(useRecordSummaryStore.getState().slot).toBeNull();
+  });
+});
+
+describe('the ask', () => {
+  beforeEach(() => { mockConsent.record_reading = null; mockRead = none('no_summary'); });
+  const press = async (id: string) => { fireEvent.press(screen.getByTestId(id)); await settle(); };
+
+  it('nothing is read of the summary before the answer; Not now is a no that is kept', async () => {
+    await open();
+    expect(shown('record-reading-card')).toContain("Written by AI from Nyx's record.");
+    expect(calls()).toEqual([]);
+    await press('record-reading-not-now');
+    expect(mockAsked).toContain('no record_reading');
+    expect(has('record-reading-card')).toBe(false);
+    screen.unmount();
+    useRecordReadingStore.getState().reset();
+    await open();
+    expect(has('record-reading-card')).toBe(false);
+  });
+
+  it('the whole ask is read first; closing it writes nothing, and a yes is on record before it counts', async () => {
+    await open();
+    await press('record-reading-open');
+    const sheet = tree();
+    expect(sheet).toContain('Claude, an AI made by Anthropic');
+    expect(mockAsked.filter((a) => /^(yes|no|insert)/.test(a))).toEqual([]);
+    let done: (v: unknown) => void = () => {};
+    mockWrite = () => new Promise((r) => { done = r; });
+    await press('record-reading-yes');
+    expect(mockAsked.filter((a) => /^(yes|no|insert)/.test(a))).toEqual(['insert record_reading_consent', 'yes record_reading']);
+    expect(shown('record-summary-writing')).toBe('Writing the first summary. It can take a minute or two.');
+    mockRead = served();
+    await act(async () => done({ data: { ok: true }, error: null }));
+    await settle();
+    expect([has('record-summary-writing'), has('record-summary')]).toEqual([false, true]);
+  });
+
+  it('a no that did not land keeps the card and says so', async () => {
+    mockWriteFails = true;
+    await open();
+    await press('record-reading-not-now');
+    expect(shown('record-reading-card')).toContain("That didn't save.");
+  });
+
+  it('an owner who said no to AI reading is not asked; one never asked is sent to where both are', async () => {
+    mockConsent.ai_boundary = { ...YES(), granted: false };
+    await open();
+    expect(has('record-reading-card')).toBe(false);
+    screen.unmount();
+    mockConsent.ai_boundary = null;
+    await open();
+    await press('record-reading-open');
+    expect(router.push).toHaveBeenCalledWith('/settings/ai-reading');
+  });
+
+  it('nobody is asked with too little on record, nor when the answer could not be read', async () => {
+    mockConsent.record_reading = 'fails';
+    await open();
+    expect(has('record-reading-card')).toBe(false);
+    screen.unmount();
+    mockConsent.record_reading = null;
+    useRecordReadingStore.getState().reset();
+    run(`UPDATE events SET deleted_at = 'x' WHERE occurred_at < ?`, at(5, 0));
+    await open();
+    expect(has('record-reading-card')).toBe(false);
+  });
+});

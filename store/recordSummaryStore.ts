@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import type { Answer, Drawn } from '../lib/recordSummary';
-import { usePetStore } from './petStore';
 
 // The last written summary this phone read, for one pet (CUL-3339; docs/nyx-record-requirements.md
 // §6, §7). The summary, the chapters' names and the chart's notes sit apart on the page and all
@@ -10,7 +9,7 @@ import { usePetStore } from './petStore';
 // no deletion has a saved copy to find. A phone opened with no signal shows the plain page.
 //
 // `drawn` is what may be drawn. `answer` is kept beside it so a re-check needs no connection. A
-// removed pet, a sign out and a no each empty all of it.
+// removed pet (`hooks/useRecordSummary.ts`), a sign out and a no each empty all of it.
 
 export interface SummarySlot {
   petId: string;
@@ -42,9 +41,3 @@ export const useRecordSummaryStore = create<RecordSummaryState>((set) => ({
   setTucked: (tucked) => set((s) => (s.tucked === tucked ? s : { tucked })),
   reset: () => set({ slot: null, tucked: false }),
 }));
-
-// A pet that is gone takes its summary with it, whichever screen removed it.
-usePetStore.subscribe(({ pets }) => {
-  const { slot, clear } = useRecordSummaryStore.getState();
-  if (slot !== null && !pets.some((p) => p.id === slot.petId)) clear();
-});

@@ -1,0 +1,236 @@
+// The written summary on the phone (CUL-3339; docs/nyx-record-requirements.md §9 criterion 20).
+//
+// THE SERVER'S OWN FACTS over its own invented records (`pets.testutil.ts`), counted again by the
+// phone: every number printed is exactly how many entries a tap on it opens, and any change that
+// makes one untrue takes the whole answer down.
+
+const mockInvoke = jest.fn();
+jest.mock('./supabase', () => ({ supabase: { functions: { invoke: (...a: unknown[]) => mockInvoke(...a) } } }));
+let mockZone: string | null = 'America/New_York';
+jest.mock('./profile', () => ({ getDeviceTimezone: () => mockZone }));
+
+import { buildSheet, type PetRecord, type Sheet } from '../supabase/functions/summarize-record/facts';
+import { ANSWER_VERSION as SERVER_VERSION, checkDraft } from '../supabase/functions/summarize-record/check';
+import type { RecordView } from './recordViews';
+import { MAX_AGE_MS, type Entry } from './recordSummaryEntries';
+import type { SummaryEntry } from './recordSummaryReads';
+import { ANSWER_VERSION, cellsOf, decodeAnswer, drawnOf, enoughToWrite, namedChapters, notesOn, readSummary, textOf, writeSummary, type Answer, type Drawn, type Seg } from './recordSummary';
+
+// By `require`: what it imports for types has none here.
+type Rating = { rating?: string | null; treat?: boolean };
+interface Pet {
+  entries: Entry[];
+  record(): PetRecord;
+  meals(from: number, to: number, food?: string, o?: Rating): Pet;
+  meal(ago: number, food?: string, o?: Rating): Pet;
+  sign(type: string, ago: number, note?: string | null, hour?: number): Pet;
+  signs(type: string, agos: readonly number[]): Pet;
+  dose(ago: number): Pet;
+  weigh(ago: number, kg: number): Pet;
+}
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { at, NOW, Pet, randomPet, TZ } = require('../supabase/functions/summarize-record/pets.testutil') as {
+  at: (ago: number, hour?: number) => number; NOW: number; TZ: string; Pet: new () => Pet; randomPet: (seed: number) => Pet;
+};
+
+const TODAY = '2026-12-21';
+const phone = (p: Pet): SummaryEntry[] => p.entries.map((e) => ({ ...e, loggedMs: e.ms }));
+const sheetOf = (p: Pet): Sheet | null => {
+  const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, []);
+  return r.ok ? r.sheet : null;
+};
+/** Every fact on the sheet, each as its own line: wider than any answer the model could write. */
+const everyFact = (s: Sheet): Answer => ({ summary: s.facts.map((f) => f.parts.map((x): Seg => ({ ...x }))), more: [], chapters: [], notes: [] });
+const draw = (a: Answer, entries: readonly SummaryEntry[], over: { nowMs?: number; asOf?: number; tz?: string } = {}): Drawn | null =>
+  drawnOf(a, over.asOf ?? NOW, entries, { nowMs: over.nowMs ?? NOW, tz: over.tz ?? TZ, today: TODAY });
+
+describe('criterion 20: a number is exactly what it opens', () => {
+  it('over 120 records and every fact they give', () => {
+    let numbers = 0;
+    for (let seed = 1; seed <= 120; seed++) {
+      const p = randomPet(seed);
+      const s = sheetOf(p);
+      if (s === null) continue;
+      const drawn = draw(everyFact(s), phone(p));
+      expect(drawn).not.toBeNull();
+      const ids = new Set(p.entries.map((e) => e.id));
+      for (const seg of drawn!.summary.flat()) {
+        if (seg.opens === undefined) continue;
+        expect(new Set(seg.opens.ids).size).toBe(seg.opens.ids.length);
+        expect(seg.opens.ids.every((id) => ids.has(id))).toBe(true);
+        const printed = /^[\d,]+(?! ?lb|\.)/.exec(seg.t)?.[0];
+        if (printed === undefined) continue;
+        numbers++;
+        expect(seg.opens.ids).toHaveLength(Number(printed.replace(/,/g, '')));
+        // What the page then calls them says the same number.
+        if (seg.opens.label !== 'One entry') expect(seg.opens.label).toMatch(new RegExp(`^${printed} `));
+      }
+    }
+    expect(numbers).toBeGreaterThan(1000);
+  });
+
+  const usual = () => new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [30, 20, 9, 4]).dose(6).weigh(30, 4).weigh(5, 4.2).sign('itch', 8, 'Left ear');
+  it.each<[string, (e: SummaryEntry[]) => SummaryEntry[]]>([
+    ['a vomit removed', (e) => e.filter((x) => x.id !== e.find((y) => y.type === 'vomit')!.id)],
+    ['a vomit moved to another week', (e) => e.map((x) => (x.type === 'vomit' && x.ms === at(4, 14) ? { ...x, ms: at(18) } : x))],
+    ['a dose changed to partly given', (e) => e.map((x) => (x.dose ? { ...x, dose: { ...x.dose, adherence: 'partial' } } : x)).filter((x) => x.dose === undefined)],
+    ['a weight corrected', (e) => e.map((x) => (x.kg === 4 ? { ...x, kg: 5 } : x))],
+    ['the quoted note changed', (e) => e.map((x) => (x.note ? { ...x, note: 'Right ear' } : x))],
+    ['the quoted entry removed', (e) => e.filter((x) => x.note === null)],
+  ])('%s: the page is plain', (_name, change) => {
+    const p = usual();
+    const a = everyFact(sheetOf(p)!);
+    expect(draw(a, phone(p))).not.toBeNull();
+    expect(draw(a, change(phone(p)))).toBeNull();
+  });
+
+  it('a number with no entries behind it, or a wrong one, is not drawn', () => {
+    const p = usual();
+    const a = everyFact(sheetOf(p)!);
+    const seg = a.summary.flat().find((x) => x.n !== undefined)!;
+    seg.n = seg.n! + 1;
+    expect(draw(a, phone(p))).toBeNull();
+  });
+
+  it('counts in the zone the answer was counted in, wherever the phone is now', () => {
+    const p = new Pet().meals(40, 0);
+    // 11:30 pm in New York is the next day in London.
+    for (const ago of [21, 14, 7]) p.sign('vomit', ago, null, 23.5);
+    const a = everyFact(sheetOf(p)!);
+    expect(draw(a, phone(p))).not.toBeNull();
+    expect(draw(a, phone(p), { tz: 'Europe/London' })).toBeNull();
+  });
+});
+
+describe('an answer that would now hide something is not drawn', () => {
+  const p = () => new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [20, 9]);
+  const asOf = at(1, 12);
+  const base = () => {
+    const pet = p();
+    const r = buildSheet(pet.record(), { asOfMs: asOf, tz: TZ }, []);
+    if (!r.ok) throw new Error(r.reason);
+    return { pet, answer: everyFact(r.sheet) };
+  };
+  it.each<[string, (pet: Pet) => Pet, boolean]>([
+    ['nothing new', (x) => x, true],
+    ['a meal eaten since', (x) => x.meal(0, undefined, { rating: 'all' }), true],
+    ['a vomit since', (x) => x.sign('vomit', 0), false],
+    ['a meal picked at since', (x) => x.meal(0, undefined, { rating: 'picked' }), false],
+    ['a treat refused since', (x) => x.meal(0, 'Little Bites', { treat: true, rating: 'refused' }), false],
+    ['a weigh-in since', (x) => x.weigh(0, 4), false],
+  ])('%s', (_name, more, stands) => {
+    const { pet, answer } = base();
+    expect(draw(answer, phone(more(pet)), { asOf }) !== null).toBe(stands);
+  });
+
+  it('a symptom logged since and dated before it', () => {
+    const { pet, answer } = base();
+    const late = phone(pet);
+    // A kind the answer never counted, so no number moves.
+    late.push({ id: 'late', type: 'lethargy', ms: at(12), note: null, loggedMs: NOW - 1000 });
+    expect(draw(answer, late, { asOf })).toBeNull();
+  });
+
+  it('three days on, whatever was logged', () => {
+    const { pet, answer } = base();
+    expect(draw(answer, phone(pet), { asOf, nowMs: asOf + MAX_AGE_MS })).not.toBeNull();
+    expect(draw(answer, phone(pet), { asOf, nowMs: asOf + MAX_AGE_MS + 1 })).toBeNull();
+  });
+});
+
+describe('the decoder', () => {
+  const good = () => {
+    const s = sheetOf(new Pet().meals(40, 0).signs('vomit', [20, 19, 18, 9]))!;
+    const r = checkDraft(s, { summary: ['{pet} had {vomit_recent}.'], more: ['The record shows {food_1}.'], notes: [{ fact: 'vomit_peak', text: 'The record shows {vomit_peak}.' }], chapters: [] });
+    if (!r.ok) throw new Error(r.reasons.join());
+    return JSON.parse(JSON.stringify(r.answer));
+  };
+  it('reads what the server’s checker writes, under the server’s version', () => {
+    expect(ANSWER_VERSION).toBe(SERVER_VERSION);
+    const a = decodeAnswer(good());
+    expect(a?.summary).toHaveLength(1);
+    expect(a?.notes[0].week).toBe('2026-11-29');
+  });
+  it.each<[string, (a: any) => void]>([
+    ['another version', (a) => { a.version = 'record-2'; }],
+    ['no summary', (a) => { a.summary = []; }],
+    ['a summary that is not lines', (a) => { a.summary = 'She had 3 vomits.'; }],
+    ['a number with nothing behind it', (a) => { delete a.summary[0].find((x: any) => x.src).src; }],
+    ['a kind this build does not know', (a) => { a.summary[0].find((x: any) => x.src).src.what = 'looks'; }],
+    ['a span that is not days', (a) => { a.summary[0].find((x: any) => x.src).src.from = 'May'; }],
+    ['one bad line in the second part', (a) => { a.more.push([{ t: 4 }]); }],
+    ['a note with no caveat field', (a) => { delete a.notes[0].caveat; }],
+  ])('%s is no answer, never part of one', (_name, spoil) => {
+    const a = good();
+    spoil(a);
+    expect(decodeAnswer(a)).toBeNull();
+  });
+});
+
+describe('the calls', () => {
+  beforeEach(() => { mockInvoke.mockReset(); mockZone = 'America/New_York'; });
+  it('send a pet, a zone and that nothing is unsent, and never a fact', async () => {
+    mockInvoke.mockResolvedValue({ data: { ok: false, reason: 'no_summary' }, error: null });
+    expect(await readSummary('p1')).toEqual({ kind: 'none', reason: 'no_summary' });
+    expect(mockInvoke).toHaveBeenCalledWith('summarize-record', { body: { action: 'read', pet_id: 'p1', timezone: 'America/New_York', unsent_rows: false } });
+  });
+  it('no connection keeps what was read; anything the server said does not', async () => {
+    mockInvoke.mockResolvedValue({ data: null, error: { name: 'FunctionsFetchError' } });
+    expect(await readSummary('p1')).toEqual({ kind: 'unreached' });
+    mockInvoke.mockRejectedValue(new Error('boom'));
+    expect(await readSummary('p1')).toEqual({ kind: 'unreached' });
+    mockInvoke.mockResolvedValue({ data: null, error: { name: 'FunctionsHttpError' } });
+    expect(await readSummary('p1')).toEqual({ kind: 'none', reason: 'failed' });
+    mockInvoke.mockResolvedValue({ data: { ok: true, answer: {}, as_of: '2026-12-21T00:00:00Z', timezone: TZ }, error: null });
+    expect(await readSummary('p1')).toEqual({ kind: 'none', reason: 'malformed' });
+  });
+  it('with no zone nothing is asked', async () => {
+    mockZone = null;
+    expect([await readSummary('p1'), await writeSummary('p1')]).toEqual([{ kind: 'none', reason: 'no_timezone' }, false]);
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+});
+
+it('there is enough to write about at ten entries over two weeks', () => {
+  expect(enoughToWrite(phone(new Pet().meals(13, 0)), NOW, TZ)).toBe(true);
+  expect(enoughToWrite(phone(new Pet().meals(12, 0)), NOW, TZ)).toBe(false);
+  expect(enoughToWrite(phone(new Pet().meals(13, 10)), NOW, TZ)).toBe(false);
+});
+
+describe('names and notes', () => {
+  const drawn: Drawn = {
+    asOfDay: '2026-12-19', summary: [], more: [],
+    chapters: [{ from: '2026-05-14', to: '2026-07-25', name: 'On Harbor Whitefish Pate', caveat: 'It doesn’t show the food was the cause.' }, { from: '2026-10-21', to: '2026-12-19', name: 'The rabbit trial', caveat: null }],
+    notes: [
+      { week: '2026-10-18', title: 'The most in any week', body: [{ t: '6 vomits' }], caveat: null, signs: ['vomit'] },
+      { week: '2026-07-26', title: 'The trial starts', body: [{ t: 'the rabbit trial' }], caveat: null, signs: [] },
+    ],
+  };
+  const chapters = [
+    { range: { fromDay: '2026-05-14', toDay: '2026-07-25' }, name: 'Before the trial' },
+    { range: { fromDay: '2026-07-26', toDay: '2026-10-20' }, name: 'The rabbit trial' },
+    { range: { fromDay: '2026-10-21', toDay: TODAY }, name: 'Since the last visit' },
+  ];
+  it('a name goes to the chapter with both its dates, and always says who named it and what it doesn’t show', () => {
+    const named = namedChapters(chapters, drawn);
+    expect(named.map((c) => c.name)).toEqual(['On Harbor Whitefish Pate', 'The rabbit trial', 'The rabbit trial']);
+    expect(named.map((c) => c.aside)).toEqual(['Named by AI. It doesn’t show the food was the cause.', undefined, 'Named by AI.']);
+    const moved = [{ ...chapters[0], range: { fromDay: '2026-05-14', toDay: '2026-07-24' } }, ...chapters.slice(1)];
+    expect(namedChapters(moved, drawn)[0].name).toBe('Before the trial');
+    expect(namedChapters(chapters, null)).toBe(chapters);
+  });
+  const view = (kind: string, types: string[] = []) => ({ key: kind, kind, types, label: kind, hasEntry: true }) as unknown as RecordView;
+  it('a note is under All, and under the symptom it counts, and nowhere else', () => {
+    const weeks = (v: RecordView) => notesOn(v, drawn).map((n) => n.week);
+    expect(weeks(view('all'))).toEqual(['2026-10-18', '2026-07-26']);
+    expect(weeks(view('symptom', ['vomit']))).toEqual(['2026-10-18']);
+    for (const v of [view('symptom', ['itch']), view('noticed'), view('weight'), view('eating'), view('medicine'), view('found')]) expect(weeks(v)).toEqual([]);
+  });
+});
+
+it('a line is cut between words, a tapped run stays whole, and the comma after it stays with it', () => {
+  const opens = { ids: ['a'], label: 'x' };
+  const line = [{ t: 'Nyx had ' }, { t: '6 vomits', opens }, { t: ', and ' }, { t: '16', opens }, { t: ' before.' }];
+  expect(cellsOf(line).map((c) => c.pieces.map((p) => p.t).join('|'))).toEqual(['Nyx', 'had', '6 vomits|,', 'and', '16', 'before.']);
+  expect(textOf(line)).toBe('Nyx had 6 vomits, and 16 before.');
+});

@@ -1,0 +1,136 @@
+// The owner's yes to AI reading the record (CUL-3339; docs/nyx-record-requirements.md §6.4).
+import * as fs from 'fs';
+import * as path from 'path';
+
+const mockCalls: [string, string, unknown][] = [];
+let mockLegal: { error: unknown } = { error: null };
+let mockSaved: { data: unknown; error: unknown };
+let mockRead: () => Promise<{ data: unknown; error: unknown }>;
+jest.mock('./supabase', () => ({
+  supabase: {
+    from: (table: string) => ({
+      insert: async (row: unknown) => {
+        mockCalls.push(['insert', table, row]);
+        return mockLegal;
+      },
+      upsert: (row: unknown) => {
+        mockCalls.push(['upsert', table, row]);
+        return { select: () => ({ single: async () => mockSaved }) };
+      },
+      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: () => mockRead() }) }) }),
+    }),
+  },
+}));
+
+import { RECORD_READING_COPY_VERSION, recordReadingCopy } from '../constants/aiConsentCopy';
+import { useAuthStore } from '../store/authStore';
+import { loadRecordReading, saveRecordReading, useRecordReadingStore } from '../store/recordReadingStore';
+import { useRecordSummaryStore } from '../store/recordSummaryStore';
+import { fetchRecordReading, readingAnswerOf, RECORD_READING_SCOPE, writeRecordReading } from './recordReading';
+
+const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+const dbRow = (granted: boolean, copy_version = RECORD_READING_COPY_VERSION) => ({ granted, copy_version, source: 'backstop', decided_at: '2026-12-30T12:00:00Z' });
+const slot = { petId: 'p', answer: { summary: [], more: [], chapters: [], notes: [] }, asOfMs: 0, tz: 'UTC', signalAt: 'x', drawn: null };
+
+beforeEach(() => {
+  mockCalls.length = 0;
+  mockLegal = { error: null };
+  mockSaved = { data: dbRow(true), error: null };
+  mockRead = async () => ({ data: null, error: null });
+  useAuthStore.setState({ user: { id: 'u' } } as never);
+  useRecordReadingStore.getState().reset();
+  useRecordSummaryStore.setState({ slot });
+});
+
+it('the words’ version and scope are the server’s, so a yes given here is a yes there', () => {
+  expect(/export const RECORD_READING_COPY_VERSION = '([^']+)'/.exec(read('supabase/functions/summarize-record/gate.ts'))?.[1]).toBe(RECORD_READING_COPY_VERSION);
+  expect(/export const RECORD_READING_SCOPE = '([^']+)'/.exec(read('supabase/functions/_shared/aiConsent.ts'))?.[1]).toBe(RECORD_READING_SCOPE);
+});
+
+it('the ask names both features, who gets it, and every kind of thing the two functions send', () => {
+  const copy = recordReadingCopy('Nyx');
+  const all = JSON.stringify(copy);
+  // `summarize-record/model.ts` WHAT IS SENT, and the two columns and the notes `ask` adds on the yes.
+  for (const named of [
+    /summary at the top of Record/, /lets Ask read/, /Nyx's name/, /she, he or they/, /counts and dates/, /symptoms/, /how much was eaten/, /doses/, /weights/,
+    /Food and medicine names as you typed them/, /diet trial's name/, /last vet visit/, /notes on symptoms/, /warning is showing, its words/,
+    /notes on the entries/, /What it looked like/, /What was it\?/, /Never used to train AI/, /can't tell you Nyx is fine/, /Turning it off deletes the summary/,
+  ]) expect(all).toMatch(named);
+  expect(recordReadingCopy(null).title).toBe("Let AI read your pet's record");
+});
+
+it('asks on no row and on a yes to older words; a no is kept whatever it was given to', () => {
+  const row = (granted: boolean, copyVersion: string) => ({ granted, copyVersion, source: 'backstop', decidedAt: '' });
+  expect(readingAnswerOf(null)).toBe('ask');
+  expect(readingAnswerOf(row(true, RECORD_READING_COPY_VERSION))).toBe('granted');
+  expect(readingAnswerOf(row(true, '2026-12-29'))).toBe('ask');
+  expect(readingAnswerOf(row(false, '2020-01-01'))).toBe('declined');
+});
+
+it('a yes puts its words on record before the server can act on it; a no writes only the answer', async () => {
+  expect(await writeRecordReading('u', true, 'backstop')).not.toBeNull();
+  expect(mockCalls).toEqual([
+    ['insert', 'legal_acceptances', { user_id: 'u', document: 'record_reading_consent', version: RECORD_READING_COPY_VERSION }],
+    ['upsert', 'ai_consent', { user_id: 'u', scope: 'record_reading', granted: true, copy_version: RECORD_READING_COPY_VERSION, source: 'backstop' }],
+  ]);
+  mockCalls.length = 0;
+  await writeRecordReading('u', false, 'settings');
+  expect(mockCalls.map((c) => c[1])).toEqual(['ai_consent']);
+  mockCalls.length = 0;
+  mockLegal = { error: { code: '500', message: 'x' } };
+  expect(await writeRecordReading('u', true, 'backstop')).toBeNull();
+  expect(mockCalls.map((c) => c[1])).toEqual(['legal_acceptances']);
+  mockLegal = { error: { code: '23505', message: 'given before' } };
+  expect(await writeRecordReading('u', true, 'backstop')).not.toBeNull();
+});
+
+it('a failed read is neither a no nor an ask', async () => {
+  mockRead = async () => ({ data: null, error: { message: 'x' } });
+  expect(await fetchRecordReading('u')).toEqual({ status: 'error' });
+  mockRead = async () => { throw new Error('offline'); };
+  expect(await fetchRecordReading('u')).toEqual({ status: 'error' });
+});
+
+describe('the phone’s copy', () => {
+  it('a no takes the summary off the phone; a failed no leaves both as they were', async () => {
+    mockSaved = { data: null, error: { message: 'offline' } };
+    expect(await saveRecordReading('u', false, 'settings')).toBe(false);
+    expect([useRecordReadingStore.getState().row, useRecordSummaryStore.getState().slot]).toEqual([undefined, slot]);
+    mockSaved = { data: dbRow(false), error: null };
+    expect(await saveRecordReading('u', false, 'settings')).toBe(true);
+    expect([(useRecordReadingStore.getState().row as { granted: boolean }).granted, useRecordSummaryStore.getState().slot]).toEqual([false, null]);
+  });
+
+  it('a no given on another phone does the same when it is read', async () => {
+    mockRead = async () => ({ data: dbRow(false), error: null });
+    await loadRecordReading('u');
+    expect(useRecordSummaryStore.getState().slot).toBeNull();
+  });
+
+  it('a read that began before a write never puts the older answer back, and another account’s never lands', async () => {
+    let answer: (v: { data: unknown; error: unknown }) => void = () => {};
+    mockRead = () => new Promise((r) => { answer = r; });
+    const reading = loadRecordReading('u');
+    mockSaved = { data: dbRow(false), error: null };
+    await saveRecordReading('u', false, 'settings');
+    answer({ data: dbRow(true), error: null });
+    await reading;
+    expect((useRecordReadingStore.getState().row as { granted: boolean }).granted).toBe(false);
+
+    useRecordReadingStore.getState().reset();
+    const other = loadRecordReading('u');
+    useAuthStore.setState({ user: { id: 'someone else' } } as never);
+    answer({ data: dbRow(true), error: null });
+    await other;
+    expect(useRecordReadingStore.getState().row).toBeUndefined();
+  });
+
+  it('a failed read keeps an answer in hand, and says so when there is none', async () => {
+    mockRead = async () => ({ data: null, error: { message: 'x' } });
+    await loadRecordReading('u');
+    expect(useRecordReadingStore.getState().row).toBe('unread');
+    await saveRecordReading('u', true, 'settings');
+    await loadRecordReading('u');
+    expect((useRecordReadingStore.getState().row as { granted: boolean }).granted).toBe(true);
+  });
+});

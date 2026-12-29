@@ -8,6 +8,7 @@ import { readSummaryEntries } from '../lib/recordSummaryReads';
 import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
 import { toLocalDayKey } from '../lib/utils';
 import { useEventStore } from '../store/eventStore';
+import { usePetStore } from '../store/petStore';
 import { useRecordSummaryStore, type SummarySlot } from '../store/recordSummaryStore';
 import { useRecordWarningStore } from '../store/recordWarningStore';
 import { useSyncStore } from '../store/syncStore';
@@ -15,6 +16,12 @@ import { useAllowlistFlag } from './useAppConfig';
 import { useHeldReading } from './useRecordReading';
 
 // Record's written summary, read and drawn (CUL-3339; docs/nyx-record-requirements.md §6).
+
+// A pet that is gone takes its summary with it, whichever screen removed it.
+usePetStore.subscribe(({ pets }) => {
+  const { slot, clear } = useRecordSummaryStore.getState();
+  if (slot !== null && !pets.some((p) => p.id === slot.petId)) clear();
+});
 
 /** The Signal this phone last read for the pet, by when it was built. */
 function useSignalAt(petId: string): string | null {
@@ -29,11 +36,12 @@ function useSignalAt(petId: string): string | null {
  */
 export function useWrittenByAi(petId: string): Drawn | null {
   const on = useAllowlistFlag('record_ai');
+  // With the flag off this is never 'granted', whatever is on file.
   const { state } = useHeldReading(on);
   const known = useRecordWarningStore((s) => s.knownFor === petId);
   const signalAt = useSignalAt(petId);
   const slot = useRecordSummaryStore((s) => (s.slot?.petId === petId ? s.slot : null));
-  return on && state === 'granted' && known && slot !== null && slot.signalAt === signalAt ? slot.drawn : null;
+  return state === 'granted' && known && slot !== null && slot.signalAt === signalAt ? slot.drawn : null;
 }
 
 /** The page's chapters, under AI's names where it gave them. */
@@ -125,9 +133,11 @@ async function keep({ petId, granted, signalAt, live, setEnough, setWriting, aga
     drawnOf(s.answer, s.asOfMs, entries, { nowMs, tz: s.tz, today: toLocalDayKey(new Date(nowMs)) });
   const held = store.slot;
   if (held !== null && held.petId === petId) {
-    const drawn = unsentRows ? null : drawFrom(held);
-    // Entries still to send may yet be undone or land, so the words wait; anything else is over.
-    if (drawn === null && !unsentRows) store.clear();
+    // An edit can change a fact the answer never cited (a meal marked refused in a record that had
+    // none), which only the server can find. So words an unsent change took down stay down until it
+    // has answered.
+    const drawn = unsentRows || held.drawn === null ? null : drawFrom(held);
+    if (drawn === null && !unsentRows && held.drawn !== null) store.clear();
     else store.put({ ...held, drawn });
   }
   // The server's copy is short, and what is missing may be the symptom.
