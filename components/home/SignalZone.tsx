@@ -860,24 +860,26 @@ export function SignalZone({
   // card. A cold mount that already has one draws it still. A LAYOUT effect, and the motion
   // hook's phase is set in one too, so both updates flush before paint: the finished
   // sentence never shows for a frame before its own arrival (code review F1).
-  const prevGap = useRef<{ petId: string | null; signs: string[] }>({ petId: null, signs: [] });
+  const prevGap = useRef<{ petId: string | null; signs: string[]; calm: boolean }>({ petId: null, signs: [], calm: false });
   const [warningEnter, setWarningEnter] = useState(0);
   const rowSpeech = useRowSpeech();
   useLayoutEffect(() => {
-    // A failed read observes nothing: it must not stand as "answered with no warning", or a
-    // warning a retry then finds would play its arrival over a quiet line never shown.
-    if (!gapAnswered || gapReadFailed || showSkeleton) return;
+    // Until the first read answers this is still the opening: what stands then has not arrived.
+    if (!gapAnswered || showSkeleton) return;
     const prev = prevGap.current;
-    prevGap.current = { petId, signs: gaps.map((g) => g.sign) };
+    // A failed read is never calm, so a warning found after it draws still, not over a quiet line
+    // that was not on screen. What is drawn meanwhile is recorded all the same: unrecorded, it went
+    // unsaid, and a read that recovered took it off to play its arrival (adversarial, CUL-3492).
+    prevGap.current = { petId, signs: gaps.map((g) => g.sign), calm: !gapReadFailed && !gapShown };
     const arrived = gaps.filter((g) => !prev.signs.includes(g.sign));
     if (prev.petId !== petId || arrived.length === 0) return;
     // Only the first warning replaces the quiet line; one that joins it is drawn still.
-    if (gapTakesCard && prev.signs.length === 0) setWarningEnter((n) => n + 1);
+    if (gapTakesCard && prev.calm && !gapReadFailed) setWarningEnter((n) => n + 1);
     // Said, not only drawn: a warning that arrives while Home is in front is spoken once,
     // queued behind what VoiceOver is reading — the safety arrival's own channel (GAP-13).
     // By sign, so a second warning is said when it joins one already drawn (CUL-3492).
     if (rowSpeech.mayAnnounce()) announceQueued(arrived.map((g) => g.text).join(' '));
-  }, [petId, gapAnswered, gapReadFailed, gaps, gapTakesCard, showSkeleton, rowSpeech]);
+  }, [petId, gapAnswered, gapReadFailed, gaps, gapShown, gapTakesCard, showSkeleton, rowSpeech]);
 
   // The outgoing frame for the arrival's crossfade, captured DURING render (by the time an
   // effect could run, the state has already flipped to live). Cleared on a pet switch.
@@ -962,7 +964,9 @@ export function SignalZone({
         gapRows.map(({ key, row }, i) => (
           <Fragment key={key}>
             {i > 0 ? <Divider /> : null}
-            <View style={gapRows.length > 1 ? styles.gapSlot : undefined}>{row}</View>
+            <View style={gapRows.length > 1 ? styles.gapSlot : undefined} testID="signal-gap-in-card">
+              {row}
+            </View>
           </Fragment>
         ))
       ) : (
