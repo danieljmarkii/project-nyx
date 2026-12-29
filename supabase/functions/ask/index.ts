@@ -67,8 +67,6 @@ import {
   planPhotoRead,
   buildPhotoReadResult,
   redactReadForModel,
-  featuredNonEscalatingRead,
-  mentionsPhotoAppearance,
   SCRUBBED_READ_HEADLINE,
   validateAnswer,
   careNamesFrom,
@@ -103,7 +101,7 @@ import {
   withStoredWarning,
   holdsWarning,
   photoLineFor,
-  deniesSign,
+  screenPhotoWords,
   dropWordsDenials,
   asksAboutWords,
   screenedClarifier,
@@ -540,15 +538,12 @@ function finalizeAnswer(
   // round-3 residuals (present-tense "looks", and capped/unavailable turns). A present-flag read
   // is exempt so the model can still name the concern (escalate). With several photos, one quiet or
   // unread one is enough (CUL-2209); what is cut may be a warning, so the code says it instead, below.
-  let headlineOut = headline
-  let detailOut = detail
-  const barred = featuredNonEscalatingRead(opened)
   const photo = photoLineFor(opened, ctx, visitResults.length > 0 || unheard.length > 0)
-  // Beside a photo's warning the model never says what was not there, in any words.
-  const cut = (text: string) => (barred && mentionsPhotoAppearance(text)) || (photo.warnings.length > 0 && deniesSign(text))
-  const headlineCut = cut(headline)
+  const screen = (text: string) => screenPhotoWords(text, captured, opened, photo.warnings.length > 0)
+  let headlineOut = screen(headline)
+  let detailOut = screen(detail)
+  const headlineCut = headline !== '' && headlineOut === ''
   if (headlineCut) headlineOut = SCRUBBED_READ_HEADLINE
-  if (cut(detail)) detailOut = ''
   // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
   const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {

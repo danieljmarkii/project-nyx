@@ -392,13 +392,13 @@ Deno.test('a finished read that could not make the photo out is said beside a qu
 
 Deno.test('beside a warning the model cannot say there was no blood', async () => {
   const reads = [stored('a', { ...CALL, ...BLOOD }), stored('b')]
-  for (const lie of ['There was no blood in either one.', 'No blood was logged.', "There wasn't any blood in Friday's vomit.", 'Blood was not seen.', "Neither had blood.", 'Both were free of foreign material.']) {
+  for (const lie of ['There was no blood in either one.', 'No blood was logged.', "There wasn't any blood in Friday's vomit.", 'Blood was not seen.', 'Neither had blood.', 'Both were free of foreign material.',
+    'The later one was blood-free.', 'Nothing bloody in either.', 'It was free from blood.', 'There were no signs of blood.', 'Nothing foreign in the second one.']) {
     assert.ok(deniesSign(lie), lie)
-    const { body } = await run({ reads }, [photo('a'), photo('b')], answer(lie, lie))
+    const { body } = await run({ reads }, [photo('b'), photo('a')], answer(lie, lie))
     assert.equal(body.headline, 'Dec 1, 2026: Call your vet now.', lie)
     assert.equal(body.detail, '', lie)
   }
-  for (const s of ['There was blood in the one from Tuesday.', 'Biscuit vomited twice. No meals were refused.', "Call your vet, and don't wait. Blood was seen."]) assert.equal(deniesSign(s), false, s)
   // With no warning in hand there is nothing for it to answer over.
   assert.equal((await run({ reads: [stored('b')] }, [recall('b')], answer('No blood was logged.', '', 'recall_event'))).body.headline, 'No blood was logged.')
 })
@@ -406,4 +406,33 @@ Deno.test('beside a warning the model cannot say there was no blood', async () =
 Deno.test('an unread photo is never pinned on the entry the warning is about', async () => {
   const { line } = await run({ reads: [stored('a', CALL)], after: null }, [recall('a')], [photo('b')], answer('It is in the record.'))
   assert.equal(line, "Dec 1, 2026: Call your vet now. Dec 4, 2026: I couldn't read that photo just now. Open the event to try again.")
+})
+
+// Code review pass 3: the first form of that filter deleted each of these. Word for word, or it is a lost warning.
+Deno.test('no sentence with a call, a refused meal or another sign is ever cut beside a flagged photo', async () => {
+  const kept = [
+    'Not eating since the bloody vomit: call your vet today.', "Don't wait, there was blood.", 'Not eating, and there was blood, so call your vet today.', "She hasn't eaten since the vomit with blood in it.",
+    'No meals since Dec 1, when blood was logged.', 'There was no blood on Friday, but Biscuit refused two meals.', 'There was no blood in it and Biscuit is weak.', 'There was blood in the one from Tuesday.',
+    'The photo from Dec 1 shows blood, so call your vet today.', 'Biscuit looks weak and has not finished a meal.',
+  ]
+  const reads = [stored('a', BLOOD), stored('b')]
+  for (const s of kept) {
+    const { body, line } = await run({ reads }, [recall('a'), recall('b'), ['last_symptom', { symptom_type: 'vomit' }], photo('b')], [photo('a')], answer(s, s))
+    assert.equal(body.headline, s)
+    assert.equal(body.detail, s)
+    assert.match(line, /what looks like blood/)
+  }
+  // One sentence goes, the rest stands.
+  const { body } = await run({ reads }, [photo('b'), photo('a')], answer('Biscuit vomited twice. There was no blood in the second.', 'The second photo looks clean. Biscuit refused two meals.'))
+  assert.equal(body.headline, 'Biscuit vomited twice.')
+  assert.equal(body.detail, 'Biscuit refused two meals.')
+})
+
+Deno.test('a stool read names what did not look like food, and says a doubt about it', async () => {
+  const stool = { incidentType: 'diarrhea', stoolConsistency: 'watery', stoolBloodPresent: 'no' }
+  const seen = await run({ reads: [stored('a', { ...stool, foreignMaterialPresent: 'yes' })] }, [photo('a')], answer('It is in the record.'))
+  assert.match(seen.line, /^Logged as watery stool, with something that doesn't look like food\./)
+  assert.doesNotMatch(seen.line, NOT_FOUND_WORDS)
+  const unsure = await run({ reads: [stored('a', { ...stool, foreignMaterialPresent: 'unsure' }), stored('b')] }, [photo('a'), photo('b')], answer('Both are in the record.'))
+  assert.match(unsure.line, /^Dec 1, 2026: .*The read couldn't tell whether there was something that doesn't look like food\./)
 })

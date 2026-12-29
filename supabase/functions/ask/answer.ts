@@ -783,26 +783,28 @@ function recountReadFacts(read: ProjectedRead): string {
   // What was not found is said only where the read looked for it and answered no: an unread photo leaves
   // these empty and a doubtful one says unsure, on a finished row too (CUL-2209). Never beside a call.
   const quiet = callWordsOf(read.tierWords) === null
+  const foreign = f.foreignMaterialNote ? `with ${f.foreignMaterialNote}` : "with something that doesn't look like food"
   const parts: string[] = []
   if (isStoolRead(read)) {
     if (f.stoolConsistency) parts.push(`${f.stoolConsistency.replace(/_/g, ' ')} stool`)
     if (read.flags.includes('stool_blood')) parts.push('with blood present')
     if (f.stoolMucusPresent === 'yes') parts.push('with mucus present')
-    if (quiet && f.stoolBloodPresent === 'no') parts.push('with no blood flagged')
+    if (read.flags.includes('foreign_material')) parts.push(foreign)
+    if (quiet && f.stoolBloodPresent === 'no' && !read.flags.includes('foreign_material')) parts.push('with no blood flagged')
   } else {
     const desc: string[] = []
     if (f.colour) desc.push(f.colour.replace(/_/g, ' '))
     if (Array.isArray(f.contents) && f.contents.length) desc.push(f.contents.map((c) => c.replace(/_/g, ' ')).join(', '))
     if (desc.length) parts.push(desc.join(' '))
     if (read.flags.includes('blood')) parts.push('with what looks like blood')
-    if (read.flags.includes('foreign_material')) parts.push(read.fields.foreignMaterialNote ? `with ${read.fields.foreignMaterialNote}` : "with something that doesn't look like food")
+    if (read.flags.includes('foreign_material')) parts.push(foreign)
     if (quiet && f.bloodPresent === 'none_visible' && f.foreignMaterialPresent === 'no') parts.push('with no blood or foreign material flagged')
   }
   const facts = parts.length ? `Logged ${parts[0].startsWith('with ') ? '' : 'as '}${parts.join(', ')}.` : ''
   // A doubt is said as one: leaving it out would read like nothing was there.
   const doubt = [
     (isStoolRead(read) ? f.stoolBloodPresent : f.bloodPresent) === 'unsure' && 'blood',
-    !isStoolRead(read) && f.foreignMaterialPresent === 'unsure' && "something that doesn't look like food",
+    f.foreignMaterialPresent === 'unsure' && "something that doesn't look like food",
   ].filter(Boolean)
   return [facts, doubt.length > 0 && `The read couldn't tell whether there was ${doubt.join(' or ')}.`].filter(Boolean).join(' ')
 }
@@ -1108,16 +1110,40 @@ export function photoLineFor(
 function readAnswered(r: PhotoReadResult): boolean {
   if (!readCameBack(r) || !r.read) return false
   const f = r.read.fields
-  return isStoolRead(r.read) ? f.stoolBloodPresent === 'no' : f.bloodPresent === 'none_visible' && f.foreignMaterialPresent === 'no'
+  return isStoolRead(r.read) ? f.stoolBloodPresent === 'no' && f.foreignMaterialPresent !== 'unsure' : f.bloodPresent === 'none_visible' && f.foreignMaterialPresent === 'no'
 }
 
-const SIGN = String.raw`(?:blood\w*|foreign|object)`
+// The denial must govern the sign ("no blood", "blood was not seen"), so "not eating since the bloody
+// vomit" is none.
+const SIGN = String.raw`(?:(?:visible|obvious|fresh|signs?|traces?|of|any|a|the) )*(?:blood\w*|foreign (?:material|objects?|body|bodies))`
 const SIGN_DENIAL_RE = new RegExp(
-  String.raw`(?:\b(?:no|not|never|without|nor|neither|none|free of|zero|absence of)\b|n['’]t\b)[^.;]{0,40}\b${SIGN}\b|\b${SIGN}\b[^.;]{0,40}(?:\b(?:no|not|never|none|neither|absent)\b|n['’]t\b)`, 'i')
+  String.raw`\b(?:no|without|free of|free from|nothing like|neither (?:one |of them )?(?:had|has|held|showed|shows|contained)|(?:did|does|do|was|were|is|are|had|has)(?: not|n['’]t) (?:have |show |contain |hold |include )?) ?${SIGN}\b|\bnothing (?:bloody|foreign)\b|\bblood[- ]free\b|\b${SIGN} (?:(?:was|were|is|are|did|has|had)(?: not|n['’]t|  ?never)|never)\b`, 'i')
+// A second clause, or a word about calling the vet, eating or how the pet is.
+const SAYS_MORE_RE = /[,;:—–]|\b(?:but|and|so|since|because|though|although|except|however|while|yet|call\w*|phone|ring|vets?|veterinar\w*|clinics?|hospital|emergency|urgent\w*|today|now|eat\w*|ate|meals?|food|appetite|drink\w*|drank|water|refus\w*|weak\w*|letharg\w*|collaps\w*|pain\w*|worse\w*)\b/i
 
-/** Does this sentence say blood or a foreign object was not there? True of a quiet photo, perhaps, but
- *  beside a warning it reads as the answer to both, so the model may not say it (CUL-2209). */
-export const deniesSign = (text: string): boolean => SIGN_DENIAL_RE.test(text)
+/** Is this sentence nothing but "there was no blood / foreign object"? True of a quiet photo, perhaps,
+ *  but beside a warning it reads as the answer to both (CUL-2209). A wider filter deleted "not eating
+ *  since the bloody vomit, call your vet": a sentence that says anything more stays, and a denial left
+ *  standing there still has the code's own warning beside it. */
+export const deniesSign = (sentence: string): boolean => SIGN_DENIAL_RE.test(sentence) && !SAYS_MORE_RE.test(sentence)
+
+/** The model's words with what the code must say instead taken out (CUL-2209). When the last photo it
+ *  heard back on is no escalation, any mention of a photo drops the whole field, as it always has. When
+ *  only another one is, or a warning is in hand, sentences go one at a time, and never one that says
+ *  more: the code can restate a photo's warning, not a refused meal. */
+export function screenPhotoWords(
+  text: string,
+  captured: { name: string; result: unknown }[],
+  opened: { name: string; result: unknown }[],
+  warned: boolean,
+): string {
+  const last = [...photosAsked(captured)].at(-1)?.[1]
+  if (last && featuredNonEscalatingRead([{ name: 'read_photo', result: last }]) && mentionsPhotoAppearance(text)) return ''
+  const barred = featuredNonEscalatingRead(opened)
+  return text.split(/(?<=[.?])\s+/)
+    .filter((s) => !(barred && mentionsPhotoAppearance(s) && !SAYS_MORE_RE.test(s)) && !(warned && deniesSign(s)))
+    .join(' ')
+}
 
 /** The entry's day where the pet lives, or no day at all when it can't be placed on one. */
 function entryDay(event: AskDataContext['events'][number] | undefined, timezone: string | null): string {
