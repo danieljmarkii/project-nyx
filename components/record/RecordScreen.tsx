@@ -5,6 +5,8 @@
 // WHAT IS PINNED. The header, the icons and the chart stand still above the list, so the day
 // under the marker and the day at the top of the entries are on screen together. AT THE LARGEST
 // TEXT they would fill the phone, so there they scroll away with the entries, as one page (§7).
+// The warning goes with them, first in every state of the page: pinned there, a long one would
+// run past the phone's foot with no way to reach its last words.
 //
 // THE PAGE IS KEYED BY THE PET. A switch starts it from nothing, on All and on today (§2.1), and
 // no read for one pet has another's page to land in.
@@ -40,12 +42,13 @@ export function RecordScreen() {
   // Every link into History lands here (T-2: the route is the same).
   useHistoryDoor();
   const pet = usePetStore((s) => s.activePet);
+  const onePage = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
   return (
     <SafeAreaView style={styles.page} edges={['top', 'left', 'right']} testID="record-screen">
       {pet ? (
         <>
           <PetHeader pet={pet} />
-          <WarningStrip petId={pet.id} />
+          {onePage ? null : <WarningStrip petId={pet.id} />}
           <Page key={pet.id} pet={pet} />
         </>
       ) : (
@@ -248,15 +251,18 @@ function Page({ pet }: { pet: Pet }) {
   }, [searching, filter, windowKey, search, ask, ready, show, find]);
 
   const asking = searching && ask !== null;
+  const warning = onePage ? <WarningStrip petId={pet.id} /> : null;
 
   if (data === null || view === null) {
-    return page.status === 'failed' ? <StateScroll><RecordFailed petName={petName} onRetry={page.retry} /></StateScroll> : <RecordWaiting />;
+    if (page.status === 'failed') return <StateScroll>{warning}<RecordFailed petName={petName} onRetry={page.retry} /></StateScroll>;
+    return onePage ? <StateScroll>{warning}<RecordWaiting /></StateScroll> : <RecordWaiting />;
   }
   // No entry yet, whatever has been looked at: a visit already entered is shown (CUL-1242).
   const nothing = data.facts.firsts.record === null;
   const behind = page.behind && !page.listFailed ? <RecordBehind onRetry={page.retry} /> : null;
   const top = (
     <>
+      {warning}
       {onePage ? behind : null}
       {searching ? (
         <SearchPills pet={pet} data={data} />

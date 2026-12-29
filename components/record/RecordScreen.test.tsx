@@ -139,6 +139,7 @@ import { useReducedMotionStore } from '../../store/reducedMotionStore';
 import { useSyncStore } from '../../store/syncStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
+import { WarningStrip } from './WarningStrip';
 
 // The fixture's own today, at local noon. Only Date is faked: the reads and the list's timers
 // run (HistoryList.test's reasons).
@@ -1562,6 +1563,36 @@ describe('the largest text: the page scrolls as one', () => {
     expect(inList('record-chart')).toBe(false);
     expect(daysShown()[0]).toBe('2026-09-16');
     expect(text('record-caption')).toContain('Sep 13 to 19');
+  });
+
+  /** Where the page's one warning strip stands. */
+  const strip = (): string => {
+    const all = (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root.findAll((n) => n.type === WarningStrip);
+    if (all.length !== 1) return `${all.length} strips`;
+    let up = (all[0] as unknown as { parent: AnyNode | null }).parent;
+    while (up && !['record-state-scroll', 'record-list'].includes(up.props.testID)) up = (up as unknown as { parent: AnyNode | null }).parent;
+    return up ? (up.props.testID as string) : 'pinned';
+  };
+  it('the warning goes up with the page while it waits, and once it is read', async () => {
+    let release: () => void = () => {};
+    mockGate = new Promise((r) => { release = r; });
+    await open();
+    expect(strip()).toBe('record-state-scroll');
+    release();
+    mockGate = null;
+    await settle();
+    expect(strip()).toBe('record-list');
+  });
+  it('and when the record cannot be read', async () => {
+    mockFail = () => true;
+    await open();
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    expect(strip()).toBe('record-state-scroll');
+  });
+  it('at ordinary text it stays pinned over everything', async () => {
+    mockScale = 1;
+    await open();
+    expect(strip()).toBe('pinned');
   });
 
   it('a search is one page too: its pills and its words go up with it, from the top, and no date sheet counts it', async () => {
