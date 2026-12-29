@@ -107,6 +107,15 @@ Deno.test('a name that is a sentence, a promise or a verdict is no name here (fi
   assert(!/stopped/.test(writerInput(sheetFor('a medicine named for what it did'))))
 })
 
+Deno.test('beside a warning, the bad news about the other subject is there and the comfort is not (CUL-3474)', () => {
+  const refused = text(sheetFor('meals refused, then none, under a weight warning'))
+  assert(refused.includes('4 meals refused') && refused.includes('the last meal logged on Dec 19, which was refused'))
+  assert(!/lb|Pate|meals logged/.test(refused), refused)
+  const loss = text(sheetFor('a loss partly regained under a warning about eating'))
+  assert(loss.includes('9.9 lb on Dec 20 and 11 lb on Nov 1, the highest before it') && !/9\.3 lb|meal|Pate/.test(loss), loss)
+  assert(!/lb|meal/.test(text(sheetFor('a gain under a warning about eating'))))
+})
+
 Deno.test('beside a warning, what it is about is nowhere in what the model gets', () => {
   assert(!/meal|lb|Pate/.test(text(sheetFor('pounds lost beside meals logged'))))
   assert(!/meal|dinner|Pate/i.test(text(sheetFor('good meals under a warning about eating'))))

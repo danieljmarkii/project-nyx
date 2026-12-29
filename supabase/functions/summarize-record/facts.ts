@@ -15,8 +15,10 @@
 // says it beside its window.
 //
 // THE WARNING (Q-1 ruled A, PM 2026-12-28: "AI writes underneath about everything else"). The
-// facts a live warning is about are left out here, so no answer can speak about them. A warning
-// this file does not know leaves nothing out and yields no facts: `domainsOf` returns null.
+// facts a live warning is about are left out here, so no answer can speak about them. Eating and
+// weight can each comfort under the other's warning, so there only the bad news is kept: meals
+// left, the last meal logged, a weight that went down (CUL-3474). A warning this file does not
+// know leaves nothing out and yields no facts: `domainsOf` returns null.
 //
 // AS OF. The facts are built as the record stood at `asOfMs`, in one zone. A stored answer is
 // checked by rebuilding them at its own moment: later entries don't move them, and an edit, a
@@ -71,20 +73,28 @@ const SIGN_DOMAINS: Readonly<Record<string, readonly Domain[]>> = {
   lethargy: ['sign:lethargy'],
 }
 
-/** Everything the live warnings are about, or null when one of them is not understood. */
-export function domainsOf(warnings: readonly Warning[]): Set<Domain> | null {
-  const out = new Set<Domain>()
+/** `own`: a live warning is about it, so nothing is said. `other`: it is held only because it could
+ *  comfort under the other warning, so what can't comfort is still said, and still owed. */
+export type Hold = 'own' | 'other'
+
+/** Everything the live warnings hold back, or null when one of them is not understood. */
+export function domainsOf(warnings: readonly Warning[]): Map<Domain, Hold> | null {
+  const out = new Map<Domain, Hold>()
+  const own = (d: Domain) => out.set(d, 'own')
+  const other = (d: Domain) => { if (!out.has(d)) out.set(d, 'other') }
   for (const w of warnings) {
     // Each comforts under the other: meals logged under a weight loss, a gain under a cat not eating.
-    if (w.type === 'intake_decline' || w.type === 'weight_loss') { out.add('weight'); out.add('eating') }
-    else if (w.type === 'symptom_worsening' || w.type === 'symptom_burden' || w.type === 'symptom_chronicity') {
+    if (w.type === 'intake_decline' || w.type === 'weight_loss') {
+      own(w.type === 'weight_loss' ? 'weight' : 'eating')
+      other(w.type === 'weight_loss' ? 'eating' : 'weight')
+    } else if (w.type === 'symptom_worsening' || w.type === 'symptom_burden' || w.type === 'symptom_chronicity') {
       const d = SIGN_DOMAINS[w.symptomType ?? '']
       if (!d) return null
-      for (const x of d) out.add(x)
+      for (const x of d) own(x)
     } else if (w.type === 'incident_red_flag') {
       const d = w.incidentType === 'vomit' ? SIGN_DOMAINS.vomit : w.incidentType === 'stool' ? SIGN_DOMAINS.diarrhea : undefined
       if (!d) return null
-      for (const x of d) out.add(x)
+      for (const x of d) own(x)
     } else return null
   }
   return out
@@ -275,8 +285,8 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const mealsIx = sinceIx ?? Math.max(startIx, todayIx - 27)
   const mealsWhen = sinceIx !== null ? 'since the last visit' : `from ${range(mealsIx, todayIx)}`
   const foodNames = new Map<string, string>()
+  const of = (kind: Extract<Src, { what: 'meals' }>['kind'], a: number): Src => ({ what: 'meals', kind, ...span(a, todayIx) })
   if (!held.has('eating')) {
-    const of = (kind: Extract<Src, { what: 'meals' }>['kind'], a: number): Src => ({ what: 'meals', kind, ...span(a, todayIx) })
     const meals = of('meal', mealsIx)
     if (n(meals) > 0) {
       const treats = of('treat', mealsIx), refused = of('refused', mealsIx), left = of('unfinished', mealsIx), unrated = of('unrated', mealsIx)
@@ -294,6 +304,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       else if (n(unrated) > 0) parts.push({ t: ', ' }, { t: `${plural(n(unrated), 'meal', 'meals')} with no mark for how much was eaten`, n: n(unrated), src: unrated })
       facts.push({ id: 'meals', classes: ['food'], parts })
     }
+  }
+  // What can't comfort, so a weight warning doesn't hold it (CUL-3474).
+  if (held.get('eating') !== 'own') {
     // Every meal left on record, the last two weeks first and the whole record after. Always owed:
     // each window tried for it left older refusals somewhere no sentence could reach.
     const left = (a: number): Part[] => {
@@ -321,9 +334,12 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // Meals that stopped. Owed: no count of them is, and with a dose a day every other phrase says
     // "entries on all 14 days" over a pet nobody logged eating (adversarial pass 4, 3).
     const fed = entries.filter((e) => !!e.meal && !e.meal.treat)
-    if (fed.length > 0 && todayIx - dayOf(fed[fed.length - 1]) >= FED_GAP_DAYS) {
-      facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(fed[fed.length - 1]))}` }] })
+    const last = fed[fed.length - 1]
+    if (last && todayIx - dayOf(last) >= FED_GAP_DAYS) {
+      facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(last))}${last.meal!.rating === 'refused' ? ', which was refused' : ''}` }] })
     }
+  }
+  if (!held.has('eating')) {
     // Foods by name.
     const firsts = new Map<string, number>()
     const tally = new Map<string, number>()
@@ -373,7 +389,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
 
   // Weight: always the last two together, each with its day, and the highest before them when it
   // stands above both. Without it a loss that has levelled off reads as no change.
-  if (!held.has('weight')) {
+  if (held.get('weight') !== 'own') {
     const weighed = entries.filter((e) => e.type === 'weight_check' && typeof e.kg === 'number')
     const [a, b] = weighed.slice(-2)
     if (b) {
@@ -384,7 +400,11 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       // A loss is owed, whatever its size: below the engine's threshold nothing else says it here.
       const lbs = (e: Entry) => Number(kgToLbs(e.kg!))
       const lost = lbs(b) < lbs(a) || (high !== null && lbs(b) < lbs(high))
-      facts.push({ id: 'weight', classes: ['sign'], parts, ...(lost ? { required: true as const } : {}) })
+      // Under a warning about eating only a loss is said. One partly regained, or level since, is
+      // said against the highest alone: the last two together would show the regain (CUL-3474).
+      const beside = held.has('weight')
+      if (beside && lost && high && lbs(b) >= lbs(a)) parts.splice(0, parts.length, lb(b), { t: ' and ' }, lb(high), { t: ', the highest before it' })
+      if (lost || !beside) facts.push({ id: 'weight', classes: ['sign'], parts, ...(lost ? { required: true as const } : {}) })
     }
   }
 

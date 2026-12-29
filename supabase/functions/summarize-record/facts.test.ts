@@ -153,11 +153,11 @@ Deno.test('a warning takes everything it is about with it', () => {
   const all = build(p)
   for (const id of ['meals', 'food_1', 'not_eaten', 'weight', 'vomit_total', 'itch_total', 'note_1', 'medicine_1']) assert(fact(all, id), `${id} is missing: the case is vacuous`)
   const eating = build(p, [WARNINGS.eating])
-  for (const id of ['meals', 'food_1', 'not_eaten', 'note_1', 'weight']) assertEquals(fact(eating, id), undefined, id)
+  for (const id of ['meals', 'food_1', 'not_eaten', 'last_meal', 'note_1']) assertEquals(fact(eating, id), undefined, id)
   assert(fact(eating, 'medicine_1') && fact(eating, 'vomit_total'))
   assertEquals([all.warned, eating.warned], [false, true])
   const weight = build(p, [WARNINGS.weight])
-  for (const id of ['weight', 'meals', 'food_1', 'not_eaten', 'note_1']) assertEquals(fact(weight, id), undefined, id)
+  for (const id of ['weight', 'meals', 'food_1', 'note_1']) assertEquals(fact(weight, id), undefined, id)
   assert(fact(weight, 'vomit_total'))
   const vomit = build(p, [WARNINGS.vomit])
   assert(vomit.facts.every((f) => !textOf(f).includes('vomit')))
@@ -165,8 +165,73 @@ Deno.test('a warning takes everything it is about with it', () => {
   assertEquals(fact(vomit, 'note_1'), undefined, 'a note under a warning')
 })
 
+const owedIds = (s: Sheet) => s.facts.filter((f) => f.required).map((f) => f.id)
+
+Deno.test('CUL-3474: under a weight loss warning, refused meals and the last meal logged are still owed, and nothing else about eating', () => {
+  // The issue's case: refusals, then two days with no meal and a dose every day.
+  const p = new Pet().meals(60, 20, undefined, { rating: 'all' }).meals(19, 7, 'Golden Hen Chicken Pate', { rating: 'most' }).meals(6, 4, 'Golden Hen Chicken Pate', { rating: 'all' })
+    .meal(3, 'Golden Hen Chicken Pate', { rating: 'refused', hour: 8 }).meal(3, 'Golden Hen Chicken Pate', { rating: 'refused', hour: 18 })
+    .meal(2, 'Golden Hen Chicken Pate', { rating: 'refused', hour: 8 }).meal(2, 'Golden Hen Chicken Pate', { rating: 'refused', hour: 18 })
+    .signs('itch', [12, 4]).weigh(60, 4.4).weigh(10, 3.7).exam('2026-12-01')
+  for (let a = 13; a >= 0; a--) p.dose(a)
+  const open = build(p)
+  for (const id of ['meals', 'food_1', 'new_food_1', 'weight']) assert(fact(open, id), `${id} is missing: the case is vacuous`)
+  assert(open.chapters.some((c) => c.names.some((n) => n.id.endsWith('_food'))), 'no chapter is named for a food: the case is vacuous')
+  const s = build(p, [WARNINGS.weight])
+  assertEquals(owedIds(s), ['itch_recent', 'not_eaten', 'last_meal'])
+  assertEquals([say(s, 'not_eaten'), say(s, 'last_meal')], ['4 meals refused from Dec 8 to 21', 'the last meal logged on Dec 19, which was refused'])
+  assertEquals(s.facts.map((f) => f.id).filter((id) => !/^(itch|medicine)_/.test(id)), ['not_eaten', 'last_meal'])
+  assertEquals(s.chapters.flatMap((c) => c.names).filter((n) => n.classes.includes('food')), [])
+})
+
+Deno.test('CUL-3474: under a warning about eating an owed loss is still owed, and a gain never comes back', () => {
+  const under = (...kg: number[]) => { const p = new Pet().meals(60, 0); kg.forEach((k, i) => p.weigh(50 - i * 20, k)); const f = fact(build(p, [WARNINGS.eating]), 'weight'); return f && [textOf(f), f.required] }
+  assertEquals(under(5, 4.2), ['9.3 lb on Nov 21 and 11 lb on Nov 1, the last two weigh-ins', true])
+  assertEquals(under(5, 4.5, 4.2), ['9.3 lb on Dec 11 and 9.9 lb on Nov 21, the last two weigh-ins, and 11 lb on Nov 1, the highest before them', true])
+  // Regained in part, or level since: the loss, without the reading that shows the regain.
+  assertEquals(under(5, 4.2, 4.5), ['9.9 lb on Dec 11 and 11 lb on Nov 1, the highest before it', true])
+  assertEquals(under(5, 4.5, 4.5), ['9.9 lb on Dec 11 and 11 lb on Nov 1, the highest before it', true])
+  assertEquals([under(4, 4.5), under(4.5, 4.5), under(4.5, 4, 4.5), under(4)], [undefined, undefined, undefined, undefined])
+})
+
+Deno.test('CUL-3474: with both warnings up, neither subject is said at all, in either order', () => {
+  const p = new Pet().meals(60, 5).meal(4, undefined, { rating: 'refused' }).weigh(50, 5).weigh(10, 4.2).signs('itch', [9])
+  assertEquals(owedIds(build(p)), ['itch_recent', 'not_eaten', 'last_meal', 'weight'])
+  for (const w of [[WARNINGS.weight, WARNINGS.eating], [WARNINGS.eating, WARNINGS.weight]]) assertEquals(owedIds(build(p, w)), ['itch_recent'])
+})
+
+Deno.test('CUL-3474: over 200 records, a warning about one of the two leaves only the other’s bad news', () => {
+  let eating = 0, weight = 0
+  for (let seed = 1; seed <= 200; seed++) {
+    const p = randomPet(seed)
+    const open = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
+    if (!open.ok) continue
+    const of = (s: Sheet) => s.facts.filter((f) => /^(meals|not_eaten|last_meal|food_\d|new_food_\d|weight)$/.test(f.id))
+    const loss = build(p, [WARNINGS.weight]), eats = build(p, [WARNINGS.eating])
+    // Word for word what the sheet with no warning owes.
+    assertEquals(of(loss), of(open.sheet).filter((f) => f.id === 'not_eaten' || f.id === 'last_meal'), `${seed}`)
+    assertEquals(of(eats).map((f) => `${f.id} ${f.required}`), of(open.sheet).filter((f) => f.id === 'weight' && f.required).map(() => 'weight true'), `${seed}`)
+    const kg = p.entries.filter((e) => e.type === 'weight_check')
+    for (const f of of(eats)) {
+      const said = f.parts.flatMap((x) => (x.src?.what === 'entry' ? [kg.find((e) => e.id === (x.src as { id: string }).id)!] : []))
+      assertEquals(said[0], kg[kg.length - 1], 'the latest weigh-in leads')
+      assert(said.slice(1).every((e) => e.kg! > said[0].kg!), `${seed}: a gain under a warning about eating: ${textOf(f)}`)
+    }
+    eating += of(loss).length; weight += of(eats).length
+  }
+  assert(eating > 150 && weight > 50, `${eating} eating and ${weight} weight facts tried`)
+})
+
+Deno.test('the last meal says it was refused only when that very one was', () => {
+  const last = (rating: string | null, o: { treat?: boolean; freeFed?: boolean } = {}) => say(build(new Pet().meals(60, 5).meal(4, undefined, { rating: 'refused' }).meal(3, undefined, { rating, ...o })), 'last_meal')
+  assertEquals(last('refused'), 'the last meal logged on Dec 18, which was refused')
+  assertEquals(last('refused', { freeFed: true }), 'the last meal logged on Dec 18, which was refused')
+  for (const r of [null, 'picked', 'some', 'most', 'all']) assertEquals(last(r), 'the last meal logged on Dec 18')
+  assertEquals(last('refused', { treat: true }), 'the last meal logged on Dec 17, which was refused')
+})
+
 Deno.test('a warning this code does not know leaves no facts at all', () => {
-  assertEquals(domainsOf([]), new Set())
+  assertEquals(domainsOf([]), new Map())
   for (const w of [{ type: 'new_kind' }, { type: 'symptom_burden' }, { type: 'symptom_burden', symptomType: 'limp' }, { type: 'incident_red_flag', incidentType: 'skin' }].map((x) => ({ ...x, state: '', text: 'x' }))) {
     assertEquals(domainsOf([w]), null, JSON.stringify(w))
     assertEquals(buildSheet(new Pet().meals(40, 0).record(), { asOfMs: NOW, tz: TZ }, [WARNINGS.weight, w]), { ok: false, reason: 'warning_unknown' })
@@ -274,7 +339,7 @@ Deno.test('the shortest answer that can pass says every earned sign’s total an
       assert(ns.includes(mine.length) || ns.reduce((x, y) => x + y, 0) === mine.length, `${name}: ${type} ${mine.length} is not said (${ns})`)
       signs++
     }
-    if (held.has('eating')) continue
+    if (held.get('eating') === 'own') continue
     for (const kind of ['refused', 'unfinished'] as const) {
       const left = p.entries.filter((e) => e.meal && !e.meal.treat && !e.meal.freeFed && (kind === 'refused' ? e.meal.rating === 'refused' : e.meal.rating === 'picked' || e.meal.rating === 'some')).length
       if (left === 0) continue
