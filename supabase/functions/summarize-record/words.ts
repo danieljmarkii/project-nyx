@@ -111,10 +111,11 @@ const NOT_A_NAME: readonly RegExp[] = [
 const MADE_WITHOUT = /\b(?:grain|gluten|corn|wheat|soy|egg|dairy|lactose|chicken|beef|poultry|potato|pea|legume|sugar)s?[ -]free\b/gi
 
 /** A pet's own name. One plain word is a name whatever else it means ("Will", "May", "Happy"),
- *  short of a verdict; anything longer is held to the same rules as a product. */
+ *  short of a verdict. Anything longer is held to the same rules as a product, a hyphen included:
+ *  "no-need-to-call-the-vet" is a sentence (privacy pass 4). */
 export function petNameOf(raw: string | null | undefined): string | null {
   const t = typeof raw === 'string' ? tidy(raw) : ''
-  if (/^\p{L}[\p{L}'’-]{0,29}$/u.test(t) && !/^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|safe|not|no|she|he|they|it)$/i.test(t.normalize('NFKD').replace(/\p{M}/gu, ''))) return t
+  if (/^\p{L}[\p{L}'’]{0,29}$/u.test(t) && !/^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|recovered|stable|vet|safe|not|no|she|he|they|it)$/i.test(t.normalize('NFKD').replace(/\p{M}/gu, ''))) return t
   return nameOf(raw, 40)
 }
 

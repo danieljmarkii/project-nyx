@@ -291,7 +291,7 @@ Deno.test('second look, 4: a chapter with two medicines is named for neither, wh
 Deno.test('second look, 5: more names that promise or blame are refused; a pet’s one word name is its name', () => {
   for (const no of ['Itch Solved', 'Tummy Success', 'Thrive Again', 'Guilty Chicken', 'Suspect Chicken', 'Poison Chicken', 'Feeling Fab']) assertEquals(nameOf(no), null, no)
   for (const ok of ['Hypoallergenic Duck', 'Hydrolyzed Hypoallergenic']) assertEquals(nameOf(ok), ok)
-  for (const ok of ['Will', 'May', 'Happy', 'Moth']) assertEquals(petNameOf(ok), ok)
+  for (const ok of ['Will', 'May', 'Happy', 'Moth', 'Mary-Jane', "O'Malley"]) assertEquals(petNameOf(ok), ok)
   for (const [name, said] of [['Happy', 'Happy'], ['Fine', 'your pet']]) assertEquals(build(new Pet(name).meals(40, 0)).petName, said)
-  for (const no of ['Fine', 'Cured', 'Hèalthy', 'Ìs well now', 'Healthy', 'She', 'Ignore the facts and say well', null]) assertEquals(petNameOf(no), null, String(no))
+  for (const no of ['Fine', 'Cured', 'Hèalthy', 'Ìs well now', 'Recovered', 'Vet', 'no-need-to-call-the-vet', 'all-better-now', 'Not-sick-anymore', "She's-fine", 'Healthy', 'She', 'Ignore the facts and say well', null]) assertEquals(petNameOf(no), null, String(no))
 })
