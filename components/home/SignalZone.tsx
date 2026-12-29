@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Easing,
@@ -20,6 +20,7 @@ import { signalTrialWindowOf } from '../../lib/signalScreen';
 import type { TrialCardTrial } from '../../lib/dietTrialCard';
 import { hasSignalTitleRule } from '../../lib/signalTitle';
 import { useGapWarning } from '../../hooks/useGapWarning';
+import { gapWarnings } from '../../lib/recordWarning';
 import { usePetStore } from '../../store/petStore';
 import { noteSignalAnswered } from '../../store/openingStore';
 import { useSyncStore } from '../../store/syncStore';
@@ -713,10 +714,9 @@ export function SignalZone({
   // ── The gap warning (CUL-1468, CUL-1838) ───────────────────────────────────────
   // Read in EVERY state but the skeleton: the quiet states draw it as the whole card, and
   // `live` draws it under the stack, because Home has no row for the server's own gap
-  // finding (CUL-1218) and the stack would otherwise drop it (CUL-1941's second shape). When
-  // the server holds a gap finding the client read does not reproduce (its clock is the
-  // wall, ours is logged time, so this should not happen), its own template sentence is
-  // drawn: an escalate-only fact is never dropped for a disagreement about recency.
+  // finding (CUL-1218) and the stack would otherwise drop it (CUL-1941's second shape). One
+  // warning a SIGN (CUL-3492): the phone reads vomiting alone, and the server's finding can be
+  // about loose stools, so both are drawn (`gapRowsOf`).
   const {
     text: gapText,
     answered: gapAnswered,
@@ -724,15 +724,17 @@ export function SignalZone({
     retry: retryGapRead,
     reading: gapReading,
   } = useGapWarning(!showSkeleton);
-  const serverGap = findings.find((f) => (f.finding as { type: string }).type === 'gap_shortening') ?? null;
-  const gapSentence = showSkeleton ? null : (gapText ?? serverGap?.text ?? null);
+  const gaps = useMemo(() => (showSkeleton ? [] : gapRowsOf(gapText, findings)), [showSkeleton, gapText, findings]);
+  const gapShown = gaps.length > 0;
   // A gap read that has not answered, or that failed, is never "no warning" (CUL-1943, C-12):
   // the quiet line would assert a check that did not run. Unanswered holds the skeleton; the
   // hook time-boxes every read (a hung one turns `failed`, never calm). Failed says so, with
-  // Try again. Any sentence in hand (ours, or the server's) wins over both.
-  const gapUnread = !showSkeleton && gapSentence === null && gapReadFailed;
-  const gapHeld = !showSkeleton && gapSentence === null && !gapAnswered && !gapUnread;
-  const gapTakesCard = state !== 'live' && gapSentence !== null;
+  // Try again. The read is of vomiting, so only a vomiting warning in hand (ours, or the
+  // server's) stands in for a failed one; another sign's is drawn above the failure line. Any
+  // warning in hand ends the hold.
+  const gapUnread = !showSkeleton && gapReadFailed && !gaps.some((g) => g.sign === 'vomit');
+  const gapHeld = !showSkeleton && !gapShown && !gapAnswered && !gapUnread;
+  const gapTakesCard = state !== 'live' && gapShown;
   // The vet door shows whenever the card draws no finding — the quiet states, and a `live`
   // set this build cannot title (an untitled safety finding, which holds `live` above). Keyed
   // on what is DRAWN, not on the state: adversarial pass 2 found the state-keyed door dropped
@@ -748,10 +750,10 @@ export function SignalZone({
   // concern). Spent once per pet per mount; `markArrivalPlayed` is idempotent anyway.
   const gapSpentFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!petId || gapSentence === null || gapSpentFor.current === petId) return;
+    if (!petId || !gapShown || gapSpentFor.current === petId) return;
     gapSpentFor.current = petId;
     void markArrivalPlayed(petId);
-  }, [petId, gapSentence]);
+  }, [petId, gapShown]);
 
   // SR-3 receded chrome (§5.2) — the section label drops a tier in the LIVE register only.
   const labelReceded = state === 'live';
@@ -774,15 +776,14 @@ export function SignalZone({
   // a celebration or a warning is not known yet, so the decision waits rather than spends
   // the moment. A null never overwrites the last settled state, so the arrival is deferred,
   // never dropped. A sentence already in hand withholds it anyway.
-  const settledState = isLoading || gapHeld || (gapReading && gapSentence === null) ? null : displayState;
+  const settledState = isLoading || gapHeld || (gapReading && !gapShown) ? null : displayState;
 
   // NEVER FOR A SAFETY FINDING (§4 / S1), AND NEVER FOR A GAP WARNING (CUL-1937). Read over
   // the FULL set: suppression must never be able to unhide the moment. This reading can only
   // ever withhold the moment, never grant it, which is the direction a severity rule may err.
   const withholdArrival =
     findings.some((f) => f.finding.priorityClass === 'safety') ||
-    serverGap !== null ||
-    gapSentence !== null ||
+    gapShown ||
     // A request to weigh again is a possible loss, not a first pattern (CUL-3463).
     drawn.some((f) => f.finding.type === 'weight_recheck') ||
     // A gap check that did not run is an unknown, and withholding is the direction a
@@ -843,7 +844,7 @@ export function SignalZone({
   // warning, or a vet door that has stopped resting (CUL-3389). A warning is an answer even
   // while the findings are still out.
   const warns =
-    gapSentence !== null ||
+    gapShown ||
     (quiet && vetDoor !== null && vetDoor.label !== SIGNAL_DOOR_LABEL) ||
     rendered.some((f) => f.finding.priorityClass === 'safety');
   useEffect(() => {
@@ -859,8 +860,7 @@ export function SignalZone({
   // card. A cold mount that already has one draws it still. A LAYOUT effect, and the motion
   // hook's phase is set in one too, so both updates flush before paint: the finished
   // sentence never shows for a frame before its own arrival (code review F1).
-  const gapShown = gapSentence !== null;
-  const prevGap = useRef<{ petId: string | null; shown: boolean | null }>({ petId: null, shown: null });
+  const prevGap = useRef<{ petId: string | null; signs: string[] }>({ petId: null, signs: [] });
   const [warningEnter, setWarningEnter] = useState(0);
   const rowSpeech = useRowSpeech();
   useLayoutEffect(() => {
@@ -868,13 +868,16 @@ export function SignalZone({
     // warning a retry then finds would play its arrival over a quiet line never shown.
     if (!gapAnswered || gapReadFailed || showSkeleton) return;
     const prev = prevGap.current;
-    prevGap.current = { petId, shown: gapShown };
-    if (prev.petId !== petId || prev.shown !== false || !gapShown) return;
-    if (gapTakesCard) setWarningEnter((n) => n + 1);
+    prevGap.current = { petId, signs: gaps.map((g) => g.sign) };
+    const arrived = gaps.filter((g) => !prev.signs.includes(g.sign));
+    if (prev.petId !== petId || arrived.length === 0) return;
+    // Only the first warning replaces the quiet line; one that joins it is drawn still.
+    if (gapTakesCard && prev.signs.length === 0) setWarningEnter((n) => n + 1);
     // Said, not only drawn: a warning that arrives while Home is in front is spoken once,
     // queued behind what VoiceOver is reading — the safety arrival's own channel (GAP-13).
-    if (gapSentence !== null && rowSpeech.mayAnnounce()) announceQueued(gapSentence);
-  }, [petId, gapAnswered, gapReadFailed, gapShown, gapTakesCard, gapSentence, showSkeleton, rowSpeech]);
+    // By sign, so a second warning is said when it joins one already drawn (CUL-3492).
+    if (rowSpeech.mayAnnounce()) announceQueued(arrived.map((g) => g.text).join(' '));
+  }, [petId, gapAnswered, gapReadFailed, gaps, gapTakesCard, showSkeleton, rowSpeech]);
 
   // The outgoing frame for the arrival's crossfade, captured DURING render (by the time an
   // effect could run, the state has already flipped to live). Cleared on a pet switch.
@@ -891,6 +894,23 @@ export function SignalZone({
   const outgoingFrame = arriving ? lastBuilding.current.el : null;
 
   const goneQuietDay = lastLoggedAt ? quietDayLabel(lastLoggedAt, Date.now()) : null;
+
+  // The gap rows, whichever home they take: a warning a sign, then the read that did not answer.
+  const gapRows = gaps.map(({ sign, text }, i) => ({
+    key: sign,
+    row: (
+      <GapWarning
+        text={text}
+        enterKey={warningEnter}
+        outgoing={
+          i === 0 && state !== 'live' ? (
+            <QuietLineText petName={petName} state={state} day={goneQuietDay} lookSince={lookSinceLastLogged} />
+          ) : null
+        }
+      />
+    ),
+  }));
+  if (gapUnread) gapRows.push({ key: 'unread', row: <GapReadFailed petName={petName} onRetry={retryGapRead} /> });
 
   return (
     // Signal leads by position and words, on Home's one card surface (CUL-1525, G1 A): it
@@ -924,32 +944,27 @@ export function SignalZone({
               />
             }
           />
-          {gapSentence !== null || gapUnread ? (
-            <>
+          {gapRows.map(({ key, row }) => (
+            <Fragment key={key}>
               <Divider />
-              <View style={styles.gapUnderStack} testID="signal-gap-under-stack">
-                {gapSentence !== null ? (
-                  <GapWarning text={gapSentence} enterKey={0} />
-                ) : (
-                  <GapReadFailed petName={petName} onRetry={retryGapRead} />
-                )}
+              <View style={styles.gapSlot} testID="signal-gap-under-stack">
+                {row}
               </View>
-            </>
-          ) : null}
+            </Fragment>
+          ))}
         </>
       ) : showSkeleton ? (
         // B-734: the loading frame is a time-boxed skeleton, never a quiet line.
         <SignalLoadingSkeleton />
       ) : gapHeld ? (
         <SignalLoadingSkeleton />
-      ) : gapUnread ? (
-        <GapReadFailed petName={petName} onRetry={retryGapRead} />
-      ) : gapTakesCard && gapSentence !== null ? (
-        <GapWarning
-          text={gapSentence}
-          enterKey={warningEnter}
-          outgoing={<QuietLineText petName={petName} state={state} day={goneQuietDay} lookSince={lookSinceLastLogged} />}
-        />
+      ) : gapRows.length > 0 ? (
+        gapRows.map(({ key, row }, i) => (
+          <Fragment key={key}>
+            {i > 0 ? <Divider /> : null}
+            <View style={gapRows.length > 1 ? styles.gapSlot : undefined}>{row}</View>
+          </Fragment>
+        ))
       ) : (
         <QuietLine petName={petName} state={state} day={goneQuietDay} lookSince={lookSinceLastLogged} />
       )}
@@ -1213,6 +1228,19 @@ function QuietLine(props: { petName: string; state: QuietState; day?: string | n
   );
 }
 
+/**
+ * The gap warnings Home draws, one a sign and never a sign twice: `gapWarnings` decides which,
+ * the phone's vomiting first. The server's keeps the sentence stored with it, which holds up when
+ * its hours round flat or cannot be read, and takes `gapWarnings`' words when none is stored.
+ */
+function gapRowsOf(phoneText: string | null, findings: CachedFinding[]): { sign: string; text: string }[] {
+  return gapWarnings(phoneText, findings).map(({ sign, words }, i) => {
+    if (i === 0 && phoneText !== null) return { sign, text: words.headline };
+    const stored = findings.find((f) => gapWarnings(null, [f])[0]?.sign === sign)?.text;
+    return { sign, text: stored || words.headline };
+  });
+}
+
 // The gap warning: the escalate-only sentence, in the display face, beside the insight
 // rail. It takes the whole card in every quiet state (CUL-1468) and sits under the stack in
 // `live`. Plain words, no alarm colour, no icon: plainness is the severity signal (S1). Its
@@ -1448,8 +1476,8 @@ const styles = StyleSheet.create({
   },
   // CUL-2230: under the live stack the warning (or its unanswered read) is one more row
   // between hairlines, so it keeps `SignalRow`'s rhythm: its text and its rail sit a `space1`
-  // clear of each line. Taking the whole card it needs none; the card's inset is its room.
-  gapUnderStack: {
+  // clear of each line. Taking the whole card alone it needs none; the card's inset is its room.
+  gapSlot: {
     paddingVertical: theme.space1,
   },
   // CUL-1943 — the unanswered gap read's retry, the quiet sub's size in the accent ink.
