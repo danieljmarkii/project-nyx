@@ -34,6 +34,21 @@ export const NOTE_AI_READS = 'AI can read it too.';
  */
 export const SCHEDULE_NOTE_CUE = NOTE_MAY_PRINT;
 
+/**
+ * Three more boxes that take her own words and print them (CUL-3421). "May" for the same reason,
+ * a fact the form cannot know: a medicine's *What it's for* (`medications.indication`) needs a
+ * course the report covers; its *Dose* (`medications.dose_amount`) prints only when it differs
+ * from the strength, and never for a supplement; a vomit's *What was it?*
+ * (`event_ai_analysis.foreign_material_note`) can lose to the other entry's when one bout was
+ * logged twice.
+ *
+ * The stool editor writes that last column too and has no line: the report never prints a
+ * stool's. The guard pins that, so a report that starts to has to add the line here.
+ */
+export const INDICATION_CUE = NOTE_MAY_PRINT;
+export const DOSE_CUE = NOTE_MAY_PRINT;
+export const FOREIGN_MATERIAL_CUE = NOTE_MAY_PRINT;
+
 function printCue(type: string | null): string {
   if (SYMPTOM_TYPES.has(type as EventTypeKey)) return NOTE_PRINTED;
   switch (type) {
