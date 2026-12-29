@@ -1544,13 +1544,14 @@ export const GENERIC_SAFETY_LEAD =
  *  Read against the clock (CUL-3505): the text and the order were saved at the engine's run, and a
  *  cat's 24 hours without a good meal can run out after it. So the pick and the words are Home's own
  *  (`lib/warningClock.ts`), at the time of the answer. `nowMs` is required so no caller forgets it.
- *  Every other card is quoted verbatim.
+ *  Every other sentence the engine writes is quoted verbatim.
  *
  *  The cache is owner-writable, so a card that cannot be read is taken as the louder one: one whose
  *  own words say to call is a call whatever its fields say, a safety type with no class is still a
  *  safety card, and a wordless card more urgent than every worded one leads with the generic line.
  *  Ask shows the sentence alone, where Home draws its own ask beside it, so a card that leads as a
- *  call and does not say so gets the floor's sentence after it. Every call the engine words says so.
+ *  call and does not say so gets the call after it, "now" on a call now. Every call the engine words
+ *  says so.
  *
  *  A concern the vet knows about (EN-9, CUL-1417; care-state spec §3.3, AC 7) still leads when it is
  *  the only one, and never ahead of a raised one, whatever order the cache holds. */
@@ -1564,21 +1565,26 @@ export function leadingSafetyText(
     const finding = { ...payload, type: f?.type }
     if (f?.priorityClass !== 'safety' && warningKind(finding) === UNKNOWN_KIND) return []
     const text = intakeSentenceAt(finding, petName, typeof payload.text === 'string' ? payload.text : '', nowMs).trim()
-    const saysCall = CALL_ASKS.some((ask) => text.toLowerCase().includes(ask))
+    const says = (ask: string) => text.toLowerCase().includes(ask)
+    const saysCall = CALL_ASKS.some(says)
     const watched = isWatchedPayload(finding.type, finding)
     const urgency = !watched && saysCall ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
-    return [{ ...finding, text, saysCall, urgency }]
+    // The call this card owes the owner, and whether its own words already make it.
+    const callsNow = finding.type === 'incident_red_flag' && finding.tier === 'call_now'
+    const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
+    return [{ ...finding, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall }]
   })
   if (cards.length === 0) return null
   // The sort is stable: a tie keeps the engine's order.
   cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency))
-  const { urgency } = cards[0]
-  const worded = cards.find((f) => f.urgency === urgency && f.text !== '')
+  const { urgency, owes } = cards[0]
+  const worded = cards.find((f) => f.urgency === urgency && f.owes === owes && f.text !== '')
   const lead = worded?.text ?? GENERIC_SAFETY_LEAD.replace('{pet}', petName)
-  return urgency === WARNING_URGENCY.call && worded?.saysCall !== true ? `${lead} ${FLOOR_ASK.imperative}` : lead
+  return owes !== null && worded?.said !== true ? `${lead} ${owes}` : lead
 }
 
-/** The asks that say to call now or today, as every engine sentence spells them. */
+const CALL_NOW = `${TIER_WORDS.call_now.label}.`
+/** The asks that say to call, now first then today, as every engine sentence spells them. */
 const CALL_ASKS: readonly string[] = [TIER_WORDS.call_now.label.toLowerCase(), FLOOR_ASK.inline, DEFERENTIAL_ASK.inline]
 
 /** A calendar day that exists: "2026-02-30" is refused, never rolled into March. */

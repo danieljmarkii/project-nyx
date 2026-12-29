@@ -927,6 +927,10 @@ Deno.test('CUL-3505: a card that leads as a call always says to call, and a sent
       }
     }
   }
+  // A call now is never said as today: not wordless, not in soft words, not by a worded card beside it.
+  for (const text of ['', 'Luna: worth a look.', `Luna: ${FLOOR_ASK.inline}.`]) {
+    assert.match(String(leadingSafetyText([safetyCard('incident_red_flag', text, { tier: 'call_now' }), burden], 'Luna', NOW)), / Call your vet now\.$/)
+  }
   // Every call the engine words is quoted to the letter.
   const at = new Date(NOW - 4 * HOURS).toISOString()
   const flag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: at, flaggedIncidentCount: 1, windowDays: 14 }
