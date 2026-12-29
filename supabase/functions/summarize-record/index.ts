@@ -180,9 +180,7 @@ function handle(deps: Deps) {
     if (row === null && action === 'read') return none('no_summary', owned.petId)
 
     const nowMs = deps.now ? deps.now() : Date.now()
-    // A new answer needs a warning read inside its own day; a stored one is compared with
-    // whatever the page's strip is reading now.
-    const warnings = await readWarnings(admin, owned.petId, action === 'write' ? nowMs : null)
+    const warnings = await readWarnings(admin, owned.petId, nowMs)
     if (warnings === null) return none('warning_unread', owned.petId)
     const rec = await readRecord(admin, owned)
     if (rec === null) return none('record_incomplete', owned.petId)

@@ -143,16 +143,18 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
 
 /**
  * The live warnings the page's strip reads (`ai_signals`, §4), or null when they are unknown: no
- * row, a failed read, a finding that can't be read, or, for a new summary, a row past its hour.
+ * row, a failed read, a finding that can't be read, or a row past its hour. The engine sets that hour
+ * at the moment a cat's 24 hours without a good meal run out, so an expired row may already be too
+ * mild (second look, 3).
  * Unknown is never "none": AI never appears on a page whose warnings are unknown.
  */
-export async function readWarnings(admin: SupabaseClient, petId: string, freshAtMs: number | null): Promise<Warning[] | null> {
+export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: number): Promise<Warning[] | null> {
   try {
     const { data, error } = await admin.from('ai_signals').select('findings, expires_at').eq('pet_id', petId)
       .order('expires_at', { ascending: false }).limit(1).maybeSingle()
     if (error || !data) return null
     const row = data as { findings?: unknown; expires_at?: unknown }
-    if (freshAtMs !== null && !(typeof row.expires_at === 'string' && Date.parse(row.expires_at) > freshAtMs)) return null
+    if (!(typeof row.expires_at === 'string' && Date.parse(row.expires_at) > nowMs)) return null
     if (!Array.isArray(row.findings)) return null
     const out: Warning[] = []
     for (const raw of row.findings as { text?: unknown; finding?: Record<string, unknown> }[]) {
@@ -161,7 +163,7 @@ export async function readWarnings(admin: SupabaseClient, petId: string, freshAt
       if (f.priorityClass === 'insight' || f.type === 'stood_down') continue
       if (f.priorityClass !== 'safety' || typeof raw.text !== 'string' || raw.text.trim() === '') return null
       out.push({
-        type: f.type, text: raw.text, state: stateOf(f),
+        type: f.type, text: raw.text, state: `${stateOf(f)};${agedOut(f, nowMs)}`,
         ...(typeof f.symptomType === 'string' ? { symptomType: f.symptomType } : {}),
         ...(typeof f.incidentType === 'string' ? { incidentType: f.incidentType } : {}),
       })
@@ -170,6 +172,16 @@ export async function readWarnings(admin: SupabaseClient, petId: string, freshAt
   } catch {
     return null
   }
+}
+
+/** The phone raises an eating warning to "call today" by the clock alone, with no new finding
+ *  (`lib/signalCopy.ts`): so the day having passed is part of the warning's state. */
+function agedOut(f: Record<string, unknown>, nowMs: number): string {
+  if (f.type !== 'intake_decline') return ''
+  return ['lastGoodMealIso', 'lastFullMealIso'].map((k) => {
+    const ms = typeof f[k] === 'string' ? Date.parse(f[k]) : NaN
+    return `${k}:${Number.isNaN(ms) ? 'none' : nowMs - ms >= 86_400_000 ? 'over a day' : 'within a day'}`
+  }).join(';')
 }
 
 /** A finding's flags and named states, one level down too, with no count, date or free text. How
@@ -182,6 +194,7 @@ export function stateOf(f: Record<string, unknown>, deep = true): string {
     if (/(?:label|text|name|note)s?$/i.test(k)) return [] // a food's name is the owner's words, not a state
     if (typeof v === 'boolean') return [`${k}=${v}`]
     if (typeof v === 'string' && /^[a-z][a-z_]*$/.test(v)) return [`${k}=${v}`]
+    if (typeof v === 'string' && k.endsWith('Iso')) return [`${k} set`]
     if (deep && v !== null && typeof v === 'object' && !Array.isArray(v)) return [`${k}(${stateOf(v as Record<string, unknown>, false)})`]
     if (deep && Array.isArray(v)) return [`${k}[${v.filter((x) => typeof x === 'string' && /^[a-z][a-z_]*$/.test(x)).sort().join()}]`]
     return []

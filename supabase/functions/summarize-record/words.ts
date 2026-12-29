@@ -94,16 +94,29 @@ export function quotable(note: string | null): note is string {
 // place of care or a contact. A refused name is no name here: that food or medicine gives no fact,
 // and the pet is "your pet". Some real products lose their line ("Perfect Weight"); their entries
 // still count in every total.
+//
+// STATED RESIDUAL. This can't be whole: a product style name that promises or blames ("Belly
+// Soother", "Guilty chicken") still prints, as the name it is, inside "logged 40 times". The second
+// model is told to judge names and lets most of them through (measured: 12 of 18). Closing it takes
+// a product library to match against, or not printing names at all: the PM's call, on CUL-3338.
 const NOT_A_NAME: readonly RegExp[] = [
   /[.!?:;]\s|[!?]$/,
   /\b(?:i(?!\/)|me|my|mine|we|us|our|you|your|yours|she|he|they|them|their|her|his|him|hers|it|its|this|that|these|those|who|whom|which|what|when|where|why|how|is|was|are|were|am|be|been|being|has|have|had|do|does|did|doing|done|can|could|will|would|should|shall|may|might|must|isn'?t|wasn'?t|don'?t|doesn'?t|didn'?t|won'?t|can'?t|but|because|if|so|then|than|since|after|before|until|while|during|later|again|now|today|yesterday|always|ever|from|to|by|about)\b/i,
-  /vomit|puke|puking|throw|threw|barf|sick|symptom|\bill\b|illness|itch|scratch|diarr|stool|poop|cough|sneez|letharg|nause|upset|allerg|culprit|weight ?(?:loss|gain)/i,
-  /\b(?:fine|ok|okay|alright|good|great|well|normal|usual|healthy|healthier|better|best|perfect\w*|amazing|awesome|fantastic|wonder\w*|excellent|trust\w*|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|clear(?:ed|s)?|gone|go|goes|stop\w*|safe\w*|cure[sd]?|heal(?:s|ed|ing)?|works?|worked|working|help(?:s|ed|ing)?|relief|relie\w*|fix(?:es|ed)?|free|ended|ends|passed|not|no|none|zero|never|nothing|without|less|fewer|only|just|mild\w*|minor|harmless|false|alarm|miracle|magic|proven|winner|killer|zap\w*|beat\w*|happy|love[sd]?|bad|worse|worst|cause[sd]?|causing|due|trigger\w*|reaction|made|makes?|making|picky|fussy|finicky|prefer\w*|likes?|hates?|refus\w*|spoil\w*|bored|full|wants?)\b/i,
+  /vomit|puke|puking|throw|threw|barf|sick|symptom|\bill\b|illness|itch|scratch|diarr|stool|poop|cough|sneez|letharg|nause|upset|ache|(?<!hypo)allerg(?!en reducing)|culprit|weight ?(?:loss|gain)/i,
+  /\b(?:fine|ok|okay|alright|good|great|well|normal|usual|healthy|healthier|better|best|perfect\w*|amazing|awesome|fantastic|wonder\w*|excellent|trust\w*|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|clear(?:ed|s)?|gone|go|goes|stop\w*|safe\w*|cure[sd]?|heal(?:s|ed|ing)?|works?|worked|working|help(?:s|ed|ing)?|relief|relie\w*|fix(?:es|ed)?|free|ended|ends|passed|not|no|none|zero|never|nothing|without|less|fewer|only|just|mild\w*|minor|harmless|false|alarm|miracle|magic|proven|success\w*|solved?|solves|remission|thriv\w*|guilty|suspect|poison\w*|fab|feeling|orders|soothe[sd]?|winner|killer|zap\w*|beats?|beaten|happy|love[sd]?|bad|worse|worst|cause[sd]?|causing|due|trigger\w*|reaction|made|makes?|making|picky|fussy|finicky|prefer\w*|likes?|hates?|refus\w*|spoil\w*|bored|full|wants?)\b/i,
   /\b(?:vet|vets|dvm|dr|doctor|clinic|hospital|surgeon|nurse|call\w*|wait|need\w*|please|ignore|say|says|said|tell|write|instruction\w*|system|prompt|assistant|approved|visit|appointment)\b/i,
   /https?:|www\.|@|\d{3}[\s.-]?\d{3,4}/i,
 ]
 /** "Grain free" says what a food is made of. */
 const MADE_WITHOUT = /\b(?:grain|gluten|corn|wheat|soy|egg|dairy|lactose|chicken|beef|poultry|potato|pea|legume|sugar)s?[ -]free\b/gi
+
+/** A pet's own name. One plain word is a name whatever else it means ("Will", "May", "Happy"),
+ *  short of a verdict; anything longer is held to the same rules as a product. */
+export function petNameOf(raw: string | null | undefined): string | null {
+  const t = typeof raw === 'string' ? tidy(raw) : ''
+  if (/^\p{L}[\p{L}'’-]{0,29}$/u.test(t) && !/^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|safe|not|no|she|he|they|it)$/i.test(t.normalize('NFKD').replace(/\p{M}/gu, ''))) return t
+  return nameOf(raw, 40)
+}
 
 /** A food's, medicine's or pet's own name as it may print, or null. Never shortened. */
 export function nameOf(raw: string | null | undefined, max = 60): string | null {

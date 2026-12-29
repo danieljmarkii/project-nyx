@@ -33,7 +33,7 @@ Deno.test('a good draft passes and is drawn from the facts', () => {
   assertEquals(r.answer.chapters, [{ from: '2026-11-14', to: '2026-12-21', name: 'On Fieldstone Rabbit Dry', caveat: CAUSE_LINE.food }])
   // Every number the owner can tap carries its count and its entries.
   const tapped = r.answer.summary.flat().filter((s) => s.n !== undefined)
-  assertEquals(tapped.map((s) => s.t), ['1 meal refused', '4 vomits', '3', '4 vomits'])
+  assertEquals(tapped.map((s) => s.t), ['1 meal refused', '4 vomits', '3', '8', '4 vomits', '8'])
   assert(tapped.every((s) => s.src && s.fact))
 })
 
@@ -62,6 +62,7 @@ Deno.test('criterion 18: no comfort, direction, cause, excuse or softening has a
 Deno.test('each rule, alone', () => {
   const broke = (d: unknown, why: RegExp) => { const r = reasons(d); assert(r.length > 0 && r.every((x) => why.test(x)), `${why}: ${JSON.stringify(r)}`) }
   broke(withSummary('{pet} had {nothing_here}.', ), /is not a slot|names no fact/)
+  broke(withSummary('{pet} had {itch_total} and {nothing_here}.'), /is not a slot/)
   broke(withSummary('{pet} had {itch_total}'), /one full stop/)
   broke(withSummary('{pet} had {itch_total}. The record shows {itch_visit}.'), /one full stop/)
   broke(withSummary('{pet} had {itch_total}?'), /one full stop|"\?"/)
@@ -93,6 +94,10 @@ Deno.test('each rule, alone', () => {
   broke({ ...GOOD, chapters: [{ id: 'c2', name: 'A good time on {c2_food}' }] }, /not allowed/)
   broke({ ...GOOD, chapters: [{ id: 'c2', name: '5 weeks on {c2_food}' }] }, /not allowed/)
   broke({ ...GOOD, chapters: [GOOD.chapters[0], GOOD.chapters[0]] }, /named twice/)
+  // The one word that would turn two true facts into a cause, with every other word allowed.
+  broke(withSummary('{pet} had {itch_total} after {vomit_total}.'), /"after" is not an allowed word/)
+  // The lead's checker is asked too, and says so beside the word list.
+  assert(reasons(withSummary('{pet} had {itch_total}, and is better.')).some((x) => /the words around the slots hold banned words/.test(x)))
   for (const junk of [null, 'x', 7, [], {}, { summary: 'x' }, { ...GOOD, summary: [7] }, { ...GOOD, notes: ['x'] }, { ...GOOD, chapters: [null] }]) assert(reasons(junk).length > 0, JSON.stringify(junk))
 })
 

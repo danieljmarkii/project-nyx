@@ -6,7 +6,8 @@ import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { assert, assertEquals, assertNotEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { RECORD_READING_COPY_VERSION } from './gate.ts'
 import { DAY_MS, makeHandler, MAX_AGE_MS } from './index.ts'
-import { SECOND_LOOK_MODEL, secondLookPasses, WRITER_MODEL } from './model.ts'
+import { logEvent } from './log.ts'
+import { callModel, SECOND_LOOK_MODEL, secondLookPasses, WRITER_MODEL } from './model.ts'
 import { stateOf } from './sources.ts'
 import { NOW, Pet, rowOf, TZ } from './pets.testutil.ts'
 
@@ -278,6 +279,7 @@ Deno.test('another account’s pet, a missing one and a malformed id are one ans
     const r = await ask(s, action, { pet_id })
     assertEquals([r.status, r.body], [404, { ok: false, reason: 'not_found', error: 'not_found' }])
     assert(s.calls.every((c) => ['ai_consent', 'app_config', 'pets'].includes(c.table)))
+    for (const c of s.calls.filter((c) => c.table === 'pets')) assert(c.filters.includes(`eq user_id ${UID}`), 'the pet is asked for without its owner')
     assertEquals(s.sent, [])
   }
 })
@@ -348,6 +350,7 @@ Deno.test('one line the second look objects to, or a reply it can’t trust, and
     assertEquals(stored(s), undefined)
   }
   assertEquals(secondLookPasses({ lines: [] }, 0), false)
+  assertEquals(secondLookPasses({ lines: [{ line: 1, problem: 'none' }, { line: 1, problem: 'none' }, { line: 2, problem: 'none' }] }, 2), false, 'a line judged twice')
 })
 
 // ── The draft ────────────────────────────────────────────────────────────────────
@@ -364,6 +367,9 @@ Deno.test('a model that fails, stops early or answers as another model writes no
   const s = scene(undefined, { status: 529 })
   assertEquals((await ask(s, 'write')).body, { ok: false, reason: 'model_failed' })
   assertEquals([s.sent.length, stored(s)], [1, undefined])
+  const says = (over: Row) => callModel({ model: 'asked' }, (() => Promise.resolve(Response.json({ model: 'asked', stop_reason: 'end_turn', content: [{ type: 'text', text: '{}' }], ...over }))) as unknown as typeof fetch)
+  assertEquals(await says({}), { ok: true, json: {} })
+  for (const over of [{ model: 'another' }, { stop_reason: 'max_tokens' }, { stop_reason: 'refusal' }, { content: [] }]) assertEquals((await says(over)).ok, false, JSON.stringify(over))
 })
 
 Deno.test('the cap: over it, unknown, or turned off, nothing is sent', async () => {
@@ -428,8 +434,8 @@ Deno.test('a stored answer hides, and stays, when something newer would make it 
     ['a weigh-in', (s) => add(s, new Pet().weigh(0, 4))],
     ['a warning that was not there', (s) => { s.tables.ai_signals = [signal([WEIGHT])] }],
     ['a warning that grew more urgent', (s) => { s.tables.ai_signals = [signal([{ ...WEIGHT, finding: { ...WEIGHT.finding, tier: 'now' } }])] }],
-    ['a visit since', (s) => { s.now = NOW + 2 * DAY_MS; s.tables.vet_visits.push({ id: 'v9', pet_id: PET, visited_at: '2026-12-22', channel: 'in_clinic', deleted_at: null }) }],
-    ['three days', (s) => { s.now = NOW + MAX_AGE_MS + 1 }],
+    ['a visit since', (s) => { s.now = NOW + 2 * DAY_MS; s.tables.ai_signals = [signal([], 100)]; s.tables.vet_visits.push({ id: 'v9', pet_id: PET, visited_at: '2026-12-22', channel: 'in_clinic', deleted_at: null }) }],
+    ['three days', (s) => { s.now = NOW + MAX_AGE_MS + 1; s.tables.ai_signals = [signal([], 100)] }],
   ]
   for (const [name, change] of news) {
     const s = await written()
@@ -460,6 +466,7 @@ Deno.test('a finding’s urgency is read whatever field holds it (adversarial pa
   assertEquals(stateOf(cat), same, 'a count or a date moved it')
   assertEquals(stateOf({ ...cat, refusedFoodLabel: 'chicken' }), same, 'a food’s name was kept')
   assertEquals(stateOf({ flags: ['blood', 'Harbor Pate'] }), 'flags[blood]')
+  assertNotEquals(stateOf({ ...cat, lastFullMealIso: null }), same, 'no full meal on record at all')
   for (const worse of [{ noGoodMeal24h: true }, { allRefused: true }, { trigger: 'hard_stop' }, { sustainedRefusal: { days: 3 } }, { tier: 'call_now' }, { careState: { state: 'returned' } }, { flags: ['blood'] }]) assertNotEquals(stateOf({ ...cat, ...worse }), same, JSON.stringify(worse))
 })
 
@@ -471,6 +478,28 @@ Deno.test('a cat that stopped eating takes down an answer judged beside the mild
   assertEquals((await ask(s, 'write')).body.ok, true)
   s.tables.ai_signals = [eats({ noGoodMeal24h: true })]
   assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' })
+})
+
+Deno.test('an eating warning that turns to “call today” by the clock alone takes the answer down (second look, 3)', async () => {
+  // Good meal 23 hours before the write. The engine's row outlives the crossing here on purpose:
+  // the clock must be enough without it.
+  for (const field of ['lastGoodMealIso', 'lastFullMealIso']) {
+    const s = scene()
+    s.tables.ai_signals = [signal([{ rank: 0, text: 'x', finding: { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'below_baseline', noGoodMeal24h: false, [field]: new Date(NOW - 23 * 3_600_000).toISOString() } }], 100)]
+    s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+    assertEquals((await ask(s, 'write')).body.ok, true)
+    s.now = NOW + 30 * 60_000
+    assertEquals((await ask(s, 'read')).body.ok, true, 'still inside the day')
+    s.now = NOW + 2 * 3_600_000
+    assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' }, field)
+  }
+})
+
+Deno.test('a warning row past its hour is unread on a read too', async () => {
+  const s = await written()
+  s.now = NOW + 6 * 3_600_000
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'warning_unread' })
+  assertNotEquals(stored(s), undefined)
 })
 
 Deno.test('reading a stored answer with the warning unread shows nothing and keeps the row', async () => {
@@ -518,5 +547,10 @@ Deno.test('no log line and no refusal holds a word of the owner’s, the model�
     Object.assign(console, real)
   }
   assert(lines.length >= 10, 'nothing was logged: the test is vacuous')
+  // The logger's own rule, whoever calls it: a string that is no code is not printed.
+  const kept: string[] = []
+  console.log = (x: unknown) => { kept.push(String(x)) }
+  try { logEvent({ event: 'done', reason: 'Juniper', pet: PET, note: 'PLANTED' }) } finally { console.log = real.log }
+  assertEquals(kept, [JSON.stringify({ fn: 'summarize-record', event: 'done', reason: '[x]', pet: PET })])
   for (const l of [...lines, ...said]) for (const word of ['PLANTED', 'Yellow', 'Juniper', 'Whitefish', 'vomits', UID]) assert(!l.includes(word), l)
 })
