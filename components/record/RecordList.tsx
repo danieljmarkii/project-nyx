@@ -92,6 +92,8 @@ const NEAR_TOP = 600;
 const HOLD_PLACE = { minIndexForVisible: 0 };
 /** A phone's worth of days on the first paint (a day is three cells). */
 const INITIAL_CELLS = 5 * 3;
+/** How long a jump inside the list may take to show its day at the top. */
+const LANDED_MS = theme.durationSlow;
 const MORE_ROW = theme.hitTarget;
 
 export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
@@ -163,6 +165,10 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
   const scrollY = useRef(0);
   const viewport = useRef(0);
   const missed = useRef(false);
+  const landed = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (landed.current !== null) clearTimeout(landed.current);
+  }, []);
   const toTop = useCallback(() => {
     listRef.current?.getScrollResponder()?.scrollTo({
       y: 0,
@@ -192,6 +198,12 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
         toTop();
         return;
       }
+      // Near the end of the list the day cannot reach the top, and a VoiceOver scroll sends no
+      // drag to end this: it ends on its own once the scroll has had time to land.
+      if (landed.current !== null) clearTimeout(landed.current);
+      landed.current = setTimeout(() => {
+        quiet.current = null;
+      }, LANDED_MS);
       missed.current = false;
       listRef.current?.scrollToLocation({ sectionIndex: at, itemIndex: LANDING_ITEM_INDEX, viewOffset: 0, animated: false });
       // Not drawn yet, so its place is not known: open the list there instead.

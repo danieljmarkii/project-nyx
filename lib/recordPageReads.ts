@@ -24,6 +24,7 @@ import {
   readTiming,
   settleReads,
   type HistoryTiming,
+  type ReadAnswer,
 } from '../store/historyListStore';
 import { getDb } from './db';
 import { getActiveArrangementsForPet, getBoundaryMarkers, type ActiveArrangementView } from './feedingArrangements';
@@ -212,7 +213,18 @@ export async function readRecordRows(
   return { days, looks, timing, ...settleReads(drawn, answer, days) };
 }
 
-/** The photo reads again, for the rows already on screen (one landed). */
-export async function refreshRecordReads(rows: RecordRows): Promise<Pick<RecordRows, 'analysis' | 'answered'>> {
-  return settleReads(rows, await readAnalysis(rows.days), rows.days);
+/** What the phone holds now for the photos among these rows. */
+export function readPhotoAnswer(rows: RecordRows): Promise<ReadAnswer> {
+  return readAnalysis(rows.days);
+}
+
+/** That answer laid over whatever rows are on screen when it arrives: a row it did not ask about
+ *  keeps its own, and a look that failed never takes a warning down (`settleReads`). */
+export function layPhotoAnswer(rows: RecordRows, answer: ReadAnswer): RecordRows {
+  return { ...rows, ...settleReads(rows, answer, rows.days) };
+}
+
+/** Rows read while a newer photo answer landed on screen: that answer wins for what it covers. */
+export function keepNewerReads(rows: RecordRows, onScreen: RecordRows): RecordRows {
+  return layPhotoAnswer(rows, { answered: onScreen.answered, rows: onScreen.analysis, failed: new Set() });
 }

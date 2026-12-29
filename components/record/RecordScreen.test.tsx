@@ -54,7 +54,8 @@ jest.mock('expo-router', () => {
     useFocusEffect: (cb: () => void) => {
       React.useEffect(() => {
         mockFocusCallbacks.add(cb);
-        cb();
+        // As the router does: a screen mounted out of view has no focus until it is opened.
+        if (mockNavigation.focused) cb();
         return () => mockFocusCallbacks.delete(cb);
       }, [cb]);
     },
@@ -66,6 +67,7 @@ const { DatabaseSync } = require('node:sqlite');
 let mockRaw: InstanceType<typeof DatabaseSync>;
 let mockFail: ((sql: string) => boolean) | null = null;
 let mockGate: Promise<void> | null = null;
+let mockSlowVerdicts: Promise<void> | null = null;
 /** Every row read's span, so a test can say what was NOT read. */
 const mockRead = async (sql: string) => {
   if (mockGate) await mockGate;
@@ -76,6 +78,7 @@ jest.mock('expo-sqlite', () => ({
     getAllAsync: async (sql: string, params: unknown[] = []) => {
       await mockRead(sql);
       const rows = mockRaw.prepare(sql).all(...(params as never[]));
+      if (mockSlowVerdicts && sql.includes('FROM event_ai_verdicts')) await mockSlowVerdicts;
       if (sql.includes('has_photo') && sql.includes('look_outcome')) mockRowReads.push(...(rows as { occurred_at: string }[]).map((r) => r.occurred_at));
       return rows;
     },
@@ -97,6 +100,7 @@ import { shiftDay } from '../../lib/historyDays';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from '../../lib/localSchema';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
+import { claimAnalysisChain } from '../../lib/analysisChain';
 import { clearSpentTaps } from '../../lib/spentTaps';
 import { toLocalDayKey } from '../../lib/utils';
 import { useEventStore } from '../../store/eventStore';
@@ -266,6 +270,7 @@ beforeEach(async () => {
   await seed();
   mockFail = null;
   mockGate = null;
+  mockSlowVerdicts = null;
   mockScale = 1;
   mockParams = {};
   mockRowReads.length = 0;
@@ -447,12 +452,12 @@ describe('the list moves the chart (criterion 4)', () => {
   });
 });
 
-describe('the place is kept (criterion 4)', () => {
-  const comeBack = async () => {
-    await act(async () => mockFocusCallbacks.forEach((cb) => cb()));
-    await settle();
-  };
+const comeBack = async () => {
+  await act(async () => mockFocusCallbacks.forEach((cb) => cb()));
+  await settle();
+};
 
+describe('the place is kept (criterion 4)', () => {
   it('back from an entry: the same view, the same day, the same days in the same list', async () => {
     await open();
     await pick('vomit');
@@ -534,6 +539,100 @@ describe('the place is kept (criterion 4)', () => {
     expect(screen.getByTestId('record-view-all').props.accessibilityState).toEqual({ checked: true });
     expect(screen.getByTestId('spine-node-mochi-1')).toBeTruthy();
     expect(screen.getAllByRole('radio').map((n) => n.props.accessibilityLabel)).toEqual(['All', 'Weight', 'Eating']);
+  });
+});
+
+describe('two reads at once', () => {
+  /** Hold every read that matches until let go. */
+  const hold = (): (() => void) => {
+    let release: () => void = () => {};
+    mockGate = new Promise((r) => { release = r; });
+    return () => {
+      release();
+      mockGate = null;
+    };
+  };
+
+  it('an entry logged after a pet switch on another tab is there when Record opens', async () => {
+    await open();
+    mockNavigation.focused = false;
+    act(() => usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] }));
+    await settle();
+    event('mv', 'vomit', at(TODAY, 9).toISOString(), MOCHI.id);
+    act(() => useEventStore.setState({ todayEvents: [{ id: 'mv' }] } as never));
+    await settle();
+    mockNavigation.focused = true;
+    await comeBack();
+    expect(screen.getByTestId('spine-node-mv')).toBeTruthy();
+  });
+
+  it('older days read while the record is read again: nothing deleted comes back, and no day is lost', async () => {
+    event('gone', 'vomit', at(TODAY, 9).toISOString());
+    await open();
+    expect(screen.getByTestId('spine-node-gone')).toBeTruthy();
+    const before = sections().length;
+    run('UPDATE events SET deleted_at = ? WHERE id = ?', new Date().toISOString(), 'gone');
+    event('new', 'vomit', at(TODAY, 10).toISOString());
+    const letGo = hold();
+    act(() => mockFocusCallbacks.forEach((cb) => cb()));
+    act(() => listNode().props.onEndReached());
+    letGo();
+    await settle();
+    await settle();
+    expect(screen.queryByTestId('spine-node-gone')).toBeNull();
+    expect(screen.getByTestId('spine-node-new')).toBeTruthy();
+    expect(sections().length).toBeGreaterThan(before);
+  });
+
+  it('and the other way round: days added while the re-read was out are still there after it', async () => {
+    await open();
+    const before = sections().length;
+    act(() => listNode().props.onEndReached());
+    act(() => mockFocusCallbacks.forEach((cb) => cb()));
+    await settle();
+    await settle();
+    expect(sections().length).toBeGreaterThan(before);
+  });
+
+  it('a view whose read a failed re-read overtook says so, and never waits for ever', async () => {
+    await open();
+    const letGo = hold();
+    fireEvent.press(screen.getByTestId('record-view-vomit'));
+    act(() => mockFocusCallbacks.forEach((cb) => cb()));
+    mockFail = () => true;
+    letGo();
+    await settle();
+    expect(screen.queryByTestId('record-entries-waiting', { includeHiddenElements: true })).toBeNull();
+    mockFail = null;
+    fireEvent.press(screen.getByText('Try again'));
+    await settle();
+    expect(screen.queryAllByTestId(/^spine-node-vomit/).length).toBeGreaterThan(0);
+  });
+
+  it('two photo reads that land together: both calls are on their rows', async () => {
+    for (const id of ['p1', 'p2']) {
+      event(id, 'vomit', at(TODAY, id === 'p1' ? 8 : 10).toISOString());
+      run(`INSERT INTO event_attachments (id, event_id, pet_id, local_uri, storage_path, mime_type, created_at) VALUES (?, ?, ?, '', 'x', 'image/jpeg', ?)`, `a-${id}`, id, NYX.id, at(TODAY, 8).toISOString());
+    }
+    const chains = ['p1', 'p2'].map((id) => claimAnalysisChain(id)!);
+    await open();
+    expect(screen.getAllByText('Reading the photo…')).toHaveLength(2);
+    // The first look has its answer in hand, from before the second photo landed, and is slow
+    // to hand it over; the second look sets out meanwhile.
+    let handOver: () => void = () => {};
+    mockSlowVerdicts = new Promise((r) => { handOver = r; });
+    const land = async (i: number) => {
+      run(`INSERT INTO event_ai_verdicts (event_id, status, recommendation, updated_at) VALUES (?, 'completed', 'worth_a_call', ?)`, `p${i + 1}`, new Date().toISOString());
+      chains[i].settle(true);
+      await act(async () => { for (let k = 0; k < 20; k++) await Promise.resolve(); });
+    };
+    await land(0);
+    await land(1);
+    handOver();
+    mockSlowVerdicts = null;
+    await settle();
+    expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+    expect(screen.getByTestId('spine-verdict-p2')).toBeTruthy();
   });
 });
 

@@ -10,6 +10,13 @@
 // `open` starts the list at a day and is a new list (`gen` keys it). `older` and `newer` grow it
 // at either end. A re-read keeps it, so coming back from an entry finds the same days there.
 //
+// ── TWO READS AT ONCE ─────────────────────────────────────────────────────────────
+// A re-read and a growth can be out together, and whichever lands second was read over what the
+// first replaced: older days laid over a deleted entry would bring it back, and a re-read would
+// drop the days just added. `rev` counts what the list holds, so each sees that the other landed
+// and reads again from there. A photo read is not a change of that kind: it is laid over
+// whatever rows are on screen when it answers, and the newest answer wins.
+//
 // ── WHOSE RECORD ─────────────────────────────────────────────────────────────────
 // The page mounts this per pet (its key), so a switch starts from nothing and a late answer
 // has no state to land in.
@@ -28,7 +35,7 @@ import {
   type ListStretch,
   type RecordSection,
 } from '../lib/recordList';
-import { NO_RECORD_ROWS, readRecordPage, readRecordRows, refreshRecordReads, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
+import { NO_RECORD_ROWS, keepNewerReads, layPhotoAnswer, readPhotoAnswer, readRecordPage, readRecordRows, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
 import type { RecordView } from '../lib/recordViews';
 import { mayCarryRead } from '../lib/spineNode';
 import { readAnalysisRows } from '../lib/spineReads';
@@ -109,9 +116,20 @@ export function useRecordPage(petId: string): RecordPage {
     current.current = next;
     setPage(next);
   }, []);
+  const change = useCallback(
+    (next: Page) => {
+      rev.current += 1;
+      commit(next);
+    },
+    [commit],
+  );
   /** Bumped by every read that replaces the list: an older one's answer is dropped. */
   const seq = useRef(0);
   const gen = useRef(0);
+  /** Bumped by every commit that changes the record or the days the list holds. */
+  const rev = useRef(0);
+  const photoAsked = useRef(0);
+  const photoLanded = useRef(0);
   const growing = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
@@ -144,7 +162,7 @@ export function useRecordPage(petId: string): RecordPage {
         if (!live(id)) return;
         asked.current = undefined;
         gen.current += 1;
-        commit({
+        change({
           data,
           view,
           list: { gen: gen.current, anchored: at > 0, sections, atNewest: at === 0, atOldest: end >= all.length, rows, stretch: stretchOf(all, at, end) },
@@ -154,11 +172,11 @@ export function useRecordPage(petId: string): RecordPage {
         console.error('[record] rows failed:', e);
         if (!live(id)) return;
         // The entries that were up are not the ones asked for: they go, and the failure is said.
-        commit({ data, view, list: null });
+        change({ data, view, list: null });
         setListFailed(true);
       }
     },
-    [petId, commit],
+    [petId, change],
   );
 
   /** Read the record again. The stretch stays, unless the list never opened. */
@@ -169,44 +187,56 @@ export function useRecordPage(petId: string): RecordPage {
     try {
       const data = await readRecordPage(petId, today);
       if (!live(id)) return true;
-      const was = current.current;
-      const view = data.views.find((v) => v.key === was?.view.key) ?? data.views[0];
-      const all = sectionsOf(data, view);
-      const list = was?.list ?? null;
-      const jump = asked.current;
-      const kept = list !== null && jump === undefined && view.key === was?.view.key ? stretchIn(all, list.stretch) : null;
-      // A stretch the re-read emptied (its one day was removed) opens at what is there now.
-      const keep = kept !== null && kept.end > kept.start;
-      const place = keep ? kept : placeOn(data, view, all, jump ?? null);
-      const sections = all.slice(place.start, place.end);
-      const rows = await readRecordRows(petId, view, sections, NO_RECORD_ROWS, list?.rows ?? NO_RECORD_ROWS);
-      if (!live(id)) return true;
-      if (!keep) gen.current += 1;
-      owed.current = false;
-      asked.current = undefined;
-      commit({
-        data,
-        view,
-        list: {
-          gen: gen.current,
-          anchored: keep && list ? list.anchored : place.start > 0,
-          sections,
-          atNewest: place.start === 0,
-          atOldest: place.end >= all.length,
-          rows,
-          stretch: stretchOf(all, place.start, place.end),
-        },
-      });
-      setFailed(false);
-      setListFailed(false);
-      setGrowFailed(null);
-      return true;
+      for (;;) {
+        const was = current.current;
+        const from = rev.current;
+        const photos = photoLanded.current;
+        const view = data.views.find((v) => v.key === was?.view.key) ?? data.views[0];
+        const all = sectionsOf(data, view);
+        const list = was?.list ?? null;
+        const jump = asked.current;
+        const kept = list !== null && jump === undefined && view.key === was?.view.key ? stretchIn(all, list.stretch) : null;
+        // A stretch the re-read emptied (its one day was removed) opens at what is there now.
+        const keep = kept !== null && kept.end > kept.start;
+        const place = keep ? kept : placeOn(data, view, all, jump ?? null);
+        const sections = all.slice(place.start, place.end);
+        let rows = await readRecordRows(petId, view, sections, NO_RECORD_ROWS, list?.rows ?? NO_RECORD_ROWS);
+        if (!live(id)) return true;
+        // The list grew while these were read: read again for all it holds now.
+        if (rev.current !== from) continue;
+        const onScreen = current.current?.list?.rows;
+        if (onScreen && photoLanded.current !== photos) rows = keepNewerReads(rows, onScreen);
+        if (!keep) gen.current += 1;
+        owed.current = false;
+        asked.current = undefined;
+        change({
+          data,
+          view,
+          list: {
+            gen: gen.current,
+            anchored: keep && list ? list.anchored : place.start > 0,
+            sections,
+            atNewest: place.start === 0,
+            atOldest: place.end >= all.length,
+            rows,
+            stretch: stretchOf(all, place.start, place.end),
+          },
+        });
+        setFailed(false);
+        setListFailed(false);
+        setGrowFailed(null);
+        return true;
+      }
     } catch (e) {
       console.error('[record] load failed:', e);
-      if (live(id)) setFailed(true);
+      if (live(id)) {
+        setFailed(true);
+        // A view whose own read this overtook is still waiting: say so, never wait for ever.
+        if (current.current !== null && current.current.list === null) setListFailed(true);
+      }
       return false;
     }
-  }, [petId, commit]);
+  }, [petId, change]);
   reloadRef.current = reload;
 
   useEffect(() => {
@@ -218,10 +248,13 @@ export function useRecordPage(petId: string): RecordPage {
   const focused = useRef<() => boolean>(() => true);
   focused.current = () => navigation.isFocused();
 
-  const focusedOnce = useRef(false);
+  // Mounted in view, the first focus is the mount and its read is the effect above. A pet switch
+  // on another tab mounts the page out of view: there the first focus is a return, and whatever
+  // was logged since is read then.
+  const [mountedInView] = useState(() => navigation.isFocused());
+  const focusedOnce = useRef(!mountedInView);
   useFocusEffect(
     useCallback(() => {
-      // The mount's own read is the effect above.
       if (focusedOnce.current) void reload();
       focusedOnce.current = true;
     }, [reload]),
@@ -273,12 +306,13 @@ export function useRecordPage(petId: string): RecordPage {
   const refreshReads = useCallback(async () => {
     const was = current.current;
     if (!was?.list) return;
-    const before = was.list.rows;
-    const reads = await refreshRecordReads(before);
+    const mine = ++photoAsked.current;
+    const answer = await readPhotoAnswer(was.list.rows);
     const now = current.current;
-    // Only onto the rows it asked about: a list that grew or moved meanwhile read its own.
-    if (!alive.current || !now?.list || now.list.rows !== before) return;
-    commit({ ...now, list: { ...now.list, rows: { ...before, ...reads } } });
+    // An answer older than one already laid down yields to it; a failed look marks nothing.
+    if (!alive.current || !now?.list || mine < photoLanded.current) return;
+    if (answer.answered.size > 0) photoLanded.current = mine;
+    commit({ ...now, list: { ...now.list, rows: layPhotoAnswer(now.list.rows, answer) } });
   }, [commit]);
   const [working, setWorking] = useState<ReadonlySet<string>>(NO_IDS);
   useEffect(() => {
@@ -307,7 +341,7 @@ export function useRecordPage(petId: string): RecordPage {
         async () => {
           const row = (await readAnalysisRows([id])).get(id);
           if (!row || row.status === 'pending') return false;
-          void refreshReads();
+          await refreshReads();
           return true;
         },
         () => {},
@@ -325,10 +359,10 @@ export function useRecordPage(petId: string): RecordPage {
       const have = was.list?.rows ?? NO_RECORD_ROWS;
       // The icons and the chart change on the tap. The list waits for its own rows, never
       // showing one view's under another's name.
-      commit({ data: was.data, view, list: null });
+      change({ data: was.data, view, list: null });
       void openAt(was.data, view, day, have);
     },
-    [commit, openAt],
+    [change, openAt],
   );
   const open = useCallback(
     (day: string | null) => {
@@ -340,37 +374,48 @@ export function useRecordPage(petId: string): RecordPage {
 
   const grow = useCallback(
     async (step: 1 | -1) => {
-      const was = current.current;
-      if (!was?.list || growing.current || (step === 1 ? was.list.atOldest : was.list.atNewest)) return;
+      const first = current.current?.list ?? null;
+      if (first === null || growing.current || (step === 1 ? first.atOldest : first.atNewest)) return;
       growing.current = true;
       setGrowFailed(null);
-      const id = seq.current;
       try {
-        const { data, view, list } = was;
-        const all = sectionsOf(data, view);
-        const at = stretchIn(all, list.stretch);
-        const start = step === 1 ? at.start : chunkEndOf(data.facts, view, all, at.start - 1, -1) + 1;
-        const end = step === 1 ? chunkEndOf(data.facts, view, all, at.end, 1) : at.end;
-        const sections = all.slice(start, end);
-        const next = await readRecordRows(petId, view, sections, list.rows);
-        const now = current.current;
-        // A list that moved or was read again owns itself. A photo read landing meanwhile only
-        // replaced the rows, and this read was laid over the ones before it, so ask once more.
-        if (!live(id) || !now?.list || now.list.gen !== list.gen) return;
-        const moved = now.list.rows !== list.rows;
-        commit({
-          ...now,
-          list: { ...now.list, sections, atNewest: start === 0, atOldest: end >= all.length, rows: next, stretch: stretchOf(all, start, end) },
-        });
-        if (moved) void refreshReads();
+        for (;;) {
+          const was = current.current;
+          // Another list, or none: this growth was for one that is gone.
+          if (!alive.current || !was?.list || was.list.gen !== first.gen) return;
+          const { data, view, list } = was;
+          const from = rev.current;
+          const photos = photoLanded.current;
+          const all = sectionsOf(data, view);
+          const at = stretchIn(all, list.stretch);
+          const start = step === 1 ? at.start : chunkEndOf(data.facts, view, all, at.start - 1, -1) + 1;
+          const end = step === 1 ? chunkEndOf(data.facts, view, all, at.end, 1) : at.end;
+          const sections = all.slice(start, end);
+          const rows = await readRecordRows(petId, view, sections, list.rows);
+          const now = current.current;
+          // The record was read again meanwhile: these rows are from before it.
+          if (rev.current !== from || !now?.list) continue;
+          change({
+            ...now,
+            list: {
+              ...now.list,
+              sections,
+              atNewest: start === 0,
+              atOldest: end >= all.length,
+              rows: photoLanded.current === photos ? rows : keepNewerReads(rows, now.list.rows),
+              stretch: stretchOf(all, start, end),
+            },
+          });
+          return;
+        }
       } catch (e) {
         console.error('[record] more rows failed:', e);
-        if (live(id)) setGrowFailed(step === 1 ? 'older' : 'newer');
+        if (alive.current && current.current?.list?.gen === first.gen) setGrowFailed(step === 1 ? 'older' : 'newer');
       } finally {
         growing.current = false;
       }
     },
-    [petId, commit, refreshReads],
+    [petId, change],
   );
   const older = useCallback(() => void grow(1), [grow]);
   const newer = useCallback(() => void grow(-1), [grow]);
