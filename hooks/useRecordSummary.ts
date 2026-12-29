@@ -33,19 +33,6 @@ useAiConsentStore.subscribe(({ row }) => {
   if (row?.granted === false) useRecordSummaryStore.getState().clear();
 });
 
-/** The Signal this phone last read for the pet, by when it was built, and what the clock alone has
- *  since made of its warnings: one that has risen to "call today" is another warning. */
-function useSignalAt(petId: string): string | null {
-  const row = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)) ?? null;
-  const nowMs = useMinuteNow();
-  if (row?.generatedAt == null) return null;
-  return signalKeyAt(row, nowMs);
-}
-type SignalRow = NonNullable<ReturnType<typeof lastAnsweredSignal>>;
-const signalKeyAt = (row: SignalRow, ms: number): string =>
-  [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, ms))].join('|');
-const builtMsOf = (signalAt: string): number => Date.parse(signalAt.split('|')[0]);
-
 /** The time now, at every render: each minute, and on the return to the app, when a minute timer has
  *  been asleep. Read here rather than kept, so no render draws by an old one. */
 function useNow(): number {
@@ -53,6 +40,18 @@ function useNow(): number {
   useAppActive();
   return Date.now();
 }
+
+/** The Signal this phone last read for the pet, by when it was built, and what the clock alone has
+ *  since made of its warnings: one that has risen to "call today" is another warning. */
+function useSignalAt(petId: string, nowMs: number): string | null {
+  const row = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)) ?? null;
+  if (row?.generatedAt == null) return null;
+  return signalKeyAt(row, nowMs);
+}
+type SignalRow = NonNullable<ReturnType<typeof lastAnsweredSignal>>;
+const signalKeyAt = (row: SignalRow, ms: number): string =>
+  [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, ms))].join('|');
+const builtMsOf = (signalAt: string): number => Date.parse(signalAt.split('|')[0]);
 
 /** What a re-check is judged by: this moment, and the warnings this phone last read. */
 const judgedBy = (petId: string, tz: string, nowMs: number) =>
@@ -70,9 +69,9 @@ export function useWrittenByAi(petId: string): Drawn | null {
   // With the flag off this is never 'granted', whatever is on file.
   const { state } = useHeldReading(on);
   const known = useRecordWarningStore((s) => s.knownFor === petId);
-  const signalAt = useSignalAt(petId);
-  const slot = useRecordSummaryStore((s) => (s.slot?.petId === petId ? s.slot : null));
   const nowMs = useNow();
+  const signalAt = useSignalAt(petId, nowMs);
+  const slot = useRecordSummaryStore((s) => (s.slot?.petId === petId ? s.slot : null));
   if (state !== 'granted' || !known || slot === null || slot.signalAt !== signalAt) return null;
   return slot.drawn !== null && !ranOut({ ...slot, drawn: slot.drawn }, nowMs) ? slot.drawn : null;
 }
@@ -97,7 +96,8 @@ const DAY_MS = 86_400_000;
  */
 export function useKeepSummary(petId: string, granted: boolean): boolean {
   const [enough, setEnough] = useState(false);
-  const signalAt = useSignalAt(petId);
+  const nowMs = useNow();
+  const signalAt = useSignalAt(petId, nowMs);
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   const todayEvents = useEventStore((s) => s.todayEvents);
   const [again, setAgain] = useState(0);
@@ -118,7 +118,6 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
 
   // The words are already off the page (`useWrittenByAi`): this empties the store and lets a new
   // summary be asked for. One pass each time it turns true, since that pass leaves nothing drawn.
-  const nowMs = useNow();
   const over = useRecordSummaryStore((s) => s.slot?.petId === petId && s.slot.drawn !== null && ranOut({ ...s.slot, drawn: s.slot.drawn }, nowMs));
   useEffect(() => {
     if (over) setAgain((n) => n + 1);

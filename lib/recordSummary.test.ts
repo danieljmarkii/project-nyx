@@ -177,7 +177,7 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
       ['vomiting', [warn('symptom_worsening', { symptomType: 'vomit' })]], ['eating and weight', [warn('weight_loss'), warn('intake_decline')]],
     ];
     const went = { early: 0, never: 0, said: 0 };
-    for (const [, warnings] of beside) {
+    for (const [name, warnings] of beside) {
       const findings = warnings.map((w) => ({ finding: { type: w.type, priorityClass: 'safety' } }));
       for (const [ago, hour] of [[0, 0.25], [0, 8], [0, 11.5], [1, 0.25], [1, 8], [1, 13], [1, 23.5], [2, 23.5], [3, 8]]) {
         const p = fedUntil(ago, hour);
@@ -188,7 +188,7 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
         for (let h = 0; h <= 72; h++) {
           const nowMs = NOW + h * HOUR;
           const server = owesMore(then, sheetAt(p, nowMs, warnings)) || mealsBack(then, p.record(), NOW, nowMs);
-          expect([ago, hour, h, draw(answer, phone(p), { nowMs, eatingWarned: eatingWarned(findings) }) === null]).toEqual([ago, hour, h, server]);
+          expect([name, ago, hour, h, draw(answer, phone(p), { nowMs, eatingWarned: eatingWarned(findings) }) === null]).toEqual([name, ago, hour, h, server]);
           gone ||= server;
         }
         if (gone) went.early++; else went.never++;
@@ -227,6 +227,8 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
     const a = written(p, '{last_meal}.');
     expect(a.summary.map(textOf).join()).toContain('which was refused');
     expect(draw(a, phone(p))).not.toBeNull();
+    // One eaten later that same day: the day still fits, and the rest of the line does not.
+    expect(draw(a, phone(p).concat({ ...phone(p)[0], id: 'new', ms: at(3, 18), touchedMs: at(3, 18) }))).toBeNull();
   });
 
   it('a line that names a meal which is no longer the last one is not drawn', () => {

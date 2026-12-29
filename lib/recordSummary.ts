@@ -280,9 +280,10 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
   const lastMealMs = latest(meals);
   const said = lastMealLine(answer);
   if (said !== null) {
-    // It names a day, and is drawn only while that is still the last meal's.
+    // It names a day, and whether that meal was refused: drawn only while both are still the last meal's.
     const day = lastMealMs === null ? null : recordDay(dayKeyFromIndex(localDayIndex(lastMealMs, at.tz)), asOfDay);
-    if (day === null || (said !== day && !said.startsWith(`${day}, which was refused`))) return null;
+    const refused = meals.some((e) => e.ms === lastMealMs && e.meal?.rating === 'refused');
+    if (day === null || said !== `${day}${refused ? ', which was refused' : ''}`) return null;
   }
   // One that may be a treat can't put off the last meal; with no other, the first of them stands.
   const fedMs = latest(meals.filter((e) => !e.foodUnknown)) ?? (meals.length > 0 ? Math.min(...meals.map((e) => e.ms)) : null);

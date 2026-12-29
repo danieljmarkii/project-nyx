@@ -89,12 +89,13 @@ jest.mock('../../hooks/useRecordSummary', () => {
 // The gaps' own statement spans every queue; the entries' one is all these tests move.
 jest.mock('../../lib/ask', () => ({ readRecordGaps: async () => ({ unsentRows: mockRaw.prepare('SELECT COUNT(*) AS n FROM events WHERE synced = 0').get().n > 0, refusedRows: false }) }));
 let mockFocused = true;
+let mockFocus: (() => void) | null = null;
 const mockNavigation = { isFocused: () => mockFocused, addListener: () => () => {} };
 jest.mock('expo-router', () => {
   const React = require('react');
   return {
     router: { push: jest.fn() }, useLocalSearchParams: () => ({}), useNavigation: () => mockNavigation,
-    useFocusEffect: (cb: () => void) => React.useEffect(cb, [cb]),
+    useFocusEffect: (cb: () => void) => { mockFocus = cb; React.useEffect(cb, [cb]); },
   };
 });
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -438,6 +439,20 @@ describe('the last meal comes to be owed with nothing logged and nothing asked (
     expect([known(), words()]).toEqual([true, down]);
   });
 
+  it('nor do words come back beside an eating warning that rose to "call today" while the app was away', async () => {
+    const fresh = { ...EATING, lastGoodMealIso: new Date(NOW.getTime() - 23 * 3_600_000).toISOString() };
+    mockSignal = { ...mockSignal, findings: [{ rank: 0, text: 'x', finding: fresh }] };
+    await open();
+    expect(has('record-summary')).toBe(true);
+    mockRead = never;
+    mockActive = false;
+    act(() => mockActiveHeard.forEach((f) => f()));
+    jest.setSystemTime(new Date(NOW.getTime() + 2 * 3_600_000));
+    mockActive = true;
+    act(() => mockActiveHeard.forEach((f) => f()));
+    expect([known(), has('record-summary')]).toEqual([true, false]);
+  });
+
   it('another tab was open at midnight: gone there too, and asked for on the way back', async () => {
     await open();
     mockFocused = false;
@@ -445,6 +460,10 @@ describe('the last meal comes to be owed with nothing logged and nothing asked (
     await minuteAt(MIDNIGHT + 1000);
     await settle();
     expect([words(), calls().length]).toEqual([down, before]);
+    mockFocused = true;
+    await act(async () => { mockFocus?.(); });
+    await settle();
+    expect(calls().slice(before)[0]).toBe('read');
   });
 
   it('under a warning about eating nothing goes: the server owes no such line there', async () => {
