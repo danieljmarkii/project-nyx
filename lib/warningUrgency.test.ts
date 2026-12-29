@@ -7,7 +7,8 @@
 // words each card really prints, so a reworded ask cannot leave its card in the wrong class.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
-import { compareSafetyFindings, safetyCallsToday, safetyRankOf, type Finding } from '../supabase/functions/generate-signal/detection';
+import { compareSafetyFindings, safetyCallsToday, safetyRankOf, type Finding, type IntakeDeclineFinding as ServerIntakeDeclineFinding } from '../supabase/functions/generate-signal/detection';
+import { templateIntakeDecline } from '../supabase/functions/generate-signal/phrasing';
 import { liveWarnings } from './recordWarning';
 import type { CachedFinding, SignalFinding } from './signal';
 import { selectCrossPetSafetyFinding, WARNING_URGENCY, warningUrgency } from './signalCopy';
@@ -85,6 +86,19 @@ describe('the class is the card’s own words', () => {
     const f = { ...intake, trigger: 'someday' } as unknown as SignalFinding;
     expect(signalHomeLine(f, null, NOW)?.ask).toBe('call your vet today');
     expect(warningUrgency(f, NOW)).toBe(WARNING_URGENCY.call);
+  });
+});
+
+describe('a cat with no good meal on file whose last rating is over a week old', () => {
+  // The server's fact needs an owner who still rates meals; the phone's clock fails toward the call.
+  const cat = { ...intake, ...vomitedAfter, lastGoodMealIso: null, noGoodMeal24h: false };
+  it('the server orders her by its own softer sentence, and Home by the words it draws', () => {
+    const soon = CARDS['burden, soon'];
+    expect(templateIntakeDecline(cat as unknown as ServerIntakeDeclineFinding, 'Miso')).not.toMatch(/call your vet today/);
+    expect(safetyCallsToday(cat as unknown as Finding)).toBe(false);
+    expect(signalHomeLine(cat as unknown as SignalFinding, null, NOW)?.ask).toBe('call your vet today');
+    expect(home([soon, cat])).toEqual([cat, soon]);
+    expect(banner([soon, cat])).toBe(cat);
   });
 });
 

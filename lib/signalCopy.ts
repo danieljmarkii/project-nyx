@@ -2085,7 +2085,8 @@ export function intakeMeetsCatFloor(finding: SignalFinding, nowMs: number = Date
  * CUL-2604: how loud a non-incident safety card's ask is, inside its own lane: 0 is the lane's
  * softest ask. An intake card asking for a call today (an all-refused card, the sustained-refusal
  * floor) is 1 over "if it carries on"; a burden card's "today" is 1 over "soon"; a chronicity or
- * worsening tier counts up to `firm`. It never compares two lanes: the lane order does that. The
+ * worsening tier counts up to `firm`. It never compares two lanes: `warningUrgency`
+ * and then the lane order do that. The
  * spoken arrival re-speaks a card whose level rises (lib/signalSafetySpeech.ts), and the cross-pet
  * banner breaks a same-lane tie by it (`bannerRankOf`).
  */
@@ -2789,7 +2790,8 @@ function phoneScriptFacts(
 // ranking) and the template-only sentence. The cache I/O + freshness regen live
 // in lib/signal.ts; the focus-effect + render live in the hook + component.
 
-// The banner-eligible safety types, in cross-pet priority order (lower wins).
+// The banner-eligible safety types, in cross-pet priority order (lower wins) among findings whose ask
+// is as urgent: `warningUrgency` is compared first (`leadsBanner`, CUL-3491).
 // incident_red_flag > intake_decline > symptom_chronicity > symptom_worsening — mirroring the
 // engine's per-pet SAFETY_TYPE_ORDER (detection.ts §5), so the cross-pet surface can never imply a
 // precedence between two safety lanes that contradicts the pet's own Signal.

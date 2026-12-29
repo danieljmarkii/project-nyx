@@ -619,8 +619,9 @@ function mergeIntake(
   const firstIntake = placed.findIndex((p) => p.rank !== null);
   if (firstIntake === -1) return [...survivors.map((s) => s.row), ...placed.map((p) => p.row)];
 
-  // The engine ranks intake declines together, so they are one contiguous run. A
-  // device row goes after every row of its run whose rank is not greater than its
+  // The engine ranks intake declines that ask as urgently together. A burden card that calls
+  // today can split a call from a softer decline (CUL-3491); the device row then joins the
+  // first, louder run. It goes after every row of its run whose rank is not greater than its
   // own: after the Signal's refusal and before its consecutive-low, and after a
   // Signal row of its own rank (the order the owner already saw on Home comes first).
   for (const survivor of survivors) {

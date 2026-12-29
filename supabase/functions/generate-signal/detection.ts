@@ -53,7 +53,7 @@
 // a false flag and not an all-clear — when intake-rating coverage is thin; a
 // reflection is descriptive only, never reassures, and ranks below every safety
 // finding; worsening is descriptive frequency, never causal, never reassures, and
-// leads as a safety finding below intake-decline).
+// leads as a safety finding below intake-decline that asks as urgently).
 //
 // Why it lives under supabase/functions/: it is server-side code the
 // `generate-signal` Edge Function (Step 2) imports. It is written as portable
@@ -8672,7 +8672,8 @@ const INSIGHT_TYPE_ORDER: Record<string, number> = {
   timeofday_clustering: 2,
 }
 
-// Within the safety band (band 0): a per-incident VISUAL red flag leads, then intake-decline,
+// Within the safety band (band 0), among cards whose ask is as urgent (`safetyCallsToday` is
+// compared first, CUL-3491): a per-incident VISUAL red flag leads, then intake-decline,
 // then chronicity, then symptom-frequency worsening. All lead every insight, and co-firing across
 // DIFFERENT symptoms/axes is kept by curation (a pet with a blood-flagged vomit AND eating less
 // AND one chronic symptom shows all — the multi-signal gestalt the re-run brief found MISSING);
@@ -8715,7 +8716,9 @@ export const SAFETY_TYPE_ORDER: Readonly<Record<SafetyFindingType, number>> = {
  * sorted by this first and by kind inside it (PM ruling A, CUL-3491): a kind's place was set by
  * the ask it had then, and one kind's ask can change. Mirrored on the client (`warningUrgency`,
  * lib/signalCopy.ts), which reads it again at draw time and also knows the care states this never
- * sees (`rankWatchedLast` runs after); lib/warningUrgency.test.ts holds the two together.
+ * sees (`rankWatchedLast` runs after); lib/warningUrgency.test.ts holds the two together. The phone
+ * can call where this run does not: a cat with no good meal on file whose last rating is over a
+ * week old. This run's sentence is the softer one then, so its order still follows its words.
  */
 export function safetyCallsToday(f: Finding): boolean {
   if (f.type === 'incident_red_flag') return true
