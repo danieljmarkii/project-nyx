@@ -44,6 +44,12 @@ describe('one difference', () => {
     }
   });
 
+  it('subtracts what the rows show, not the kilograms under them', () => {
+    // 3.65 kg reads 8 lb and 3.7 kg reads 8.2 lb, and the kilograms are 0.11 lb apart.
+    const kg = (r: WeightReading, weightKg: number) => ({ ...r, weightKg });
+    expect(weighInDifference(kg(reading('2026-11-14', 1), 3.65), kg(reading('2026-09-16', 1), 3.7), TODAY)).toBe('0.2 lb less than on Sep 16');
+  });
+
   it('names the year of a day outside this one, and never the day itself for two on one day', () => {
     expect(weighInDifference(reading('2026-01-04', 8), reading('2025-12-20', 8.2), TODAY)).toBe('0.2 lb less than on Dec 20, 2025');
     expect(weighInDifference(reading('2026-11-14', 8, 18), reading('2026-11-14', 8.2, 9), TODAY)).toBe('0.2 lb less than the one before');
@@ -95,6 +101,13 @@ describe('the rows', () => {
       wrong: ['82 lb', null],
       sep: ['8.2 lb', '1.5 lb less than on Jun 15'],
       nov: ['8.1 lb', '0.1 lb less than on Sep 16'],
+    });
+  });
+
+  it('two made at one moment with two numbers: only the one that counts says anything', () => {
+    expect(said([{ id: 'other', r: SEP, kg: lbsToKg(82) }, { id: 'sep', r: SEP }], [JUN, SEP])).toEqual({
+      other: ['82 lb', null],
+      sep: ['8.2 lb', '1.5 lb less than on Jun 15'],
     });
   });
 
