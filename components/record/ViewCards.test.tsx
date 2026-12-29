@@ -154,6 +154,13 @@ describe('a symptom', () => {
     expect(within(card).queryByText(/count as one episode/)).toBeNull();
   });
 
+  it('a vomit dated tomorrow is not two logged close together', async () => {
+    mockRaw.exec("DELETE FROM events WHERE id = 'v-close'");
+    event('v-next', 'vomit', shiftDay(TODAY, 1), 9);
+    await show('vomit');
+    expect(within(screen.getByTestId('record-card-time-since-food')).queryByText(/count as one episode/)).toBeNull();
+  });
+
   it('coughs and sneezes together have no one screen, so their card opens nothing', async () => {
     for (let i = 0; i < 3; i++) {
       event(`c${i}`, 'cough', back(i), 9);
