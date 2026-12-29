@@ -11,8 +11,11 @@ import {
   regenerateSignal,
   landedReadRebuildKey,
   regenerateForLandedRead,
+  lastAnsweredSignal,
+  onSignalAnswered,
   type CachedFinding,
   type CoverageDiagnostic,
+  type SignalCacheRow,
 } from '../lib/signal';
 import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
 import { QUIET_STRETCH_MS } from '../lib/signalWatching';
@@ -150,6 +153,10 @@ function getLocalSignalContext(petId: string): LocalSignalContext {
 // another screen (the debounced-after-log one) is picked up. When the cache is
 // missing/expired it kicks a background regen (daily-expiry) and updates when it
 // lands — the last cached set, or the building/stale state, shows meanwhile.
+//
+// While its screen is in front it also draws the row every screen shares, at focus and as it
+// changes (CUL-3453): its own read can hang while another screen has read a newer warning.
+// Never from the background, where a first insight's moment would play over another screen.
 export function useSignal(): SignalState {
   const { activePet } = usePetStore();
   // Re-read on a completed regen (signalTick) too, not only on focus — so the active
@@ -181,8 +188,11 @@ export function useSignal(): SignalState {
   // and the findings this hook returns always describe the same pet" true by
   // construction, and every future consumer inherits that for free.
   const resetPetRef = useRef<string | null>(null);
+  // Whether a row has been drawn for that pet: `answered`, readable from the shared row's callback.
+  const drawnRef = useRef(false);
   if (petId !== resetPetRef.current) {
     resetPetRef.current = petId;
+    drawnRef.current = false;
     setFindings([]);
     setCoverage([]);
     setSignalText(null);
@@ -203,6 +213,28 @@ export function useSignal(): SignalState {
       if (!petId) return;
       let cancelled = false;
 
+      const draw = (row: SignalCacheRow | null) => {
+        // A switch resets in render, a beat before this effect is torn down: never the old pet's row.
+        if (cancelled || resetPetRef.current !== petId) return;
+        drawnRef.current = true;
+        setFindings(row?.findings ?? []);
+        setCoverage(row?.coverage ?? []);
+        setSignalText(row?.signalText ?? null);
+        setGeneratedAt(row?.generatedAt ?? null);
+        setAnswered(true);
+      };
+      // The shared row is never older than the one drawn here (`keepAnswer`). A pet not drawn yet
+      // waits for its own read unless the row holds a warning: an old calm row is not an answer.
+      const drawShared = () => {
+        const kept = lastAnsweredSignal(petId);
+        if (!kept) return;
+        if (!drawnRef.current && !kept.findings.some((f) => f.finding.priorityClass === 'safety')) return;
+        draw(kept);
+        if (!cancelled) setIsLoading(false);
+      };
+      const unfollow = onSignalAnswered(drawShared);
+      drawShared();
+
       const epoch = currentSignOutEpoch();
       (async () => {
         if (!cancelled) setLocalCtx(getLocalSignalContext(petId));
@@ -211,11 +243,7 @@ export function useSignal(): SignalState {
           // read for this pet, so Home and Record, each with its own hook, never hold two answers.
           const { row, fromLast, serverEmpty } = await readSignalCacheOrLast(petId);
           if (cancelled) return;
-          setFindings(row?.findings ?? []);
-          setCoverage(row?.coverage ?? []);
-          setSignalText(row?.signalText ?? null);
-          setGeneratedAt(row?.generatedAt ?? null);
-          setAnswered(true);
+          draw(row);
           if (fromLast) return; // no server to rebuild on
 
           // CUL-1105: a read this row may never have seen rebuilds it, as a log, once per
@@ -230,11 +258,7 @@ export function useSignal(): SignalState {
             (landedKey ? regenerateForLandedRead(petId, landedKey) : regenerateSignal(petId))
               .then(() => readSignalCacheOrLast(petId))
               .then(({ row: fresh }) => {
-                if (cancelled || !fresh) return;
-                setFindings(fresh.findings);
-                setCoverage(fresh.coverage);
-                setSignalText(fresh.signalText);
-                setGeneratedAt(fresh.generatedAt ?? null);
+                if (fresh) draw(fresh);
               })
               .catch(() => {});
           }
@@ -251,6 +275,7 @@ export function useSignal(): SignalState {
 
       return () => {
         cancelled = true;
+        unfollow();
       };
     }, [petId, signalTick]),
   );
@@ -294,7 +319,12 @@ export interface CrossPetBanner {
 // call on open); it also kicks the all-active-pets daily-expiry regen so the
 // OTHER pets stay fresh (the active pet is covered by useSignal). Returns the
 // banner to render, or null. By construction it can only escalate attention,
-// never reassure: a stale/missing cache renders nothing (absence ≠ wellness).
+// never reassure: a missing cache renders nothing (absence ≠ wellness).
+//
+// It draws from the shared rows (`lastAnsweredSignal`), at focus and as they change, never from
+// what its own read returned (CUL-3453): a read that is slow, fails, or lands between the
+// server's delete and its next insert says nothing about a warning this phone has already read.
+// Only a newer row takes one down.
 export function useCrossPetSafetyBanner(): CrossPetBanner | null {
   const { pets, activePet } = usePetStore();
   // Re-read when a regen completes for ANY pet (signalTick), not only on focus /
@@ -315,7 +345,6 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
 
   useFocusEffect(
     useCallback(() => {
-      let cancelled = false;
       const others = usePetStore.getState().pets.filter((p) => p.id !== activePetId);
       // Single-pet households (and the no-active-pet onboarding moment) never see a
       // banner — zero reads, zero chrome (spec §0 / QA case 8).
@@ -324,14 +353,11 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
         return;
       }
 
-      (async () => {
+      const draw = () => {
         try {
-          // Read each other pet's cache + kick a stale regen for freshness (§4).
-          const byPet = await readSignalsAndRefresh(others.map((p) => p.id));
-          if (cancelled) return;
-          const candidates = others.map((pet) => ({ pet, findings: byPet.get(pet.id) ?? [] }));
+          const candidates = others.map((pet) => ({ pet, findings: lastAnsweredSignal(pet.id)?.findings ?? [] }));
           // PR-30c (CUL-1739): one clock for the pick and the words, so a call now past its
-          // first day is ranked and dated by the same instant. Read on each focus, as the cache is.
+          // first day is ranked and dated by the same instant.
           const nowMs = Date.now();
           const selected = selectCrossPetSafetyFinding(candidates, nowMs);
           if (!selected) {
@@ -354,17 +380,20 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
             text: copy.text,
             rest: copy.rest,
           });
-        } catch {
-          // readSignalsAndRefresh is built not to throw, but if anything here does,
-          // fail safe to NO banner (silence never reassures) rather than leaving an
-          // unhandled rejection (CLAUDE.md: explicit async error handling).
-          if (!cancelled) setBanner(null);
+        } catch (e) {
+          // Runs inside the shared row's callback, so a throw here would reach whichever screen
+          // read it. No banner rather than a broken one (silence never reassures).
+          console.warn('[useSignal] cross-pet banner failed:', e);
+          setBanner(null);
         }
-      })();
-
-      return () => {
-        cancelled = true;
       };
+      const unfollow = onSignalAnswered(draw);
+      draw();
+      // Reads each other pet's row, which lands in `draw`, and kicks a stale regen (§4).
+      readSignalsAndRefresh(others.map((p) => p.id)).catch((e: unknown) => {
+        console.warn('[useSignal] cross-pet read failed:', e);
+      });
+      return unfollow;
     }, [activePetId, otherPetsKey, signalTick]),
   );
 
