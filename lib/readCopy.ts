@@ -739,23 +739,25 @@ async function fetchVerdictsSince(floor: string | null, stale: () => boolean): P
  * watermark, less the commit-skew overlap, and write it through the one statement.
  * Same contract as the sibling steps in `lib/sync.ts`: `stale` is the sign-out epoch
  * check, and the watermark is persisted only after the writes, and only for a pull the
- * count proved complete.
+ * count proved complete. Resolves whether it read them all (CUL-3437): this step swallows
+ * its own failures, so the answer is how the cycle learns of one.
  */
-export async function pullReadCopies(db: ReadCopyDb, stale: () => boolean): Promise<void> {
+export async function pullReadCopies(db: ReadCopyDb, stale: () => boolean): Promise<boolean> {
   const since = await getWatermark(READ_COPY_WATERMARK_KEY);
   const pulled = await fetchVerdictsSince(watermarkQueryFloor(since), stale);
-  if (pulled === null || stale()) return;
+  if (pulled === null || stale()) return false;
   await writeCopies(db, pulled.rows, stale);
   if (!pulled.complete) {
     console.warn('[read-copy] pull incomplete, holding the watermark for the next cycle');
-    return;
+    return false; // over budget too: a verdict can sit unseen behind the cursor
   }
   const next = advanceWatermark(
     pulled.rows.map((r) => r.updated_at),
     since,
   );
-  if (stale()) return;
+  if (stale()) return false;
   if (next) await setWatermark(READ_COPY_WATERMARK_KEY, next);
+  return true;
 }
 
 /**

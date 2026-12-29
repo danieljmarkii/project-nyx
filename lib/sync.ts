@@ -960,6 +960,10 @@ async function pushRows<L extends { id: string; updated_at: string }>(
 // the boundary argument in lib/hydration.ts advanceWatermark). A null/absent
 // `since` is the cold-start full pull.
 const HYDRATE_PAGE = 1000;
+// CUL-3437: how many pull steps could not read the server, ever. Each failure is swallowed so
+// the next table still gets its turn, so this count is the only trace one leaves; a cycle
+// compares it before and after (`syncNow`).
+let pullMisses = 0;
 async function fetchAllRows<T>(
   table: string,
   columns: string,
@@ -980,7 +984,11 @@ async function fetchAllRows<T>(
     // because the next cycle re-pulls from the same watermark (self-healing); the
     // watermark is advanced only after a clean write, so a failed pull never
     // advances past rows it didn't land.
-    if (error) { console.warn(`[hydrate] ${table} pull failed:`, error.message); return null; }
+    if (error) {
+      console.warn(`[hydrate] ${table} pull failed:`, error.message);
+      pullMisses += 1;
+      return null;
+    }
     const page = (data ?? []) as unknown as T[];
     out.push(...page);
     if (page.length < HYDRATE_PAGE) break;
@@ -3258,7 +3266,10 @@ export async function refreshFoodCache(): Promise<void> {
   // Log on failure (CLAUDE.md "no silent failures in sync") — parity with the
   // medication twin below. A null data with no error is a non-error empty catalog.
   if (error || !data) {
-    if (error) console.warn('[sync] refreshFoodCache failed:', error.message);
+    if (error) {
+      console.warn('[sync] refreshFoodCache failed:', error.message);
+      pullMisses += 1;
+    }
     return;
   }
 
@@ -3404,7 +3415,12 @@ export async function refreshMedicationCache(): Promise<void> {
   // catalog is now account-owned too, so pull only this account's medication_items.
   // No session → nothing to scope the pull to.
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session) return;
+  if (!session) {
+    // The last read of a cycle: a session lost partway had RLS answer the reads before this one
+    // empty, with no error, so the cycle cannot say it read the server.
+    pullMisses += 1;
+    return;
+  }
 
   const { data, error } = await supabase
     .from('medication_items')
@@ -3414,7 +3430,10 @@ export async function refreshMedicationCache(): Promise<void> {
   // Log on failure (don't silently swallow — CLAUDE.md "no silent failures in
   // sync"). A null data is a non-error empty catalog; only `error` is worth a warn.
   if (error || !data) {
-    if (error) console.warn('[sync] refreshMedicationCache failed:', error.message);
+    if (error) {
+      console.warn('[sync] refreshMedicationCache failed:', error.message);
+      pullMisses += 1;
+    }
     return;
   }
 
@@ -5657,6 +5676,7 @@ async function reconcileByAbsence(db: Db, table: 'meals' | 'meal_components', st
     .select('id', { count: 'exact', head: true });
   if (countErr || count === null) {
     console.warn(`[hydrate] ${table} count failed, skipping absence pass:`, countErr?.message);
+    if (countErr) pullMisses += 1;
     return;
   }
   const remote = await fetchAllRows<{ id: string }>(table, 'id');
@@ -5694,6 +5714,7 @@ async function reconcileByAbsence(db: Db, table: 'meals' | 'meal_components', st
     const { data: still, error: checkErr } = await supabase.from(table).select('id').in('id', [...chunk, canary]);
     if (checkErr || !still) {
       console.warn(`[hydrate] ${table} absence re-check failed, skipping absence pass:`, checkErr?.message);
+      if (checkErr) pullMisses += 1;
       return;
     }
     const present = new Set((still as { id: string }[]).map((r) => r.id));
@@ -5720,15 +5741,20 @@ async function reconcileByAbsence(db: Db, table: 'meals' | 'meal_components', st
 // vet_visits before their attachments. Each table is isolated in its own
 // try/catch so a failure on one (e.g. a SQLite FK error on an orphan child)
 // cannot abandon the tables after it; the next trigger retries.
-async function runHydrationStep(label: string, fn: () => Promise<void>): Promise<void> {
+// `phoneOnly` marks a step that asks the server for nothing, so its failure is never said as
+// one to reach it (CUL-3437). Any other step that throws left its table's rows out.
+async function runHydrationStep(label: string, fn: () => Promise<void>, phoneOnly = false): Promise<void> {
   try {
     await fn();
   } catch (e) {
     console.warn(`[hydrate] ${label} step failed:`, e);
+    if (!phoneOnly) pullMisses += 1;
   }
 }
 
-export async function hydrateFromCloud(): Promise<void> {
+/** Resolves true only when every table was read: false for one that could not be, for no
+ *  session (offline, an expired one cannot renew), and for a sign-out mid-pull (CUL-3437). */
+export async function hydrateFromCloud(): Promise<boolean> {
   // FR-9: capture the sign-out epoch; each step re-checks it before writing so a
   // sign-out + local wipe landing mid-cycle aborts the rest instead of
   // re-populating the just-cleared store. Captured BEFORE the session read (CUL-2947): a
@@ -5747,7 +5773,8 @@ export async function hydrateFromCloud(): Promise<void> {
   const epoch = currentSignOutEpoch();
   const stale = () => currentSignOutEpoch() !== epoch;
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session || stale()) return;
+  if (!session || stale()) return false;
+  const missesBefore = pullMisses;
 
   const db = getDb();
   // CUL-1214 — whether this cycle READ the two record tables (an empty answer counts).
@@ -5758,43 +5785,43 @@ export async function hydrateFromCloud(): Promise<void> {
   await runHydrationStep('events', async () => {
     eventsPulled = await hydrateEvents(db, stale);
   });
-  if (stale()) return;
+  if (stale()) return false;
   await runHydrationStep('meals', () => hydrateMeals(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // FR-8: drop ghost meals the server hard-deleted. After hydrateMeals so any
   // just-inserted meal is already present in the local set (and in the server
   // set, so it won't be flagged).
   await runHydrationStep('meals:absence', () => reconcileDeletedMeals(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // Mixed meals row 2 (CUL-2051): a bowl's components after its meals (spec §3 point 4),
   // then their own absence pass.
   await runHydrationStep('meal_components', () => hydrateMealComponents(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   await runHydrationStep('meal_components:absence', () => reconcileDeletedMealComponents(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // B-186: weight_checks.event_id → events (CASCADE), so it must follow
   // hydrateEvents (run first, above). LWW child like meals; no absence pass.
   await runHydrationStep('weight_checks', () => hydrateWeightChecks(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // CUL-868: looks.event_id → events (CASCADE) locally and server-side, so it must
   // follow hydrateEvents for the same reason weight_checks does. LWW child; no
   // absence pass — a look is only ever soft-deleted through its parent's
   // deleted_at, which hydrateEvents propagates.
   await runHydrationStep('looks', () => hydrateLooks(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // Engines v3 PR-30q: intake_checks names its vomit (no local FK); after hydrateEvents,
   // so the parent is present for the readers that join it.
   await runHydrationStep('intake_checks', () => hydrateIntakeChecks(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // Links PR-02 (CUL-3180): event_links names its log (no local FK); after hydrateEvents, so
   // the scrub below sees every log removal this pull brought. Whatever the links flag says.
   let linksPulled = false;
   await runHydrationStep('event_links', async () => {
     linksPulled = await hydrateEventLinks(db, stale);
   });
-  if (stale()) return;
-  await runHydrationStep('event_links:scrub', () => scrubLinksOfRemovedLogs(db));
-  if (stale()) return;
+  if (stale()) return false;
+  await runHydrationStep('event_links:scrub', () => scrubLinksOfRemovedLogs(db), true);
+  if (stale()) return false;
   // Links PR-13 (CUL-3222, spec §7.2, C2): the phone clips after this account's links are down:
   // another account's held folder is purged, this account's held files re-attach, a hold ends
   // once the pull above has read, and the sweep deletes any clip no live row names.
@@ -5804,21 +5831,23 @@ export async function hydrateFromCloud(): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { settlePhoneClips } = require('./phoneClips') as typeof import('./phoneClips');
     return settlePhoneClips(session.user.id, linksPulled, stale);
-  });
-  if (stale()) return;
+  }, true);
+  if (stale()) return false;
   await runHydrationStep('event_attachments', () => hydrateEventAttachments(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // HV-5 (CUL-1162): the per-incident read's copy on the phone. No local FK to events,
   // so the order is free; it sits beside the attachments it describes. The step's body
   // is `lib/readCopy.ts`, the one module allowed to write the copy, which is why it
   // lives there and not inline here, and why this file names neither table, not even in
   // the step's label (`guards/readState.test.ts` keeps it that way).
-  await runHydrationStep('verdict copy', () => pullReadCopies(db, stale));
-  if (stale()) return;
+  await runHydrationStep('verdict copy', async () => {
+    if (!(await pullReadCopies(db, stale))) pullMisses += 1;
+  });
+  if (stale()) return false;
   await runHydrationStep('vet_visits', async () => {
     visitsPulled = await hydrateVetVisits(db, stale);
   });
-  if (stale()) return;
+  if (stale()) return false;
   // Written as soon as both reads are known, not after the ~20 steps that follow, so an
   // app killed mid-cycle (or a slow late step) costs no extra wait on the next launch.
   // The account's id rides in the value: a marker that survived a failed wipe never
@@ -5826,48 +5855,49 @@ export async function hydrateFromCloud(): Promise<void> {
   if (eventsPulled && visitsPulled) {
     await runHydrationStep('cold-start marker', async () => {
       if (!stale()) await markRecordHydrated(session.user.id);
-    });
-    if (stale()) return;
+    }, true);
+    if (stale()) return false;
   }
   await runHydrationStep('vet_visit_attachments', () => hydrateVetVisitAttachments(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // B-478: vet_documents declares no local FK (its vet_visit_id link is optional
   // and may name a visit this device has not pulled yet), so nothing would throw on
   // a different order — but it runs AFTER vet_visits so the common case has its
   // linked visit already present, keeping the vet family contiguous and the
   // parents-before-children reading of this list true.
   await runHydrationStep('vet_documents', () => hydrateVetDocuments(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // CUL-899 VV-1: vet_appointments declares no local FK on vet_visit_id (the
   // vet_documents precedent — the link may name a visit this device has not pulled
   // yet), so nothing would throw on a different order. It runs AFTER vet_visits so
   // the common case has its linked visit already present, keeping the vet family
   // contiguous and the parents-before-children reading of this list true.
   await runHydrationStep('vet_appointments', () => hydrateVetAppointments(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // Engines v3 PR-36: the call record and its ledger. No local FK, so the order is free;
   // the call before its ledger keeps the parents-before-children reading of this list.
   await runHydrationStep('vet_calls', () => hydrateVetCalls(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   await runHydrationStep('vet_call_follow_ups', () => hydrateVetCallFollowUps(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   await runHydrationStep('feeding_arrangements', () => hydrateFeedingArrangements(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // B-117: medications has no local FK; medication_administrations.event_id →
   // events (CASCADE), so it must follow hydrateEvents (run first, above).
   await runHydrationStep('medications', () => hydrateMedications(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   await runHydrationStep('medication_administrations', () => hydrateMedicationAdministrations(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // B-417: neither diet-trial table declares a local FK, so the order is free —
   // parent before child for readability, and after the medication mirror so the
   // two mirrors stay contiguous.
   await runHydrationStep('diet_trials', () => hydrateDietTrials(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   await runHydrationStep('diet_trial_foods', () => hydrateDietTrialFoods(db, stale));
-  if (stale()) return;
+  if (stale()) return false;
   // B-661: account-scoped, no local FK — order is free. Last, after the mirrors.
   await runHydrationStep('notification_preferences', () => hydrateNotificationPreferences(db, stale));
+  return !stale() && pullMisses === missesBefore;
 }
 
 // HV-5 (CUL-1162) — a per-incident read that just landed on THIS device, saved to the
@@ -5937,8 +5967,18 @@ export async function refreshReadCopyOutcome(eventId: string): Promise<ReadCopyO
 // the in-flight guard live in one place. Module-level guard: only one cycle
 // runs at a time across ALL callers — overlapping cycles would double-pull and
 // interleave writes. A caller that arrives while one is running no-ops (the
-// running cycle covers it).
-let syncCycleInFlight = false;
+// running cycle covers it); a pull to refresh waits for it instead (`pullToRefresh`).
+let syncCycleInFlight: Promise<boolean> | null = null;
+
+// The slot is taken in the same tick `run` starts, so no other caller can get in between.
+function startSyncCycle(run: () => Promise<boolean>): Promise<boolean> {
+  const cycle = run().finally(() => {
+    syncCycleInFlight = null;
+  });
+  syncCycleInFlight = cycle;
+  return cycle;
+}
+
 // The PUSH half of a cycle, extracted so sign-out can drain the queue without
 // also pulling (B-430). FK order matters: events before medication_administrations
 // (the dose child FK→events), regimens before administrations, and
@@ -6513,20 +6553,32 @@ async function pushAllQueues(): Promise<void> {
 
 export async function syncNow(): Promise<void> {
   if (syncCycleInFlight) return;
-  syncCycleInFlight = true;
-  try {
+  await startSyncCycle(async () => {
+    const missesBefore = pullMisses;
     await pushAllQueues();
     // Pull down.
-    await hydrateFromCloud();
+    const hydrated = await hydrateFromCloud();
     // B-369 — reap dead 'Extracting…' captures BEFORE the catalog pull, so a
     // deleted orphan is neither re-hydrated into the cache nor re-shown as a
     // phantom library tile.
     await reapStalePendingFoods();
     await refreshFoodCache();
     await refreshMedicationCache();
-  } finally {
-    syncCycleInFlight = false;
-  }
+    return hydrated && pullMisses === missesBefore;
+  });
+}
+
+/** `syncNow` for an owner's pull to refresh (CUL-3437): resolves whether the server was read.
+ *  With no signal a cycle does NOT throw (each table's failure is swallowed so the next gets
+ *  its turn), so a screen that only caught an error told the owner it had refreshed. A pull
+ *  made while a cycle runs waits for that cycle's answer. */
+export async function pullToRefresh(): Promise<boolean> {
+  const running = syncCycleInFlight;
+  if (running) return running;
+  const started = syncNow(); // takes the slot in this same tick
+  const cycle = syncCycleInFlight as Promise<boolean> | null;
+  await started;
+  return (await cycle) ?? false;
 }
 
 // B-430 — drain the push queues before a DELIBERATE sign-out, so the wipe that
@@ -6571,10 +6623,8 @@ export async function syncNow(): Promise<void> {
 // pull and reconcile, and the second would do it over rows the first just wrote.
 export async function flushPendingForSignOut(): Promise<void> {
   if (syncCycleInFlight) return;
-  syncCycleInFlight = true;
-  try {
+  await startSyncCycle(async () => {
     await pushAllQueues();
-  } finally {
-    syncCycleInFlight = false;
-  }
+    return false; // nothing was pulled
+  });
 }

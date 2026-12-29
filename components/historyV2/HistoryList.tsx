@@ -85,6 +85,7 @@ import {
   type SectionListProps,
 } from 'react-native';
 import { router, useFocusEffect, useNavigation } from 'expo-router';
+import { REFRESH_NOT_REACHED } from '../../constants/refreshCopy';
 import { colorRoles, theme } from '../../constants/theme';
 import { useCanvas } from '../../hooks/useLayoutClass';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
@@ -135,7 +136,7 @@ import { recordWeekday } from '../../lib/recordDates';
 import { carryOpenRuns } from '../../lib/openRunCarry';
 import { mayCarryRead } from '../../lib/spineNode';
 import { readAnalysisRows } from '../../lib/spineReads';
-import { syncNow } from '../../lib/sync';
+import { pullToRefresh } from '../../lib/sync';
 import { toLocalDayKey } from '../../lib/utils';
 import { useEventStore } from '../../store/eventStore';
 import {
@@ -150,7 +151,7 @@ import { effectiveSearch, filterId, useHistoryScopeStore, type HistoryScope } fr
 import { usePetStore } from '../../store/petStore';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
-import { useSnackbarStore } from '../../store/snackbarStore';
+import { snackbarEpoch, useSnackbarStore } from '../../store/snackbarStore';
 import { useSyncStore } from '../../store/syncStore';
 import { FOLD_LAYOUT, FOLD_MOTION } from '../motion/foldMotion';
 import { OpenInPlaceReset } from '../motion/openInPlaceMotion';
@@ -485,8 +486,10 @@ export function HistoryList() {
   const [refreshing, setRefreshing] = useState(false);
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    const epoch = snackbarEpoch();
+    let reached = false;
     try {
-      await syncNow();
+      reached = await pullToRefresh();
     } catch (e) {
       console.warn('[history] manual sync failed:', e);
     }
@@ -495,6 +498,9 @@ export function HistoryList() {
     const outcome = await reload();
     setRefreshing(false);
     if (outcome === 'failed') useSnackbarStore.getState().show({ message: HISTORY_REFRESH_FAILED });
+    // The phone's own copy re-reads fine with no signal, so its success says nothing about
+    // the server (CUL-3437). Polite: it never takes down an Undo.
+    else if (!reached) useSnackbarStore.getState().show({ message: REFRESH_NOT_REACHED }, { polite: true, epoch });
   }, [reload, refreshToday]);
 
   // ── Reads in flight (C-30): the tick while a chain is outstanding, then the landing ──

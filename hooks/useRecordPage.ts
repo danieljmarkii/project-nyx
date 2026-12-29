@@ -30,6 +30,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect, useNavigation } from 'expo-router';
+import { REFRESH_NOT_REACHED } from '../constants/refreshCopy';
 import { analysisChainOutstanding, awaitAnalysisChain, watchAnalysisRow } from '../lib/analysis';
 import { chapterBreaksOf } from '../lib/recordChapters';
 import {
@@ -45,9 +46,10 @@ import { NO_RECORD_ROWS, layPhotoAnswer, readPhotoAnswer, readRecordPage, readRe
 import type { RecordView } from '../lib/recordViews';
 import { mayCarryRead } from '../lib/spineNode';
 import { readAnalysisRows } from '../lib/spineReads';
-import { syncNow } from '../lib/sync';
+import { pullToRefresh } from '../lib/sync';
 import { toLocalDayKey } from '../lib/utils';
 import { useEventStore } from '../store/eventStore';
+import { snackbarEpoch, useSnackbarStore } from '../store/snackbarStore';
 import { useSyncStore } from '../store/syncStore';
 
 export interface RecordListState {
@@ -470,13 +472,19 @@ export function useRecordPage(petId: string): RecordPage {
 
   const refresh = useCallback(async (): Promise<boolean> => {
     setRefreshing(true);
+    const epoch = snackbarEpoch();
+    let reached = false;
     try {
-      await syncNow();
+      reached = await pullToRefresh();
     } catch (e) {
       console.warn('[record] manual sync failed:', e);
     }
     const ok = await reload();
     if (alive.current) setRefreshing(false);
+    // The phone's own copy reads fine with no signal, so `ok` says nothing about the server
+    // (CUL-3437). Said once, as Home and History say it: the `behind` line's *Try again*
+    // re-reads only this phone, and would take the words down without asking.
+    if (ok && !reached) useSnackbarStore.getState().show({ message: REFRESH_NOT_REACHED }, { polite: true, epoch });
     return ok;
   }, [reload]);
 

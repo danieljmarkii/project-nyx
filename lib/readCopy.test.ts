@@ -533,12 +533,13 @@ describe('pullReadCopies — the hydrate step', () => {
     };
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      await pullReadCopies(mockAdapter, never);
+      // Every counted row came, and `x` is still unseen: never answered as read (CUL-3437).
+      expect(await pullReadCopies(mockAdapter, never)).toBe(false);
       expect(copyOf('x')).toBeUndefined();
       expect(watermark()).toBeNull();
       expect(warn).toHaveBeenCalledWith('[read-copy] the pull outran its time budget; holding the watermark');
       mockBeforePage = null;
-      await pullReadCopies(mockAdapter, never);
+      expect(await pullReadCopies(mockAdapter, never)).toBe(true);
       expect(copyOf('x')).toMatchObject({ recommendation: 'worth_a_call' });
       expect(watermark()).toBe('2026-09-24T09:23:00+00:00');
     } finally {
