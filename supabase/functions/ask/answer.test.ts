@@ -965,6 +965,75 @@ Deno.test("CUL-3505: Ask's own reply checks pass every firmed line, so none can 
   }
 })
 
+// ── CUL-3519: the model is handed the words the owner reads ──────────────────────────
+type Relayed = { findings: { type: string; priorityClass: string; payload: Record<string, unknown> }[]; hasFindings: boolean }
+const relayAt = (raw: AskDataContext['engineFindingsRaw'], nowMs: number) =>
+  dispatchTool('engine_findings', {}, ctx({ nowMs, petName: 'Luna', engineFindingsRaw: raw })).result as Relayed
+
+Deno.test('CUL-3519: the relayed card and the safety line say the same words at 20, 24 and 25 hours, and a reply quoting them passes', () => {
+  const saved = [unfed(20)]
+  for (const [hours, words] of [[20, SOFT_LOW], [24, FIRMED], [25, FIRMED]] as const) {
+    const at = NOW + (hours - 20) * HOURS
+    const relay = relayAt(saved, at)
+    assert.equal(leadingSafetyText(saved, 'Luna', at), words, String(hours))
+    assert.equal(relay.findings[0].payload.text, words, String(hours))
+    // The numbers a reply may use are the tool result's own.
+    assert.deepEqual(validateAnswer({ text: words, allowedNumerals: collectNumerals(relay), mode: 'data', safety: true }), { ok: true })
+    // The saved softer line is nowhere in what the model reads once the call is due.
+    if (hours >= 24) assert.doesNotMatch(JSON.stringify(relay), /if it carries on|"noGoodMeal24h":false/)
+  }
+})
+
+Deno.test('CUL-3519: every sentence the clock firms is relayed as the owner reads it, and passes the reply checks', () => {
+  for (const over of [
+    { daysBelowBaseline: 3 }, { trigger: 'refused_normal_food', refusedFoodLabel: 'tuna pâté' },
+    { trigger: 'refused_then_vomited', text: 'Luna vomited within 30 minutes of turning down a meal on 2 days.' },
+    { trigger: 'sustained_refusal', text: '' }, { trigger: undefined, text: 7 }, { allRefused: true },
+  ]) {
+    const raw = [unfed(25, over)]
+    const relay = relayAt(raw, NOW)
+    const text = String(relay.findings[0].payload.text)
+    assert.equal(text, leadingSafetyText(raw, 'Luna', NOW))
+    assert.match(text, /call your vet today/i)
+    assert.deepEqual(validateAnswer({ text, allowedNumerals: collectNumerals(relay), mode: 'data', safety: true }), { ok: true }, text)
+  }
+})
+
+Deno.test('CUL-3519: "no good meal in 24 hours" is relayed as the clock reads it, and a saved false is never relayed', () => {
+  const fact = (over: Record<string, unknown>, nowMs: number) => relayAt([unfed(20, over)], nowMs).findings[0].payload
+  assert.equal(fact({}, NOW + 4 * HOURS).noGoodMeal24h, true)
+  assert.equal('noGoodMeal24h' in fact({}, NOW), false)
+  // A dog has no floor, so its words stand; the engine's false still went stale under them.
+  const dog = fact({ species: 'dog' }, NOW + 40 * HOURS)
+  assert.equal(dog.text, SOFT_LOW)
+  assert.equal('noGoodMeal24h' in dog, false)
+  assert.equal(fact({ species: 'dog', noGoodMeal24h: true }, NOW).noGoodMeal24h, true)
+  // Everything else on the card is as saved.
+  const { text: _t, noGoodMeal24h: _n, ...rest } = fact({}, NOW + 5 * HOURS)
+  const { text: _st, noGoodMeal24h: _sn, ...saved } = unfed(20).payload
+  assert.deepEqual(rest, saved)
+})
+
+Deno.test('CUL-3519: the relay leads with the card the owner reads first, and keeps its own rules', () => {
+  const burdenSoon = safetyCard('symptom_burden', 'Luna has vomited 4 times in the last 7 days — worth booking a vet visit soon.', { tier: 'soon' })
+  const watched = safetyCard('symptom_chronicity', 'Your vet knows.', { tier: 'firm', careState: { state: 'with_vet' } })
+  const vomitedAfter = unfed(20, { trigger: 'refused_then_vomited', text: 'Luna vomited soon after turning down a meal.' })
+  const insight = { type: 'postprandial_timing', priorityClass: 'insight', payload: { text: 'noted' } }
+  const raw = [{ type: 'stood_down', priorityClass: 'insight', payload: { text: 'stood down' } }, insight, watched, burdenSoon, vomitedAfter]
+  const types = (nowMs: number) => relayAt(raw, nowMs).findings.map((f) => f.type)
+  assert.deepEqual(types(NOW), ['symptom_burden', 'intake_decline', 'symptom_chronicity', 'postprandial_timing'])
+  assert.deepEqual(types(NOW + 5 * HOURS), ['intake_decline', 'symptom_burden', 'symptom_chronicity', 'postprandial_timing'])
+  // No other card's words move.
+  const said = relayAt(raw, NOW + 5 * HOURS).findings.map((f) => f.payload.text)
+  assert.deepEqual(said.slice(1), [burdenSoon.payload.text, watched.payload.text, 'noted'])
+  // A call now leads a call today saved above it.
+  const now = safetyCard('incident_red_flag', "The read of Luna's stool says to call your vet now.", { tier: 'call_now' })
+  const today = safetyCard('incident_red_flag', "The read of Luna's vomit says to call your vet today.", { tier: 'call_today' })
+  assert.equal(relayAt([today, now], NOW).findings[0].payload.text, leadingSafetyText([today, now], 'Luna', NOW))
+  // Silence stays silence, never an all clear.
+  for (const none of [null, [], [raw[0]]]) assert.deepEqual([relayAt(none, NOW).findings, relayAt(none, NOW).hasFindings], [[], false])
+})
+
 Deno.test('buildDeflection: carries a null safetyLead (the handler sets it structurally)', () => {
   assert.equal(buildDeflection('unsupported', 'Biscuit').safetyLead, null)
 })

@@ -1712,13 +1712,15 @@ function buildMedicationEntry(
 // Signal/alerts/report by construction). It never mints an escalation and never
 // reassures. This tool is a thin, shape-validating pass-through of the cached
 // ai_signals.findings the caller fetched — the register stays the engine's; Ask adds
-// nothing. If the engine is silent, this returns an empty list — which A4 must phrase as
+// nothing. One exception (CUL-3519): the caller first reads each safety card against the clock
+// (`findingsAt`, answer.ts), so the model is handed the words the owner reads now. If the engine is silent, this returns an empty list — which A4 must phrase as
 // "nothing is flagged right now", NEVER "she's well" (silence ≠ wellness).
 
 export interface RelayedFinding {
   type: string
   priorityClass: 'safety' | 'insight'
-  /** The engine's own cached payload for this finding, relayed verbatim (not re-computed). */
+  /** The engine's own cached payload for this finding, not re-computed. A safety card's `text` and
+   *  `noGoodMeal24h` are as the clock reads them at the answer (`findingsAt`, answer.ts). */
   payload: unknown
 }
 
@@ -1731,8 +1733,10 @@ export interface EngineFindingsResult {
   relayOnly: true
 }
 
-/** Relay the engine's cached findings, safety-first. Pure shape pass-through — it does not
- *  and must not re-derive any finding (G5 / §7.2: one engine, one truth). */
+/** Relay the findings it is handed, safety-first, keeping their order inside each class. Pure shape
+ *  pass-through — it does not and must not re-derive any finding (G5 / §7.2: one engine, one truth).
+ *  The clock is read before this, in `findingsAt` (answer.ts), never here: that is the rule the
+ *  safety line uses, and it changes a warning's words and order, never whether there is one. */
 export function engineFindings(
   findings: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null | undefined,
 ): EngineFindingsResult {
