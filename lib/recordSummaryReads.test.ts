@@ -80,6 +80,21 @@ beforeAll(async () => {
 });
 afterAll(() => mockRaw.close());
 
+it('a meal that may be a treat says so, until this phone has its food (CUL-3489)', async () => {
+  const unsure = async () => (await readSummaryEntries(PET)).filter((e) => e.foodUnknown).map((e) => e.id).sort();
+  expect(await unsure()).toEqual([]);
+  const rows = mockRaw.prepare(`SELECT * FROM food_items_cache WHERE id = 't1'`).all() as Record<string, string | null>[];
+  run(`DELETE FROM food_items_cache WHERE id = 't1'`);
+  // Not the bowl with a meal in it, and not the one that names no food.
+  expect(await unsure()).toEqual(['treat', 'treatmix']);
+  const cols = Object.keys(rows[0]);
+  run(`INSERT INTO food_items_cache (${cols.join()}) VALUES (${cols.map(() => '?').join()})`, ...cols.map((c) => rows[0][c]));
+  // One on this phone with no type is a meal, as it is on the server.
+  run(`UPDATE food_items_cache SET food_type = NULL WHERE id = 't1'`);
+  expect(await unsure()).toEqual([]);
+  run(`UPDATE food_items_cache SET food_type = 'treat' WHERE id = 't1'`);
+});
+
 it('every entry reads the same on both sides, but for names, which only the server prints', async () => {
   const spans = parseFreeFedIntakeSpans([{ foodItemId: 'f1', activeFrom: '2026-12-10', activeUntil: '2026-12-12', createdAt: T(10, 0), endedAt: T(12, 23) }]);
   const courses = new Map([['c1', { id: 'c1', medication_item_id: null, drug_name: ' Motozol ' }]]);

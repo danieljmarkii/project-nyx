@@ -253,6 +253,8 @@ function lastMealLine(answer: Answer): string | null {
   return said === undefined ? null : said.t.slice(LAST_MEAL.length);
 }
 
+const latest = (es: readonly SummaryEntry[]): number | null => (es.length > 0 ? Math.max(...es.map((e) => e.ms)) : null);
+
 /** Has the clock alone made these words untrue? Asked at every render (`useWrittenByAi`), so it needs
  *  no read, no sync and no connection. */
 export function ranOut(s: { asOfMs: number; tz: string; drawn: Pick<Drawn, 'unsaidMealMs'> }, nowMs: number): boolean {
@@ -261,7 +263,7 @@ export function ranOut(s: { asOfMs: number; tz: string; drawn: Pick<Drawn, 'unsa
 }
 
 /** Is a live warning about eating itself? Then the server owes no last meal (`facts.ts` `domainsOf`,
- *  its `own`), and the warning stands above the words. Anything not plainly that one is a no. */
+ *  its `own`), so neither does this phone. Anything not plainly that one is a no. */
 export const eatingWarned = (findings: readonly { finding?: unknown }[]): boolean =>
   findings.some((f) => isObject(f?.finding) && f.finding.type === 'intake_decline' && f.finding.priorityClass === 'safety');
 
@@ -274,15 +276,17 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
   // Something it would now hide: after it was written, or logged or changed since and dated earlier.
   if (entries.some((e) => e.ms <= at.nowMs && (e.ms > asOfMs || e.touchedMs > asOfMs) && takesDown(e, isSign))) return null;
   const asOfDay = dayKeyFromIndex(localDayIndex(asOfMs, at.tz));
-  const meals = entries.filter((e) => isMeal(e) && e.ms <= at.nowMs).map((e) => e.ms);
-  const lastMealMs = meals.length > 0 ? Math.max(...meals) : null;
+  const meals = entries.filter((e) => isMeal(e) && e.ms <= at.nowMs);
+  const lastMealMs = latest(meals);
   const said = lastMealLine(answer);
   if (said !== null) {
     // It names a day, and is drawn only while that is still the last meal's.
     const day = lastMealMs === null ? null : recordDay(dayKeyFromIndex(localDayIndex(lastMealMs, at.tz)), asOfDay);
     if (day === null || (said !== day && !said.startsWith(`${day}, which was refused`))) return null;
   }
-  const unsaidMealMs = said === null && !at.eatingWarned ? lastMealMs : null;
+  // One that may be a treat can't put off the last meal; with no other, the first of them stands.
+  const fedMs = latest(meals.filter((e) => !e.foodUnknown)) ?? (meals.length > 0 ? Math.min(...meals.map((e) => e.ms)) : null);
+  const unsaidMealMs = said === null && !at.eatingWarned ? fedMs : null;
   if (ranOut({ asOfMs, tz: at.tz, drawn: { unsaidMealMs } }, at.nowMs)) return null;
   const then = entries.filter((e) => e.ms <= asOfMs);
   let holds = true;

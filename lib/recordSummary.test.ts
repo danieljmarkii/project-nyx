@@ -242,6 +242,19 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
     expect(draw(only, fed(true), { nowMs })).not.toBeNull();
   });
 
+  it('a meal whose food this phone has not got may be a treat, so it puts nothing off', () => {
+    const p = fedUntil(1, 8);
+    const a = everyFact(sheetAt(p, NOW));
+    const extra = (more: Partial<SummaryEntry>): SummaryEntry[] => [...phone(p), { id: 'new', type: 'meal', ms: NOW + 1000, touchedMs: NOW + 1000, note: null, meal: { foods: [{ key: 'x', name: null }], treat: false, rating: null, freeFed: false }, ...more }];
+    const nowMs = at(-1, 0.5);
+    expect(draw(a, extra({}), { nowMs })).not.toBeNull();
+    expect(draw(a, extra({ foodUnknown: true }), { nowMs })).toBeNull();
+    expect(draw(a, extra({ foodUnknown: true }), { nowMs: at(0, 23) })).not.toBeNull();
+    // With no meal it is sure of, the first one stands, long past.
+    const none = phone(p).map((e): SummaryEntry => (e.meal ? { ...e, foodUnknown: true } : e));
+    expect(draw(a, none)).toBeNull();
+  });
+
   it('a last meal deleted since: the line was never written, so the words go', () => {
     const p = fedUntil(0, 8);
     const a: Answer = { summary: [[{ t: 'Nyx had a visit.' }]], more: [], chapters: [], notes: [] };

@@ -117,7 +117,7 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
   );
 
   // The words are already off the page (`useWrittenByAi`): this empties the store and lets a new
-  // summary be asked for. True once for each summary, since what it starts leaves nothing drawn.
+  // summary be asked for. One pass each time it turns true, since that pass leaves nothing drawn.
   const nowMs = useNow();
   const over = useRecordSummaryStore((s) => s.slot?.petId === petId && s.slot.drawn !== null && ranOut({ ...s.slot, drawn: s.slot.drawn }, nowMs));
   useEffect(() => {
