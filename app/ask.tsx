@@ -211,7 +211,7 @@ export default function AskScreen() {
       }
 
       const res = await askQuestion({ petId, question, conversation: prior });
-      // Ended while this was out: by ＋, or by a no to AI reading notes, which this may quote.
+      // Ended while this was out: by ＋, a pet switch, or a no to AI reading notes, which this may quote.
       if (useAskStore.getState().conversation !== asked) return;
       if (!res.ok) {
         resolveAnswer(buildOfflineDeflection(petName));

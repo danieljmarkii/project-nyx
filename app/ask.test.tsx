@@ -158,7 +158,11 @@ describe('Ask — a log saved from the empty record’s door', () => {
 // written then may quote a note, and its suggestions with it.
 describe('Ask: an answer to a conversation that was ended', () => {
   const answer = { ok: true, answer: { headline: 'Late', detail: '', substantive: true } };
-  it.each([['ended', true, 0], ['left alone', false, 2]])('%s while it was out', async (_name, ended, left) => {
+  it.each([
+    ['ended', () => useAskStore.getState().startNew(), 0],
+    ['about the pet switched away from', () => useAskStore.getState().focusPet('p2'), 0],
+    ['left alone', () => {}, 2],
+  ])('%s while it was out', async (_name, meanwhile, left) => {
     useAuthStore.setState({ user: { id: 'u' } } as never);
     useAiConsentStore.setState({ userId: 'u', row: { granted: true, copyVersion: '', source: 'settings', decidedAt: '' } } as never);
     mockedSuggestions.mockImplementation(() => ({ total: 1, chips: ['When did Nyx last vomit?'], hasLooks: false }));
@@ -170,7 +174,7 @@ describe('Ask: an answer to a conversation that was ended', () => {
     await act(async () => { fireEvent.press(screen.getByText('When did Nyx last vomit?')); });
     expect(askQuestion).toHaveBeenCalledTimes(1);
     view.unmount();
-    if (ended) act(() => useAskStore.getState().startNew());
+    act(meanwhile);
     await act(async () => { land(answer); });
     expect(useAskStore.getState().askTurns()).toHaveLength(left);
   });
