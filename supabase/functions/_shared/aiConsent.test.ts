@@ -5,7 +5,7 @@
 // scope, is a yes. Everything else, including a read that did not answer, is declined.
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
-import { AI_CONSENT_SCOPE, consentAllows, consentOnSince, photoNeedsTap, readAiBoundaryConsent } from './aiConsent.ts'
+import { AI_CONSENT_SCOPE, consentAllows, consentOnSince, photoNeedsTap, readAiBoundaryConsent, readRecordReadingConsent, RECORD_READING_SCOPE, recordReadingAllows } from './aiConsent.ts'
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 Deno.test('consentAllows — only granted === true is a yes', () => {
@@ -120,4 +120,54 @@ Deno.test('photoNeedsTap — a phone clock running ahead is caught by the upload
   assertStrictEquals(photoNeedsTap('2026-10-12T12:04:00.000Z', ['2026-10-12T12:04:30+00:00'], since, NOW), false)
   // An upload time that cannot be read holds.
   assertStrictEquals(photoNeedsTap('2026-10-12T10:10:00.000Z', [null], since, NOW), true)
+})
+
+// ── Reading the record (CUL-3337): two yeses, the second to today's wording ─────────────
+
+const BOUNDARY_YES = { scope: 'ai_boundary', granted: true, copy_version: 'old' }
+const RECORD_YES = { scope: 'record_reading', granted: true, copy_version: 'v1' }
+
+Deno.test('recordReadingAllows — both yeses, the record one to this wording, and nothing looser', () => {
+  const allows = (data: unknown, error: unknown = null, copy = 'v1') => recordReadingAllows({ data, error }, copy)
+  assertStrictEquals(allows([BOUNDARY_YES, RECORD_YES]), true)
+  assertStrictEquals(allows([RECORD_YES, BOUNDARY_YES]), true)
+  assertStrictEquals(allows([BOUNDARY_YES]), false) // never asked
+  assertStrictEquals(allows([RECORD_YES]), false)
+  assertStrictEquals(allows([]), false)
+  assertStrictEquals(allows([BOUNDARY_YES, { ...RECORD_YES, granted: false }]), false)
+  assertStrictEquals(allows([{ ...BOUNDARY_YES, granted: false }, RECORD_YES]), false)
+  assertStrictEquals(allows([BOUNDARY_YES, { ...RECORD_YES, granted: 'true' }]), false)
+  assertStrictEquals(allows([BOUNDARY_YES, { ...RECORD_YES, copy_version: 'v0' }]), false)
+  assertStrictEquals(allows([BOUNDARY_YES, { ...RECORD_YES, scope: 'visit_summary' }]), false)
+  assertStrictEquals(allows([BOUNDARY_YES, RECORD_YES, RECORD_YES]), false) // not one row each
+  assertStrictEquals(allows([null, BOUNDARY_YES, RECORD_YES]), true)
+  assertStrictEquals(allows([BOUNDARY_YES, RECORD_YES], { message: 'x' }), false)
+  assertStrictEquals(allows([BOUNDARY_YES, { ...RECORD_YES, copy_version: '' }], null, ''), false)
+  assertStrictEquals(allows(RECORD_YES), false)
+  assertStrictEquals(recordReadingAllows(null, 'v1'), false)
+})
+
+Deno.test('readRecordReadingConsent — one query, both scopes, keyed on the uid; no answer is a no', async () => {
+  const calls: unknown[] = []
+  const admin = (answer: () => unknown) => ({
+    from: (table: string) => ({
+      select: (cols: string) => ({
+        eq: (col: string, v: unknown) => ({
+          in: (inCol: string, vs: unknown) => {
+            calls.push({ table, cols, [col]: v, [inCol]: vs })
+            return Promise.resolve().then(answer)
+          },
+        }),
+      }),
+    }),
+  }) as unknown as SupabaseClient
+  const yes = () => ({ data: [BOUNDARY_YES, RECORD_YES], error: null })
+  assertStrictEquals(await readRecordReadingConsent(admin(yes), 'uid-1', 'v1'), true)
+  assertEquals(calls, [{ table: 'ai_consent', cols: 'scope, granted, copy_version', user_id: 'uid-1', scope: [AI_CONSENT_SCOPE, RECORD_READING_SCOPE] }])
+  assertStrictEquals(await readRecordReadingConsent(admin(yes), '', 'v1'), false)
+  assertEquals(calls.length, 1) // no uid, no query
+  await quietly(async () => {
+    assertStrictEquals(await readRecordReadingConsent(admin(() => ({ data: null, error: { message: 'denied' } })), 'uid-1', 'v1'), false)
+    assertStrictEquals(await readRecordReadingConsent(admin(() => { throw new Error('network') }), 'uid-1', 'v1'), false)
+  })
 })
