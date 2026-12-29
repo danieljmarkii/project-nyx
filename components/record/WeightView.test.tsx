@@ -12,7 +12,11 @@ jest.mock('../../store/authStore', () => ({ useAuthStore: (pick: (s: unknown) =>
 // The placeholder's own file draws the day rows, which need a router and a database.
 jest.mock('./RecordStates', () => {
   const { View } = jest.requireActual('react-native');
-  return { EntriesWaiting: () => <View testID="record-entries-waiting" /> };
+  const { EmptyState } = jest.requireActual('../ui/EmptyState');
+  return {
+    EntriesWaiting: () => <View testID="record-entries-waiting" />,
+    RecordFailed: ({ onRetry }: { onRetry: () => void }) => <EmptyState title="failed" action={{ label: 'Try again', onPress: onRetry }} testID="record-failed" />,
+  };
 });
 
 import { StyleSheet, Text } from 'react-native';
@@ -89,6 +93,10 @@ it('says nothing about a number until it has been asked about, and nothing false
   isAnswer.mockRejectedValue(new Error('disk I/O error'));
   screen.rerender(<WeightView petId="p1" petName="Juniper" setupKg={3} />);
   await act(async () => {});
-  expect(screen.getByTestId('record-weigh-ins-unread')).toBeTruthy();
+  expect(screen.getByTestId('record-failed')).toBeTruthy();
   expect(screen.queryByText(/lb|isn’t a weigh-in|No weigh-ins/)).toBeNull();
+  isAnswer.mockResolvedValue('typed');
+  fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
+  await act(async () => {});
+  expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
 });

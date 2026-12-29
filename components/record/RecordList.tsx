@@ -121,8 +121,8 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
       timing: rows.timing,
       looks: view.kind === 'all' ? rows.looks : undefined,
     });
-    return withWeighInWords({ nodes, rows: days, weighIns, differences: view.kind === 'weight', today });
-  }, [rows, sections, view.kind, working, readingOff, weighIns, today]);
+    return withWeighInWords({ nodes, rows: days, weighIns, entries: facts.population, differences: view.kind === 'weight', today });
+  }, [rows, sections, view.kind, working, readingOff, weighIns, facts.population, today]);
 
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
   const toggleRun = useCallback((id: string) => {

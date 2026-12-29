@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as ts from 'typescript';
 import type { DayNode } from './dayNodes';
+import type { PopulationRow } from './historyDays';
 import type { HistoryRow } from './historyQueries';
 import { setupWeightText, weighInDifference, withWeighInWords } from './recordWeight';
 import type { WeightReading } from './weight';
@@ -63,11 +64,12 @@ const nodeOf = (id: string): DayNode => ({ kind: 'event', id, title: 'Weight', d
 const rowOf = ({ id, r, at, made, type = 'weight_check', kg }: Weighed) =>
   ({ id, event_type: type, occurred_at: at ?? r.occurredAt, created_at: made ?? r.createdAt, weight_kg: kg === undefined ? r.weightKg : kg }) as unknown as HistoryRow;
 
-function said(rows: Weighed[], weighIns: WeightReading[], differences = true): Record<string, [string | null, string | null]> {
+function said(rows: Weighed[], weighIns: WeightReading[], differences = true, notLoaded: Weighed[] = []): Record<string, [string | null, string | null]> {
   const out = withWeighInWords({
     nodes: new Map([['d', rows.map((x) => nodeOf(x.id))]]),
     rows: new Map([['d', rows.map(rowOf)]]),
     weighIns,
+    entries: [...rows, ...notLoaded].map((x) => ({ id: x.id, eventType: x.type ?? 'weight_check', occurredAt: x.at ?? x.r.occurredAt })) as unknown as PopulationRow[],
     differences,
     today: TODAY,
   });
@@ -124,6 +126,9 @@ describe('the rows', () => {
     const rows = [{ id: 'jun', r: JUN }, { id: 'sep', r: SEP }, { id: 'late', r: late, kg: null }, { id: 'nov', r: NOV }];
     const out = said(rows, [JUN, SEP, NOV]);
     expect([out.sep[1], out.nov[1]]).toEqual([null, null]);
+    // The same with September not scrolled to yet; an ordinary September does not stop it.
+    expect(said([{ id: 'nov', r: NOV }], [JUN, SEP, NOV], true, [rows[1], rows[2]]).nov[1]).toBeNull();
+    expect(said([{ id: 'nov', r: NOV }], [JUN, SEP, NOV], true, [rows[1]]).nov[1]).toBe('0.1 lb less than on Sep 16');
   });
 
   it('a weigh-in whose number is not on this phone is left as it came', () => {

@@ -17,7 +17,7 @@ import { useUiStore } from '../../store/uiStore';
 import { Card } from '../ui/Card';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
-import { EntriesWaiting } from './RecordStates';
+import { EntriesWaiting, RecordFailed } from './RecordStates';
 
 interface Props {
   petId: string;
@@ -30,13 +30,14 @@ export function WeightView({ petId, petName, setupKg }: Props) {
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   // Held with the number it was asked about: another number is a question not answered yet.
-  const [answer, setAnswer] = useState<{ kg: number | null; is: ProfileWeightIs } | null>(null);
+  const [answer, setAnswer] = useState<{ kg: number | null; is: ProfileWeightIs | 'failed' } | null>(null);
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let live = true;
     readProfileWeightIs(petId, setupKg, userId)
-      .catch((e): ProfileWeightIs => {
+      .catch((e): 'failed' => {
         console.warn('[record] profile weight read failed:', e);
-        return 'unread';
+        return 'failed';
       })
       .then((is) => {
         if (live) setAnswer({ kg: setupKg, is });
@@ -44,9 +45,10 @@ export function WeightView({ petId, petName, setupKg }: Props) {
     return () => {
       live = false;
     };
-  }, [petId, setupKg, userId, hydrationTick]);
+  }, [petId, setupKg, userId, hydrationTick, tries]);
   const openLogSheet = useUiStore((s) => s.openLogSheet);
   if (answer === null || answer.kg !== setupKg || answer.is === 'weighed') return <EntriesWaiting />;
+  if (answer.is === 'failed') return <RecordFailed onRetry={() => setTries((n) => n + 1)} />;
   const unread = answer.is === 'unread';
   const setup = answer.is === 'typed' ? setupWeightText(setupKg) : null;
   return (

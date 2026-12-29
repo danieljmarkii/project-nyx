@@ -6,7 +6,19 @@
 // know where its days are feeds each mounted cell its layout, as the phone would.
 
 jest.mock('expo-file-system', () => ({ File: class {} }));
-jest.mock('../../lib/supabase', () => ({ supabase: {} }));
+/** What the server says of this pet's weigh-ins: some, none, or it cannot be reached. */
+let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
+let mockSession: object | null = {};
+const mockAsked = jest.fn();
+jest.mock('../../lib/supabase', () => {
+  const query: Record<string, unknown> = {};
+  for (const k of ['select', 'eq', 'is', 'limit']) query[k] = () => query;
+  query.abortSignal = async () => {
+    mockAsked();
+    return mockServerWeighIns;
+  };
+  return { supabase: { auth: { getSession: async () => ({ data: { session: mockSession } }) }, from: () => query } };
+});
 jest.mock('../../lib/sync', () => ({
   pullToRefresh: jest.fn(async () => true),
   syncPendingEvents: jest.fn(),
@@ -110,8 +122,10 @@ import { toLocalDayKey } from '../../lib/utils';
 import { useEventStore } from '../../store/eventStore';
 import { useHistoryListStore } from '../../store/historyListStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
+import { useAuthStore } from '../../store/authStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import { forgetProfileWeights } from '../../lib/recordWeightReads';
 import { useSyncStore } from '../../store/syncStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
@@ -276,6 +290,10 @@ function touchChart(from: number, to: number): () => void {
 
 beforeEach(async () => {
   await seed();
+  mockServerWeighIns = { data: [], error: null };
+  mockSession = {};
+  mockAsked.mockClear();
+  forgetProfileWeights();
   mockFail = null;
   mockGate = null;
   mockSlowVerdicts = null;
@@ -973,6 +991,41 @@ describe('the Weight view', () => {
     act(() => useSyncStore.getState().bumpHydrationTick());
     await settle();
     expect(row('w2')).toContain('1.6 lb less than on Dec 19, 2026');
+  });
+
+  it.each([
+    ['the server holds a weigh-in this phone has not pulled', () => { mockServerWeighIns = { data: [{ id: 'x' }], error: null }; }],
+    ['the server cannot be reached', () => { mockServerWeighIns = { data: null, error: new Error('offline') }; }],
+    ['nobody is signed in, so the server says none', () => { mockSession = null; }],
+  ])('a phone that has synced before: %s, so the number is not called typed', async (_why, given) => {
+    given();
+    await openWeight(lbs(8.1));
+    expect(text('record-weigh-ins-unread')).not.toMatch(/8\.1|isn’t a weigh-in|No weigh-ins/);
+  });
+
+  it('a new owner, whose read of the server found nothing: the marker for this account is enough, another\'s is not', async () => {
+    run('DELETE FROM sync_watermarks');
+    run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('cold_start:record_read', 'someone-else')`);
+    act(() => useAuthStore.setState({ user: { id: 'me' } } as never));
+    await openWeight(lbs(12.5));
+    expect(screen.getByTestId('record-weigh-ins-unread')).toBeTruthy();
+    run(`UPDATE sync_watermarks SET watermark = 'me'`);
+    act(() => useSyncStore.getState().bumpHydrationTick());
+    await settle();
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    act(() => useAuthStore.setState({ user: null }));
+  });
+
+  it('the server is asked once for a number, and never for a pet with none', async () => {
+    await openWeight(lbs(12.5));
+    await pick('all');
+    await pick('weight');
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    expect(mockAsked).toHaveBeenCalledTimes(1);
+    act(() => usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] }));
+    await settle();
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    expect(mockAsked).toHaveBeenCalledTimes(1);
   });
 
   it('the first weigh-in, saved from here: the new number is never called one typed at setup while the page re-reads', async () => {
