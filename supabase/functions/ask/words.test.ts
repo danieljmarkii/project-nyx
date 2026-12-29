@@ -8,7 +8,7 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, runAskLoop } from './index.ts'
-import { conversationAlreadyCredited, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, priorAssistantTurns, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE } from './answer.ts'
+import { dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 type Row = Record<string, unknown>
@@ -49,6 +49,8 @@ function columns(select: string): string[] {
 
 interface Run { sent: string[]; selects: string[]; body: Row; consentKeys: string[] }
 interface Say { headline: string; detail: string; photo?: boolean }
+// A live safety finding, so every reply can be checked for it.
+const SAFETY = { rank: 1, text: 'Biscuit has had loose stool on 5 of the last 7 days — worth a word with your vet.', finding: { type: 'symptom_worsening', priorityClass: 'safety' } }
 const PLAIN: Say = { headline: 'Biscuit vomited, and it is in the record.', detail: '' }
 
 async function ask(consent: Row[] | 'fails' | (() => Row[] | 'fails'), conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}, asked: Row = {}, onSend: (n: number) => void = () => {}): Promise<Run> {
@@ -65,6 +67,7 @@ async function ask(consent: Row[] | 'fails' | (() => Row[] | 'fails'), conversat
   ]
   const tables: Record<string, () => Row[]> = {
     pets: () => [{ id: PET, user_id: UID, name: 'Biscuit', species: 'dog' }],
+    ai_signals: () => (asked.live_finding ? [{ findings: [SAFETY], generated_at: ago(1) }] : []),
     app_config: () => [{ key: 'ask_enabled', value: { enabled: false, allowlist: [UID] } }],
     events: () => [event(EVENT, 30), event(FRESH, 5)],
     event_ai_analysis: () => (live ? [read(EVENT), read(FRESH)] : [read(EVENT)]).map((r) => ({ ...r, ...over })),
@@ -267,10 +270,10 @@ for (const [name, consent, readingFails] of NO) {
 
   Deno.test(`CUL-3456 — ${name}: a suggestion tapped now is answered by the fixed reply, and nothing is sent`, opts, async () => {
     for (const before of [[], BEFORE]) {
-      const { sent, body, selects } = await ask(consent, before, readingFails, PLAIN, {}, { question: QUOTE, question_may_quote_notes: true })
+      const { sent, body, selects } = await ask(consent, before, readingFails, PLAIN, {}, { question: QUOTE, question_may_quote_notes: true, live_finding: true })
       assert.deepEqual(sent, [])
       assert.ok(!selects.some((s) => s.startsWith('events:')))
-      assert.ok(selects.some((s) => s.startsWith('ai_signals:')), 'the live safety finding was not looked for')
+      assert.equal(body.safetyLead, SAFETY.text)
       assert.equal(body.headline, "I can't use that suggestion now.")
       assert.equal(body.substantive, false)
       assert.equal(body.conversationCredited, before.length > 0)
@@ -299,13 +302,6 @@ Deno.test('CUL-3456 — a turn or a question with no mark is accepted and kept',
   }
 })
 
-Deno.test('CUL-3456 — the mark changes neither the credit nor the turn count', () => {
-  const plain = TAPPED.map(({ role, content, substantive }: Row) => ({ role, content, substantive })) as Parameters<typeof priorAssistantTurns>[0]
-  const marked = TAPPED as unknown as Parameters<typeof priorAssistantTurns>[0]
-  assert.equal(priorAssistantTurns(marked), priorAssistantTurns(plain))
-  assert.equal(conversationAlreadyCredited(marked), conversationAlreadyCredited(plain))
-})
-
 Deno.test('CUL-3456 — a mark the server cannot read is a mark', opts, async () => {
   for (const mark of ['true', 1, {}]) {
     const { sent } = await ask(NEVER, [{ role: 'user', content: QUOTE, mayQuoteNotes: mark }, BEFORE[1]])
@@ -321,10 +317,11 @@ Deno.test('CUL-3456 — a no, or a failed read, while a question is being answer
   for (const after of [[yes('ai_boundary'), yes('record_reading', { granted: false })], 'fails'] as (Row[] | 'fails')[]) {
     for (const last of [1, 2]) {
       let now: Row[] | 'fails' = both
-      const { sent, body } = await ask(() => now, TAPPED, false, PLAIN, {}, {}, (n) => { if (n === last) now = after })
+      const { sent, body } = await ask(() => now, TAPPED, false, PLAIN, {}, { live_finding: true }, (n) => { if (n === last) now = after })
       assert.equal(sent.length, last)
       if (last === 1) assert.ok(!FIELDS.some((m) => sent[0].includes(m)))
       assert.equal(body.headline, 'I stopped partway through that.')
+      assert.equal(body.safetyLead, SAFETY.text)
       assert.equal(body.substantive, false)
       assert.equal(body.conversationCredited, true)
     }

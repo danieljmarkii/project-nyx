@@ -1210,6 +1210,7 @@ export const handler = async (req: Request): Promise<Response> => {
     // 5c. CUL-3456: a suggestion AI wrote while it could read notes, tapped after the yes was taken
     //     back (on another phone, say). The question may quote a note, so it is not sent. The credit
     //     stands as it was and the live safety finding still leads.
+    //     The daily message unit is already spent, as on every decline below step 4.
     if (!wordsAllowed && notesMark(body.question_may_quote_notes)) {
       const petName = pet.name || 'your pet'
       return answerResponse({
