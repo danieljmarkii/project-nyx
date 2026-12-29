@@ -2,6 +2,7 @@
 // REAL `lib/signal.ts`: only the network and the phone's own tables are stood in for.
 import { act, renderHook } from '@testing-library/react-native';
 import { usePetStore } from '../store/petStore';
+import { useSyncStore } from '../store/syncStore';
 import { cancelPendingSignalRegens, readSignalCache } from '../lib/signal';
 import { supabase } from '../lib/supabase';
 import { useCrossPetSafetyBanner, useSignal } from './useSignal';
@@ -170,6 +171,21 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current).toMatchObject({ petId: PET_B.id, answered: false, isLoading: true });
   });
 
+  it('its own read brings an earlier stamped warning after a later calm row was read, and it is drawn (CUL-3465)', async () => {
+    await anotherScreenReads(PET_A.id, built(0, []), says(WARNED));
+    const { result } = await mount(useSignal);
+    expect(result.current.findings).toEqual([warning]);
+  });
+
+  it('so a tap on the other pet’s banner never lands on a calm Home', async () => {
+    await anotherScreenReads(PET_B.id, built(0, []), says(WARNED));
+    const { result } = await mount(() => ({ home: useSignal(), banner: useCrossPetSafetyBanner() }));
+    expect(result.current.banner?.petId).toBe(PET_B.id);
+    server[PET_B.id] = hang;
+    act(() => usePetStore.setState({ activePet: PET_B }));
+    expect(result.current.home).toMatchObject({ petId: PET_B.id, findings: [warning] });
+  });
+
   it('a switched pet’s own warning is drawn, and never the other pet’s', async () => {
     server[PET_A.id] = says(WARNED);
     server[PET_B.id] = hang;
@@ -251,6 +267,43 @@ describe('the banner about another pet follows it too', () => {
     await act(async () => answer({ data: WARNED, error: null }));
     await settle();
     expect(result.current).toBeNull();
+  });
+
+  // CUL-3465: asked before the calm row another screen reads, and answered after it.
+  describe('an earlier stamped warning that lands when no one is waiting for it', () => {
+    async function asked() {
+      let answer: (r: Reply) => void = () => {};
+      server[PET_B.id] = () => new Promise((r) => { answer = r; });
+      const view = await mount(useCrossPetSafetyBanner);
+      const lands = async () => { await act(async () => answer({ data: WARNED, error: null })); await settle(); };
+      await anotherScreenReads(PET_B.id, built(0, []));
+      return { ...view, lands };
+    }
+
+    it('just after Home blurs, is said when Home is reopened and the next read hangs', async () => {
+      const { result, focus, lands } = await asked();
+      await focus(false);
+      await lands();
+      expect(result.current).toBeNull();
+      await focus(true);
+      expect(result.current?.petId).toBe(PET_B.id);
+    });
+
+    it('after a rebuild restarted the read, is said at once', async () => {
+      const { result, lands } = await asked();
+      act(() => useSyncStore.getState().bumpSignalTick());
+      await settle();
+      await lands();
+      expect(result.current?.petId).toBe(PET_B.id);
+    });
+
+    it('after a sign-out, is never said, though the pet has been read again since', async () => {
+      const { result, lands } = await asked();
+      act(() => cancelPendingSignalRegens());
+      await anotherScreenReads(PET_B.id, built(0, []));
+      await lands();
+      expect(result.current).toBeNull();
+    });
   });
 
   it('a read still out at sign-out draws nothing of the account that left', async () => {

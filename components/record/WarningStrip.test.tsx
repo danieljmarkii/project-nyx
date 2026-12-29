@@ -422,6 +422,16 @@ describe('two screens, one answer', () => {
     expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
   });
 
+  it('Record held a later stamped calm Signal, and the server ends up holding a warning: both say it (CUL-3465)', async () => {
+    signal([], { generated_at: new Date().toISOString() });
+    const rec = await mount(record());
+    expect(label(rec.view, RECORD)).toBeNull();
+    signal([cached({ ...eatingLess, allRefused: true })], { generated_at: new Date(Date.now() - HOUR).toISOString() });
+    const home = await mount(<SignalZone />);
+    expect(label(rec.view, RECORD)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
   it('Home’s own slow read, landing late, draws what superseded it', async () => {
     let answer: (v: { data: unknown; error: unknown }) => void = () => {};
     mockServer = () => new Promise((r) => (answer = r));

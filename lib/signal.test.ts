@@ -8,6 +8,8 @@ import {
   LANDED_READ_RACE_MS,
   triggerSignalRegenDebounced,
   isSignalCacheStale,
+  lastAnsweredSignal,
+  onSignalAnswered,
   type SignalCacheRow,
 } from './signal';
 import { supabase } from './supabase';
@@ -210,6 +212,138 @@ describe('readSignalCacheOrLast — the offline open (CUL-1219, GAP-7)', () => {
     cancelPendingSignalRegens();
     installCaches({ P: { data: null, error: { message: 'offline' } } });
     await expect(readSignalCacheOrLast('P')).rejects.toBeTruthy();
+  });
+});
+
+// CUL-3465. A row is stamped when its build STARTED and the last build to WRITE stands, so the row
+// the server holds can be the earlier stamped one. Each read is asked and answered by hand.
+describe('two builds that overlapped: a warning the server holds is never lost to its stamp', () => {
+  type Reply = (v: { data: unknown; error: null }) => void;
+  let asks: Reply[] = [];
+  const at = (minute: number) => `2026-12-29T17:0${minute}:00.000Z`;
+  const built = (minute: number, findings: unknown[]) => ({ data: { ...row({ findings }), generated_at: at(minute) }, error: null });
+  /** Asks a read; its answer is what the caller is handed. */
+  const ask = () => {
+    const read = readSignalCacheOrLast('P');
+    const reply = asks[asks.length - 1];
+    return async (v: { data: unknown; error: null }) => { reply(v); return (await read).row; };
+  };
+  const held = () => lastAnsweredSignal('P')?.findings ?? [];
+  const other = { rank: 0, text: 'x', finding: { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' } };
+
+  beforeEach(() => {
+    cancelPendingSignalRegens();
+    asks = [];
+    mockedFrom.mockImplementation(() => {
+      const chain: Record<string, unknown> = {};
+      Object.assign(chain, { select: () => chain, eq: () => chain, order: () => chain, limit: () => chain, maybeSingle: () => new Promise((r) => asks.push(r as Reply)) });
+      return chain;
+    });
+  });
+
+  it('the calm row read first: the warning asked for after it is handed to the caller, and kept', async () => {
+    await ask()(built(2, []));
+    const answered = await ask()(built(1, [safetyFinding()]));
+    expect(answered?.findings).toHaveLength(1);
+    expect(held()).toHaveLength(1);
+  });
+
+  it('the warning read first: a calm row asked for before it lands late, and takes nothing down', async () => {
+    const slow = ask();
+    await ask()(built(1, [safetyFinding()]));
+    expect((await slow(built(2, [])))?.findings).toHaveLength(1);
+    expect(lastAnsweredSignal('P')?.generatedAt).toBe(at(2));
+  });
+
+  it('asked for while the calm read was still out, it counts too', async () => {
+    const calm = ask();
+    const warned = ask();
+    await calm(built(2, []));
+    await warned(built(1, [safetyFinding()]));
+    expect(held()).toHaveLength(1);
+  });
+
+  // Reads in flight together can be served in either order, so the order they were asked proves
+  // nothing. The loud cost: a slow reply can bring back a warning since resolved.
+  it('asked for first and answered last, the warning counts, until the next read', async () => {
+    const slow = ask();
+    await ask()(built(2, []));
+    expect((await slow(built(1, [safetyFinding()])))?.findings).toHaveLength(1);
+    await ask()(built(2, []));
+    expect(held()).toEqual([]);
+  });
+
+  it('a calm row asked for after the warning was, and before it landed, takes nothing down', async () => {
+    const warned = ask();
+    const calm = ask();
+    await warned(built(1, [safetyFinding()]));
+    await calm(built(2, []));
+    expect(held()).toHaveLength(1);
+  });
+
+  it('the calm row that carried it does not make it newer: a read asked since clears it', async () => {
+    const calm = ask();
+    await ask()(built(1, [safetyFinding()]));
+    const since = ask();
+    await calm(built(2, []));
+    expect(held()).toHaveLength(1);
+    await since(built(2, []));
+    expect(held()).toEqual([]);
+  });
+
+  it('a warning only the later built row holds stays beside it', async () => {
+    await ask()(built(2, [other]));
+    await ask()(built(1, [safetyFinding()]));
+    expect(held().map((f) => f.finding.type)).toEqual(['intake_decline', 'symptom_chronicity']);
+  });
+
+  it('a third overlapping build adds its own, though it is stamped earliest', async () => {
+    await ask()(built(3, []));
+    await ask()(built(2, [safetyFinding()]));
+    await ask()(built(1, [other]));
+    expect(held()).toHaveLength(2);
+  });
+
+  it('and still does when it was asked for before the second one, and lands after it', async () => {
+    await ask()(built(3, []));
+    const third = ask();
+    await ask()(built(2, [safetyFinding()]));
+    await third(built(1, [other]));
+    expect(held()).toHaveLength(2);
+  });
+
+  it.each([['a row built later', 3], ['the calm row, still what the server holds', 2]])('%s, asked for after, takes it down', async (_name, minute) => {
+    await ask()(built(2, []));
+    await ask()(built(1, [safetyFinding()]));
+    await ask()(built(minute, []));
+    expect(held()).toEqual([]);
+  });
+
+  it('the calm row asked for before the warning, answering last, does not', async () => {
+    await ask()(built(2, []));
+    const slow = ask();
+    await ask()(built(1, [safetyFinding()]));
+    await slow(built(2, []));
+    expect(held()).toHaveLength(1);
+  });
+
+  it('a warning both rows held, last read from the earlier one, survives a late calm row too', async () => {
+    await ask()(built(2, [safetyFinding()]));
+    const slow = ask();
+    await ask()(built(1, [safetyFinding()]));
+    await slow(built(3, []));
+    expect(held()).toHaveLength(1);
+  });
+
+  it('an older calm row, or the same row again, tells no screen anything', async () => {
+    await ask()(built(2, []));
+    await ask()(built(1, [safetyFinding()]));
+    const heard = jest.fn();
+    const stop = onSignalAnswered(heard);
+    await ask()(built(1, []));
+    await ask()(built(1, [safetyFinding()]));
+    stop();
+    expect(heard).not.toHaveBeenCalled();
   });
 });
 
