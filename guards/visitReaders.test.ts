@@ -439,6 +439,14 @@ const ALLOWED: Record<string, { kinds: readonly Kind[]; why: string }> = {
       'Writes, reads and deletes vet_visit_summaries by its key, `vet_visit_id`. The key of the ' +
       'summary row, never a read of a visit table.',
   },
+  // ── Record's written summary (CUL-3338; docs/nyx-record-requirements.md §6) ──
+  'supabase/functions/summarize-record/sources.ts': {
+    kinds: ['table'],
+    why:
+      'The exam days only (`id, visited_at`, `in_clinic`, live): the start of "since the last ' +
+      'visit" and the chapter breaks, the page\'s own two uses of a visit. A boundary, never a ' +
+      'count; no word of a visit is read, and no engine reads the result.',
+  },
   // CUL-3032 (visit summary PR-11; spec §5; Ask spec §6.6): Ask is the summary's second reader.
   'supabase/functions/ask/visits.ts': {
     kinds: ['table', 'column'],

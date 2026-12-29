@@ -1,0 +1,469 @@
+// summarize-record: the facts (CUL-3338; spec §6.1 rules 1, 2, 4, 5, 6; §9 criteria 17 to 20).
+//
+// Pure. The pet's live rows go in, and out comes the closed list of phrases an answer can be
+// built from. Every phrase is WHOLE: it carries its own window, and wherever two windows are set
+// side by side, or a window holds a day with nothing logged, how many of its days were logged.
+// So the model can't lift a count off its denominator, set 12 beside 2 without saying the logged
+// days fell too, or name meals without the refused ones.
+//
+// EVERY COUNT CARRIES ITS SELECTOR. `src` names the entries behind a number and `matching` finds
+// them, so the page can open exactly those (criterion 20). `facts.test.ts` proves n equals the
+// match for every count over generated records.
+//
+// AN ABSENCE IS NEVER A FACT. A sign with none logged since the visit yields no comparison at
+// all: "none in 38 days" is the sentence that reassures, and the page's own count line already
+// says it beside its window.
+//
+// THE WARNING (Q-1 ruled A, PM 2026-12-28: "AI writes underneath about everything else"). The
+// facts a live warning is about are left out here, so no answer can speak about them. A warning
+// this file does not know leaves nothing out and yields no facts: `domainsOf` returns null.
+//
+// AS OF. The facts are built as the record stood at `asOfMs`, in one zone. A stored answer is
+// checked by rebuilding them at its own moment: later entries don't move them, and an edit, a
+// deletion or a late entry inside the span does.
+
+import { trialEffectiveEndDayIndex } from '../../../lib/dietTrial.ts'
+import { recordDay } from '../../../lib/recordDates.ts'
+import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/utils.ts'
+import { kgToLbs } from '../../../lib/weightUnits.ts'
+import { latestVisitBefore } from '../../../lib/visitWindow.ts'
+import { GENERIC_DRUGS, GENERIC_FOODS } from '../generate-report/aiLead/verifyCore.ts'
+import { nameOf, quotable, type Sex } from './words.ts'
+
+// ── The record ───────────────────────────────────────────────────────────────────
+
+export interface Entry {
+  id: string
+  type: string
+  /** When it happened. */
+  ms: number
+  note: string | null
+  meal?: { foodKey: string | null; food: string | null; treat: boolean; rating: string | null; freeFed: boolean }
+  dose?: { drugKey: string; drug: string | null; adherence: string | null }
+  kg?: number
+}
+export interface Trial { startedAt: string; endedAt: string | null; targetDurationDays: number | null; protein: string | null }
+export interface PetRecord {
+  petName: string | null
+  sex: Sex
+  entries: readonly Entry[]
+  /** Exam days ('YYYY-MM-DD'): in the clinic only (`lib/visitWindow.ts`). */
+  exams: readonly string[]
+  trials: readonly Trial[]
+}
+
+/** The signs Record has a view for (`SYMPTOM_TYPES`), with the page's nouns. A new sign joins
+ *  here and in the membership walk; until it does, no answer names it. */
+export const SIGNS: Readonly<Record<string, readonly [one: string, many: string]>> = {
+  vomit: ['vomit', 'vomits'],
+  diarrhea: ['loose stool', 'loose stools'],
+  lethargy: ['lethargy entry', 'lethargy entries'],
+  itch: ['itch', 'itches'],
+  cough: ['cough', 'coughs'],
+  sneeze: ['sneeze', 'sneezes'],
+}
+
+// ── What a warning covers ────────────────────────────────────────────────────────
+
+export interface Warning { type: string; symptomType?: string; incidentType?: string; text: string }
+export type Domain = 'eating' | 'weight' | `sign:${string}`
+
+const SIGN_DOMAINS: Readonly<Record<string, readonly Domain[]>> = {
+  vomit: ['sign:vomit'],
+  diarrhea: ['sign:diarrhea'],
+  itch: ['sign:itch'], scratch: ['sign:itch'], skin_reaction: ['sign:itch'],
+  cough: ['sign:cough', 'sign:sneeze'], sneeze: ['sign:cough', 'sign:sneeze'],
+  lethargy: ['sign:lethargy'],
+}
+
+/** Everything the live warnings are about, or null when one of them is not understood. */
+export function domainsOf(warnings: readonly Warning[]): Set<Domain> | null {
+  const out = new Set<Domain>()
+  for (const w of warnings) {
+    if (w.type === 'intake_decline') out.add('eating')
+    // Meals beside a weight loss read as "she's eating plenty", so both leave.
+    else if (w.type === 'weight_loss') { out.add('weight'); out.add('eating') }
+    else if (w.type === 'symptom_worsening' || w.type === 'symptom_burden' || w.type === 'symptom_chronicity') {
+      const d = SIGN_DOMAINS[w.symptomType ?? '']
+      if (!d) return null
+      for (const x of d) out.add(x)
+    } else if (w.type === 'incident_red_flag') {
+      const d = w.incidentType === 'vomit' ? SIGN_DOMAINS.vomit : w.incidentType === 'stool' ? SIGN_DOMAINS.diarrhea : undefined
+      if (!d) return null
+      for (const x of d) out.add(x)
+    } else return null
+  }
+  return out
+}
+
+// ── Selectors ────────────────────────────────────────────────────────────────────
+
+export interface Span { from: string; to: string }
+export type Src =
+  | ({ what: 'sign'; type: string } & Span)
+  | ({ what: 'meals'; kind: 'meal' | 'treat' | 'refused' | 'unfinished' | 'unrated' } & Span)
+  | ({ what: 'food'; food: string } & Span)
+  | ({ what: 'doses'; drug: string; kind: 'logged' | 'short' | 'unmarked' } & Span)
+  | { what: 'entry'; id: string }
+
+export interface Part { t: string; n?: number; src?: Src }
+/** `sign` includes a refused meal and a weigh-in: each is an observation of the pet. */
+export type FactClass = 'sign' | 'food' | 'medicine' | 'trial'
+export interface Fact {
+  id: string
+  parts: readonly Part[]
+  classes: readonly FactClass[]
+  /** Must be in the summary's first paragraph, or the answer is rejected. */
+  required?: true
+  /** The Sunday of the week a chart note about it sits on, and the note's fixed title. */
+  week?: string
+  title?: string
+  /** A note's entry and its exact words. */
+  quote?: { event_id: string; quote: string }
+}
+export interface Chapter { id: string; from: string; to: string; names: readonly Fact[] }
+export interface Sheet {
+  petName: string
+  sex: Sex
+  today: string
+  facts: readonly Fact[]
+  chapters: readonly Chapter[]
+}
+export type SheetResult = { ok: true; sheet: Sheet } | { ok: false; reason: 'thin' | 'warning_unknown' }
+
+export const textOf = (f: Pick<Fact, 'parts'>): string => f.parts.map((p) => p.t).join('')
+
+export const MIN_DAYS = 14
+export const MIN_ENTRIES = 10
+const RECENT_DAYS = 14
+const PEAK_MIN = 3
+const MAX_NOTES = 8
+const MERGE_WITHIN_DAYS = 14
+const MAX_CHAPTERS = 6
+
+const FINISHED = new Set(['most', 'all'])
+const RATED = new Set(['refused', 'picked', 'some', 'most', 'all'])
+
+/** Meals whose rating says how much was eaten: not a treat, not a bowl left out all day. */
+const counted = (e: Entry): boolean => !!e.meal && !e.meal.treat && !e.meal.freeFed
+
+export function isUneaten(e: Entry): boolean {
+  return counted(e) && e.meal!.rating !== null && RATED.has(e.meal!.rating) && !FINISHED.has(e.meal!.rating)
+}
+
+// A day key costs an Intl format, and every selector asks for every entry's: read once per entry.
+const DAYS = new WeakMap<Entry, { tz: string; ms: number; ix: number; key: string }>()
+function dayIn(e: Entry, tz: string): { ix: number; key: string } {
+  const had = DAYS.get(e)
+  if (had && had.tz === tz && had.ms === e.ms) return had
+  const ix = localDayIndex(e.ms, tz)
+  const d = { tz, ms: e.ms, ix, key: dayKeyFromIndex(ix) }
+  DAYS.set(e, d)
+  return d
+}
+
+export function matching(src: Src, entries: readonly Entry[], tz: string): Entry[] {
+  if (src.what === 'entry') return entries.filter((e) => e.id === src.id)
+  return entries.filter((e) => {
+    const day = dayIn(e, tz).key
+    if (day < src.from || day > src.to) return false
+    switch (src.what) {
+      case 'sign': return e.type === src.type
+      case 'food': return e.meal?.foodKey === src.food
+      case 'doses':
+        if (e.dose?.drugKey !== src.drug) return false
+        return src.kind === 'logged' ? true : src.kind === 'unmarked' ? e.dose.adherence === null : e.dose.adherence !== null && e.dose.adherence !== 'given'
+      case 'meals':
+        if (!e.meal) return false
+        if (src.kind === 'treat') return e.meal.treat
+        if (src.kind === 'meal') return !e.meal.treat
+        if (src.kind === 'refused') return counted(e) && e.meal.rating === 'refused'
+        if (src.kind === 'unfinished') return isUneaten(e) && e.meal.rating !== 'refused'
+        return !e.meal.treat && (e.meal.rating === null || !RATED.has(e.meal.rating))
+    }
+  })
+}
+
+// ── Building ─────────────────────────────────────────────────────────────────────
+
+const count = (n: number): string => n.toLocaleString('en-US')
+const plural = (n: number, one: string, many: string): string => `${count(n)} ${n === 1 ? one : many}`
+
+const FOOD_WORDS = new RegExp(`\\b(?:food|kibble|ate|eat\\w*|meals?|dinner|breakfast|treats?|wet|dry|can|snack\\w*|bowl|${GENERIC_FOODS.join('|')})\\b`, 'i')
+const DRUG_WORDS = new RegExp(`\\b(?:pills?|tablets?|dose[sd]?|meds?|medicine\\w*|medication\\w*|drops|${GENERIC_DRUGS.join('|')})\\b`, 'i')
+
+export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, warnings: readonly Warning[]): SheetResult {
+  const held = domainsOf(warnings)
+  if (held === null) return { ok: false, reason: 'warning_unknown' }
+  const { asOfMs, tz } = at
+  const todayIx = localDayIndex(asOfMs, tz)
+  const key = dayKeyFromIndex
+  const today = key(todayIx)
+  // Oldest first, ties by id, so the same rows always build the same facts.
+  const entries = rec.entries.filter((e) => e.ms <= asOfMs).sort((a, b) => a.ms - b.ms || (a.id < b.id ? -1 : 1))
+  const dayOf = (e: Entry) => dayIn(e, tz).ix
+  if (entries.length < MIN_ENTRIES || todayIx - dayOf(entries[0]) + 1 < MIN_DAYS) return { ok: false, reason: 'thin' }
+  const startIx = dayOf(entries[0])
+  const loggedDays = new Set(entries.map(dayOf))
+
+  const say = (i: number): string => recordDay(key(i), today) ?? key(i)
+  const range = (a: number, b: number): string => {
+    const x = key(a), y = key(b)
+    return x.slice(0, 7) === y.slice(0, 7) ? `${say(a)} to ${Number(y.slice(8))}` : `${say(a)} to ${say(b)}`
+  }
+  const loggedIn = (a: number, b: number): number => { let n = 0; for (let i = a; i <= b; i++) if (loggedDays.has(i)) n++; return n }
+  /** How many of a window's days hold an entry. Always said in a comparison; elsewhere, whenever
+   *  a day is empty. */
+  const cover = (a: number, b: number, always = false): string => {
+    const days = b - a + 1, on = loggedIn(a, b)
+    if (on === days) return always ? ` (entries on all ${count(days)} days)` : ''
+    return ` (entries on ${count(on)} of ${count(days)} days)`
+  }
+  const span = (a: number, b: number): Span => ({ from: key(a), to: key(b) })
+  const n = (src: Src): number => matching(src, entries, tz).length
+  const weekOf = (i: number): number => i - (((i + 4) % 7) + 7) % 7 // 1970-01-01 was a Thursday; weeks open on Sunday
+
+  const facts: Fact[] = []
+  const visit = latestVisitBefore(rec.exams, today)
+  const visitIx = visit === null ? null : localDayIndexOf(visit)
+  // A visit before the first entry gives no window anybody could have logged in full.
+  const sinceIx = visitIx !== null && visitIx >= startIx ? visitIx : null
+  const recentIx = Math.max(startIx, todayIx - RECENT_DAYS + 1)
+
+  // Signs, in the order each was first logged.
+  for (const type of new Set(entries.map((e) => e.type).filter((t) => t in SIGNS))) {
+    if (held.has(`sign:${type}`)) continue
+    const [one, many] = SIGNS[type]
+    const mine = entries.filter((e) => e.type === type)
+    const on = new Set(mine.map(dayOf)).size
+    const all: Src = { what: 'sign', type, ...span(startIx, todayIx) }
+    facts.push({
+      id: `${type}_total`, classes: ['sign'],
+      parts: [{ t: plural(n(all), one, many), n: n(all), src: all }, { t: ` on ${plural(on, 'day', 'days')} since ${say(startIx)}${cover(startIx, todayIx)}` }],
+    })
+    let rising = false
+    if (sinceIx !== null) {
+      const days = todayIx - sinceIx + 1
+      const now: Src = { what: 'sign', type, ...span(sinceIx, todayIx) }
+      if (n(now) > 0) {
+        const parts: Part[] = [{ t: plural(n(now), one, many), n: n(now), src: now }, { t: ` in the ${plural(days, 'day', 'days')} since the last visit${cover(sinceIx, todayIx, true)}` }]
+        if (sinceIx - days >= startIx) {
+          const was: Src = { what: 'sign', type, ...span(sinceIx - days, sinceIx - 1) }
+          rising = n(now) > n(was)
+          parts.push({ t: ', and ' }, n(was) > 0 ? { t: count(n(was)), n: n(was), src: was } : { t: 'none' },
+            { t: ` in the ${plural(days, 'day', 'days')} before it${cover(sinceIx - days, sinceIx - 1, true)}` })
+        }
+        facts.push({ id: `${type}_visit`, classes: ['sign'], parts, ...(rising ? { required: true as const } : {}) })
+      }
+    }
+    const lately: Src = { what: 'sign', type, ...span(recentIx, todayIx) }
+    if (n(lately) > 0 && recentIx > startIx) {
+      const parts: Part[] = [{ t: plural(n(lately), one, many), n: n(lately), src: lately }, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}` }]
+      // With no visit to compare from, a rise over the two weeks before is what must be said.
+      let up = false
+      if (sinceIx === null && recentIx - RECENT_DAYS >= startIx) {
+        const prior: Src = { what: 'sign', type, ...span(recentIx - RECENT_DAYS, recentIx - 1) }
+        up = n(lately) > n(prior)
+        parts[1] = { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx, true)}` }
+        parts.push({ t: ', and ' }, n(prior) > 0 ? { t: count(n(prior)), n: n(prior), src: prior } : { t: 'none' },
+          { t: ` in the ${RECENT_DAYS} days before${cover(recentIx - RECENT_DAYS, recentIx - 1, true)}` })
+      }
+      facts.push({ id: `${type}_recent`, classes: ['sign'], parts, ...(up ? { required: true as const } : {}) })
+    }
+    const weeks = new Map<number, number>()
+    for (const e of mine) weeks.set(weekOf(dayOf(e)), (weeks.get(weekOf(dayOf(e))) ?? 0) + 1)
+    const top = Math.max(...weeks.values())
+    const at = [...weeks].filter(([, c]) => c === top).map(([w]) => w)
+    if (top >= PEAK_MIN && at.length === 1) {
+      const a = Math.max(at[0], startIx), b = Math.min(at[0] + 6, todayIx)
+      const src: Src = { what: 'sign', type, ...span(a, b) }
+      facts.push({
+        id: `${type}_peak`, classes: ['sign'], week: key(at[0]), title: 'The most in any week',
+        parts: [{ t: plural(n(src), one, many), n: n(src), src }, { t: ` from ${range(a, b)}, the most logged in any week` }],
+      })
+    }
+    const last = mine[mine.length - 1]
+    facts.push({ id: `${type}_latest`, classes: ['sign'], parts: [{ t: `${/^[aeiou]/.test(one) ? 'an' : 'a'} ${one} on ${say(dayOf(last))}`, src: { what: 'entry', id: last.id } }, { t: ', the latest logged' }] })
+  }
+
+  // Eating.
+  const mealsIx = sinceIx ?? Math.max(startIx, todayIx - 27)
+  const mealsWhen = sinceIx !== null ? 'since the last visit' : `from ${range(mealsIx, todayIx)}`
+  const foodNames = new Map<string, string>()
+  if (!held.has('eating')) {
+    const of = (kind: Extract<Src, { what: 'meals' }>['kind'], a: number): Src => ({ what: 'meals', kind, ...span(a, todayIx) })
+    const meals = of('meal', mealsIx)
+    if (n(meals) > 0) {
+      const treats = of('treat', mealsIx), refused = of('refused', mealsIx), left = of('unfinished', mealsIx), unrated = of('unrated', mealsIx)
+      const parts: Part[] = [{ t: plural(n(meals), 'meal', 'meals'), n: n(meals), src: meals }]
+      if (n(treats) > 0) parts.push({ t: ' and ' }, { t: plural(n(treats), 'treat', 'treats'), n: n(treats), src: treats })
+      parts.push({ t: ` logged ${mealsWhen}${cover(mealsIx, todayIx)}` })
+      if (n(refused) > 0) parts.push({ t: ', ' }, { t: `${plural(n(refused), 'meal', 'meals')} refused`, n: n(refused), src: refused })
+      if (n(left) > 0) parts.push({ t: ', ' }, { t: `${plural(n(left), 'meal', 'meals')} not finished`, n: n(left), src: left })
+      if (n(unrated) === n(meals)) parts.push({ t: ', with no mark for how much was eaten' })
+      else if (n(unrated) > 0) parts.push({ t: ', ' }, { t: `${plural(n(unrated), 'meal', 'meals')} with no mark for how much was eaten`, n: n(unrated), src: unrated })
+      facts.push({ id: 'meals', classes: ['food'], parts })
+    }
+    const refused = of('refused', recentIx), left = of('unfinished', recentIx)
+    if (n(refused) + n(left) > 0) {
+      const parts: Part[] = []
+      if (n(refused) > 0) parts.push({ t: `${plural(n(refused), 'meal', 'meals')} refused`, n: n(refused), src: refused })
+      if (n(left) > 0) parts.push(...(parts.length > 0 ? [{ t: ' and ' }] : []), { t: `${plural(n(left), 'meal', 'meals')} not finished`, n: n(left), src: left })
+      parts.push({ t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}` })
+      facts.push({ id: 'not_eaten', classes: ['sign'], required: true, parts })
+    }
+    // Foods by name.
+    const firsts = new Map<string, number>()
+    const tally = new Map<string, number>()
+    for (const e of entries) {
+      const k = e.meal?.foodKey
+      const name = k ? nameOf(e.meal!.food) : null
+      if (!k || !name) continue
+      foodNames.set(k, name)
+      if (!firsts.has(k)) firsts.set(k, dayOf(e))
+      if (dayOf(e) >= mealsIx) tally.set(k, (tally.get(k) ?? 0) + 1)
+    }
+    ;[...tally].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3).forEach(([k], i) => {
+      const src: Src = { what: 'food', food: k, ...span(mealsIx, todayIx) }
+      facts.push({ id: `food_${i + 1}`, classes: ['food'], parts: [{ t: `${foodNames.get(k)}, logged ` }, { t: plural(n(src), 'time', 'times'), n: n(src), src }, { t: ` ${mealsWhen}` }] })
+    })
+    ;[...firsts].filter(([, d]) => d >= startIx + RECENT_DAYS).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3).forEach(([k, d], i) => {
+      facts.push({ id: `new_food_${i + 1}`, classes: ['food'], week: key(weekOf(d)), title: 'A food first logged', parts: [{ t: `${foodNames.get(k)}, first logged on ${say(d)}` }] })
+    })
+  }
+
+  // Medicines: doses are logged, never "taken" (the page's own rule).
+  const drugs = new Map<string, { name: string; first: number }>()
+  for (const e of entries) {
+    const name = e.dose ? nameOf(e.dose.drug) : null
+    if (e.dose && name && !drugs.has(e.dose.drugKey)) drugs.set(e.dose.drugKey, { name, first: dayOf(e) })
+  }
+  ;[...drugs].sort((a, b) => b[1].first - a[1].first || (a[0] < b[0] ? -1 : 1)).slice(0, 4).forEach(([k, d], i) => {
+    const of = (kind: 'logged' | 'short' | 'unmarked'): Src => ({ what: 'doses', drug: k, kind, ...span(d.first, todayIx) })
+    const parts: Part[] = [{ t: `${d.name}, ` }, { t: `${plural(n(of('logged')), 'dose', 'doses')} logged`, n: n(of('logged')), src: of('logged') }, { t: ` since ${say(d.first)}` }]
+    if (n(of('short')) > 0) parts.push({ t: ', ' }, { t: `${count(n(of('short')))} not given in full`, n: n(of('short')), src: of('short') })
+    if (n(of('unmarked')) > 0) parts.push({ t: ', ' }, { t: `${count(n(of('unmarked')))} unconfirmed`, n: n(of('unmarked')), src: of('unmarked') })
+    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts })
+    facts.push({ id: `medicine_${i + 1}_start`, classes: ['medicine'], week: key(weekOf(d.first)), title: 'A medicine first logged', parts: [{ t: `${d.name}, first logged on ${say(d.first)}` }] })
+  })
+
+  // Trials: the app's one rule for when an unclosed trial stops being believed.
+  const trials = trialDays(rec.trials, todayIx)
+  trials.slice(-2).forEach((t, i) => {
+    const when = t.closed ? `from ${range(t.first, t.last!)}` : t.last !== null && t.last < todayIx ? `from ${say(t.first)}, with no end recorded` : `since ${say(t.first)}`
+    facts.push({
+      id: `trial_${i + 1}`, classes: ['trial'], parts: [{ t: `the ${t.name} ${when}` }],
+      ...(t.first >= startIx ? { week: key(weekOf(t.first)), title: 'The trial starts' } : {}),
+    })
+  })
+
+  // Weight: always the last two together, each with its day. One is a number, not a line.
+  if (!held.has('weight')) {
+    const weighed = entries.filter((e) => e.type === 'weight_check' && typeof e.kg === 'number').slice(-2).reverse()
+    if (weighed.length === 2) {
+      const [b, a] = weighed
+      facts.push({
+        id: 'weight', classes: ['sign'],
+        parts: [{ t: `${kgToLbs(b.kg!)} lb on ${say(dayOf(b))}`, src: { what: 'entry', id: b.id } }, { t: ' and ' },
+          { t: `${kgToLbs(a.kg!)} lb on ${say(dayOf(a))}`, src: { what: 'entry', id: a.id } }, { t: ', the last two weigh-ins' }],
+      })
+    }
+  }
+
+  // Notes, newest first. None at all beside a warning about eating: "had all her dinner" would
+  // contradict it, and no word list can be trusted to catch every way of saying so.
+  if (!held.has('eating')) {
+    let i = 0
+    for (const e of [...entries].reverse()) {
+      if (i >= MAX_NOTES) break
+      if (held.has(`sign:${e.type}`) || !quotable(e.note)) continue
+      const words = e.note.trim()
+      const classes: FactClass[] = []
+      if (e.type in SIGNS) classes.push('sign')
+      if (e.type === 'meal' || FOOD_WORDS.test(words) || [...foodNames.values()].some((f) => words.toLowerCase().includes(f.toLowerCase()))) classes.push('food')
+      if (e.type === 'medication' || DRUG_WORDS.test(words) || [...drugs.values()].some((d) => words.toLowerCase().includes(d.name.toLowerCase()))) classes.push('medicine')
+      const about = e.type in SIGNS ? `about ${e.type === 'lethargy' ? 'lethargy' : `${/^[aeiou]/.test(SIGNS[e.type][0]) ? 'an' : 'a'} ${SIGNS[e.type][0]}`} ` : ''
+      facts.push({
+        id: `note_${++i}`, classes, quote: { event_id: e.id, quote: words },
+        parts: [{ t: `“${words}”`, src: { what: 'entry', id: e.id } }, { t: ` ${about}on ${say(dayOf(e))}` }],
+      })
+    }
+  }
+
+  const stretches = chaptersOf(rec.exams, trials, startIx, todayIx, today)
+  // Each chapter's one most logged food. Offered as a name only where chapters differ in it: the
+  // same food over every chapter names none of them.
+  const topFood = stretches.map(([a, b]) => {
+    const by = new Map<string, number>()
+    for (const e of entries) {
+      const k = e.meal?.foodKey
+      if (k && foodNames.has(k) && dayOf(e) >= a && dayOf(e) <= b) by.set(k, (by.get(k) ?? 0) + 1)
+    }
+    const [first, second] = [...by].sort((x, y) => y[1] - x[1])
+    return first && first[1] >= 5 && first[1] !== second?.[1] ? first[0] : null
+  })
+  const foodsDiffer = new Set(topFood.filter((k) => k !== null)).size > 1
+  const chapters = stretches.map(([a, b], i): Chapter => {
+    const id = `c${i + 1}`
+    const names: Fact[] = []
+    const food = topFood[i]
+    if (foodsDiffer && food !== null) names.push({ id: `${id}_food`, classes: ['food'], parts: [{ t: foodNames.get(food)! }] })
+    const started = [...drugs.values()].filter((d) => d.first >= a && d.first <= b)
+    if (started.length === 1) names.push({ id: `${id}_medicine`, classes: ['medicine'], parts: [{ t: started[0].name }] })
+    const t = trials.find((t) => t.first <= a && (t.last === null || t.last >= b))
+    if (t) names.push({ id: `${id}_trial`, classes: ['trial'], parts: [{ t: `the ${t.name}` }] })
+    return { id, from: key(a), to: key(b), names }
+  })
+
+  return { ok: true, sheet: { petName: nameOf(rec.petName, 40) ?? 'your pet', sex: rec.sex, today, facts, chapters } }
+}
+
+interface TrialDays { first: number; last: number | null; closed: boolean; name: string }
+
+function trialDays(trials: readonly Trial[], todayIx: number): TrialDays[] {
+  const out: TrialDays[] = []
+  for (const t of trials) {
+    const first = localDayIndexOf(t.startedAt)
+    if (first === null || first > todayIx) continue
+    // An end after `today` had not happened yet when these facts were true.
+    const ended = t.endedAt ? localDayIndexOf(t.endedAt) : null
+    const closed = ended !== null && ended <= todayIx
+    const last = closed ? ended : trialEffectiveEndDayIndex(t)
+    if (last !== null && last < first) continue
+    const protein = nameOf(t.protein, 30)
+    out.push({ first, last, closed, name: protein ? `${protein.toLowerCase()} trial` : 'diet trial' })
+  }
+  return out.sort((a, b) => a.first - b.first)
+}
+
+/** The page's chapters (`lib/recordChapters.ts`, whose imports this runtime can't load): a break
+ *  at each exam, each trial's first day and the day after its last; two within 14 days become
+ *  the later; at most six. The page matches a name to a chapter by its two dates and keeps its
+ *  plain name on a mismatch, so a drift costs a name and never misplaces one. */
+function chaptersOf(exams: readonly string[], trials: readonly TrialDays[], startIx: number, todayIx: number, today: string): [number, number][] {
+  const past: number[] = []
+  for (let d = latestVisitBefore(exams, today); d !== null; d = latestVisitBefore(exams, d)) past.push(localDayIndexOf(d)!)
+  const candidates = [...past, ...trials.map((t) => t.first), ...trials.flatMap((t) => (t.last === null ? [] : [t.last + 1]))]
+    .filter((d) => d > startIx && d <= todayIx).sort((a, b) => b - a)
+  const breaks: number[] = []
+  for (const d of candidates) if (breaks.length === 0 || d + MERGE_WITHIN_DAYS < breaks[0]) breaks.unshift(d)
+  const starts = [startIx, ...breaks]
+  const out = starts.map((s, i): [number, number] => [s, i + 1 < starts.length ? starts[i + 1] - 1 : todayIx])
+  if (out.length <= MAX_CHAPTERS) return out
+  const kept = out.slice(-(MAX_CHAPTERS - 1))
+  return [[startIx, kept[0][0] - 1], ...kept]
+}
+
+// ── Out of date ──────────────────────────────────────────────────────────────────
+
+/** Did something happen after `asOfMs` that an answer written then would now hide? A new sign, a
+ *  meal left, or a weigh-in. Ordinary entries don't take an answer down. */
+export function newerSign(rec: PetRecord, asOfMs: number, nowMs: number): boolean {
+  return rec.entries.some((e) => e.ms > asOfMs && e.ms <= nowMs && (e.type in SIGNS || e.type === 'weight_check' || isUneaten(e)))
+}
+
+/** The visit and trials an answer speaks from. "Since the last visit" is false after the next one. */
+export function contextOf(rec: PetRecord, ms: number, tz: string): string {
+  const todayIx = localDayIndex(ms, tz)
+  return JSON.stringify([latestVisitBefore(rec.exams, dayKeyFromIndex(todayIx)), trialDays(rec.trials, todayIx).map((t) => [t.first, t.closed ? t.last : null, t.last !== null && t.last < todayIx])])
+}

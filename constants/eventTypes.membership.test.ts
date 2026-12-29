@@ -657,6 +657,22 @@ const WALK: WalkRow[] = [
     },
     check_in: { now: false, decision: 'NO — a look is never a concern (the CHECK row above).' },
   },
+  {
+    list: 'SIGNS (supabase/functions/summarize-record/facts.ts)',
+    governs: 'which signs Record\'s written summary may count and name (CUL-3338): the page\'s own set, SYMPTOM_TYPES, so a sentence never counts a sign the page has no view for. Held equal to it below',
+    read: () => scan('supabase/functions/summarize-record/facts.ts', 'export const SIGNS', '\n}'),
+    cough: { now: true, decision: 'YES — Record has a view for it.' },
+    sneeze: { now: true, decision: 'YES — it shares the cough view; the summary counts the two apart, as the page\'s caption does.' },
+    check_in: { now: false, decision: 'NO — a look is never sent to a model (T-8), and its parent entry is left out of the query.' },
+  },
+  {
+    list: 'SIGN_DOMAINS (supabase/functions/summarize-record/facts.ts)',
+    governs: 'which signs\' facts a live safety warning takes away from the summary under it (Q-1 A). Takes away only, never a count. A sign with no row here means no summary at all',
+    read: () => scan('supabase/functions/summarize-record/facts.ts', 'const SIGN_DOMAINS', '\n}'),
+    cough: { now: true, decision: 'YES — a cough warning takes coughs and sneezes: they are one view, so a sentence on either stands beside the other.' },
+    sneeze: { now: true, decision: 'YES — the same view.' },
+    check_in: { now: false, decision: 'NO — no warning is about a look.' },
+  },
 ];
 
 describe('membership walk (HR-6) — every list decided, current state == decided state', () => {
@@ -694,7 +710,16 @@ describe('membership walk (HR-6) — every list decided, current state == decide
     // −1 (CUL-1071 / D2-8): TREND_SYMPTOM_TYPES, deleted with Home's Trend card.
     // +1 (CUL-1429): SIGN_WORDS, Ask's zero screen (lib/careClaimScreens.ts).
     // +1 (CUL-2289 / VR2-9): the v2 report's skin and GI trial signs (v2Predicates.ts).
-    expect(WALK).toHaveLength(27);
+    // +2 (CUL-3338): Record's written summary, its signs and what a warning takes away.
+    expect(WALK).toHaveLength(29);
+  });
+});
+
+describe('Record\u2019s written summary counts exactly the signs the page has a view for (CUL-3338)', () => {
+  it('SIGNS equals SYMPTOM_TYPES', () => {
+    const src = readFileSync(join(__dirname, '..', 'supabase/functions/summarize-record/facts.ts'), 'utf8');
+    const block = src.slice(src.indexOf('export const SIGNS'), src.indexOf('\n}', src.indexOf('export const SIGNS')));
+    expect([...block.matchAll(/^ {2}(\w+): \[/gm)].map((m) => m[1]).sort()).toEqual([...SYMPTOM_TYPES].sort());
   });
 });
 
