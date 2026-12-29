@@ -4,7 +4,7 @@
 // THE DAY UNDER THE MARKER LIVES HERE, not on the page: it changes many times a second while
 // the list scrolls or a finger drags, and all it redraws is the caption. The chart's own props
 // never change with it, so the chart does not draw again; the list never hears of it.
-import { useCallback, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import { theme } from '../../constants/theme';
 import { useNamedChapters, useWrittenByAi } from '../../hooks/useRecordSummary';
@@ -15,6 +15,7 @@ import type { RecordChartInput } from '../../lib/recordChart';
 import type { LookPetContext } from '../../lib/lookDisplay';
 import type { RecordView } from '../../lib/recordViews';
 import { captionOf } from '../../lib/recordWeeks';
+import { useRecordSummaryStore } from '../../store/recordSummaryStore';
 import { ThemedText } from '../ui/ThemedText';
 import { ChartNote } from './ChartNote';
 import { ChartThread } from './ChartThread';
@@ -83,8 +84,17 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, ref }: Props)
     [notes, onSettle],
   );
 
-  if (weeks.length === 0) return null;
   const note = notes.find((n) => n.week === noted) ?? null;
+  const open = note !== null;
+  // The summary steps aside for it, as it does for the entries.
+  useEffect(() => {
+    if (!open) return undefined;
+    const { setNoted: say } = useRecordSummaryStore.getState();
+    say(true);
+    return () => say(false);
+  }, [open]);
+
+  if (weeks.length === 0) return null;
   // Room for it under every chapter once any has it, so a drag never moves the chart.
   const aside = chapters.some((c) => c.aside !== undefined) && view.found === undefined;
   const held = day < first ? first : day > last ? last : day;

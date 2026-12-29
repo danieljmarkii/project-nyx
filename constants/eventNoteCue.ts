@@ -88,8 +88,8 @@ function printCue(type: string | null): string {
 
 /**
  * The line under an entry's note box. `aiReads` is `useNoteAiReads`: true while a feature that
- * reads notes is on for the account and the owner has said yes to it, 'unsure' when that answer
- * could not be read.
+ * reads notes is on for the account and the owner has said yes to it, 'unsure' until that answer
+ * is read.
  */
 export function eventNoteCue(type: string | null, aiReads: boolean | 'unsure' = false): string {
   if (aiReads === false) return printCue(type);

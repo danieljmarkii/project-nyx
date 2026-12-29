@@ -22,8 +22,11 @@ jest.mock('../../lib/recordReading', () => ({
     return mockLands ? mockRow : null;
   },
 }));
-let mockBoundary: 'fails' | null = null;
-jest.mock('../../lib/aiConsent', () => ({ fetchAiConsent: async () => (mockBoundary === 'fails' ? { status: 'error' } : { status: 'ok', row: null }) }));
+let mockBoundary: 'fails' | 'throws' | null = null;
+jest.mock('../../lib/aiConsent', () => ({ fetchAiConsent: async () => {
+  if (mockBoundary === 'throws') throw new Error('x');
+  return mockBoundary === 'fails' ? { status: 'error' } : { status: 'ok', row: null };
+} }));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
@@ -148,6 +151,22 @@ describe('whether AI may read a note', () => {
     useRecordReadingStore.getState().reset();
     mockRow = 'fails';
     expect(await reads()).toBe('unsure');
+  });
+  it('is unsure while the answer is still being read, and after AI reading’s own read throws', async () => {
+    const { result } = renderHook(() => useNoteAiReads());
+    expect(result.current).toBe('unsure');
+    await settle();
+    expect(result.current).toBe(false);
+    jest.spyOn(console, 'error').mockImplementationOnce(() => {});
+    useAiConsentStore.getState().reset();
+    useRecordReadingStore.getState().reset();
+    mockRow = row(true);
+    mockBoundary = 'throws';
+    expect(await reads()).toBe('unsure');
+    expect(useRecordReadingStore.getState().row).toEqual(row(true));
+    mockBoundary = null;
+    mockFlags = {};
+    expect(await reads()).toBe(false);
   });
   it('is unsure too when AI reading’s own answer could not be read, with or without a yes to this', async () => {
     mockBoundary = 'fails';

@@ -1,8 +1,9 @@
 import { create } from 'zustand';
-import type { AiConsentSource } from '../lib/aiConsent';
+import type { AiConsentRead, AiConsentSource } from '../lib/aiConsent';
 import type { AiConsentRow } from '../lib/aiConsentTypes';
 import { fetchRecordReading, writeRecordReading } from '../lib/recordReading';
-import { cachedAiConsent, loadAiConsent } from './aiConsentStore';
+import { cachedAiConsent } from './aiConsentState';
+import { loadAiConsent } from './aiConsentStore';
 import { useAuthStore } from './authStore';
 import { useRecordSummaryStore } from './recordSummaryStore';
 
@@ -32,11 +33,22 @@ export const useRecordReadingStore = create<RecordReadingState>((set) => ({
 let writes = 0;
 const isCurrent = (userId: string): boolean => useAuthStore.getState().user?.id === userId;
 
+/** AI reading's own answer, where nothing has read it yet. A throw there never loses this one. */
+async function boundaryOf(userId: string): Promise<AiConsentRead | null> {
+  if (cachedAiConsent(userId) !== undefined) return null;
+  try {
+    return await loadAiConsent(userId);
+  } catch (e) {
+    console.error('[record] AI reading could not be read:', e);
+    return { status: 'error' };
+  }
+}
+
 export async function loadRecordReading(userId: string): Promise<void> {
   const began = writes;
   const [read, boundary] = await Promise.all([
     fetchRecordReading(userId),
-    cachedAiConsent(userId) === undefined ? loadAiConsent(userId) : null,
+    boundaryOf(userId),
   ]);
   if (isCurrent(userId)) useRecordReadingStore.setState({ boundaryUnread: boundary?.status === 'error' });
   if (!isCurrent(userId) || writes !== began) return;

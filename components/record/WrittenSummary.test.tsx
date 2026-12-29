@@ -83,7 +83,8 @@ jest.mock('../../hooks/useRecordSummary', () => {
 });
 // The gaps' own statement spans every queue; the entries' one is all these tests move.
 jest.mock('../../lib/ask', () => ({ readRecordGaps: async () => ({ unsentRows: mockRaw.prepare('SELECT COUNT(*) AS n FROM events WHERE synced = 0').get().n > 0, refusedRows: false }) }));
-const mockNavigation = { isFocused: () => true, addListener: () => () => {} };
+let mockFocused = true;
+const mockNavigation = { isFocused: () => mockFocused, addListener: () => () => {} };
 jest.mock('expo-router', () => {
   const React = require('react');
   return {
@@ -104,7 +105,7 @@ jest.mock('expo-sqlite', () => ({
   }),
 }));
 
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { RECORD_READING_COPY_VERSION } from '../../constants/aiConsentCopy';
@@ -212,6 +213,7 @@ const anyAi = () => /AI/.test(tree());
 beforeEach(async () => {
   await seed();
   mockFlags = { record_ai: true };
+  mockFocused = true;
   mockAbsent = false;
   mockConsent = { ai_boundary: YES(), record_reading: YES() };
   mockSignal = signal();
@@ -428,6 +430,40 @@ describe('what is on the page', () => {
     expect([has('record-summary-tuck'), has('record-summary-below')]).toEqual([true, false]);
   });
 
+  it('the rest scrolls with its line on cause still under it', async () => {
+    const cause = 'It doesn’t show the food was the cause.';
+    mockRead = served({ ...ANSWER(), more: [...ANSWER().more, [{ t: cause }]] });
+    await open();
+    expect(shown('record-summary')).not.toContain(cause);
+    fireEvent.press(screen.getByTestId('record-summary-more'));
+    expect(shown('record-summary')).toContain(cause);
+    expect(shown('record-summary-rest')).toContain('Yellow with foam');
+    expect(shown('record-summary-rest')).not.toContain(cause);
+  });
+
+  it.each([[300, 154, 0], [108, 154, 54], [68, 154, 94]])('with %i of entries, a note %i tall rises %i, so its line on cause is on the screen', async (room, tall, rise) => {
+    mockRead = served({ ...ANSWER(), notes: [{ ...ANSWER().notes[0], caveat: 'It doesn’t show the food was the cause.' }] });
+    await open();
+    lay('record-list', room);
+    for (let i = 0; i < 9 && !has('record-chart-note'); i++) {
+      act(() => { fireEvent(screen.getByTestId('record-chart'), 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } }); });
+      await settle();
+    }
+    // The summary gives it its room, and takes it back when the note is closed.
+    expect(useRecordSummaryStore.getState().noted).toBe(true);
+    lay('record-chart-note-place', 200);
+    lay('record-chart-note', tall);
+    const style = StyleSheet.flatten(screen.getByTestId('record-chart-note').props.style);
+    // 8pt kept clear under it.
+    expect(style).toMatchObject({ maxHeight: room - 8 + 200, transform: [{ translateY: -rise }] });
+    // The scroller holds the sentence only.
+    const sentence = screen.getByTestId('record-chart-note').children[0] as unknown as Node;
+    expect(textOf(sentence)).not.toContain('It doesn’t show');
+    expect(shown('record-chart-note')).toContain('It doesn’t show the food was the cause.');
+    fireEvent.press(screen.getByTestId('record-chart-note-close'));
+    expect(useRecordSummaryStore.getState().noted).toBe(false);
+  });
+
   it('steps aside off All, and once the entries are scrolled', async () => {
     await open();
     fireEvent.press(screen.getByTestId('record-view-vomit'));
@@ -523,9 +559,12 @@ describe('when it is read, and when it goes', () => {
     await open();
     expect(useRecordSummaryStore.getState().slot).not.toBeNull();
     mockRead = () => new Promise(() => {});
+    // Settings stands over Record, so Record is not in view when this is given.
+    mockFocused = false;
     act(() => useAiConsentStore.getState().setRow('u', { granted: false, copyVersion: '', source: 'settings', decidedAt: '' }));
     await settle();
     expect(useRecordSummaryStore.getState().slot).toBeNull();
+    mockFocused = true;
     act(() => useAiConsentStore.getState().setRow('u', { granted: true, copyVersion: '', source: 'settings', decidedAt: '' }));
     await settle();
     expect(has('record-summary')).toBe(false);

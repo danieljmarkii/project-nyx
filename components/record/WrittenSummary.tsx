@@ -26,7 +26,7 @@ import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useHeldReading, useRecordReading } from '../../hooks/useRecordReading';
 import { useKeepSummary, useWrittenByAi } from '../../hooks/useRecordSummary';
 import { recordDay } from '../../lib/recordDates';
-import { textOf, type Drawn, type DrawnSeg } from '../../lib/recordSummary';
+import { isCauseLine, textOf, type Drawn, type DrawnSeg } from '../../lib/recordSummary';
 import type { RecordView } from '../../lib/recordViews';
 import { toLocalDayKey } from '../../lib/utils';
 import { useAuthStore } from '../../store/authStore';
@@ -58,7 +58,7 @@ export function WrittenSummary(props: Props) {
 
 function Summary({ petId, view }: Props) {
   const enough = useKeepSummary(petId, useRecordReading(true).state === 'granted');
-  const tucked = useRecordSummaryStore((s) => s.tucked);
+  const tucked = useRecordSummaryStore((s) => s.tucked || s.noted);
   const below = useRecordSummaryStore((s) => s.below);
   const piece = usePiece(petId, enough);
   if (view.kind !== 'all' || piece === null || below === piece.name) return null;
@@ -159,20 +159,25 @@ function Words({ petId, drawn, at }: { petId: string; drawn: Drawn; at: Place })
   const rest = useRef<ScrollViewInstance>(null);
   const line = joined(drawn.summary);
   const date = recordDay(drawn.asOfDay, toLocalDayKey(new Date())) ?? drawn.asOfDay;
-  const more = drawn.more.map((l, i) => (
+  const part = (l: readonly DrawnSeg[], i: number) => (
     <View key={i} style={styles.more}>
       <SummaryText petId={petId} line={l} size="note" />
     </View>
-  ));
+  );
+  // Kept out of the scroller: a food can't be read there with what it doesn't show out of sight.
+  const last = drawn.more.length - 1;
+  const cause = last >= 0 && isCauseLine(drawn.more[last]);
+  const more = (cause ? drawn.more.slice(0, last) : drawn.more).map(part);
   return (
     <View style={styles.words} testID="record-summary">
       <ThemedText style={styles.head} accessibilityRole="header">{WRITTEN_BY_AI}</ThemedText>
       <SummaryText petId={petId} line={line} size={textOf(line).length > LONG ? 'note' : 'summary'} />
       {!open ? null : at === 'below' ? more : (
-        <ScrollView ref={rest} style={styles.rest} onLayout={() => rest.current?.flashScrollIndicators()} nestedScrollEnabled persistentScrollbar>
+        <ScrollView ref={rest} style={styles.rest} onLayout={() => rest.current?.flashScrollIndicators()} nestedScrollEnabled persistentScrollbar testID="record-summary-rest">
           {more}
         </ScrollView>
       )}
+      {open && cause ? part(drawn.more[last], last) : null}
       <View style={styles.foot}>
         <ThemedText style={styles.stamp}>{`Written ${date}`}</ThemedText>
         {drawn.more.length > 0 ? (

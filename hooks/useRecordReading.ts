@@ -48,5 +48,6 @@ export function useNoteAiReads(): boolean | 'unsure' {
   const record = useAllowlistFlag('record_ai');
   const ask = useAllowlistFlag('ask_enabled');
   const { state } = useRecordReading(record || ask);
-  return state === 'unread' ? 'unsure' : state === 'granted';
+  // Unsure while it is still being read, too: a slow connection must not hide the line.
+  return (record || ask) && (state === 'unread' || state === 'loading') ? 'unsure' : state === 'granted';
 }

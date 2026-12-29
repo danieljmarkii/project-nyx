@@ -4,6 +4,9 @@
 // phone: every number printed is exactly how many entries a tap on it opens, and any change that
 // makes one untrue takes the whole answer down.
 
+import * as fs from 'fs';
+import * as path from 'path';
+
 const mockInvoke = jest.fn();
 jest.mock('./supabase', () => ({ supabase: { functions: { invoke: (...a: unknown[]) => mockInvoke(...a) } } }));
 let mockZone: string | null = 'America/New_York';
@@ -14,7 +17,7 @@ import { ANSWER_VERSION as SERVER_VERSION, checkDraft } from '../supabase/functi
 import type { RecordView } from './recordViews';
 import { MAX_AGE_MS, type Entry } from './recordSummaryEntries';
 import type { SummaryEntry } from './recordSummaryReads';
-import { ANSWER_VERSION, cellsOf, decodeAnswer, drawnOf, enoughToWrite, namedChapters, notesOn, readSummary, textOf, writeSummary, type Answer, type Drawn, type Seg } from './recordSummary';
+import { ANSWER_VERSION, cellsOf, decodeAnswer, drawnOf, enoughToWrite, namedChapters, notesOn, readSummary, isCauseLine, textOf, writeSummary, type Answer, type Drawn, type Seg } from './recordSummary';
 
 // By `require`: what it imports for types has none here.
 type Rating = { rating?: string | null; treat?: boolean };
@@ -241,4 +244,12 @@ it('a line is cut between words, a tapped run stays whole, and the comma after i
   const line = [{ t: 'Nyx had ' }, { t: '6 vomits', opens }, { t: ', and ' }, { t: '16', opens }, { t: ' before.' }];
   expect(cellsOf(line).map((c) => c.pieces.map((p) => p.t).join('|'))).toEqual(['Nyx', 'had', '6 vomits|,', 'and', '16', 'before.']);
   expect(textOf(line)).toBe('Nyx had 6 vomits, and 16 before.');
+});
+
+it('knows every line on cause the server can write', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../supabase/functions/summarize-record/check.ts'), 'utf8');
+  const lines = [.../CAUSE_LINE: [^{]*\{([^}]*)\}/.exec(source)![1].matchAll(/: '([^']+)'/g)].map((m) => m[1]);
+  expect(lines).toHaveLength(4);
+  for (const t of lines) expect(isCauseLine([{ t }])).toBe(true);
+  expect(isCauseLine([{ t: 'Nyx had 6 vomits.' }])).toBe(false);
 });

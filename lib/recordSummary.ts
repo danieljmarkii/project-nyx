@@ -315,4 +315,7 @@ export function cellsOf(line: readonly DrawnSeg[]): Cell[] {
   return cells;
 }
 
+/** The server's own line on cause (`check.ts` CAUSE_LINE), which ends the part it belongs to. */
+export const isCauseLine = (line: readonly DrawnSeg[]): boolean => /^It doesn’t show .+ was the cause\.$/.test(textOf(line));
+
 export const textOf = (line: readonly DrawnSeg[]): string => line.map((s) => s.t).join('');

@@ -8,6 +8,7 @@ import { agedOut } from '../lib/recordSummaryEntries';
 import { readSummaryEntries } from '../lib/recordSummaryReads';
 import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
 import { toLocalDayKey } from '../lib/utils';
+import { useAiConsentStore } from '../store/aiConsentState';
 import { useEventStore } from '../store/eventStore';
 import { usePetStore } from '../store/petStore';
 import { useRecordSummaryStore, type SummarySlot } from '../store/recordSummaryStore';
@@ -23,6 +24,12 @@ import { useHeldReading } from './useRecordReading';
 usePetStore.subscribe(({ pets }) => {
   const { slot, clear } = useRecordSummaryStore.getState();
   if (slot !== null && !pets.some((p) => p.id === slot.petId)) clear();
+});
+
+// So does a no to AI reading, which is only ever given in Settings, over an unfocused Record: the
+// server has deleted its copy, and a later yes must not show this one.
+useAiConsentStore.subscribe(({ row }) => {
+  if (row?.granted === false) useRecordSummaryStore.getState().clear();
 });
 
 /** The Signal this phone last read for the pet, by when it was built, and what the clock alone has

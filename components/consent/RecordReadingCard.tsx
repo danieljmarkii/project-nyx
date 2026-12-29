@@ -3,7 +3,8 @@
 // taken back.
 //
 // WHO SEES IT. An account with `record_ai`, and any account with a yes already on file, flag or
-// no flag: a yes can always be withdrawn. Nobody else, so it asks no one the trial has not
+// no flag: a yes can always be withdrawn. Where the answer can't be read, anyone, as there may be
+// one behind it. Nobody else, so it asks no one the trial has not
 // reached. (Ask reads under the same yes, but having Ask is not by itself a reason to be asked:
 // the privacy policy has to name this first, CUL-3339's plan.)
 //
@@ -46,9 +47,9 @@ export function RecordReadingCard({ petName, boundaryOn }: { petName: string | n
 
   if (row === undefined) return null;
   if (row === 'unread') {
-    // Whatever the flag: there may be a yes behind it to take back.
     return (
       <Card>
+        <ThemedText style={styles.title} accessibilityRole="header">{RECORD_READING_SETTINGS_TITLE}</ThemedText>
         <ThemedText style={styles.body}>{SETTINGS_READ_FAILED}</ThemedText>
         <TouchableOpacity onPress={load} accessibilityRole="button" style={styles.linkWrap}>
           <ThemedText style={styles.link}>{SETTINGS_RETRY}</ThemedText>

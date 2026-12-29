@@ -30,6 +30,9 @@ interface RecordSummaryState {
   put: (slot: SummarySlot) => void;
   clear: () => void;
   setTucked: (tucked: boolean) => void;
+  /** A chart note is open, and wants the room the summary has. */
+  noted: boolean;
+  setNoted: (noted: boolean) => void;
   /** The entries' own height while nothing of this stands above them, or null before it is known. */
   room: number | null;
   /** The entries were laid out this tall. */
@@ -58,6 +61,8 @@ export const useRecordSummaryStore = create<RecordSummaryState>((set) => ({
   put: (slot) => set({ slot }),
   clear: () => set((s) => (s.slot === null ? s : { slot: null })),
   setTucked: (tucked) => set((s) => (s.tucked === tucked ? s : { tucked })),
+  noted: false,
+  setNoted: (noted) => set((s) => (s.noted === noted ? s : { noted })),
   room: null,
   above: 0,
   setAbove: (above) => set((s) => (s.above === above ? s : { above })),
@@ -70,5 +75,5 @@ export const useRecordSummaryStore = create<RecordSummaryState>((set) => ({
   askedAt: {},
   noteAsked: (petId, at) => set((s) => ({ askedAt: { ...s.askedAt, [petId]: at } })),
   allowed: () => set({ awaited: true, askedAt: {} }),
-  reset: () => set({ slot: null, tucked: false, room: null, above: 0, below: null, awaited: false, writing: false, askedAt: {} }),
+  reset: () => set({ slot: null, tucked: false, noted: false, room: null, above: 0, below: null, awaited: false, writing: false, askedAt: {} }),
 }));
