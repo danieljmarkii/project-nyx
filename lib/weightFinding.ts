@@ -8,7 +8,7 @@
 // NOTHING HERE IS ASSUMED PRESENT. The finding is read back from a cache, and one stored before a
 // field existed lacks it. A part that cannot be read is left out; the claim and the ask never are.
 
-import type { WeightLossFinding, WeightReadingPoint } from './signal';
+import type { SignalFinding, WeightLossFinding, WeightReadingPoint, WeightRecheckFinding } from './signal';
 import { kgToLbsNum } from './weightUnits';
 
 /** The claim when the two readings cannot both be named. */
@@ -36,7 +36,7 @@ function sourceOf(p: WeightReadingPoint | null | undefined): string | null {
 }
 
 /** "Weighed 8.1 lb on Nov 14, 2026, down from 9.7 lb on Jun 15, 2026". */
-export function weightHeadline(finding: WeightLossFinding): string {
+export function weightHeadline(finding: WeightLossFinding | WeightRecheckFinding): string {
   const latest = poundsOf(finding.latest);
   const high = poundsOf(finding.highBefore);
   // Two values that print the same, or the wrong way round, would deny the drop the engine found.
@@ -82,6 +82,35 @@ export function weightDetail(finding: WeightLossFinding): string | null {
   if (finding.latest?.confirmed === false) out.push('Weigh again this week');
   if (finding.planned === true) out.push('Faster or further than the weight plan allows');
   return out.length > 0 ? out.join('. ') : null;
+}
+
+/**
+ * The plain row's line (CUL-3463; W5's words in docs/clinical-ruling-sheet-2026-10-b.md Q4): one
+ * reading so far, where it was taken, and the request for a second. "Weigh again", never "weigh her
+ * again": the pet's sex may be unknown, and the raised row says it this way. No vet ask (W5).
+ */
+export function weightRecheckDetail(finding: WeightRecheckFinding): string {
+  const latestSource = sourceOf(finding.latest);
+  const highSource = sourceOf(finding.highBefore);
+  const out: string[] = [];
+  // Said only when the engine says it is true: over a steady fall it would play the loss down.
+  if (finding.loneLow === true) out.push(['One reading so far', latestSource].filter(Boolean).join(', '));
+  else if (latestSource !== null) out.push(`The latest was ${latestSource}`);
+  const high = [
+    highSource !== latestSource ? highSource : null,
+    finding.highBefore?.confirmed === false ? 'a single reading' : null,
+    enteredWords(finding.highBeforeEnteredDay),
+  ].filter((s): s is string => s !== null);
+  if (high.length > 0) out.push(`The earlier one was ${high.join(', ')}`);
+  const latestEntered = enteredWords(finding.latestEnteredDay);
+  if (latestEntered !== null) out.push(`The latest was ${latestEntered}`);
+  out.push('Weigh again this week to check');
+  return out.join('. ');
+}
+
+/** Either weight row: both open the list of readings, which is the screen that shows them. */
+export function isWeightFinding(finding: SignalFinding): finding is WeightLossFinding | WeightRecheckFinding {
+  return finding.type === 'weight_loss' || finding.type === 'weight_recheck';
 }
 
 /** The tier's own ask. A tier this build cannot read asks at the louder of the two. */

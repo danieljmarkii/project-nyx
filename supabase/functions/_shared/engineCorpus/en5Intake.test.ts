@@ -371,10 +371,7 @@ Deno.test('P3: 42 unrated servings in a week while weight falls: intake goes qui
       mealEvents: [],
       now: iso(nowMs),
       weight: {
-        // Each pair differs by a scale's jitter (10 to 60 g). Two readings equal to the gram
-        // never pair (lib/weightStory.ts EXACT_COPY_NEVER_PAIRS, ⚠ awaiting the PM's sign-off
-        // on CUL-1413): with that rule, a P3 cat whose owner saved the pre-filled low twice is
-        // silent in BOTH lanes unless the fall clears 0.6 kg. Stated here, reported on CUL-1136.
+        // Each pair differs by a scale's jitter (10 to 60 g).
         readings: [
           home(highKg, vomitMs - 70 * day),
           home(highKg + 0.01 + r() * 0.05, vomitMs - 63 * day),

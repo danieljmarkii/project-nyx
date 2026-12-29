@@ -428,6 +428,7 @@ const EVERY_TYPE: Record<InsightType, SignalFinding[]> = {
   reflection: [reflection()],
   trial_response: [trial()],
   weight_loss: [{ type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latestDay: '2026-11-14' }, { type: 'weight_loss', priorityClass: 'safety', tier: 'soft' }, { type: 'weight_loss', priorityClass: 'safety' }],
+  weight_recheck: [{ type: 'weight_recheck', priorityClass: 'insight', loneLow: true }, { type: 'weight_recheck', priorityClass: 'insight' }],
   stood_down: [stoodDown],
 };
 

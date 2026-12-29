@@ -103,7 +103,7 @@ import { dateTimeFormat, localDayIndex, localDayIndexOf, trialDayCounter } from 
 import { rateContrast } from '../../../lib/rateContrast.ts'
 // Engines v3 PR-19 (EN-8, CUL-1413): the weight lane's one predicate. Every weight surface calls
 // it (WG-1), so this lane never picks its own anchor or line.
-import { collapseWeighIns, weightStory, WEIGHT_RULES, type WeightReading, type WeightPlan, type WeightRow } from '../../../lib/weightStory.ts'
+import { weightStory, WEIGHT_RULES, type WeightReading, type WeightPlan, type WeightRow, type WeightStory } from '../../../lib/weightStory.ts'
 const WEIGHT_WINDOW_DAYS = WEIGHT_RULES.windowDays
 
 // The ONE symptom-episode collapse, shared with hooks/useTrend.ts (B-067/CUL-372).
@@ -860,6 +860,8 @@ export type InsightType =
   | 'symptom_burden'
   // Engines v3 PR-19 (EN-8, CUL-1413): a confirmed weight loss, the safety row with no paired sign.
   | 'weight_loss'
+  // CUL-3463 (W5): one weigh-in past the line. Asks for a second; never a warning.
+  | 'weight_recheck'
   | 'symptom_chronicity'
   | 'postprandial_timing'
   // Signals v2 (B-755 / CUL-7): the empty-stomach ≥6h lane (L1, the ⑤ mirror) and the
@@ -1429,33 +1431,46 @@ export interface SymptomBurdenFinding extends FindingBase {
 }
 
 /**
+ * What a weight card SAYS (spec §5.2, the one sentence every surface states): the latest reading
+ * and the highest reading before it in the window, each saying whether it is a single reading.
+ */
+interface WeightSentence {
+  latest: WeightRow['low']
+  highBefore: WeightRow['high']
+  /** Each reading's LOCAL calendar day ('YYYY-MM-DD', the owner's zone; UTC without one). */
+  latestDay: string
+  highBeforeDay: string
+  /**
+   * The LOCAL day a reading was typed in, only when that is `WEIGHT_LATE_ENTRY_DAYS` or more after
+   * the day it was taken (CUL-1414): an old weight typed from memory or a bill says so.
+   */
+  latestEnteredDay?: string
+  highBeforeEnteredDay?: string
+}
+
+/** CUL-3463: a drop that rests on one weigh-in. See `detectWeightRecheck`. */
+export interface WeightRecheckFinding extends FindingBase, WeightSentence {
+  type: 'weight_recheck'
+  priorityClass: 'insight'
+  /** "One reading so far" is true: nothing before it had come down (lib/weightStory.ts). */
+  loneLow: boolean
+  windowDays: number
+  associationalOnly: true
+}
+
+/**
  * Engines v3 PR-19 (EN-8, CUL-1413) — a confirmed weight loss (docs/nyx-weight-lane-requirements.md
  * §5, values ruled on docs/clinical-ruling-sheet-2026-10.md §2.3). Two readings and their dates,
  * each with its source; whether the higher one is a single reading; the tier the lines resolved.
  * No percentage reaches an owner (WG-4), no cause, no diagnosis. NEVER reassures: a steady or
  * rising weight emits nothing, and silence is not wellness (WG-7).
  */
-export interface WeightLossFinding extends FindingBase {
+export interface WeightLossFinding extends FindingBase, WeightSentence {
   type: 'weight_loss'
   priorityClass: 'safety'
   /** 'soft' asks "worth raising with your vet"; 'firm' "worth booking a vet visit". */
   tier: WeightRow['tier']
   basis: WeightRow['basis']
-  /**
-   * What the card SAYS (spec §5.2, the one sentence every surface states): the latest reading and
-   * the highest reading before it in the window, each saying whether it is a single reading.
-   */
-  latest: WeightRow['low']
-  highBefore: WeightRow['high']
-  /** Each sentence reading's LOCAL calendar day ('YYYY-MM-DD', the owner's zone; UTC without one). */
-  latestDay: string
-  highBeforeDay: string
-  /**
-   * The LOCAL day a sentence reading was typed in, only when that is `WEIGHT_LATE_ENTRY_DAYS` or
-   * more after the day it was taken (CUL-1414): an old weight typed from memory or a bill says so.
-   */
-  latestEnteredDay?: string
-  highBeforeEnteredDay?: string
   /** What the decision COMPARED: the confirmed (or W1-fix single) high and the confirmed low. */
   high: WeightRow['high']
   low: WeightRow['low']
@@ -2127,6 +2142,7 @@ export type Finding =
   | SymptomWorseningFinding
   | SymptomBurdenFinding
   | WeightLossFinding
+  | WeightRecheckFinding
   | SymptomChronicityFinding
   | PostprandialTimingFinding
   | EmptyStomachTimingFinding
@@ -6034,9 +6050,9 @@ export function detectBurden(
 //
 // A thin adapter over lib/weightStory.ts, which owns the anchor, the confirmation and the lines.
 // Dark by construction: the lane reads `input.weight` and nothing else, and the shell passes it
-// only while `engines_v3_en8` is on. Every species gets the rows (ruling sheet W8 = A). Only a
-// RAISED row emits (drop_confirmed / drop_firm). CUL-1390 W5's plain row for a single low reading is
-// ruled and not built: `drop_unconfirmed` still emits nothing here.
+// only while `engines_v3_en8` is on. Every species gets the rows (ruling sheet W8 = A). A raised
+// row (drop_confirmed / drop_firm) is `weight_loss`; `drop_unconfirmed` is `weight_recheck`, the plain
+// request for a second weigh-in (CUL-1390 W5, CUL-3463). Every other state emits nothing.
 
 /** The owner's calendar day for an instant, so the card's date matches the record's (UTC without a zone). */
 function localIsoDay(iso: string, timeZone: string | undefined): string {
@@ -6070,59 +6086,71 @@ function lateEntryDay(
   return (Date.parse(day) - Date.parse(taken)) / 86_400_000 >= WEIGHT_LATE_ENTRY_DAYS ? day : null
 }
 
-/**
- * An end of the sentence, saying "a single reading" only when it is one. The predicate leaves an
- * exact repeat unconfirmed (its pre-fill rule), so an owner who weighed twice and got the same
- * number was told it was one reading (CUL-1414). A repeat is the weigh-in right before or after,
- * on the same kind of scale, within the predicate's own 60 days and after any stand-down: an equal
- * weight from before the pet gained says nothing about today's. Words only: the row is decided.
- */
-function repeatedEnd(p: WeightLossFinding['latest'], weight: WeightLaneInput, nowMs: number): WeightLossFinding['latest'] {
-  if (p.confirmed) return p
-  const floor = Math.max(-Infinity, ...(weight.standDowns ?? []).map((iso) => Date.parse(iso)).filter((ms) => ms <= nowMs))
-  const counted = collapseWeighIns(weight.readings.filter((r) => {
-    const ms = Date.parse(r.occurredAt)
-    return r.source !== 'estimate' && r.kg > 0 && ms > floor && ms <= nowMs + WEIGHT_RULES.futureSlackMs
-  }))
-  const k = counted.findIndex((r) => r.occurredAt === p.occurredAt && r.kg === p.kg && r.source === p.source)
-  const repeats = (r: WeightReading | undefined) =>
-    r !== undefined && r.source === p.source && Math.round(r.kg * 1000) === Math.round(p.kg * 1000) &&
-    Math.abs(Date.parse(r.occurredAt) - Date.parse(p.occurredAt)) <= WEIGHT_RULES.agreeMaxDays * 86_400_000
-  return k >= 0 && (repeats(counted[k - 1]) || repeats(counted[k + 1])) ? { ...p, confirmed: true } : p
-}
-
-export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
-  if (!input.weight) return []
+/** The weight lane's story over the shell's record, or null when the lane is dark. */
+function weightStoryOf(input: DetectionInput): WeightStory | null {
+  if (!input.weight) return null
   const nowMs = Date.parse(input.now)
-  if (!Number.isFinite(nowMs)) return []
-  const story = weightStory({
+  if (!Number.isFinite(nowMs)) return null
+  return weightStory({
     readings: input.weight.readings,
     nowMs,
     dateOfBirth: input.weight.dateOfBirth,
     plans: input.weight.plans ?? [],
     standDowns: input.weight.standDowns ?? [],
   })
-  const row = story.row
+}
+
+/** The two readings a weight card says, each with its local day and, when typed in late, that day. */
+function weightSentence(says: WeightRow['says'], input: DetectionInput): WeightSentence {
+  const readings = input.weight?.readings ?? []
+  const latestEnteredDay = lateEntryDay(says.latest, readings, input.timezone)
+  const highBeforeEnteredDay = lateEntryDay(says.highBefore, readings, input.timezone)
+  return {
+    latest: says.latest,
+    highBefore: says.highBefore,
+    latestDay: localIsoDay(says.latest.occurredAt, input.timezone),
+    highBeforeDay: localIsoDay(says.highBefore.occurredAt, input.timezone),
+    ...(latestEnteredDay !== null ? { latestEnteredDay } : {}),
+    ...(highBeforeEnteredDay !== null ? { highBeforeEnteredDay } : {}),
+  }
+}
+
+export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
+  const row = weightStoryOf(input)?.row ?? null
   if (row === null) return []
-  const latestEnteredDay = lateEntryDay(row.says.latest, input.weight.readings, input.timezone)
-  const highBeforeEnteredDay = lateEntryDay(row.says.highBefore, input.weight.readings, input.timezone)
   return [
     {
       type: 'weight_loss',
       priorityClass: 'safety',
       tier: row.tier,
       basis: row.basis,
-      latest: repeatedEnd(row.says.latest, input.weight, nowMs),
-      highBefore: repeatedEnd(row.says.highBefore, input.weight, nowMs),
-      latestDay: localIsoDay(row.says.latest.occurredAt, input.timezone),
-      highBeforeDay: localIsoDay(row.says.highBefore.occurredAt, input.timezone),
-      ...(latestEnteredDay !== null ? { latestEnteredDay } : {}),
-      ...(highBeforeEnteredDay !== null ? { highBeforeEnteredDay } : {}),
+      ...weightSentence(row.says, input),
       high: row.high,
       low: row.low,
       mixedInstruments: row.mixedInstruments,
       planned: row.planned,
       juvenile: row.juvenile,
+      windowDays: WEIGHT_WINDOW_DAYS,
+      associationalOnly: true,
+    },
+  ]
+}
+
+/**
+ * CUL-3463 (CUL-1390 W5, ruled 2026-10-23): one reading past the line below a confirmed level. A
+ * request for a second weigh-in, not a warning: its own type and the insight class, so no reader of
+ * `weight_loss` (the report's band, Record's strip, the care state, the carry) can say it as one.
+ * The story is a raised row or this, never both. It leaves when a later weigh-in decides the drop.
+ */
+export function detectWeightRecheck(input: DetectionInput): WeightRecheckFinding[] {
+  const drop = weightStoryOf(input)?.unconfirmed
+  if (!drop) return []
+  return [
+    {
+      type: 'weight_recheck',
+      priorityClass: 'insight',
+      ...weightSentence(drop.says, input),
+      loneLow: drop.loneLow,
       windowDays: WEIGHT_WINDOW_DAYS,
       associationalOnly: true,
     },
@@ -8553,6 +8581,8 @@ export const DETECTOR_REGISTRY: Detector[] = [
   // Engines v3 PR-19 (EN-8, CUL-1413): the weight lane, safety class, silent unless the shell
   // hands it `input.weight` (only while `engines_v3_en8` is on). The vet report never passes it.
   { type: 'weight_loss', detect: detectWeightLoss },
+  // CUL-3463: the same lane's request for a second weigh-in, insight class, same gate.
+  { type: 'weight_recheck', detect: detectWeightRecheck },
   // Detector ⑦ (B-182). Live in detectSignals (PR 1), with its within-safety-band RANKING
   // (SAFETY_TYPE_ORDER: chronicity above worsening) and composition couplings — the
   // ③-suppression valve (§4.4) and same-symptom ④-suppression with firm-tier inheritance
@@ -8610,6 +8640,8 @@ function priorityBand(finding: Finding, ctx: PetContext): number {
   // ever leads when nothing louder exists, which is exactly the sub-floor state it is built for. Band 4
   // is the engine's lowest; nothing is dropped for it (§3 only protects safety), and in a data-rich pet
   // a louder card outranks it by construction.
+  // CUL-3463: below every safety row, and first of the rest, so the layout cap never drops it.
+  if (finding.type === 'weight_recheck') return 0.5
   if (finding.type === 'gap_shortening') return 4
   if (finding.type === 'reflection') return 3
   // The trial-response lane (L2, CUL-8) is the CONTEXT-LEAD insight for a diet-trial pet — it is the

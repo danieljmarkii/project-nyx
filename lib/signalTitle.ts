@@ -120,6 +120,7 @@ const TITLED: Record<SignalFinding['type'], true> = {
   incident_red_flag: true,
   intake_decline: true,
   weight_loss: true,
+  weight_recheck: true,
 };
 const TITLED_TYPES: ReadonlySet<string> = new Set(Object.keys(TITLED));
 
@@ -204,6 +205,7 @@ export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | n
       // The shipped name, a fact about the record.
       return stripNameLine(finding) ?? 'Signal';
     case 'weight_loss':
+    case 'weight_recheck':
       // The one title that says "down": the drop is this finding's whole claim, in the words the
       // spec gives it (docs/nyx-weight-lane-requirements.md §6.1), between two dated readings.
       return weightHeadline(finding);

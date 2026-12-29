@@ -1,7 +1,7 @@
 // CUL-1414: the weight warning's words, whole and with each field missing.
-import type { WeightLossFinding } from './signal';
+import type { WeightLossFinding, WeightRecheckFinding } from './signal';
 import { signalHomeLine } from './signalHomeLine';
-import { WEIGHT_DROP_UNREAD, weightAsk, weightDetail, weightHeadline } from './weightFinding';
+import { WEIGHT_DROP_UNREAD, weightAsk, weightDetail, weightHeadline, weightRecheckDetail } from './weightFinding';
 
 // Nyx's stored finding on 2026-12-29, with the day June's weight was typed in.
 const NYX: WeightLossFinding = {
@@ -70,5 +70,36 @@ describe('a finding with a part missing still warns (acceptance 6)', () => {
   });
   it('two weights that print the same never read as no drop', () => {
     expect(weightHeadline({ ...NYX, latest: { kg: 0.285 }, highBefore: { kg: 0.29 } })).toBe(WEIGHT_DROP_UNREAD);
+  });
+});
+
+describe('the request for a second weigh-in (CUL-3463)', () => {
+  const ONCE: WeightRecheckFinding = {
+    type: 'weight_recheck', priorityClass: 'insight', loneLow: true,
+    latest: { kg: 4.037, source: 'home_scale', confirmed: false },
+    highBefore: { kg: 4.491, source: 'home_scale', confirmed: true },
+    latestDay: '2026-09-20', highBeforeDay: '2026-08-04',
+  };
+  it('W5’s row, word for word, with no vet ask', () => {
+    expect(signalHomeLine(ONCE)).toEqual({
+      eyebrow: 'Weight',
+      headline: 'Weighed 8.9 lb on Sep 20, 2026, down from 9.9 lb on Aug 4, 2026',
+      count: 'One reading so far, on a home scale. Weigh again this week to check',
+      ask: null,
+    });
+  });
+  it('a fall already under way, or a finding that does not say, is not called one reading so far', () => {
+    for (const loneLow of [false, undefined, 'x' as never]) {
+      expect(weightRecheckDetail({ ...ONCE, loneLow })).toBe('The latest was on a home scale. Weigh again this week to check');
+    }
+  });
+  it('an earlier weight from the vet, or typed in late, says so', () => {
+    expect(weightRecheckDetail({ ...ONCE, highBefore: { kg: 4.491, source: 'clinic', confirmed: true }, highBeforeEnteredDay: '2026-09-01' }))
+      .toBe('One reading so far, on a home scale. The earlier one was at the vet, typed in on Sep 1, 2026. Weigh again this week to check');
+  });
+  it('with nothing but its type it still asks', () => {
+    expect(signalHomeLine({ type: 'weight_recheck', priorityClass: 'insight' })).toEqual({
+      eyebrow: 'Weight', headline: WEIGHT_DROP_UNREAD, count: 'Weigh again this week to check', ask: null,
+    });
   });
 });

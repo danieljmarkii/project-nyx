@@ -14,6 +14,7 @@
 
 import { strict as assert } from 'node:assert'
 import { kgToLbsNum, lbsToKg } from '../../../lib/weightUnits.ts'
+import { weightStory } from '../../../lib/weightStory.ts'
 import type { EngineFlags } from '../_shared/engineFlags.ts'
 import {
   assembleReport,
@@ -6343,6 +6344,20 @@ Deno.test('CUL-2026 — no weight flag where Home has none: the key off, or the 
   assert.ok(on.safetyFlags.some((f) => f.kind === 'weight_loss'))
 })
 
+Deno.test('CUL-3463: a drop on one weigh-in, which Home asks about, is never a finding on the report', () => {
+  const weighIns = losingWeighIns().slice(0, 3).map((w, i) => (i === 2 ? { ...w, weightKg: 4.7 } : w))
+  assert.equal(weightStory({
+    readings: weighIns.map((r) => ({ kg: r.weightKg, occurredAt: r.occurredAt, source: r.source! })), nowMs: Date.parse(NOW), dateOfBirth: '2019-04-01',
+  }).state, 'drop_unconfirmed')
+  const build = (engineFlags?: ReportInput['engineFlags']) => {
+    idSeq = 0
+    return assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: weighIns, weightHistory: weighIns, ...(engineFlags ? { engineFlags } : {}) }))
+  }
+  const snap = build(EN8)
+  assert.deepEqual(snap.safetyFlags, build().safetyFlags)
+  assert.ok(!JSON.stringify(snap).includes('weight_recheck'))
+})
+
 Deno.test('CUL-2027 — a past-ending window\'s checks run to the owner\'s local midnight, not UTC\'s', () => {
   const scopeIn = (timezone: string, endDate: string) =>
     resolveScope({ now: NOW, timezone, requestedWindow: { startDate: '2026-04-01', endDate }, vetVisits: [], dietTrials: [] })
@@ -6475,14 +6490,14 @@ Deno.test('CUL-2026 adv — as of a past window\'s end, a reading after it never
 })
 
 Deno.test('CUL-2026 adv 2 — a partial recovery after a past window never softens the window\'s firmer loss', () => {
-  // Firm 5.00 → 4.30 kg as of Jul 15; a recovery to 4.50 kg by Sep leaves today's card soft.
+  // Firm 5.00 → 4.30 kg as of Jul 15; a recovery to 4.60 kg by Sep leaves today's card soft.
   const weighIns: ReportWeightCheckInput[] = [
     { eventId: 'a', weightKg: 5.0, occurredAt: '2026-03-01T14:00:00Z', source: 'home_scale' },
     { eventId: 'b', weightKg: 5.0, occurredAt: '2026-03-08T14:00:00Z', source: 'home_scale' },
     { eventId: 'c', weightKg: 4.3, occurredAt: '2026-06-20T14:00:00Z', source: 'home_scale' },
     { eventId: 'd', weightKg: 4.3, occurredAt: '2026-06-27T14:00:00Z', source: 'home_scale' },
-    { eventId: 'e', weightKg: 4.5, occurredAt: '2026-09-20T14:00:00Z', source: 'home_scale' },
-    { eventId: 'f', weightKg: 4.5, occurredAt: '2026-09-27T14:00:00Z', source: 'home_scale' },
+    { eventId: 'e', weightKg: 4.6, occurredAt: '2026-09-20T14:00:00Z', source: 'home_scale' },
+    { eventId: 'f', weightKg: 4.6, occurredAt: '2026-09-27T14:00:00Z', source: 'home_scale' },
   ]
   idSeq = 0
   const snap = assembleReport(baseInput({

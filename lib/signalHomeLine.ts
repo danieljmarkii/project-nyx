@@ -33,7 +33,7 @@ import { localCallDay } from './callNowDated';
 import type { SignalScreenModel } from './signalScreen';
 import { hasSignalTitleRule, signalTitle } from './signalTitle';
 import type { SignalTrialWindow } from './signalWindows';
-import { weightAsk, weightDetail } from './weightFinding';
+import { isWeightFinding, weightAsk, weightDetail, weightRecheckDetail } from './weightFinding';
 
 export interface SignalHomeLine {
   /** A small line above the headline — the photo read's date, or "Weight". Null on every other type. */
@@ -202,6 +202,8 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
       return finding.daysBelowBaseline <= 1 ? 'Today' : `The last ${numWord(finding.daysBelowBaseline)} days`;
     case 'weight_loss':
       return weightDetail(finding);
+    case 'weight_recheck':
+      return weightRecheckDetail(finding);
     case 'incident_red_flag':
       // The headline and the eyebrow carry it: the phrase, the family and the date. PR-30a: a
       // call from a different read than the flagged photo carries that read's day here, so the
@@ -231,7 +233,7 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
 }
 
 function eyebrow(finding: SignalFinding): string | null {
-  if (finding.type === 'weight_loss') return 'Weight';
+  if (isWeightFinding(finding)) return 'Weight';
   if (finding.type !== 'incident_red_flag') return null;
   // The photo record's own day, the owner's local day like the sentence ("on September 22"),
   // the strip and the phone script (CUL-2232), so no surface disagrees with another by one.

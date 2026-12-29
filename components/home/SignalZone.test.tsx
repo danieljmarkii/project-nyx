@@ -787,6 +787,43 @@ describe('SignalZone — the weight warning (CUL-1414)', () => {
     expect(view.getByText(HEAD)).toBeTruthy();
   });
 
+  describe('the request for a second weigh-in (CUL-3463)', () => {
+    const recheck = {
+      rank: 0,
+      text: 'server sentence',
+      finding: {
+        type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-09-20', highBeforeDay: '2026-08-01', loneLow: true,
+        latest: { kg: 3.75, source: 'home_scale', confirmed: false }, highBefore: { kg: 4, source: 'home_scale', confirmed: true },
+      },
+    } as unknown as CachedFinding;
+
+    it('draws a plain row: no rail colour, no vet ask, the readings behind it, and the card keeps its vet door', async () => {
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [recheck] }));
+      const view = render(<SignalZone />);
+      await act(async () => {});
+      expect(view.getByText('Weighed 8.3 lb on Sep 20, 2026, down from 8.8 lb on Aug 1, 2026')).toBeTruthy();
+      expect(view.getByText('One reading so far, on a home scale. Weigh again this week to check')).toBeTruthy();
+      expect(view.queryByTestId('signal-row-ask')).toBeNull();
+      expect(StyleSheet.flatten(view.getByTestId('signal-row-rail').props.style).backgroundColor).toBe('transparent');
+      expect(view.getByTestId('signal-zone-vet-door')).toBeTruthy();
+      fireEvent.press(view.getByTestId('signal-row'));
+      expect(router.push).toHaveBeenLastCalledWith({ pathname: '/weight-history', params: { petId: 'pet-1' } });
+    });
+
+    it('is never celebrated as a first pattern', async () => {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'building' }));
+      const view = render(<SignalZone />);
+      await act(async () => {});
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [recheck] }));
+      await act(async () => {
+        view.rerender(<SignalZone />);
+      });
+      expect(view.queryByTestId('signal-arrival-wash')).toBeNull();
+      expect(announce).not.toHaveBeenCalledWith(arrivalAnnouncementCopy('Nyx'));
+    });
+  });
+
   it('one with nothing but its type still draws a warning', () => {
     mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [{ rank: 0, text: '', finding: { type: 'weight_loss', priorityClass: 'safety' } } as unknown as CachedFinding] }));
     const view = render(<SignalZone />);

@@ -23,6 +23,45 @@ const estimate = (kg: number, at: string): WeightReading => ({ kg, occurredAt: `
 const story = (readings: WeightReading[], extra: Partial<WeightStoryInput> = {}) =>
   weightStory({ readings, nowMs: NOW, dateOfBirth: ADULT, ...extra });
 
+describe('the request for a second weigh-in (CUL-3463, W5)', () => {
+  const near4 = [home(4.0, '2026-08-01'), home(3.98, '2026-08-20')];
+
+  it('the issue\'s own case: 4.0, 3.98, then 3.75 once, says both ends and that it is one reading', () => {
+    const s = story([...near4, home(3.75, '2026-09-20')]);
+    expect(s).toMatchObject({ state: 'drop_unconfirmed', row: null });
+    expect(s.unconfirmed).toMatchObject({
+      says: { latest: { kg: 3.75, confirmed: false }, highBefore: { kg: 4.0, confirmed: true } },
+      loneLow: true,
+    });
+  });
+
+  it('it leaves when the next weigh-in decides the drop, either way', () => {
+    for (const [kg, state] of [[3.75, 'drop_confirmed'], [3.72, 'drop_confirmed'], [3.97, 'within_noise']] as const) {
+      const s = story([...near4, home(3.75, '2026-09-20'), home(kg, '2026-09-27')]);
+      expect([kg, s.state, s.unconfirmed]).toEqual([kg, state, undefined]);
+    }
+  });
+
+  it('a steady fall, or a return to a low already seen, is never called one reading so far', () => {
+    for (const kgs of [[4.5, 4.23, 3.98], [4.0, 3.98, 3.81, 3.75], [4.0, 3.98, 3.75, 4.0, 3.75]]) {
+      const s = story(kgs.map((kg, i) => home(kg, `2026-0${i + 4}-01`)));
+      expect([kgs, s.state, s.unconfirmed?.loneLow]).toEqual([kgs, 'drop_unconfirmed', false]);
+    }
+  });
+
+  it('one weigh-in saved twice inside a minute is still one: the request stays', () => {
+    const at = (t: string): WeightReading => ({ kg: 3.75, occurredAt: `2026-09-20T09:00:${t}Z`, source: 'home_scale' });
+    const s = story([...near4, at('00'), at('20')]);
+    expect(s).toMatchObject({ state: 'drop_unconfirmed', latest: { confirmed: false } });
+  });
+
+  it('after a stand-down it names a weight from after it', () => {
+    const s = story([home(5.0, '2026-06-01'), home(5.02, '2026-06-02'), home(4.4, '2026-07-01'), home(4.41, '2026-07-02'), home(4.42, '2026-08-01'), home(4.15, '2026-09-01')],
+      { standDowns: ['2026-07-10T00:00:00Z'] });
+    expect(s.unconfirmed?.says.highBefore.kg).toBe(4.42);
+  });
+});
+
 describe('the states below a comparison', () => {
   it('none with no readings, one_reading with one', () => {
     expect(story([]).state).toBe('none');
@@ -117,9 +156,19 @@ describe('ruling sheet §2.3 counterexamples', () => {
     expect(s.row).toMatchObject({ tier: 'soft', basis: 'single_high', high: { kg: 4.2, confirmed: false } });
   });
 
-  it('⚠ W1 · the sheet\'s literal 4.2 then 3.73 × 3: silent, because exact copies never pair (§4.3; filed on CUL-1413)', () => {
+  it('W1 · the sheet\'s literal 4.2 then 3.73 × 3: the soft row (Q3.1 A, CUL-1544: exact repeats confirm)', () => {
     const s = story([home(4.2, '2026-06-03'), home(3.73, '2026-07-03'), home(3.73, '2026-08-03'), home(3.73, '2026-09-03')]);
-    expect(s.row).toBeNull();
+    expect(s.row).toMatchObject({ tier: 'soft', basis: 'single_high' });
+  });
+
+  it('Q3.1 · the ruling\'s own cases: a repeated lower plateau, and a re-weigh that matches exactly', () => {
+    const lb = (n: number) => Math.round((n / 2.20462) * 1000) / 1000;
+    const plateau = [9.9, 9.9, 9.9, 9.9, 8.8, 8.8, 8.8, 8.8].map((n, i) => home(lb(n), `2026-0${i + 1}-01`));
+    expect(story(plateau).state).toBe('drop_firm');
+    expect(story([home(4.49, '2026-04-01'), home(4.49, '2026-05-01'), home(3.99, '2026-08-01'), home(3.99, '2026-09-01')]).state).toBe('drop_firm');
+    const once = [home(4.4, '2026-07-01'), home(4.38, '2026-07-20'), home(3.9, '2026-09-01')];
+    expect(story(once).state).toBe('drop_unconfirmed');
+    expect(story([...once, home(3.9, '2026-09-08')]).state).toBe('drop_firm');
   });
 
   it('W2 · a 3 kg cat, 3.0 once then 2.6 twice: the soft row through W1\'s fix', () => {
@@ -330,12 +379,12 @@ describe('stand-downs (spec §5.5, attack 11)', () => {
     expect(story(readings, { standDowns: ['2026-08-02T00:00:00Z'] }).row).toMatchObject({ tier: 'firm', high: { kg: 5.1, source: 'clinic' } });
   });
 
-  it('a spike and its pre-filled copy before a stand-down never become the anchor', () => {
+  it('a weight read twice before a stand-down is the level there (Q3.1 A), so a fall from it raises a row', () => {
     const readings = [
       home(5.0, '2026-08-01'), home(5.02, '2026-08-02'), home(4.4, '2026-08-10'), home(4.42, '2026-08-11'),
       home(5.5, '2026-08-20'), home(5.5, '2026-08-21'), home(4.4, '2026-09-10'), home(4.42, '2026-09-11'),
     ];
-    expect(story(readings, { standDowns: ['2026-08-22T00:00:00Z'] }).row).toBeNull();
+    expect(story(readings, { standDowns: ['2026-08-22T00:00:00Z'] }).row).toMatchObject({ high: { kg: 5.5 } });
     const sameInstant = [home(6.32, '2026-08-01'), home(7.38, '2026-08-02'), home(7.38, '2026-08-02'), home(6.3, '2026-09-10'), home(6.31, '2026-09-11')];
     expect(story(sameInstant, { standDowns: ['2026-08-03T00:00:00Z'] }).row).toBeNull();
   });
@@ -552,7 +601,6 @@ describe('properties', () => {
   });
 
   it('a typo corrected to the number of the weigh-in before never takes the row away', () => {
-    // An exact copy never pairs, so the typo was the only pair at the newest end.
     const lost = [home(4.42, '2026-07-01'), home(4.41, '2026-07-10'), home(3.96, '2026-08-01'), home(3.95, '2026-08-20')];
     expect(story(lost).state).toBe('drop_firm');
     for (const typo of [4.4, 39.5, 9]) {

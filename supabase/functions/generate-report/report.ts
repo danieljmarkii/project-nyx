@@ -4724,6 +4724,9 @@ function runDetection(detInput: DetectionInput, config: DetectionConfig): Detect
       //    it off the report, and Appendix A + the §3.5 trend chart already carry the cadence.
       case 'trial_response':
       case 'gap_shortening':
+      // CUL-3463: a request to the owner for a second weigh-in, not a finding. The report prints
+      // every reading, and its weight flag stays a confirmed drop.
+      case 'weight_recheck':
         break
       case 'symptom_burden':
         burden.push(finding as SymptomBurdenFinding)

@@ -918,6 +918,32 @@ Deno.test('(c-en8) a weight card already shown is carried, dated, when the weigh
   assertStrictEquals(carried >= SIGNAL_PIPELINE_CORPUS.length / 2, true, `only ${carried} cases carried a weight card`)
 })
 
+Deno.test('(c-en8) a request for a second weigh-in never sits beside a carried weight warning (CUL-3463)', () => {
+  const ON: EngineFlags = { on: [EN8], readOk: true }
+  let checked = 0
+  for (const c of SIGNAL_PIPELINE_CORPUS) {
+    const day = (n: number) => new Date(Date.parse(c.nowIso) - n * 86_400_000).toISOString()
+    const facts = {
+      readings: [[4.0, 60], [3.98, 40], [3.75, 5]].map(([kg, n]) => ({ kg, occurredAt: day(n), source: 'home_scale' as const })),
+      dateOfBirth: '2020-01-01',
+    }
+    const go = (prior: PriorSignal | null, incomplete: string[]) =>
+      templatePayload(run({ ...c, prior }, ON, EMPTY_CARE_RECORD, incomplete, null, EN10_CONTEXT_STEP, EN11_CONFIG, EN9_CARE_STATE_STEP, facts))
+    const types = (p: SignalPayload) => p.findings.map((e) => e.finding.type).filter((t) => t.startsWith('weight'))
+    assertEquals(types(go(null, [])), ['weight_recheck'], c.name)
+    const warned: PriorSignal = {
+      findings: templatePayload(withWeight(c, ON)).findings.filter((e) => e.finding.type === 'weight_loss'),
+      generatedAt: new Date(Date.parse(c.nowIso) - 3_600_000).toISOString(),
+      engineFlags: [EN8],
+    }
+    const both = go(warned, ['meals'])
+    assertEquals(types(both), ['weight_loss'], c.name)
+    assertEquals(both.findings.map((e) => e.rank), both.findings.map((_, i) => i), c.name)
+    checked++
+  }
+  assertStrictEquals(checked, SIGNAL_PIPELINE_CORPUS.length)
+})
+
 Deno.test('(d) the care record is read by the care-state step alone: flag off, a populated record changes nothing', () => {
   for (const c of SIGNAL_PIPELINE_CORPUS) {
     assertEquals(run(c, OFF, POPULATED_CARE_RECORD, [], POPULATED_CARE_CONTEXT_FACTS), run(c, OFF, EMPTY_CARE_RECORD, [], POPULATED_CARE_CONTEXT_FACTS), c.name)

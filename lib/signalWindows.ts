@@ -187,6 +187,7 @@ export function leadTakesChartCard(finding: SignalFinding): boolean {
     case 'intake_decline':
     case 'incident_red_flag':
     case 'weight_loss':
+    case 'weight_recheck':
     case 'stood_down':
       return false;
     default: {

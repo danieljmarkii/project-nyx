@@ -160,19 +160,6 @@ export const WEIGHT_RULES = {
   futureSlackMs: 10 * 60_000,
 } as const
 
-/**
- * The exact-copy rule (spec §4.3, attack 7): two consecutive readings equal to the gram never
- * pair, because the log pre-fills the last value and a pre-fill saved unchanged would confirm
- * whatever it copied. ⚠ QUIETER than the ruling sheet, so it needs the PM's sign-off before GA
- * (E-6; brief on CUL-1413). Its cost, measured by PR-19's adversarial pass: ANY identical repeat
- * blocks pairing (pounds typed to 0.1 lb store identical kilograms; so does a gram scale), so a
- * repeated lower plateau never confirms (9.9 lb ×4 then 8.8 lb ×4, 11%, is silent while it
- * repeats); the sheet's W1 lone-high case is silent; a 1%-a-week loss weighed monthly is caught
- * about 4–9 weeks later. PR-37 removes the pre-fill, after which the rule protects no new row; a
- * narrower form (only rows with `sourceBasis: 'legacy'`) is the option in the brief.
- */
-export const EXACT_COPY_NEVER_PAIRS = true
-
 const MS_PER_DAY = 86_400_000
 
 // ── Output ───────────────────────────────────────────────────────────────────
@@ -224,6 +211,17 @@ export interface WeightRow {
   juvenile: boolean
 }
 
+/** One reading past the line below a confirmed level (CUL-1390 W5): what its row says. */
+export interface UnconfirmedDrop {
+  /** As `WeightRow.says`: never a reading the decision has stopped anchoring on. */
+  says: { latest: WeightPoint; highBefore: WeightPoint }
+  /**
+   * No earlier reading had come down from the high, so "one reading so far" is true. False over a
+   * steady fall, where every weigh-in is lower than the last and the words would play it down.
+   */
+  loneLow: boolean
+}
+
 export interface WeightStory {
   state: WeightState
   /** The latest counted reading in the window. Null under `none`. */
@@ -232,6 +230,8 @@ export interface WeightStory {
   highBefore: WeightPoint | null
   /** Set exactly when `state` is `drop_confirmed` or `drop_firm`. */
   row: WeightRow | null
+  /** Set exactly when `state` is `drop_unconfirmed`. */
+  unconfirmed?: UnconfirmedDrop
   /** Readings the owner marked as estimates: listed, never counted (spec §4.2, attack 6). */
   notCounted: WeightReading[]
 }
@@ -257,9 +257,13 @@ function isFiniteKg(kg: unknown): kg is number {
   return typeof kg === 'number' && Number.isFinite(kg) && kg > 0
 }
 
-/** Exact copy to the gram: the pre-fill rule (spec §4.3, attack 7). Such a pair confirms nothing. */
-function isExactCopy(a: WeightReading, b: WeightReading): boolean {
-  return EXACT_COPY_NEVER_PAIRS && Math.round(a.kg * 1000) === Math.round(b.kg * 1000)
+/**
+ * A reading and one it replaced under a minute away, equal to the gram: one weigh-in saved twice,
+ * so it is not the second reading that confirms the first. Two WEIGH-INS that match exactly do
+ * confirm each other (Q3.1 A, ruled 2026-10-23, CUL-1544; built with W5's row, CUL-3463).
+ */
+function savedTwice(a: WeightReading, b: WeightReading): boolean {
+  return Math.round(a.kg * 1000) === Math.round(b.kg * 1000)
 }
 
 /** The band around a value: the smaller of 5% of it and 0.5 lb. */
@@ -321,16 +325,13 @@ function boundaryAt(counted: readonly Indexed[], t: number, notBefore: number): 
   const last = before[before.length - 1]
   // A clinic reading is a level on its own (a vet-confirmed regain anchors the next finding).
   if (last.r.source === 'clinic') return { floor: t, anchor: last }
-  // Exact copies collapse first: a pre-filled copy of a spike must not pair with it (§4.3).
-  let k = before.length - 2
-  while (k >= 0 && isExactCopy(before[k].r, last.r)) k--
-  const prev = k >= 0 ? before[k] : null
+  const prev = before.length >= 2 ? before[before.length - 2] : null
   let anchor = prev !== null && prev.r.kg < last.r.kg ? prev : last
   // A reading `last` replaced may be the nearer of the two. It only ever raises the level, and
   // only to one from the same kind of scale, so the mixed margin never joins with it.
   for (const y of last.replaced) {
     const level = y.r.kg < last.r.kg ? y : last
-    if (y.ms <= t && !isExactCopy(y.r, last.r) && level.r.kg > anchor.r.kg && level.r.source === anchor.r.source) anchor = level
+    if (y.ms <= t && !savedTwice(y.r, last.r) && level.r.kg > anchor.r.kg && level.r.source === anchor.r.source) anchor = level
   }
   return { floor: t, anchor }
 }
@@ -383,7 +384,7 @@ function planEndMs(plan: WeightPlan, startMs: number): number {
  * The confirmed levels over a decision set (spec §5.3):
  *   • a clinic reading is a confirmed level on its own, high and low;
  *   • two consecutive home readings confirm the lower as a high level and the higher as a low
- *     level, unless they are an exact copy (§4.3);
+ *     level. Two that match exactly confirm each other too;
  *   • a home reading right after a clinic reading confirms the higher of the two as a low
  *     level (the conservative reading of "the higher of the latest two");
  *   • `withReplaced`: a home reading and any it replaced pair as two readings do, since the animal may have been weighed twice (CUL-3380). A mistyped weight pairs too, and
@@ -399,14 +400,13 @@ function levels(set: readonly Indexed[], withReplaced: boolean): { highs: Level[
       lows.push({ kg: x.r.kg, reading: x, end: k })
     }
     for (const y of withReplaced && x.r.source === 'home_scale' ? x.replaced : []) {
-      if (isExactCopy(x.r, y.r)) continue
+      if (savedTwice(x.r, y.r)) continue
       const [lo, hi] = y.r.kg <= x.r.kg ? [y, x] : [x, y]
       if (y.r.source === 'home_scale') highs.push({ kg: lo.r.kg, reading: lo, end: k })
       lows.push({ kg: hi.r.kg, reading: hi, end: k })
     }
     if (k === 0) continue
     const a = set[k - 1]
-    if (isExactCopy(a.r, x.r)) continue
     const lo = a.r.kg <= x.r.kg ? a : x
     const hi = a.r.kg <= x.r.kg ? x : a
     if (a.r.source === 'home_scale' && x.r.source === 'home_scale') {
@@ -521,17 +521,16 @@ export function weightStory(input: WeightStoryInput): WeightStory {
 
   // The sentence's "one reading" flag, on EITHER end (§5.2): a clinic reading stands alone; a
   // home reading is supported when a neighbouring home reading agrees with it (within half the
-  // band, not an exact copy). The DECISION never reads this flag; it reads confirmed levels.
+  // band). The DECISION never reads this flag; it reads confirmed levels.
   const supported = (x: Indexed, within: readonly Indexed[]): boolean => {
     if (x.r.source === 'clinic') return true
     const k = within.indexOf(x)
     const agrees = (y: Indexed | undefined) =>
       y !== undefined &&
       y.r.source === 'home_scale' &&
-      !isExactCopy(x.r, y.r) &&
       Math.abs(x.ms - y.ms) <= WEIGHT_RULES.agreeMaxDays * MS_PER_DAY &&
       Math.abs(x.r.kg - y.r.kg) <= WEIGHT_RULES.agreeBandShare * noiseBandKg(Math.max(x.r.kg, y.r.kg)) + EPS
-    return agrees(within[k - 1]) || agrees(within[k + 1]) || x.replaced.some(agrees)
+    return agrees(within[k - 1]) || agrees(within[k + 1]) || x.replaced.some((y) => !savedTwice(x.r, y.r) && agrees(y))
   }
   const confirmedHigh = (x: Indexed) => supported(x, counted)
   const confirmedLow = (x: Indexed) => supported(x, counted)
@@ -655,16 +654,19 @@ export function weightStory(input: WeightStoryInput): WeightStory {
     }
   }
 
-  if (row !== null) {
-    // The row names the readings the decision may use: the latest, and the highest after the floor.
-    let shb: Indexed | null = boundary.anchor
-    let shbSupported = true // the anchor is a level, never one reading
-    for (let k = 0; k < set.length - 1; k++) {
-      if (shb === null || set[k].r.kg > shb.r.kg) {
-        shb = set[k]
-        shbSupported = supported(set[k], set)
-      }
+  // A row names the readings the decision may use: the latest, and the highest after the floor.
+  let shb: Indexed | null = boundary.anchor
+  let shbAt = -1
+  let shbSupported = true // the anchor is a level, never one reading
+  for (let k = 0; k < set.length - 1; k++) {
+    if (shb === null || set[k].r.kg > shb.r.kg) {
+      shb = set[k]
+      shbAt = k
+      shbSupported = supported(set[k], set)
     }
+  }
+
+  if (row !== null) {
     if (shb !== null) row = { ...row, says: { latest, highBefore: point(shb, shbSupported) } }
     return { state: row.tier === 'firm' ? 'drop_firm' : 'drop_confirmed', latest, highBefore, row, notCounted }
   }
@@ -682,7 +684,19 @@ export function weightStory(input: WeightStoryInput): WeightStory {
       for (const h of highs.filter((h) => h.end < lastK)) {
         const l = lines(h.kg, h.reading.r.source !== last.r.source, juvenile, planPlan)
         if (clearsSoft(h.kg - last.r.kg, l)) {
-          return { state: 'drop_unconfirmed', latest, highBefore, row: null, notCounted }
+          const high = shb ?? h.reading
+          const nearHigh = high.r.kg - WEIGHT_RULES.agreeBandShare * noiseBandKg(high.r.kg) - EPS
+          return {
+            state: 'drop_unconfirmed',
+            latest,
+            highBefore,
+            row: null,
+            unconfirmed: {
+              says: { latest, highBefore: point(high, shbSupported) },
+              loneLow: set.slice(shbAt + 1, lastK).every((x) => x.r.kg >= nearHigh),
+            },
+            notCounted,
+          }
         }
       }
     }

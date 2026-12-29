@@ -990,7 +990,7 @@ export function runSignalPipeline(
   // only (lib/vetContactLine.ts); nothing here or downstream computes a sentence, count, ask or
   // rank from it.
   const priorRowFindings = priorSignal?.findings ?? null
-  const decorated = stampAskSince((priorLatches && priorLatches.size > 0) || (priorCarry && priorCarry.size > 0)
+  const stamped = stampAskSince((priorLatches && priorLatches.size > 0) || (priorCarry && priorCarry.size > 0)
     ? stepped.map((r) => ({ ...r, finding: withCarry(withLatch(r.finding)) }))
     : stepped, priorRowFindings, nowMs)
   // CUL-989: and no safety card the previous Signal showed disappears on an incomplete read.
@@ -998,8 +998,13 @@ export function runSignalPipeline(
   // withholds, so the prior card is carried forward as it was shown. It drops its care state
   // (EN-9 D1), so its stamp is taken again against the card as now shown (CUL-2834 B1).
   const carried: CachedFinding[] = readIncomplete
-    ? stampAskSince(carryPriorSafety(priorSafety, decorated.map((r) => r.finding), petName).map((c) => ({ ...c, finding: withLatch(c.finding) })), priorRowFindings, nowMs)
+    ? stampAskSince(carryPriorSafety(priorSafety, stamped.map((r) => r.finding), petName).map((c) => ({ ...c, finding: withLatch(c.finding) })), priorRowFindings, nowMs)
     : []
+  // CUL-3463: a carried weight warning stands alone. "One reading so far" beside it would read as
+  // taking it back.
+  const decorated = carried.some((c) => c.finding.type === 'weight_loss')
+    ? stamped.filter((r) => r.finding.type !== 'weight_recheck').map((r, i) => ({ ...r, rank: i }))
+    : stamped
 
   // 4a. AI summary (B-023 PR 4). Assemble a DETERMINISTIC fact packet from the curated
   //     findings + the descriptive intake aggregates (computed over the same in-memory
