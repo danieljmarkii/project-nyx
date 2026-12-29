@@ -337,7 +337,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
         parts: [
           ...(total(ever) > total(lately) ? [...ever, { t: ` in all since ${say(startIx)}${cover(startIx, todayIx)}, with ` }] : []),
           ...lately, { t: fortnight },
-          ...(burst.length > 0 ? [{ t: ', ' }, ...those, { t: ` since ${say(burstIx)}` }] : []),
+          ...(burst.length > 0 ? [{ t: ', ' }, ...those, { t: ` since ${say(burstIx)}${cover(burstIx, todayIx)}` }] : []),
         ],
       })
     } else if (ever.length > 0) {

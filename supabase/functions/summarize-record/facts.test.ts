@@ -262,7 +262,7 @@ Deno.test('CUL-3474, passes 2 and the second look: no other kind, unmarked meal 
   assertEquals(leftUnder((a) => (old(a) ? { rating: 'refused', treat: true } : a >= 4 ? 'some' : 'all')), '20 meals not finished and 74 treats refused or not finished in all since Nov 1, with 20 meals not finished from Dec 8 to 21')
   assertEquals(leftUnder((a) => (old(a) ? { rating: 'some', freeFed: true } : a >= 4 ? 'some' : 'all')), '20 meals not finished and 74 meals from a bowl left out refused or not finished in all since Nov 1, with 20 meals not finished from Dec 8 to 21')
   assertEquals(leftUnder((a, h) => (a >= 20 ? 'some' : (a === 8 || a === 4) && h === 8 ? 'refused' : 'all')), '2 meals refused and 62 meals not finished in all since Nov 1, with 2 meals refused from Dec 8 to 21')
-  assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : a % 2 ? null : a === 0 ? 'all' : 'refused')), '49 meals refused in all since Nov 1 (entries on 44 of 51 days), with 12 meals refused from Dec 8 to 21 (entries on 7 of 14 days), 2 of them since Dec 19')
+  assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : a % 2 ? null : a === 0 ? 'all' : 'refused')), '49 meals refused in all since Nov 1 (entries on 44 of 51 days), with 12 meals refused from Dec 8 to 21 (entries on 7 of 14 days), 2 of them since Dec 19 (entries on 2 of 3 days)')
   assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : a === 4 ? 'refused' : { rating: 'unmarked' })), '39 meals refused in all since Nov 1, with 2 meals refused from Dec 8 to 21')
 })
 
