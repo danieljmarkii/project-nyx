@@ -40,6 +40,7 @@ import {
   sanitizeFollowups,
   strayNumerals,
   validateAnswer,
+  trimLongDetail,
   careNamesFrom,
   screenProvenanceZero,
   planPhotoRead,
@@ -160,6 +161,18 @@ Deno.test('validateAnswer: rejects a causal claim in data mode (associational on
   const r = validateAnswer({ text: 'The chicken caused her vomiting.', allowedNumerals: new Set(), mode: 'data' })
   assert.equal(r.ok, false)
   assert.equal((r as { reason: string }).reason, 'causal')
+})
+
+Deno.test('trimLongDetail: cuts nothing it cannot read as an offer (CUL-3511)', () => {
+  const start = 'It was a long walk. '.repeat(35).trim()
+  for (const offer of ['Want me to show his meals this week?', 'Would you like me to pull up the timeline?', 'I can also count more days.']) assert.equal(trimLongDetail('', `${start} ${offer}`), start, offer)
+  for (const kept of [
+    'I can also see blood.', 'I can show you he stopped eating.', 'Want me to show the blood entries?', 'Would you like me to line up the record for your vet?', 'I can list 3 days of refused meals.',
+    'Want me to count meals he left?', 'I can show no meals this week.', 'Want me to show this week, since he has not eaten?', 'I can show', 'Want me to show the day Nyx collapsed?',
+  ]) assert.equal(trimLongDetail('', `${start} ${kept}`), `${start} ${kept}`, kept)
+  // Never the whole reply.
+  const only = 'I can show more meals. '.repeat(40).trim()
+  assert.equal(trimLongDetail('x'.repeat(700), only), 'I can show more meals.')
 })
 
 Deno.test('validateAnswer: rejects an exclamation mark (nyx-voice)', () => {

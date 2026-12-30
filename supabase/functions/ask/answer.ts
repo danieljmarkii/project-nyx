@@ -24,8 +24,8 @@
 //     Rejects: exclamation marks; the reassurance lexicon (never reassure — the n=1
 //     spine, G2); "picky"/fussy verdicts (intake ≠ preference, G7); causal claims in data
 //     mode (associational only); AND — the D2/§5.4 mechanism — ANY numeral in the answer
-//     that does not trace to a tool result (the model never does arithmetic). One
-//     re-phrase, then a deterministic template fallback (an answer is never blank or
+//     that does not trace to a tool result (the model never does arithmetic). A
+//     refusal gets a deterministic template fallback (an answer is never blank or
 //     unguarded — §7.3 / §2 hard rule).
 //
 //   • DEFLECTIONS (§7.4) — the designed, warm, never-an-error deflection templates the
@@ -1418,12 +1418,11 @@ export type ValidateResult = { ok: true } | { ok: false; reason: string }
 
 /** Gate the model's phrasing. Never-reassure and never-"picky" apply in EVERY mode (the
  *  n=1 spine is not mode-dependent). Causal + numeral-subset apply in data mode. Returns a
- *  reason so the loop can feed a targeted re-phrase instruction before falling back. */
+ *  reason for the log; the caller answers a refusal with a designed deflection. */
 export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
   const t = (params.text ?? '').trim()
   if (t.length < 4) return { ok: false, reason: 'empty' }
-  // Less the app's own stand-in and its space: put in after the model wrote, it must not cost a warning (CUL-3468).
-  if (t.replaceAll(`${WORDS_UNREAD_HEADLINE} `, '').length > 600) return { ok: false, reason: 'too_long' }
+  // Length is never a refusal (CUL-3511): it threw a warning away with the rest. See `trimLongDetail`.
   if (t.includes('!')) return { ok: false, reason: 'exclamation' } // nyx-voice Pattern 4
   // Never reassure (G2) — unconditional. A recall/count is a factual recount, never a
   // wellness verdict; absence of a red flag is never "she's fine".
@@ -1455,6 +1454,33 @@ export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
   }
   return { ok: true }
 }
+
+// ── A long reply (CUL-3511) ───────────────────────────────────────────────────────
+
+/** What a reply aims to stay under, headline and detail together. A target, never a refusal. */
+export const LONG_REPLY_CHARS = 600
+
+// An offer from the app, and nothing else: every word is on this list, so no sign, number, name,
+// medicine or vet can be in it. Adding a word is a clinical change: one that can describe the pet lets
+// a warning be cut.
+const OFFER_RE =
+  /^(?:want me to|would you like me to|i can(?: also)?) (?:show|count|list|pull up|line up|put together|compare)(?: (?:you|the|his|her|their|all|more|of|for|by|from|meals|counts|entries|days|day|dates|week|month|this|last|record|history|timeline))+[.?]$/i
+
+/** Shortens a long reply by its closing offers alone. Whatever is not surely an offer is kept, and
+ *  everything before it, so a reply can stay long: an owner can read a long answer, and cannot read a
+ *  warning that was cut. Only the end is cut, so no sentence is left pointing at one that went. */
+export function trimLongDetail(headline: string, detail: string): string {
+  let out = detail
+  while (`${headline} ${out}`.trim().length > LONG_REPLY_CHARS) {
+    const last = /(?<=[.?!])\s+([^.?!]+[.?])$/.exec(out)
+    if (!last || !OFFER_RE.test(last[1])) break
+    out = out.slice(0, last.index)
+  }
+  return out
+}
+
+/** Said under a reply the model's output limit cut off: its missing end may have held a warning. */
+export const CUT_OFF_LINE = 'This answer was cut off, so part of it may be missing.'
 
 // ── Numeral-subset machinery (D2/§5.4) ────────────────────────────────────────────
 
