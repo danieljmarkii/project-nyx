@@ -28,7 +28,8 @@ export function compareStarts(a: string | null, b: string | null): number {
 /** A start this far ahead of the phone's clock is not taken to order anything: the server replaces a
  *  row dated over five minutes ahead with one that started earlier. Shorter than its five, because
  *  the phone looks later than the save did. A phone whose clock runs slow sees fresh rows as ahead: it
- *  asks the server once more, and until then keeps the form of each warning that asks or says more. */
+ *  asks the server once more, and until then keeps the form of each warning that asks or says more, or
+ *  else the later build's. */
 const AHEAD_MS = 60_000;
 export const startsAhead = (iso: string | null, nowMs = Date.now()): boolean => Date.parse(iso ?? '') > nowMs + AHEAD_MS;
 
@@ -77,8 +78,8 @@ function saysAllOf(a: IncidentRedFlagFinding, b: IncidentRedFlagFinding): boolea
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
-/** Everything a card says that can make its warning worse, higher for worse. Not a ranking: the two are
- *  compared field by field (`saysMore`), so a field added here can only ever stop a milder card. */
+/** What a card says that can make its warning worse, higher for worse. Not a ranking: two cards are
+ *  compared field by field (`saysMore`), so none of these outweighs another. */
 function worse(f: SignalFinding): number[] {
   switch (f.type) {
     case 'intake_decline': {
@@ -104,7 +105,8 @@ function worse(f: SignalFinding): number[] {
 }
 
 /** 1 when `a` is at least as bad as `b` in everything it says and worse in something, -1 the other way
- *  round, and 0 when they say the same or each is worse in its own way: then neither is the milder. */
+ *  round, and 0 when they say the same or each is worse in its own way. It holds between two cards: along
+ *  a chain of builds landing out of order a milder one can stand until the server answers. */
 function saysMore(a: SignalFinding, b: SignalFinding): number {
   const [x, y] = [worse(a), worse(b)];
   const [more, less] = [x.some((v, i) => v > y[i]), x.some((v, i) => v < y[i])];

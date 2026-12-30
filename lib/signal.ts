@@ -956,7 +956,7 @@ const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => J
  * The question is there because a start does not always order. The server replaces a row dated over five
  * minutes ahead of its clock with an earlier one, and a phone with a wrong clock cannot see that. Where
  * the phone can see it (ahead of its clock, equal, unreadable, or a start already seen not to order),
- * neither row leads: each warning is the form that asks for more.
+ * neither row leads: each warning is the form that asks for more, then says more, then started later.
  *
  * Two things stay loud. "No row" is not a build: it takes no warning down, and only makes the kept row
  * no longer the server's last word (`SignalInHand`). And a calm row stamped EARLIER than a kept

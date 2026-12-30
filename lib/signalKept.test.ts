@@ -159,6 +159,8 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       ['every meal refused, over eating less', { ...refusal, allRefused: true, daysBelowBaseline: 2 }, { ...refusal, daysBelowBaseline: 2 }],
       ['more days of it', { ...refusal, daysBelowBaseline: 3 }, { ...refusal, daysBelowBaseline: 1 }],
       ['more meals refused', ate({ refused: 5 }), ate({})],
+      ['more refused, of as great a share', ate({ meals: 14, refused: 6 }), ate({})],
+      ['across more weeks, on a cache with the older field', { ...chronic, activeWeeks: 6 }, { ...chronic, activeWeeks: 3 }],
       ['a greater share refused', ate({ meals: 4 }), ate({})],
       ['the last ones refused in a row', ate({ refusedRun: 3 }), ate({})],
       ['more picked at, with none refused outright', ate({ refused: 0, picked: 6 }), ate({ refused: 0 })],
