@@ -106,7 +106,7 @@ Deno.test('Q14 — the handler passes the body flag into the pull list and the l
   assertEquals(/,\s*unsentRows,\s*refusedRows,?\s*$/.test(m![1]), true, `the flags are its second and third arguments: ${m![1]}`)
   assertEquals(/unsentRows = body\.unsentRows/.test(handler), true, 'the flag is read off the body')
   assertEquals(/refusedRows = body\.refusedRows/.test(handler), true, 'the refused flag is read off the body')
-  assertEquals(/\bexpiry: signalExpiry\(incompletePulls, nowMs, intakeFloorCrossingMs\(result\.input, signalDetectionConfig\(engineFlags\)\)\)/.test(handler), true, 'the save carries the expiry')
+  assertEquals(/const expiry = signalExpiry\(incompletePulls, nowMs, intakeFloorCrossingMs\(result\.input, signalDetectionConfig\(engineFlags\)\)\)/.test(handler) && /\bexpiry,\n/.test(handler), true, 'the save carries the expiry')
 })
 
 Deno.test('CUL-2394: the row ends when a cat\'s not-eating floor starts to hold, or in an hour over an incomplete read, whichever is first', () => {

@@ -143,18 +143,34 @@ Deno.test('the second build is not counted, and its phrasing gate is shut', asyn
 })
 
 // What stands when a request is beaten, as Home reads it.
-const red = (over: Row = {}) => ({ rank: 0, text: 'call your vet today', finding: { type: 'incident_red_flag', incidentType: 'vomit', priorityClass: 'safety', flags: ['blood'], mostRecentFlaggedIso: new Date().toISOString(), ...over } })
-const RED = red()
 const CALM = { rank: 0, text: 'quiet', finding: { type: 'reflection', symptomType: 'vomit', priorityClass: 'insight' } }
-const standing = (findings: unknown[], startMs = Date.now()): Row => ({ generated_at: new Date(startMs).toISOString(), is_building: false, signal_text: null, findings, coverage: [], summary: null })
+const standing = (findings: unknown[], startMs = Date.now(), lifeMs = 24 * HOUR): Row => ({
+  generated_at: new Date(startMs).toISOString(), expires_at: new Date(startMs + lifeMs).toISOString(),
+  is_building: false, signal_text: null, findings, coverage: [], summary: null,
+})
+/** The cards this record builds, and the record, so a row can hold exactly them. */
+async function found(flags: Row = {}): Promise<{ cards: Row[]; tables: Record<string, Row[]> }> {
+  const s = server()
+  await call(s, flags)
+  return { cards: s.saved[0].body.p_findings as Row[], tables: s.tables }
+}
 
-Deno.test('beaten twice by a row that holds the warning: a success with that row, so the phone draws it', async () => {
-  for (const flags of [{}, { unsentRows: true }, { refusedRows: true }]) {
-    const s = server({ saves: ['newer_kept'] })
-    s.tables.ai_signals = [standing([CALM, RED])]
-    const r = await call(s, { reason: 'log', ...flags })
-    assertEquals([r.status, r.body.findings], [200, [CALM, RED]])
-    assertEquals([s.saved.length, s.logged.length, s.counted], [2, 0, 1], 'two builds at most, none logged, one counted')
+Deno.test('beaten twice by a row that holds the same warning: a success with that row, so the phone draws it', async () => {
+  const { cards, tables } = await found()
+  const s = server({ saves: ['newer_kept'], tables: { ...tables, ai_signals: [standing([CALM, ...cards])] } })
+  const r = await call(s, { reason: 'log' })
+  assertEquals([r.status, r.body.findings], [200, [CALM, ...cards]])
+  assertEquals([s.saved.length, s.logged.length, s.counted], [2, 0, 1], 'two builds at most, none logged, one counted')
+})
+
+Deno.test('a phone holding rows the server lacks: a day long row does not stand for its hour', async () => {
+  for (const flags of [{ unsentRows: true }, { refusedRows: true }]) {
+    // Built over the same gap: a card from a short read says so.
+    const { cards, tables } = await found(flags)
+    for (const [life, status] of [[24 * HOUR, 409], [HOUR, 200]]) {
+      const s = server({ saves: ['newer_kept'], tables: { ...tables, ai_signals: [standing(cards, Date.now() + 1000, life)] } })
+      assertEquals((await call(s, flags)).status, status)
+    }
   }
 })
 
@@ -171,9 +187,9 @@ Deno.test('beaten twice by a row that lacks it, or by nothing readable: no succe
 })
 
 Deno.test('beaten once, then the second build fails: the same rule, over what the first build found', async () => {
-  for (const [findings, status] of [[[RED], 200], [[CALM], 500]] as const) {
-    const s = server({ saves: ['newer_kept'] })
-    s.tables.ai_signals = [standing([...findings])]
+  const { cards, tables } = await found()
+  for (const [findings, status] of [[cards, 200], [[CALM], 500]] as const) {
+    const s = server({ saves: ['newer_kept'], tables: { ...tables, ai_signals: [standing([...findings])] } })
     s.onSave = (n) => { if (n === 1) s.failReads = 'events' }
     const r = await call(s)
     assertEquals([r.status, s.saved.length], [status, 1])
@@ -203,38 +219,35 @@ Deno.test('the second build is stamped after the row that beat it, whatever the 
   }
 })
 
-Deno.test('what stands for an unsaved build', () => {
-  const as = (...e: unknown[]) => e as CachedEntry[]
-  const worse = (careState?: unknown) => ({ rank: 0, text: 'x', finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', ...(careState ? { careState } : {}) } })
-  const tiered = (tier: string) => ({ rank: 0, text: 'x', finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', tier } })
-  const intake = (over: Row = {}) => ({ rank: 0, text: 'x', finding: { type: 'intake_decline', trigger: 'consecutive_low', priorityClass: 'safety', species: 'cat', ...over } })
-  const watched = worse({ state: 'with_vet' })
-  const gap = { rank: 0, text: 'x', finding: { type: 'gap_shortening', symptomType: 'vomit', priorityClass: 'insight' } }
-  const trial = (comparisonDirection: string) => ({ rank: 0, text: 'x', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection } })
-  const cases: [string, unknown[], unknown[], boolean, boolean][] = [
-    ['nothing found, nothing stands', [], [], false, true],
-    ['the same warning', [worse()], [worse()], false, true],
-    ['another warning is not this one', [RED], [worse()], false, false],
-    ['the warning, quieted there', [watched], [worse()], false, false],
-    ['quieted here, asking there', [worse()], [watched], false, true],
-    ['quieted in both', [watched], [watched], false, true],
-    ['call today, over a found call now', [red({ tier: 'call_today' })], [red({ tier: 'call_now' })], false, false],
-    ['call now, over a found call today', [red({ tier: 'call_now' })], [red({ tier: 'call_today' })], false, true],
-    ['an older photo than the one found', [red({ mostRecentFlaggedIso: '2026-01-01T00:00:00Z' })], [red()], false, false],
-    ['a flag it does not name', [red()], [red({ flags: ['blood', 'foreign_material'] })], false, false],
-    ['a softer tier', [tiered('soft')], [tiered('firm')], false, false],
-    ['a firmer tier', [tiered('firm')], [tiered('standard')], false, true],
-    ['a cat past 24 hours, unsaid there', [intake()], [intake({ noGoodMeal24h: true })], false, false],
-    ['a cat past 24 hours, said there', [intake({ noGoodMeal24h: true })], [intake()], false, true],
-    ['refused then vomited, unsaid there', [intake()], [intake({ refusedThenVomited: {} })], false, false],
-    ['a row that cannot be read', [{ finding: { ...RED.finding, flags: null } }], [red()], false, false],
-    ['a rise ranked as an insight', [], [gap], false, false],
-    ['a trial going up', [trial('fewer_during_trial')], [trial('more_during_trial')], false, false],
-    ['a good line is no warning', [], [CALM, trial('fewer_during_trial')], false, true],
-    ['a phone holding rows, a calm row', [CALM], [], true, false],
-    ['a phone holding rows, a row that warns', [RED], [], true, true],
+Deno.test('what stands for an unsaved build: the same facts, or nothing', () => {
+  const card = (finding: Row) => ({ rank: 0, text: 'x', finding }) as unknown as CachedEntry
+  const red: Row = { type: 'incident_red_flag', incidentType: 'vomit', priorityClass: 'safety', tier: 'call_now', flags: ['blood'], tierReadIso: '2026-01-02T00:00:00Z', flaggedIncidentCount: 2 }
+  const cat: Row = { type: 'intake_decline', trigger: 'consecutive_low', priorityClass: 'safety', lastGoodMealIso: '2026-01-02T00:00:00Z' }
+  const trial = (comparisonDirection: string) => ({ type: 'trial_response', priorityClass: 'insight', comparisonDirection })
+  const gap = { type: 'gap_shortening', symptomType: 'vomit', priorityClass: 'insight' }
+  const cases: [string, Row[], Row[], boolean][] = [
+    ['nothing found, nothing stands', [], [], true],
+    ['the same warning, its keys in another order', [Object.fromEntries(Object.entries(red).reverse())], [red], true],
+    ['beside another', [cat, red], [red], true],
+    ['another warning is not this one', [cat], [red], false],
+    ['a softer call', [{ ...red, tier: 'call_today' }], [red], false],
+    ['an older call', [{ ...red, tierReadIso: '2026-01-01T00:00:00Z' }], [red], false],
+    ['fewer photos', [{ ...red, flaggedIncidentCount: 1 }], [red], false],
+    ['a later last good meal', [{ ...cat, lastGoodMealIso: '2026-01-02T09:00:00Z' }], [cat], false],
+    ['quieted by a care state', [{ ...red, careState: { state: 'with_vet' } }], [red], false],
+    ['a rise ranked as an insight', [], [gap], false],
+    ['a trial going up', [trial('fewer_during_trial')], [trial('more_during_trial')], false],
+    ['a good line is no warning', [], [{ type: 'reflection', priorityClass: 'insight' }, trial('fewer_during_trial')], true],
   ]
-  for (const [name, there, here, holds, want] of cases) assertEquals(standsForUnsaved(as(...there), as(...here), holds), want, name)
+  const row = (f: Row[], startMs = 1000, lifeMs = 24 * HOUR) => ({ findings: f.map(card), generated_at: new Date(startMs).toISOString(), expires_at: new Date(startMs + lifeMs).toISOString() })
+  for (const [name, there, here, want] of cases) assertEquals(standsForUnsaved(row(there), { cards: here.map(card), startMs: 0, endMs: null }), want, name)
+  // Its end: a row that outlives an early one loses the early re-check (an hour, or a cat's floor).
+  const ends = (startMs: number, lifeMs: number) => standsForUnsaved(row([], startMs, lifeMs), { cards: [], startMs: 0, endMs: 3 * HOUR })
+  assertEquals([ends(1000, 24 * HOUR), ends(HOUR, 2 * HOUR), ends(HOUR, 3 * HOUR), ends(HOUR, 3 * HOUR + 1)], [false, true, true, false])
+  // The owner can write the row.
+  for (const bad of [{ ...row([]), findings: null }, { ...row([]), expires_at: 'never' }, { ...row([]), findings: [null] }]) {
+    assertEquals(standsForUnsaved(bad as never, { cards: [card(red)], startMs: 0, endMs: HOUR }), false)
+  }
 })
 
 Deno.test('a refused save is a failure, on the first build and never retried', async () => {

@@ -49,10 +49,8 @@ import {
   CARE_HISTORY_MAX_DAYS,
   CARE_STATE_CONFIG,
   careStateText,
-  careStateOf,
   EMPTY_CARE_RECORD,
   isPossibleRecheckPhantom,
-  isWatched,
   type AckFact,
   type AckSource,
   type AppointmentAttendance,
@@ -95,7 +93,6 @@ import {
 // the marker can never reach the cap, the model, the summary, or the vet report (which re-runs
 // detection and never reads this cache).
 import { type CachedEntry } from './standDown.ts'
-import { findingIdentity } from '../../../lib/findingIdentity.ts'
 // Engines v3 (PR-11a, CUL-1267): the rollout flag, read fail-closed for the pet's owner, and
 // the one writer of the cache row's stamps and the shown log.
 import { readEngineFlags } from '../_shared/engineFlagsRead.ts'
@@ -108,6 +105,7 @@ import { dayKeyFromIndex, localDayIndex } from '../../../lib/utils.ts'
 import type { CareContextFacts } from './careContext.ts'
 import {
   buildShownLogRows,
+  canonicalJson,
   engineFingerprint,
   insertShownLog,
   signalStampValues,
@@ -725,7 +723,7 @@ async function readStandingStartMs(client: SupabaseClient, petId: string): Promi
   }
 }
 
-interface StandingRow {
+interface StandingRow extends Standing {
   is_building: boolean
   signal_text: string | null
   findings: CachedEntry[]
@@ -738,7 +736,7 @@ async function readStandingRow(client: SupabaseClient, petId: string): Promise<S
   try {
     const { data, error } = await client
       .from('ai_signals')
-      .select('is_building, signal_text, findings, coverage, summary')
+      .select('generated_at, expires_at, is_building, signal_text, findings, coverage, summary')
       .eq('pet_id', petId)
       .order('expires_at', { ascending: false })
       .limit(1)
@@ -764,44 +762,39 @@ function raises(entry: CachedEntry): boolean {
   return f.priorityClass === 'safety' || f.type === 'gap_shortening'
 }
 
-// How hard a card asks, within its own kind (the phone's twin: `safetyAskLevel` and
-// `incidentAskLevel`, lib/signalCopy.ts). A tier not named here is its kind's softest.
-const ASK_RANK: Record<string, number> = { call_now: 2, call_today: 1, today: 1, firm: 2, standard: 1 }
-const askRank = (f: Finding) => ASK_RANK[(f as { tier?: string }).tier ?? ''] ?? 0
-const watched = (f: Finding) => isWatched(careStateOf(f)?.state)
+/** What a build that was not saved found, and how long its row would have stood. */
+export interface Unsaved {
+  cards: readonly CachedEntry[]
+  startMs: number
+  /** Null for the column's 24 hours. */
+  endMs: number | null
+}
 
-/** Whether `there` says at least what `here` says: the same warning, asking as hard, over no less. */
-function saysAsMuch(there: Finding, here: Finding): boolean {
-  if (findingIdentity(there) !== findingIdentity(here)) return false
-  if (askRank(there) < askRank(here) || (watched(there) && !watched(here))) return false
-  if (there.type === 'incident_red_flag' && here.type === 'incident_red_flag') {
-    return here.flags.every((flag) => there.flags.includes(flag)) &&
-      Date.parse(there.mostRecentFlaggedIso) >= Date.parse(here.mostRecentFlaggedIso)
-  }
-  if (there.type === 'intake_decline' && here.type === 'intake_decline') {
-    return (there.noGoodMeal24h === true || here.noGoodMeal24h !== true) &&
-      (there.allRefused === true || here.allRefused !== true) &&
-      (there.refusedThenVomited !== undefined || here.refusedThenVomited === undefined)
-  }
-  return true
+export interface Standing {
+  findings: readonly CachedEntry[]
+  generated_at: string
+  expires_at: string
 }
 
 /**
  * Whether a request that saved nothing may answer with the row that stands (CUL-3500). A 200 makes
- * the phone re-read the row and settle the rebuild it owes, so the row must say at least what this
- * request found, warning by warning. A phone that holds rows the server lacks also needs a row that
- * warns: another phone's calm one never heard of them. The owner can write the row, so one that
+ * the phone settle the rebuild it owes, so it is given only when nothing is lost by it: the row
+ * holds every warning this build found, each the same fact for fact, and ends no later than this
+ * build's would have (an hour over an incomplete read, a cat's floor about to hold). The same, never
+ * "as loud": a card carries counts, calls and meal times the phone words and times itself by, and a
+ * comparison that names some of them misses the rest. The owner can write the row, so one that
  * cannot be read stands for nothing.
  */
-export function standsForUnsaved(
-  standing: readonly CachedEntry[],
-  unsaved: readonly CachedEntry[],
-  phoneHoldsRows: boolean,
-): boolean {
+export function standsForUnsaved(standing: Standing, unsaved: Unsaved): boolean {
   try {
-    const said = standing.filter(raises)
-    if (phoneHoldsRows && said.length === 0) return false
-    return unsaved.filter(raises).every((e) => said.some((s) => saysAsMuch(s.finding as Finding, e.finding as Finding)))
+    if (unsaved.endMs !== null) {
+      const endMs = Date.parse(standing.expires_at)
+      const lifeMs = endMs - Date.parse(standing.generated_at)
+      // By the clock, or by its length: a later build's own hour ends later than this one's.
+      if (!(endMs <= unsaved.endMs || lifeMs <= unsaved.endMs - unsaved.startMs)) return false
+    }
+    const said = new Set(standing.findings.filter(raises).map((e) => canonicalJson(e.finding)))
+    return unsaved.cards.filter(raises).every((e) => said.has(canonicalJson(e.finding)))
   } catch {
     return false
   }
@@ -855,12 +848,12 @@ export const handler = async (req: Request): Promise<Response> => {
   if (second instanceof Response && second.status < 500) return second
 
   // This request saved nothing, and a newer row stands. The phone draws that row only on a success
-  // (`runRegen`, lib/signal.ts), so it gets one when the row holds every warning found here;
+  // (`runRegen`, lib/signal.ts), so it gets one when the row loses nothing found here;
   // otherwise an error, on which every installed build keeps owing its rebuild.
   const unsaved = second instanceof Response ? first.dropped : second.dropped
   const standing = await readStandingRow(supabase, petId)
-  if (standing && standsForUnsaved(standing.findings, unsaved, unsentRows === true || refusedRows === true)) {
-    console.warn('generate-signal: this request saved nothing; the newer row holds its warnings:', petId)
+  if (standing && standsForUnsaved(standing, unsaved)) {
+    console.warn('generate-signal: this request saved nothing; the newer row holds all it found:', petId)
     return Response.json(standing, { headers: CORS_HEADERS })
   }
   console.warn('generate-signal: this request saved nothing, and the newer row may lack what it found:', petId)
@@ -883,7 +876,7 @@ interface SignalAsk {
 async function buildSignal(
   { supabase, petId, unsentRows, refusedRows, regenReason }: SignalAsk,
   rebuild: { afterMs: number } | null,
-): Promise<Response | { dropped: readonly CachedEntry[] }> {
+): Promise<Response | { dropped: Unsaved }> {
   try {
     const nowMs = Math.max(Date.now(), rebuild ? rebuild.afterMs + 1 : 0)
     const lookbackIso = new Date(nowMs - LOOKBACK_DAYS * MS_PER_DAY).toISOString()
@@ -1259,6 +1252,7 @@ async function buildSignal(
     const { signalText, isBuilding, coverage } = payload
     const cachedEntries: CachedEntry[] = payload.findings
 
+    const expiry = signalExpiry(incompletePulls, nowMs, intakeFloorCrossingMs(result.input, signalDetectionConfig(engineFlags)))
     const saved = await saveSignal(supabase, {
       pet_id: petId,
       // CUL-2844: stamped with the instant taken BEFORE the build's first read, never the column's
@@ -1279,10 +1273,12 @@ async function buildSignal(
       // (and its disclosure) for a day. Q14: unsent rows on the device count (CUL-772).
       // CUL-2394: and it ends the moment a cat's not-eating floor starts to hold, so the next open
       // meets the card then rather than up to a day later.
-      expiry: signalExpiry(incompletePulls, nowMs, intakeFloorCrossingMs(result.input, signalDetectionConfig(engineFlags))),
+      expiry,
     })
     // Not saved, so not shown: before the log and before any answer that carries this build.
-    if (saved === 'newer_kept') return { dropped: cachedEntries }
+    if (saved === 'newer_kept') {
+      return { dropped: { cards: cachedEntries, startMs: nowMs, endMs: 'expires_at' in expiry ? Date.parse(expiry.expires_at) : null } }
+    }
 
     // 6. What the Signal showed (MFU-3): one row per served entry, identity + tier + a hash
     //    of the text. Service role, keyed on the id the RLS-scoped pets read returned (the
