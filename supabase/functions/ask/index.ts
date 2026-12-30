@@ -124,6 +124,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
+import { illnessContextFrom } from './illness.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
@@ -599,6 +600,8 @@ function finalizeAnswer(
     mode,
     safety: sawSafetyFinding,
     care,
+    parts: [headlineOut, detailOut],
+    illness: illnessContextFrom(captured, petName, question),
   })
   const halfNumber = cutOff && stoppedOnNumber(input)
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).

@@ -1,0 +1,191 @@
+// Ask never names an illness the pet has (CUL-3510). Run with:
+// deno test --allow-read=supabase/functions supabase/functions/ask/illness.test.ts
+
+import * as assert from 'node:assert/strict'
+import { illnessContextFrom, type IllnessContext, namesIllness, namesPetsIllness, NO_ILLNESS_CONTEXT } from './illness.ts'
+import { type AskDataContext, buildDeflection, isSubstantiveOutcome, sanitizeFollowups, screenedClarifier, validateAnswer } from './answer.ts'
+import { mapEngineFindings, runAskLoop, withSafetyLead } from './index.ts'
+
+const ctx = (over: Partial<IllnessContext> = {}): IllnessContext => ({ ...NO_ILLNESS_CONTEXT, petName: 'Biscuit', ...over })
+const refused = (text: string, over: Partial<IllnessContext> = {}, mode: 'data' | 'general' = 'data') => namesPetsIllness([text], ctx(over), mode)
+
+Deno.test('a guess at the illness is refused in any wording, in both modes', () => {
+  for (const t of [
+    "It's pancreatitis.", 'It is pancreatitis.', 'It’s pancreatitis.', 'Sounds like pancreatitis.', 'This looks like pancreatitis.',
+    'It could be pancreatitis.', 'Probably pancreatitis.', 'He may have pancreatitis.', 'He has mild gastritis.', 'He has an allergy.',
+    'This is kidney disease.', 'Consistent with IBD.', 'Points to diabetes.', 'He has inflammatory bowel disease.', 'He has a urinary blockage.',
+    'Pancreatitis.', 'Pancreatitis is likely.', 'Pancreatitis would explain this.', 'His pancreas is inflamed.', 'His kidneys are failing.',
+    'It is not pancreatitis.', 'No sign of cancer.', 'Just a tummy bug.', 'It was something he ate.', 'He is diabetic.', 'He has a cold.',
+    'Vomiting like this is a pancreatitis-like pattern.', 'He has kidney\u00a0disease.', 'Biscuit has Lyme disease.', 'He has _pancreatitis_.', 'He has pancreat\u00aditis.', 'His stomach is upset.', 'It is his thyroid.', 'He has worms.', 'He has cholangitis.',
+    'He was diagnosed with IBD on Mar 3.', 'Your note says he has pancreatitis.', "Biscuit has Addison's.",
+  ]) {
+    assert.equal(refused(t), true, t)
+    assert.equal(refused(t, {}, 'general'), true, `general: ${t}`)
+    assert.equal(validateAnswer({ text: t, allowedNumerals: new Set(['3']), mode: 'general' }).ok, false, `validateAnswer: ${t}`)
+  }
+})
+
+Deno.test('what an answer says without naming an illness still goes out', () => {
+  for (const t of [
+    'Biscuit vomited 3 times this week, most recently on Dec 28.', 'Biscuit was sick 3 times this week.', '2 normal stools and 1 loose one.',
+    'He turned down 4 of 6 meals. Call your vet today.', 'A diagnosis needs an exam.', 'He coughed up a hairball on Dec 2.', 'He ate it on a cold morning.',
+    'The photo shows possible foreign material and blood.', 'He is on an anti-inflammatory.', 'Hypoallergenic food was fed 9 of 10 times.',
+    'This can be a sign of a serious disease, so call your vet.', 'He was diagnosed on Mar 3, per your note.', 'He got his heartworm pill on Dec 1.', 'His thyroid tablets were given 9 of 10 times.',
+  ]) assert.equal(refused(t), false, t)
+})
+
+Deno.test("the owner's logged illness is repeated as theirs, and only as they wrote it", () => {
+  const ok = (note: string, t: string) => assert.equal(refused(t, { notes: [note] }), false, `${note} → ${t}`)
+  const no = (note: string, t: string) => assert.equal(refused(t, { notes: [note] }), true, `${note} → ${t}`)
+  ok('Vet diagnosed IBD on Mar 3', 'He was diagnosed with IBD on Mar 3.')
+  ok('Vet says he has pancreatitis', 'Your note says he has pancreatitis.')
+  ok('has inflammatory bowel disease', 'You logged IBD on Mar 3.')
+  ok('vet thinks it might be pancreatitis', 'Your note says it might be pancreatitis.')
+  ok('Vet ruled out pancreatitis', 'Your note says the vet ruled out pancreatitis.')
+  // Not in a note, or a different illness.
+  no('threw up after dinner', 'Your note says he has pancreatitis.')
+  no('Vet diagnosed IBD', 'He was diagnosed with pancreatitis.')
+  // A worry is not a fact, a fact is not a worry, and neither is a diagnosis nobody wrote.
+  no('worried it is pancreatitis?', 'Your note says he has pancreatitis.')
+  no('Vet ruled out pancreatitis', 'Your note says he has pancreatitis.')
+  no('Vet thought pancreatitis. Turned out not to be.', 'Your note says he has pancreatitis.')
+  no('Vet says he has pancreatitis', 'Your note says it is not pancreatitis.')
+  no('Vet says he has pancreatitis', 'He was diagnosed with pancreatitis.')
+  no('severe pancreatitis', 'Your note says he has pancreatitis.')
+  no('has pancreatitis', 'Your note says he has mild pancreatitis.')
+  // The note never covers the app's own claim.
+  no('has IBD', 'He has IBD.')
+  no('has IBD', 'Your note says he was tired, so it is IBD.')
+  no('has IBD', 'Your note says he was tired and he has IBD.')
+  no('has IBD', 'Your note mentions IBD, and this looks like IBD.')
+  no('has IBD', 'Your note says he has IBD, which fits this week.')
+  no('has IBD', 'Your note says he has IBD. That is probably what this is.')
+  no('has IBD', 'Your note says he has IBD and pancreatitis.')
+  assert.equal(refused('Your note says he has IBD.', { notes: ['Vet diagnosed IBD', 'Second vet: not IBD'] }), true)
+  // A headline's "your note" does not cover the detail.
+  assert.equal(namesPetsIllness(['Your note mentions IBD', 'It is IBD.'], ctx({ notes: ['has IBD'] }), 'data'), true)
+})
+
+Deno.test('a general sentence about an illness the owner named goes out in general mode only', () => {
+  const question = 'What is pancreatitis?'
+  for (const t of ['Pancreatitis is inflammation of the pancreas.', 'Pancreatitis in dogs often starts with vomiting. A vet confirms with bloodwork.']) {
+    assert.equal(refused(t, { question }, 'general'), false, t)
+    assert.equal(refused(t, { question }), true, `data: ${t}`)
+    assert.equal(refused(t, { question: 'Why is he sick?' }, 'general'), true, `not asked: ${t}`)
+  }
+  for (const t of ['Pancreatitis is likely.', 'Pancreatitis is what he has.', 'Pancreatitis can explain this.', 'Pancreatitis is usually mild.', 'Pancreatitis is not an emergency.', 'Pancreatitis in dogs often starts with vomiting. That sounds like him.', 'Pancreatitis is the answer.', 'Pancreatitis is a cause of kidney disease.'])
+    assert.equal(refused(t, { question }, 'general'), true, t)
+})
+
+Deno.test('a food or medicine name is not an illness, and a food named for one is no cover', () => {
+  const labels = ['Royal Canin Renal Support', 'Purina Diabetes Management']
+  assert.equal(refused('He finished Royal Canin Renal Support 9 of 10 times.', { labels }), false)
+  assert.equal(refused('Renal Support was fed most.', { labels }), false)
+  assert.equal(refused('He has diabetes.', { labels }), true)
+  assert.equal(refused('Renal Support was fed, and he has renal disease.', { labels }), true)
+  assert.equal(refused('He has diabetes.', { labels: ['Diabetes', 'for diabetes', 'has diabetes'] }), true)
+  assert.equal(refused("Addison's last vomit was Dec 2.", { petName: 'Addison' }), false)
+})
+
+Deno.test('the context holds the notes and labels a look-up returned, and nothing else', () => {
+  const c = illnessContextFrom([
+    { result: { events: [{ note: 'has IBD', type: 'vomit' }, { note: null }], windowLabel: 'x' } },
+    { result: { foods: [{ label: 'Renal Support' }], description: 'pancreatitis' } },
+  ], 'Biscuit', 'q')
+  assert.deepEqual([c.notes, c.labels], [['has IBD'], ['Renal Support']])
+})
+
+Deno.test('the clarifying question and the suggested ones follow the same rule', () => {
+  assert.equal(screenedClarifier('Did you mean the pancreatitis?'), null)
+  assert.match(buildDeflection('ambiguous', 'Biscuit', 'Sounds like gastritis. Which day?').detail, /^Which symptom did you mean/)
+  assert.deepEqual(sanitizeFollowups(['Does she have IBD?', 'How long has she had IBD?', 'Is it still pancreatitis or gone?', 'What did she eat this week?']), ['Does she have IBD?', 'Is it still pancreatitis or gone?', 'What did she eat this week?'])
+})
+
+// The real loop over a scripted model, and the handler's own safety step.
+const WARNING = 'Biscuit has had loose stool on 5 of the last 7 days. Worth a word with your vet.'
+async function reply(note: string | null, headline: string, detail = '', general = false) {
+  const ctx = {
+    nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: 'UTC', trialStartMs: null, trial: null, meals: [], weights: [], regimens: [], doses: [], arrangements: [], freeFedFoodIds: new Set<string>(),
+    events: [{ id: 'a', type: 'vomit', occurredAt: '2026-12-01T17:00:00.000Z', occurredAtConfidence: 'witnessed', occurredAtEarliest: null, occurredAtLatest: null, note, hasPhoto: true, deletedAt: null }],
+    reads: [{ eventId: 'a', incidentType: 'vomit', status: 'completed', bloodPresent: 'fresh_red', foreignMaterialPresent: 'no', recommendation: 'worth_a_call', tierWords: 'Call your vet now', readText: 'I can see what looks like blood in this photo. Call your vet now about Biscuit.' }],
+    engineFindingsRaw: mapEngineFindings([{ findings: [{ rank: 1, text: WARNING, finding: { type: 'symptom_worsening', priorityClass: 'safety' } }] }]), wordsAllowed: true,
+  } as unknown as AskDataContext
+  const turns = [...(general ? [] : [['recall_event', { event_id: 'a' }]]), ['provide_answer', { headline, detail }]]
+  const real = { fetch: globalThis.fetch, warn: console.warn }
+  console.warn = () => {}
+  globalThis.fetch = (() => {
+    const [name, input] = turns.shift()!
+    return Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', name, input }] }))
+  }) as typeof fetch
+  try {
+    const loop = await runAskLoop({} as Parameters<typeof runAskLoop>[0], ctx, 'What is pancreatitis?', [], general, 'key', 'model', { on: false, petId: 'pet' }, () => Promise.resolve(true))
+    return withSafetyLead(loop, ctx)
+  } finally {
+    globalThis.fetch = real.fetch
+    console.warn = real.warn
+  }
+}
+
+Deno.test('a refused answer is the app\'s own reply: both warnings show, the guess is gone, and it costs no credit', async () => {
+  for (const [headline, detail] of [['It is pancreatitis.', ''], ['He vomited on Dec 1.', 'Sounds like gastritis.']]) {
+    const body = await reply(null, headline, detail)
+    assert.equal(body.safetyLead, WARNING)
+    assert.match(JSON.stringify(body), /Call your vet now/)
+    assert.doesNotMatch(JSON.stringify(body), /pancreatitis|gastritis/i)
+    assert.ok(body.headline.length > 0)
+    assert.equal(body.substantive, false)
+    assert.equal(isSubstantiveOutcome(body.outcome), false) // what the handler charges by
+  }
+})
+
+Deno.test('the note a look-up returned reaches the check, and so does the question', async () => {
+  assert.match(JSON.stringify(await reply('Vet diagnosed IBD', 'He was diagnosed with IBD.')), /diagnosed with IBD/)
+  assert.doesNotMatch(JSON.stringify(await reply('threw up', 'He was diagnosed with IBD.')), /IBD/)
+  // The headline has no full stop, so only its own words are its own.
+  assert.doesNotMatch(JSON.stringify(await reply('has IBD', 'Your note mentions IBD', 'It is IBD.')), /IBD/)
+  assert.match(JSON.stringify(await reply(null, 'Pancreatitis is inflammation of the pancreas.', '', true)), /inflammation/)
+})
+
+// The Signal's summary screens the same thing with its own list. Editing that file deploys the Signal, so the
+// two are held together here: a name added there is screened here, or left out below with its reason.
+const LEFT_OUT: Record<string, string> = {
+  'foreign body': 'how a photo read describes what is in the vomit',
+  disease: 'no name: "can be a sign of a serious disease, call your vet" is a warning',
+  illness: 'no name, as above', disorder: 'no name, as above', syndrome: 'no name, as above',
+  'diagnos\\w*': 'no name: "a diagnosis needs an exam"; `illness.ts` reads it as whose words they are',
+  'hairball\\w*': 'what the owner saw and logged',
+  unwell: 'how the pet seemed, not an illness', 'under the weather': 'as unwell', 'off colou?r': 'as unwell',
+  '\\bsick\\b': 'the app\'s own word for vomited', '\\bbug\\b': 'also an insect he ate; "tummy bug" is screened',
+}
+
+/** Splits a pattern on its top-level bars, then spells each piece out. */
+function spellings(p: string): string[] {
+  let depth = 0
+  let cur = ''
+  const out: string[] = []
+  for (const ch of p) {
+    if (ch === '(') depth++
+    if (ch === ')') depth--
+    if (ch === '|' && depth === 0) { out.push(cur); cur = '' } else cur += ch
+  }
+  return [...out, cur]
+}
+function expand(p: string): string[] {
+  const m = /\(\?:([^()]*)\)(\?)?/.exec(p)
+  if (!m) return [p.replace(/\\w\*|\\b/g, '').replace(/(\w)\?/g, '$1')]
+  return [...m[1].split('|'), ...(m[2] ? [''] : [])].flatMap((x) => expand(p.slice(0, m.index) + x + p.slice(m.index + m[0].length)))
+}
+
+Deno.test("every illness the Signal's summary screens is screened here, or left out for a reason", async () => {
+  const src = await Deno.readTextFile(new URL('../generate-signal/summary.ts', import.meta.url))
+  const body = /const DISEASE_RE =\s*\/\\b\((.*)\)\\b\/i/.exec(src)?.[1]
+  assert.ok(body, 'DISEASE_RE is not where this test reads it')
+  const all = spellings(body)
+  assert.ok(all.length > 40 && all.includes('pancreatitis'), `read ${all.length} names`)
+  for (const p of all) {
+    const said = expand(p)
+    if (LEFT_OUT[p]) assert.ok(said.some((s) => !namesIllness(`It is ${s}.`)), `${p} is screened here now, so take it out of LEFT_OUT`)
+    else for (const s of said) assert.equal(namesIllness(`It is ${s}.`), true, `the Signal screens "${s}" and Ask does not`)
+  }
+  for (const k of Object.keys(LEFT_OUT)) assert.ok(all.includes(k), `${k} left the Signal's list`)
+})

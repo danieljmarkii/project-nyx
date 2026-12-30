@@ -93,6 +93,7 @@ import {
 import { assessCourse, MASK_TAIL_DAYS } from '../../../lib/maskingSpans.ts'
 import { localDayIndex } from '../../../lib/utils.ts'
 import type { VisitBlock } from './visits.ts'
+import { namesPetsIllness, NO_ILLNESS_CONTEXT, takesIllnessAsGiven, type IllnessContext } from './illness.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { compareAsks, intakeMeetsCatFloor, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
@@ -1301,12 +1302,6 @@ const DISMISSIVE_RE = /\b(picky|fussy|finicky)\b/i
 const VAGUE_QUANTITY_RE = /\b(a dozen|dozens|numerous|countless|many times|a bunch of|loads of|tons of|per ?cent|percentages?)\b/i
 const CAUSAL_RE =
   /\b(cause[sd]?|causing|because|due to|trigger(?:s|ed|ing)?|responsible for|allerg(?:y|ic)|intoleran(?:t|ce)|reacts? to|leads? to|results? in)\b/i
-// A diagnosis assertion — the app never diagnoses (G1). Screens the obvious disease-claim
-// verbs; the STRUCTURAL defense is that a diagnosis-shaped question is deflected upstream
-// (clinical_judgment), so this is defense-in-depth on the phrasing.
-const DIAGNOSIS_RE =
-  /\b(has|it'?s|she has|he has|they have|diagnos\w*|suffers? from|is (?:a )?sign of)\s+(?:ibd|pancreatitis|allergy|allergies|kidney disease|renal|diabetes|cancer|lymphoma|hyperthyroid\w*|gastritis|colitis)\b/i
-
 export interface ValidateAnswerParams {
   text: string
   /** The union of numerals traceable to a tool result this turn (D2/§5.4). Empty ⇒ the
@@ -1323,6 +1318,10 @@ export interface ValidateAnswerParams {
    *  (CUL-1429). Absent means the turn read no medication; the screen's visit, table and
    *  generic-word arms run either way. */
   care?: ZeroBesideCareContext
+  /** The headline and the detail apart, for the illness check. Absent means `text` is one piece. */
+  parts?: readonly string[]
+  /** What the turn read, for the illness check (CUL-3510). Absent means no illness may be named. */
+  illness?: IllnessContext
 }
 
 const NO_CARE_NAMES: ZeroBesideCareContext = { knownNames: [], onBoardNames: [], visitInContext: false }
@@ -1433,7 +1432,7 @@ export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
   // Intake ≠ preference (G7) — unconditional.
   if (DISMISSIVE_RE.test(t)) return { ok: false, reason: 'picky' }
   // Never diagnose (G1) — unconditional defense-in-depth (the question was deflected upstream).
-  if (DIAGNOSIS_RE.test(t)) return { ok: false, reason: 'diagnosis' }
+  if (namesPetsIllness(params.parts ?? [t], params.illness ?? NO_ILLNESS_CONTEXT, params.mode)) return { ok: false, reason: 'diagnosis' }
   // Never delegate or attribute (CUL-1271) — unconditional, like never-reassure. "Under
   // control" / "your vet has it covered" / "in the vet's hands" hand the concern off and read
   // as an all-clear; "the prednisone is helping" credits a treatment with an n=1 effect. The
@@ -1569,6 +1568,8 @@ export function sanitizeFollowups(followups: unknown, max = 3): string[] {
     if (t.length < 3 || t.length > 120) continue
     if (t.includes('!')) continue
     if (REASSURANCE_RE.test(t) || DISMISSIVE_RE.test(t)) continue
+    // CUL-3510: "Does she have IBD?" stays; "How long has she had IBD?" says that she has it.
+    if (takesIllnessAsGiven(t)) continue
     // CUL-1271: a chip may not assert containment or a treatment effect either ("Since the
     // vet has it covered, what else…"). An inverted question ("Is the prednisone working?",
     // "Did the prednisone help?") passes; a question in a perfect or effect form ("Has the
