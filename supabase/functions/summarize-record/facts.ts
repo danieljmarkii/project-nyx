@@ -31,29 +31,24 @@
 // checked by rebuilding them at its own moment: later entries don't move them, and an edit, a
 // deletion or a late entry inside the span does.
 
-import { trialEffectiveEndDayIndex } from '../../../lib/dietTrial.ts'
 import { recordDay } from '../../../lib/recordDates.ts'
 import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/utils.ts'
 import { kgToLbs } from '../../../lib/weightUnits.ts'
 import { latestVisitBefore } from '../../../lib/visitWindow.ts'
 import { collapseSameMinute } from '../../../lib/sameMinuteDuplicates.ts'
-import { dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastMealOwed, matching, MIN_DAYS, MIN_ENTRIES, type Span, type Src, takesDown } from '../../../lib/recordSummaryEntries.ts'
+import { contextOf, dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastMealOwed, matching, MIN_DAYS, MIN_ENTRIES, type RecordContext, type Span, type Src, takesDown, type Trial, type TrialDays, trialDays } from '../../../lib/recordSummaryEntries.ts'
 import { petNameOf, quotable, type Sex } from './words.ts'
 
 // Which entries a count names is `lib/recordSummaryEntries.ts`: the phone runs the same rule before
-// it draws a number and when one is tapped (CUL-3339).
-export { type Entry, isUneaten, matching, type Span, type Src }
+// it draws a number and when one is tapped (CUL-3339). So is what moves the visit and trials (CUL-3504).
+export { contextOf, type Entry, isUneaten, matching, type Span, type Src, type Trial }
 
 // ── The record ───────────────────────────────────────────────────────────────────
 
-export interface Trial { startedAt: string; endedAt: string | null; targetDurationDays: number | null }
-export interface PetRecord {
+export interface PetRecord extends RecordContext {
   petName: string | null
   sex: Sex
   entries: readonly Entry[]
-  /** Exam days ('YYYY-MM-DD'): in the clinic only (`lib/visitWindow.ts`). */
-  exams: readonly string[]
-  trials: readonly Trial[]
 }
 
 /** The signs Record has a view for (`SYMPTOM_TYPES`), with the page's nouns. A new sign joins
@@ -526,23 +521,6 @@ function rarelyLogged(days: readonly number[], todayIx: number, loggedDays: Read
     within(last - RARE_DAYS, RARE_DAYS) > 0 && gaps.length >= 2 && todayIx - last <= gaps[Math.floor((gaps.length - 1) / 2)]
 }
 
-interface TrialDays { first: number; last: number | null; closed: boolean }
-
-function trialDays(trials: readonly Trial[], todayIx: number): TrialDays[] {
-  const out: TrialDays[] = []
-  for (const t of trials) {
-    const first = localDayIndexOf(t.startedAt)
-    if (first === null || first > todayIx) continue
-    // An end after `today` had not happened yet when these facts were true.
-    const ended = t.endedAt ? localDayIndexOf(t.endedAt) : null
-    const closed = ended !== null && ended <= todayIx
-    const last = closed ? ended : trialEffectiveEndDayIndex(t)
-    if (last !== null && last < first) continue
-    out.push({ first, last, closed })
-  }
-  return out.sort((a, b) => a.first - b.first)
-}
-
 /** The page's chapters (`lib/recordChapters.ts`, whose imports this runtime can't load): a break
  *  at each exam, each trial's first day and the day after its last; two within 14 days become
  *  the later; at most six. The page matches a name to a chapter by its two dates and keeps its
@@ -581,10 +559,4 @@ export function owesMore(then: Sheet, now: Sheet): boolean {
  *  answer is written with that line far more often since `owesMore` (CUL-3475). */
 export function mealsBack(then: Sheet, rec: PetRecord, asOfMs: number, nowMs: number): boolean {
   return then.facts.some((f) => f.id === 'last_meal') && rec.entries.some((e) => e.ms > asOfMs && e.ms <= nowMs && isMeal(e))
-}
-
-/** The visit and trials an answer speaks from. "Since the last visit" is false after the next one. */
-export function contextOf(rec: PetRecord, ms: number, tz: string): string {
-  const todayIx = localDayIndex(ms, tz)
-  return JSON.stringify([latestVisitBefore(rec.exams, dayKeyFromIndex(todayIx)), trialDays(rec.trials, todayIx).map((t) => [t.first, t.closed ? t.last : null, t.last !== null && t.last < todayIx])])
 }

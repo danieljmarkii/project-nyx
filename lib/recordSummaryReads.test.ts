@@ -7,16 +7,18 @@ let mockRaw: InstanceType<typeof DatabaseSync>;
 jest.mock('./db', () => ({ getDb: () => ({ getAllAsync: async (sql: string, params: unknown[] = []) => mockRaw.prepare(sql).all(...(params as never[])) }) }));
 jest.mock('./supabase', () => ({ supabase: {} }));
 
+import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { applyColumnUpgrades, BASE_SCHEMA_SQL } from './localSchema';
 import { parseFreeFedIntakeSpans } from './freeFedIntake';
 import { MEDICATION_SCHEMA_SQL } from './medications';
-import type { Entry } from './recordSummaryEntries';
-import { readSummaryEntries } from './recordSummaryReads';
+import { contextOf, type Entry, type RecordContext } from './recordSummaryEntries';
+import { readSummaryContext, readSummaryEntries } from './recordSummaryReads';
 
 // By `require`: the server file's Deno import has no types here.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { entryOf } = require('../supabase/functions/summarize-record/sources') as {
+const { entryOf, readRecord } = require('../supabase/functions/summarize-record/sources') as {
   entryOf: (r: EntryRow, who: { petId: string; uid: string }, courses: ReadonlyMap<string, object>, spans: ReturnType<typeof parseFreeFedIntakeSpans>) => Entry | null;
+  readRecord: (admin: unknown, owned: { petId: string; uid: string; petName: string; sex: string }) => Promise<RecordContext | null>;
 };
 /** A row as PostgREST embeds it. */
 type EntryRow = { id: string; event_type: string; occurred_at: string; notes: string | null } & Record<string, unknown>;
@@ -53,6 +55,7 @@ beforeAll(async () => {
   mockRaw = new DatabaseSync(':memory:');
   mockRaw.exec(BASE_SCHEMA_SQL);
   mockRaw.exec(MEDICATION_SCHEMA_SQL);
+  mockRaw.exec(DIET_TRIAL_SCHEMA_SQL);
   await applyColumnUpgrades(async (sql: string) => {
     try { mockRaw.exec(sql); } catch { /* another schema constant's table */ }
   });
@@ -115,4 +118,66 @@ it('every entry reads the same on both sides, but for a food’s name, which onl
   expect(ours.find((e) => e.id === 'mix')?.meal).toMatchObject({ treat: false, foods: ['f1', 't1'] });
   expect(ours.find((e) => e.id === 'treatmix')?.meal?.treat).toBe(true);
   expect(ours.find((e) => e.id === 'course')?.dose?.drugKey).toBe('motozol');
+});
+
+describe('the visits and trials (CUL-3504)', () => {
+  /** PostgREST over this same database, so the server's own filters choose the rows. */
+  const admin = {
+    from: (table: string) => {
+      let rows: Record<string, unknown>[] = table === 'vet_visits' || table === 'diet_trials' ? mockRaw.prepare(`SELECT * FROM ${table}`).all() : [];
+      const keep = (f: (r: Record<string, unknown>) => boolean) => { rows = rows.filter(f); return q; };
+      const q = {
+        select: () => q,
+        eq: (k: string, v: unknown) => keep((r) => r[k] === v),
+        neq: (k: string, v: unknown) => keep((r) => r[k] !== v),
+        is: (k: string, v: null) => keep((r) => r[k] === v),
+        order: () => q,
+        range: async (from: number, to: number) => ({ data: rows.slice(from, to + 1), count: rows.length, error: null }),
+      };
+      return q;
+    },
+  };
+  const visit = (id: string, day: string, channel: string, pet = PET, deleted: string | null = null) =>
+    run('INSERT INTO vet_visits (id, pet_id, visited_at, channel, deleted_at) VALUES (?, ?, ?, ?, ?)', id, pet, day, channel, deleted);
+  const trial = (id: string, start: string, target: number, status: string, ended: string | null, completed: string | null, pet = PET) =>
+    run('INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, ended_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)', id, pet, start, target, status, ended, completed);
+
+  it('one set of rows gives both sides the same ones, and the same answer on every day', async () => {
+    visit('v1', '2026-11-05', 'in_clinic');
+    visit('v2', '2026-12-04', 'in_clinic');
+    visit('soon', '2026-12-20', 'in_clinic');
+    visit('call', '2026-12-10', 'phone');
+    visit('gone', '2026-12-12', 'in_clinic', PET, T(13));
+    visit('theirs', '2026-12-14', 'in_clinic', 'pet-2');
+    trial('open', '2026-10-20', 10, 'active', null, null);
+    trial('stopped', '2026-10-01', 56, 'abandoned', '2026-12-06', null);
+    trial('older', '2026-08-01', 56, 'completed', null, '2026-12-08');
+    trial('both', '2026-09-01', 56, 'completed', '2026-12-15', '2026-12-18');
+    trial('marked', '2026-11-10', 56, 'active', '2026-12-16', null);
+    trial('later', '2026-12-22', 56, 'active', null, null);
+    trial('theirs', '2026-12-01', 10, 'active', null, null, 'pet-2');
+    const theirs = (await readRecord(admin, { petId: PET, uid: UID, petName: 'Nyx', sex: 'female' }))!;
+    const ours = await readSummaryContext(PET);
+    const sorted = (c: RecordContext) => ({ exams: [...c.exams].sort(), trials: [...c.trials].sort((a, b) => (a.startedAt < b.startedAt ? -1 : 1)) });
+    expect(sorted(ours)).toEqual(sorted(theirs));
+    expect(sorted(ours).exams).toEqual(['2026-11-05', '2026-12-04', '2026-12-20']);
+    expect(ours.trials).toHaveLength(6);
+    const seen = new Set<string>();
+    for (let d = -30; d <= 40; d++) {
+      const ms = Date.parse(T(1)) + d * 86_400_000;
+      const mine = contextOf(ours, ms, 'America/New_York');
+      expect([d, mine]).toEqual([d, contextOf(theirs, ms, 'America/New_York')]);
+      seen.add(mine);
+    }
+    expect(seen.size).toBeGreaterThan(8);
+  });
+
+  it.each(['vet_visits', 'diet_trials'])('a failed read of %s is an error, never "none"', async (table) => {
+    mockRaw.exec(`ALTER TABLE ${table} RENAME TO away`);
+    try {
+      await expect(readSummaryContext(PET)).rejects.toThrow();
+    } finally {
+      mockRaw.exec(`ALTER TABLE away RENAME TO ${table}`);
+    }
+  });
 });

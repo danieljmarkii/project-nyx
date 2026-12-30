@@ -13,8 +13,10 @@ import { getDb } from './db';
 import { parseTs } from './hydration';
 import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from './freeFedIntake';
 import { bowlFoodType, loadMealBowls } from './mealBowls';
-import { drugKeyOf, type Entry } from './recordSummaryEntries';
+import { examDaysOf } from './recordChapters';
+import { drugKeyOf, type Entry, type RecordContext } from './recordSummaryEntries';
 import { LOOK_EVENT_TYPE } from './monthReads';
+import { readVisitsForHistory } from './vetVisits';
 
 /** An entry, and when it was last touched, logged or changed: a late one can sit before an answer,
  *  and so can an old meal marked refused today. */
@@ -117,4 +119,23 @@ export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]>
     }
     return e;
   });
+}
+
+/** As the server reads a trial: an end counts whatever the status beside it says. */
+const TRIALS_SQL = `
+  SELECT started_at, COALESCE(ended_at, completed_at) AS ended_at, target_duration_days
+    FROM diet_trials
+   WHERE pet_id = ?`;
+
+/** The visits and trials a summary speaks from, the twin of the server's `readRecord`. Rejects like
+ *  the entries do: visits nobody could read are not visits that stayed put (C-12). */
+export async function readSummaryContext(petId: string): Promise<RecordContext> {
+  const [visits, trials] = await Promise.all([
+    readVisitsForHistory(petId),
+    getDb().getAllAsync<{ started_at: string; ended_at: string | null; target_duration_days: number | null }>(TRIALS_SQL, [petId]),
+  ]);
+  return {
+    exams: examDaysOf(visits),
+    trials: trials.map((t) => ({ startedAt: t.started_at, endedAt: t.ended_at, targetDurationDays: t.target_duration_days })),
+  };
 }
