@@ -24,7 +24,8 @@ interface State {
   tables: Record<string, Row[]>
   calls: { table: string; op: string; columns: string; filters: string[] }[]
   rpcs: number
-  usage: { data: unknown; error: unknown }
+  /** Answers the counter in place of the real one (031), which counts in `ai_usage`. */
+  usage?: { data: unknown; error: unknown }
   fail: Set<string>
   /** Says a pull holds one row more than it returns. */
   short?: string
@@ -53,8 +54,10 @@ class Query {
   neq(c: string, v: unknown) { return this.on('neq', c, v, (x) => x !== v) }
   is(c: string, v: null) { return this.on('is', c, v, (x) => (x ?? null) === v) }
   in(c: string, v: unknown[]) { return this.on('in', c, v, (x) => v.includes(x)) }
-  order() { return this }
-  limit() { return this }
+  private sorts: [string, boolean][] = []
+  private most: number | null = null
+  order(c: string, o?: { ascending?: boolean }) { this.sorts.push([c, o?.ascending !== false]); return this }
+  limit(n: number) { this.most = n; return this }
   range(from: number, to: number) { this.page = [from, to]; return this }
   private page: [number, number] | null = null
   maybeSingle() { this.one = true; return this }
@@ -64,6 +67,10 @@ class Query {
     if (this.s.fail.has(this.table)) return { data: null, error: { message: 'PLANTED-DB-ERROR', details: 'PLANTED-DETAIL' }, count: null }
     const rows = (this.s.tables[this.table] ??= [])
     const hit = rows.filter((r) => this.f.every((t) => t(r)))
+    if (this.table === 'ai_usage') {
+      for (const [c, up] of [...this.sorts].reverse()) hit.sort((a, b) => (String(a[c]) < String(b[c]) ? -1 : 1) * (up ? 1 : -1))
+      if (this.most !== null) hit.splice(this.most)
+    }
     if (this.op === 'upsert') {
       if (this.s.writeError) return { data: null, error: { message: this.s.writeError, details: 'PLANTED-DETAIL' } }
       this.s.tables[this.table] = [...rows.filter((r) => r.pet_id !== this.values.pet_id), { ...this.values, written_at: new Date(this.s.now).toISOString() }]
@@ -83,7 +90,7 @@ const usual = () => new Pet().meals(90, 0).signs('vomit', [70, 60, 50, 45]).sign
 
 function scene(p: Pet = usual(), over: Partial<State> = {}): State {
   return {
-    uid: UID, now: NOW, calls: [], rpcs: 0, usage: { data: [{ day_count: 1, month_count: 1 }], error: null }, fail: new Set(), sent: [], status: 200,
+    uid: UID, now: NOW, calls: [], rpcs: 0, fail: new Set(), sent: [], status: 200,
     draft: DRAFT, look: (n) => ({ lines: Array.from({ length: n }, (_, i) => ({ line: i + 1, problem: 'none' })) }),
     tables: {
       ai_consent: [{ user_id: UID, scope: 'ai_boundary', granted: true, copy_version: 'x' }, { user_id: UID, scope: 'record_reading', granted: true, copy_version: RECORD_READING_COPY_VERSION }],
@@ -103,10 +110,22 @@ function scene(p: Pet = usual(), over: Partial<State> = {}): State {
   }
 }
 
+/** `record_ai_usage` (047's body): one more on today's row, then the day's count and the month's sum. */
+function count(s: State, a: { p_function: string; p_scope_id: string }) {
+  const day = new Date(s.now).toISOString().slice(0, 10)
+  const all = (s.tables.ai_usage ??= [])
+  const mine = all.filter((r) => r.user_id === s.uid && r.function === a.p_function && r.scope_id === a.p_scope_id)
+  let today = mine.find((r) => r.day === day)
+  if (!today) { today = { user_id: s.uid, function: a.p_function, scope_id: a.p_scope_id, day, count: 0 }; all.push(today); mine.push(today) }
+  today.count = Number(today.count) + 1
+  const month = mine.filter((r) => String(r.day) >= `${day.slice(0, 7)}-01`).reduce((n, r) => n + Number(r.count), 0)
+  return { data: [{ day_count: today.count, month_count: month }], error: null }
+}
+
 async function ask(s: State, action: string, body: Row = {}): Promise<{ status: number; body: Row }> {
   const client = {
     from: (t: string) => new Query(s, t),
-    rpc: () => { s.rpcs++; return Promise.resolve(s.usage) },
+    rpc: (_name: string, a: { p_function: string; p_scope_id: string }) => { s.rpcs++; return Promise.resolve(s.usage ?? count(s, a)) },
     auth: { getUser: () => Promise.resolve(s.uid ? { data: { user: { id: s.uid } }, error: null } : { data: { user: null }, error: { message: 'no' } }) },
   } as unknown as SupabaseClient
   const fetchImpl = ((_u: string, init?: RequestInit) => {
@@ -293,7 +312,7 @@ Deno.test('another account’s pet, a missing one and a malformed id are one ans
 Deno.test('every read of the record names the pet, leaves out looks and deleted entries, and none of them is sent', async () => {
   const s = scene()
   await ask(s, 'write')
-  for (const c of s.calls.filter((c) => !['ai_consent', 'app_config', 'pets'].includes(c.table) && c.op === 'select')) assert(c.filters.includes(`eq pet_id ${PET}`), c.table)
+  for (const c of s.calls.filter((c) => !['ai_consent', 'app_config', 'pets', 'ai_usage'].includes(c.table) && c.op === 'select')) assert(c.filters.includes(`eq pet_id ${PET}`), c.table)
   const events = s.calls.find((c) => c.table === 'events')!
   assert(events.filters.includes('neq event_type check_in') && events.filters.includes('is deleted_at null'))
   assert(!s.calls.some((c) => c.table === 'looks' || /looks/.test(c.columns)))
@@ -411,18 +430,39 @@ Deno.test('a model that fails, stops early or answers as another model writes no
   for (const over of [{ model: 'another' }, { stop_reason: 'max_tokens' }, { stop_reason: 'refusal' }, { content: [] }]) assertEquals((await says(over)).ok, false, JSON.stringify(over))
 })
 
+const used = (day: string, n: number, over: Row = {}): Row => ({ user_id: UID, function: 'record_summary', scope_id: PET, day, count: n, ...over })
+/** Every day of NOW's month before today, at `n` asks each. */
+const month = (n: number): Row[] => Array.from({ length: new Date(NOW).getUTCDate() - 1 }, (_, i) => used(`${new Date(NOW).toISOString().slice(0, 8)}${String(i + 1).padStart(2, '0')}`, n))
+
 Deno.test('the cap: over it, unknown, or turned off, nothing is sent', async () => {
-  for (const [usage, reason] of [
-    [{ data: [{ day_count: 4, month_count: 4 }], error: null }, 'cap_reached'], [{ data: [{ day_count: 1, month_count: 41 }], error: null }, 'cap_reached'],
-    [{ data: null, error: { message: 'x' } }, 'cap_unknown'], [{ data: [], error: null }, 'cap_unknown'],
-  ] as const) {
-    const s = scene(undefined, { usage })
-    assertEquals((await ask(s, 'write')).body.reason, reason)
-    assertEquals(s.sent, [])
+  const today = new Date(NOW).toISOString().slice(0, 10)
+  const cases: [string, Partial<State>, Row[], string][] = [
+    ['a fourth ask in a day', {}, [used(today, 3)], 'cap_reached'],
+    ['the counter failed', { usage: { data: null, error: { message: 'x' } } }, [], 'cap_unknown'],
+    ['the counter answered nothing', { usage: { data: [], error: null } }, [], 'cap_unknown'],
+    ['the rows could not be read', { fail: new Set(['ai_usage']) }, [], 'cap_unknown'],
+    ['the counter counted and no row is there', { usage: { data: [{ day_count: 1, month_count: 1 }], error: null } }, [], 'cap_unknown'],
+  ]
+  for (const [name, over, rows, reason] of cases) {
+    const s = scene(undefined, over)
+    s.tables.ai_usage = rows
+    assertEquals((await ask(s, 'write')).body.reason, reason, name)
+    assertEquals(s.sent, [], name)
   }
   const off = scene()
   off.tables.app_config.push({ key: 'ai_caps', value: { record_summary: { daily: 0 } } })
   assertEquals((await ask(off, 'write')).body.reason, 'cap_reached')
+  const spent = scene()
+  spent.tables.app_config.push({ key: 'ai_caps', value: { record_summary: { monthly: 40 } } })
+  spent.tables.ai_usage = month(3)
+  assertEquals((await ask(spent, 'write')).body.reason, 'cap_reached')
+})
+
+Deno.test('asks the daily limit refused do not use up the month (CUL-3564)', async () => {
+  const s = scene()
+  s.tables.ai_usage = month(10)
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assertEquals(s.calls.find((c) => c.table === 'ai_usage')?.filters, ['eq function record_summary', `eq scope_id ${PET}`])
 })
 
 Deno.test('a record that could not be read to its end gets nothing', async () => {
