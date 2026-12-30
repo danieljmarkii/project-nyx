@@ -8,7 +8,9 @@
 //   3. Ownership: the pet is this caller's. Every later read runs through the service role, so
 //      this is the one check that keeps one account out of another's record (137's header names
 //      it as the function's job). A missing pet and another account's are the same answer.
-//   4. The cap, last, because `record_ai_usage` INCREMENTS: a refused caller spends nothing.
+//   4. The cap, last, because `record_ai_usage` INCREMENTS: a caller refused by 1 to 3 spends
+//      nothing. An ask the DAILY limit refuses is counted on its day and not in the month
+//      (`monthSpent`, CUL-3564). Every ask the day allowed counts, a refused draft included.
 //      It fails closed: a summary is not care, so an unknowable count is no reason to spend.
 //
 // FREE (Principle 7): one cap for everyone, and no tier, entitlement or Premium input here.
@@ -27,9 +29,12 @@ export const RECORD_READING_COPY_VERSION = '2026-12-30'
 
 export interface Caps { daily: number; monthly: number }
 // Per pet. A new one is due at most once a day (index.ts), so three leaves room for a draft that
-// was refused and for a row an edit removed. `app_config.ai_caps.record_summary` moves it
-// without a deploy; 0 turns it off for everyone.
-export const CAPS: Caps = { daily: 3, monthly: 40 }
+// was refused and for a row an edit removed. 93 a month is three a day for 31 days (PM,
+// 2026-12-30), so with the month counted as below it never refuses an ask the day allowed.
+// `app_config.ai_caps.record_summary` moves either without a deploy; a daily 0 turns it off for
+// everyone. Raise the monthly with the daily, to 31 times it: a past day counts at the limit in
+// force now, so a daily raised alone charges the month for asks the old limit refused.
+export const CAPS: Caps = { daily: 3, monthly: 93 }
 
 export interface Config { flagOn: boolean; caps: Caps }
 
@@ -68,17 +73,68 @@ export async function readOwnership(admin: SupabaseClient, uid: string, petId: u
   }
 }
 
-export function capDecision(result: { data: unknown; error: unknown } | null, caps: Caps): 'ok' | 'cap_reached' | 'cap_unknown' {
-  if (!result || result.error) return 'cap_unknown'
+type Result = { data: unknown; error: unknown } | null
+type Verdict = 'ok' | 'cap_reached' | 'cap_unknown'
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+/** The most rows one pet can have in one month: one per UTC day (031's primary key). */
+const MONTH_ROWS = 31
+
+/** The day's and the month's raw counts, as the increment answered them. */
+function countsOf(result: Result): { day: number; month: number } | null {
+  if (!result || result.error) return null
   const row = (Array.isArray(result.data) ? result.data[0] : result.data) as { day_count?: unknown; month_count?: unknown } | null
-  if (!row || typeof row.day_count !== 'number' || typeof row.month_count !== 'number') return 'cap_unknown'
-  return row.day_count > caps.daily || row.month_count > caps.monthly ? 'cap_reached' : 'ok'
+  return row && isCount(row.day_count) && isCount(row.month_count) ? { day: row.day_count, month: row.month_count } : null
 }
 
-/** Through the caller's own client: the RPC reads the uid from the token (B-252). */
-export async function recordUsage(user: SupabaseClient, petId: string, caps: Caps): Promise<'ok' | 'cap_reached' | 'cap_unknown'> {
+/**
+ * The month's asks that the daily limit let through: each day counts for no more than the limit.
+ *
+ * THE MONTH IS THE NEWEST ROW'S. The increment has just written that row, so its day is the one the
+ * database counted on; this function's clock can name another month around midnight UTC.
+ *
+ * TODAY COUNTS AT `counted.day`, this ask's own place in the day, not at its row: asks that landed
+ * since are in the row, and each of several at once would otherwise lose the month's last slot.
+ *
+ * `counted.month` IS THE COMPLETENESS CHECK: rows that add up to less than the counter's own total are
+ * not the whole month, and a short month would read as room to spend. An ask landing in the next
+ * month between the two reads falls short the same way, and refuses this one once.
+ */
+export function monthSpent(result: Result, counted: { day: number; month: number }, daily: number): number | null {
+  if (!result || result.error || !Array.isArray(result.data) || result.data.length === 0) return null
+  const rows = result.data as ({ day?: unknown; count?: unknown } | null)[]
+  const days: { day: string; count: number }[] = []
+  for (const r of rows) {
+    if (!r || typeof r.day !== 'string' || !DAY.test(r.day) || !isCount(r.count)) return null
+    days.push({ day: r.day, count: r.count })
+  }
+  const today = days.reduce((a, d) => (d.day > a ? d.day : a), '')
+  const inMonth = days.filter((d) => d.day.slice(0, 7) === today.slice(0, 7))
+  if (inMonth.reduce((n, d) => n + d.count, 0) < counted.month) return null
+  // A limit of 2.5 lets two through.
+  return inMonth.reduce((n, d) => n + Math.min(d.day === today ? counted.day : d.count, Math.floor(daily)), 0)
+}
+
+/**
+ * Through the caller's own client, never the service role: the RPC reads the uid from the token
+ * (B-252), and `ai_usage_read_own` (031) gives the read that uid's rows alone. The rows are read
+ * AFTER the increment, so today's ask is in the sum.
+ */
+export async function recordUsage(user: SupabaseClient, petId: string, caps: Caps): Promise<Verdict> {
   try {
-    return capDecision(await user.rpc('record_ai_usage', { p_function: USAGE_KEY, p_scope_id: petId }), caps)
+    const counts = countsOf(await user.rpc('record_ai_usage', { p_function: USAGE_KEY, p_scope_id: petId }))
+    if (!counts) return 'cap_unknown'
+    if (counts.day > caps.daily) return 'cap_reached'
+    // The days can only take from the raw total, so within the limit it already answers, and a
+    // read that fails cannot refuse an ask it had no say in.
+    if (counts.month <= caps.monthly) return 'ok'
+    const rows = await user.from('ai_usage').select('day, count')
+      .eq('function', USAGE_KEY).eq('scope_id', petId)
+      .order('day', { ascending: false }).limit(MONTH_ROWS)
+    const spent = monthSpent(rows, counts, caps.daily)
+    if (spent === null) return 'cap_unknown'
+    return spent > caps.monthly ? 'cap_reached' : 'ok'
   } catch {
     return 'cap_unknown'
   }
