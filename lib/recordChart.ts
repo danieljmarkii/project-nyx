@@ -27,7 +27,7 @@ import { lookWordKind } from '../constants/lookWords';
 import type { RecordChapter } from './recordChapters';
 import { recordDay, recordDayIndex } from './recordDates';
 import { symptomOccurrenceLabel } from './metricDetail';
-import { actsAs, viewFiltersOf, type FoundEntries, type RecordView } from './recordViews';
+import { actsAs, hereWords, viewFiltersOf, type FoundEntries, type RecordView } from './recordViews';
 import { CHART_WEEKS, captionOf, foundIn, weekInRange, type RecordWeek } from './recordWeeks';
 import type { WeightReading } from './weight';
 import { kgToLbs, kgToLbsNum } from './weightUnits';
@@ -606,7 +606,7 @@ export function chartSpokenOf(input: RecordChartInput, day: string): string {
     // The caption prints nothing under Noticed, and the hatch is only ever seen.
     // An answered look whose words are held is still not "nothing" (CUL-1244).
     const looked = drawn.length > 0 || input.looks.some((l) => inWeek(l.localDay));
-    if (spoken === 'noticed' && week.hatched) drawn.push(looked ? 'nothing else logged' : 'nothing logged');
+    if (spoken === 'noticed' && week.hatched) drawn.push(hereWords(view, looked ? 'nothing else logged' : 'nothing logged'));
   }
   if (spoken === 'weight') {
     drawn.push(...weighInsOf(input, inWeek).map((w) => `${w.text} on ${recordDay(w.day, today)}`));
