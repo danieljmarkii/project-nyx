@@ -179,13 +179,12 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
       // reassuring direction. The same 1.5× presentation threshold, the same words. And the
       // noun: the lane counts vomiting only, so the row says so.
       const { day, baselineDays, trial, baseline } = trialNumbersOf(finding);
-      const inTrial = trial === null ? null : `${plural(trial, 'episode', 'episodes')} of vomiting in the trial`;
-      if (inTrial === null || day === null || baselineDays === null || baseline === null) {
-        // A number was lost (CUL-3599): a rise keeps the trial's count, and a fall is not half said.
-        return isTrialRise(finding) ? inTrial : null;
+      if (trial === null || day === null || baselineDays === null || baseline === null) {
+        // A number was lost (CUL-3599): a rise always says there was vomiting, and a fall is not half said.
+        return isTrialRise(finding) ? trialSoFarClause(finding) : null;
       }
       const longer = baselineDays >= day * 1.5 ? ', a longer stretch' : '';
-      return `${inTrial}, ${baseline} in the ${baselineDays} days before${longer}`;
+      return `${plural(trial, 'episode', 'episodes')} of vomiting in the trial, ${baseline} in the ${baselineDays} days before${longer}`;
     }
     case 'intake_decline':
       // The sentence's own time anchor ("just turned down …"), with the food it names — said

@@ -473,9 +473,10 @@ export function findingMaskVerdict(
 }
 
 /**
- * The verdict on a trial card that lost a number. A rise stays whatever was lost; what may go is the
- * earlier weeks beside it, when a span may touch them and they may be the zero. Anything else may be
- * a fall, so it is set aside wherever a span may touch its days.
+ * The verdict on a trial card that lost a number. A rise stays whatever was lost. Beside a span its
+ * comparison stays too only where both counts were read and the trial's is the higher: a direction can be
+ * the damaged field, and "0, compared with 12" under a saved rise is still a fall to its reader. Anything
+ * else may be a fall, so it is set aside wherever a span may touch its days.
  */
 function damagedTrialVerdict(
   finding: TrialResponseFinding,
@@ -484,16 +485,14 @@ function damagedTrialVerdict(
   anchor: number,
   slack: number,
 ): FindingMaskVerdict {
-  const { day, baselineDays, baseline } = trialNumbersOf(finding);
+  const { day, baselineDays, trial, baseline } = trialNumbersOf(finding);
   const start = day === null ? null : anchor - day + 1;
   const baseFrom = start === null || baselineDays === null ? null : dayKeyFromIndex(start - baselineDays - slack);
   const fromKey = baseFrom ?? (start === null ? todayKey : dayKeyFromIndex(start - slack));
-  const verdict = (mode: FindingMaskVerdict['mode']): FindingMaskVerdict => ({ mode, fromKey, toKey: todayKey });
-  if (isTrialRise(finding)) {
-    const baseTouched = start === null || baseFrom === null ? mayTouch(m) : touches(m, baseFrom, dayKeyFromIndex(start - 1));
-    return verdict(baseTouched && !baseline ? 'rise_kept' : 'show');
-  }
-  return verdict((baseFrom === null ? mayTouch(m) : touches(m, baseFrom, todayKey)) ? 'set_aside' : 'show');
+  const touched = baseFrom === null ? mayTouch(m) : touches(m, baseFrom, todayKey);
+  const reads = trial !== null && baseline !== null && baseline > 0 && trial > baseline;
+  const mode = !touched ? 'show' : !isTrialRise(finding) ? 'set_aside' : reads ? 'show' : 'rise_kept';
+  return { mode, fromKey, toKey: todayKey };
 }
 
 /** Whether the finding's own sentence must not be shown (Get ready drops the row). */

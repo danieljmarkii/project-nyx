@@ -60,8 +60,24 @@ describe('one lost number', () => {
     for (const words of said) expect(words).not.toMatch(BROKEN);
   });
 
-  it.each(LOST)('a direction that is %p may be a fall, so with a number lost too it is set aside', (comparisonDirection) => {
-    expect(verdict(trial({ comparisonDirection, trialDayNumber: null }))).toBe('set_aside');
+  // Adversarial pass 1: the direction can be the damaged field too, and the counts can answer for it.
+  it.each(LOST)('a direction that is %p, and a lost day: the counts say whether it rose', (comparisonDirection) => {
+    const lost = { comparisonDirection, trialDayNumber: null };
+    expect(verdict(trial(lost))).toBe('rise_kept');
+    expect(verdict(trial({ ...lost, pooledTrialCount: 9, pooledBaselineCount: 3 }))).toBe('show');
+    expect(verdict(trial({ ...lost, pooledTrialCount: 3, pooledBaselineCount: 9 }))).toBe('set_aside');
+    expect(verdict(trial({ ...lost, pooledTrialCount: 0, pooledBaselineCount: 0 }))).toBe('set_aside');
+    expect(signalHomeLine(trial(lost), null)?.count).toBe('6 episodes of vomiting in the trial');
+  });
+
+  it.each([[0, 12], [1, 12], [null, 12], [5, 5]])('saved as a rise over %p and %p: the pair never prints beside a span', (pooledTrialCount, pooledBaselineCount) => {
+    const f = trial({ pooledTrialCount, pooledBaselineCount, ...(pooledTrialCount ? { trialDayNumber: null } : {}) });
+    for (const m of [masked([ON_NOW]), unreadableMasking('vomit', 'vomiting')]) expect(findingMaskVerdict(f, m, TODAY, TODAY).mode).toBe('rise_kept');
+    expect(verdict(f, [])).toBe('show');
+  });
+
+  it('a card saved as a fall with more in a longer trial stays set aside', () => {
+    expect(verdict(fall({ pooledTrialCount: 9, pooledBaselineCount: 3, trialDayNumber: null }))).toBe('set_aside');
   });
 
   it('beside a running trial the title takes the phone’s own day', () => {
@@ -96,9 +112,9 @@ describe('what the kept rise says', () => {
     expect(verdict(trial({ trialDayNumber: null, pooledBaselineCount: 2 }))).toBe('show');
   });
 
-  it('Home says the trial’s count alone, and half of a fall is not said', () => {
-    expect(signalHomeLine(trial({ baselineWindowDays: null }), null)?.count).toBe('6 episodes of vomiting in the trial');
-    expect(signalHomeLine(trial({ pooledTrialCount: null }), null)?.count).toBeNull();
+  it('Home always says a rise had vomiting, and half of a fall is not said', () => {
+    expect(signalHomeLine(trial({ baselineWindowDays: null }), null)?.count).toBe("6 episodes of vomiting in the trial's 30 days");
+    expect(signalHomeLine(trial({ pooledTrialCount: null }), null)?.count).toBe("Vomiting was logged in the trial's 30 days, but how many times couldn't be read");
     expect(signalHomeLine(fall({ pooledBaselineCount: null, pooledTrialCount: 0 }), null)?.count).toBeNull();
     expect(signalHomeLine(trial(), null)?.count).toBe('6 episodes of vomiting in the trial, 0 in the 49 days before, a longer stretch');
   });

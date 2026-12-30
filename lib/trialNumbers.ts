@@ -27,8 +27,17 @@ export interface TrialNumbers {
   baseline: number | null;
 }
 
-/** True for a card saved as a rise. Any other direction, a lost one included, may be a fall. */
-export const isTrialRise = (f: TrialResponseFinding): boolean => f.comparisonDirection === 'more_during_trial';
+/**
+ * True for a card saved as a rise, and for one whose own counts say so: more in the trial than before
+ * it, unless it was saved as a fall (a longer trial can hold more and still be one). Some over none is a
+ * rise whatever was saved. Any other card may be a fall.
+ */
+export function isTrialRise(f: TrialResponseFinding): boolean {
+  if (f.comparisonDirection === 'more_during_trial') return true;
+  const [trial, baseline] = [episodesOf(f.pooledTrialCount), episodesOf(f.pooledBaselineCount)];
+  if (trial === null || baseline === null || trial <= baseline) return false;
+  return baseline === 0 || f.comparisonDirection !== 'fewer_during_trial';
+}
 
 /** True when a number the card compares by could not be read. */
 export function trialNumberLost(f: TrialResponseFinding): boolean {

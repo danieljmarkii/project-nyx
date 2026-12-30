@@ -59,7 +59,8 @@ export const NO_GOOD_MEAL_CLAUSE = "hasn't eaten most of any meal you rated in t
 export function noGoodMealChecked(finding: WarningFields): boolean {
   const { lastGoodMealIso: anchor, noGoodMeal24h: ran } = finding;
   if (ran === true || (anchor === null && ran === false)) return true;
-  return typeof anchor === 'string' && Number.isFinite(Date.parse(anchor));
+  // The shape too: Node reads a date out of "meal 1".
+  return typeof anchor === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(anchor) && Number.isFinite(Date.parse(anchor));
 }
 
 /**

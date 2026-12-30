@@ -157,7 +157,7 @@ describe('the card’s own sentence firms up with the clock (intakeSentenceAt, a
   });
 
   // CUL-3599: the call is right when the last good meal cannot be read; that nothing was eaten is not known.
-  it.each(['zz', undefined, {}, 7])('a last good meal that is %p: the call stays, and the 24 hours nobody checked go unsaid', (lastGoodMealIso) => {
+  it.each(['zz', 'meal 1', undefined, {}, 7])('a last good meal that is %p: the call stays, and the 24 hours nobody checked go unsaid', (lastGoodMealIso) => {
     const lost = card({ noGoodMeal24h: false, lastGoodMealIso: lastGoodMealIso as never });
     const i5 = 'Kiki vomited soon after turning down a meal.';
     expect(intakeSentenceAt(lost, 'Kiki', STALE, NOW)).toBe(`Kiki has eaten less than usual today — ${FLOOR_ASK.inline}.`);
