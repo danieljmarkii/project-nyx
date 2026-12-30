@@ -28,15 +28,15 @@ export interface TrialNumbers {
 }
 
 /**
- * True for a card saved as a rise, and for one whose own counts say so: more in the trial than before
- * it, unless it was saved as a fall (a longer trial can hold more and still be one). Some over none is a
- * rise whatever was saved. Any other card may be a fall.
+ * Which way a card that lost a number went. Something over none is a rise whatever was saved, and none in
+ * the trial is never one. Else the saved direction answers. Where that was lost too nobody can say: the two
+ * windows differ in length, so more episodes can still be fewer a day. Only for a card that lost a number;
+ * a whole one is judged by its rates.
  */
-export function isTrialRise(f: TrialResponseFinding): boolean {
-  if (f.comparisonDirection === 'more_during_trial') return true;
+export function damagedTrialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' {
   const [trial, baseline] = [episodesOf(f.pooledTrialCount), episodesOf(f.pooledBaselineCount)];
-  if (trial === null || baseline === null || trial <= baseline) return false;
-  return baseline === 0 || f.comparisonDirection !== 'fewer_during_trial';
+  if (savedAsRise(f) || (baseline === 0 && trial !== 0)) return 'rise';
+  return f.comparisonDirection === 'fewer_during_trial' || trial === 0 ? 'fall' : 'unknown';
 }
 
 /** True when a number the card compares by could not be read. */
@@ -45,6 +45,8 @@ export function trialNumberLost(f: TrialResponseFinding): boolean {
   return day === null || baselineDays === null || trial === null || baseline === null;
 }
 
+const savedAsRise = (f: TrialResponseFinding): boolean => f.comparisonDirection === 'more_during_trial';
+
 export function trialNumbersOf(f: TrialResponseFinding): TrialNumbers {
   const trial = episodesOf(f.pooledTrialCount);
   return {
@@ -52,7 +54,7 @@ export function trialNumbersOf(f: TrialResponseFinding): TrialNumbers {
     target: daysOf(f.targetDurationDays),
     baselineDays: daysOf(f.baselineWindowDays),
     // Nothing rises to none, so a rise that says 0 has lost its count.
-    trial: trial === 0 && isTrialRise(f) ? null : trial,
+    trial: trial === 0 && savedAsRise(f) ? null : trial,
     baseline: episodesOf(f.pooledBaselineCount),
   };
 }

@@ -12,7 +12,7 @@ import { trialResponseLineCompares, trialResponseSoFarLine } from './dietTrialCa
 import type { TrialResponseCounts } from './trialResponseCounts';
 import { readVisitDaysBefore } from './visitWindow';
 import type { CachedFinding, TrialResponseFinding } from './signal';
-import { daysOf, episodesOf, isTrialRise, trialNumbersOf } from './trialNumbers';
+import { damagedTrialWent, daysOf, episodesOf, trialNumbersOf } from './trialNumbers';
 import { dayKeyFromIndex, formatCalendarDate, localDayIndexOf } from './utils';
 
 // No zero beside a masking drug or a recent visit, on the screens around EN-10's lines
@@ -391,7 +391,7 @@ export function keyMinus(key: string, days: number): string {
 /** What a finding's own sentence may do beside a masking span, and the window it counted. */
 export interface FindingMaskVerdict {
   /** `show`: untouched. `set_aside`: a zero or a fall in a window a span touches. `rise_kept`: a
-   *  trial pair that ROSE over a baseline zero a span touches, whose trial count must still reach
+   *  trial pair that ROSE, or that lost what would say (CUL-3599), over a baseline zero a span touches, whose trial count must still reach
    *  the reader (D2: a rise always shows) without the zero beside it. */
   mode: 'show' | 'set_aside' | 'rise_kept';
   /** The days the finding's sentence counted, earliest to today: what the set-aside names. Where a
@@ -415,7 +415,7 @@ export interface FindingMaskVerdict {
  * `m` is the masking for the finding's own sign. Everything else carries no compare of its own.
  *
  * NEVER THROWS (CUL-3599): one damaged number took down every row beside it. A number that cannot be
- * read is unknown, and unknown keeps a RISE and never lets a fall through beside a span.
+ * read is unknown, and unknown keeps a RISE and never lets a fall's comparison through beside a span.
  */
 export function findingMaskVerdict(
   finding: CachedFinding['finding'],
@@ -473,10 +473,10 @@ export function findingMaskVerdict(
 }
 
 /**
- * The verdict on a trial card that lost a number. A rise stays whatever was lost. Beside a span its
- * comparison stays too only where both counts were read and the trial's is the higher: a direction can be
- * the damaged field, and "0, compared with 12" under a saved rise is still a fall to its reader. Anything
- * else may be a fall, so it is set aside wherever a span may touch its days.
+ * The verdict on a trial card that lost a number. Only a fall is set aside; a rise, and a card nobody can
+ * judge, keeps the trial's own count, which compares nothing. Beside a span the comparison itself stays only
+ * under a saved rise whose counts were both read, the trial's the higher: a direction can be the damaged
+ * field, and "0, compared with 12" is a fall to its reader.
  */
 function damagedTrialVerdict(
   finding: TrialResponseFinding,
@@ -490,8 +490,8 @@ function damagedTrialVerdict(
   const baseFrom = start === null || baselineDays === null ? null : dayKeyFromIndex(start - baselineDays - slack);
   const fromKey = baseFrom ?? (start === null ? todayKey : dayKeyFromIndex(start - slack));
   const touched = baseFrom === null ? mayTouch(m) : touches(m, baseFrom, todayKey);
-  const reads = trial !== null && baseline !== null && baseline > 0 && trial > baseline;
-  const mode = !touched ? 'show' : !isTrialRise(finding) ? 'set_aside' : reads ? 'show' : 'rise_kept';
+  const reads = finding.comparisonDirection === 'more_during_trial' && trial !== null && baseline !== null && baseline > 0 && trial > baseline;
+  const mode = !touched || reads ? 'show' : damagedTrialWent(finding) === 'fall' ? 'set_aside' : 'rise_kept';
   return { mode, fromKey, toKey: todayKey };
 }
 
@@ -512,9 +512,13 @@ export function findingWithheldByMask(
 export function riseKeptSentence(finding: TrialResponseFinding, signWord: string): string {
   const { trial: n, day: d } = trialNumbersOf(finding);
   const when = d === null ? 'in the trial' : `in the trial's ${d} ${d === 1 ? 'day' : 'days'}`;
+  // That there was any is known only of a rise, and not of one saved with a zero.
+  const some = damagedTrialWent(finding) === 'rise' && episodesOf(finding.pooledTrialCount) !== 0;
   const said =
     n === null
-      ? `${signWord[0].toUpperCase()}${signWord.slice(1)} was logged ${when}, but how many times couldn't be read`
+      ? some
+        ? `${signWord[0].toUpperCase()}${signWord.slice(1)} was logged ${when}, but how many times couldn't be read`
+        : `How many times ${signWord} was logged ${when} couldn't be read`
       : `${n} ${n === 1 ? 'episode' : 'episodes'} of ${signWord} ${when}`;
   return `${said}. The weeks before the trial aren't compared here.`;
 }

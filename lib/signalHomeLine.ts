@@ -32,7 +32,7 @@ import { riseKeptSentence } from './screenMasking';
 import { localCallDay } from './callNowDated';
 import type { SignalScreenModel } from './signalScreen';
 import { hasSignalTitleRule, signalTitle } from './signalTitle';
-import { isTrialRise, trialNumbersOf } from './trialNumbers';
+import { damagedTrialWent, trialNumbersOf } from './trialNumbers';
 import type { SignalTrialWindow } from './signalWindows';
 import { isWeightFinding, weightAsk, weightDetail, weightRecheckDetail } from './weightFinding';
 
@@ -180,8 +180,8 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
       // noun: the lane counts vomiting only, so the row says so.
       const { day, baselineDays, trial, baseline } = trialNumbersOf(finding);
       if (trial === null || day === null || baselineDays === null || baseline === null) {
-        // A number was lost (CUL-3599): a rise always says there was vomiting, and a fall is not half said.
-        return isTrialRise(finding) ? trialSoFarClause(finding) : null;
+        // A number was lost (CUL-3599): the trial's own count is still said, and a fall is not half said.
+        return damagedTrialWent(finding) === 'fall' ? null : trialSoFarClause(finding);
       }
       const longer = baselineDays >= day * 1.5 ? ', a longer stretch' : '';
       return `${plural(trial, 'episode', 'episodes')} of vomiting in the trial, ${baseline} in the ${baselineDays} days before${longer}`;

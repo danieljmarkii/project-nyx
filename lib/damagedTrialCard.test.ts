@@ -61,11 +61,11 @@ describe('one lost number', () => {
   });
 
   // Adversarial pass 1: the direction can be the damaged field too, and the counts can answer for it.
-  it.each(LOST)('a direction that is %p, and a lost day: the counts say whether it rose', (comparisonDirection) => {
+  it.each(LOST)('a direction that is %p, and a lost day: a rise or no answer keeps the count, a zero is set aside', (comparisonDirection) => {
     const lost = { comparisonDirection, trialDayNumber: null };
     expect(verdict(trial(lost))).toBe('rise_kept');
-    expect(verdict(trial({ ...lost, pooledTrialCount: 9, pooledBaselineCount: 3 }))).toBe('show');
-    expect(verdict(trial({ ...lost, pooledTrialCount: 3, pooledBaselineCount: 9 }))).toBe('set_aside');
+    // Adversarial pass 2: more or fewer, over windows of unlike length, is no answer. The count alone is said.
+    for (const [pooledTrialCount, pooledBaselineCount] of [[9, 3], [4, 8]]) expect(verdict(trial({ ...lost, pooledTrialCount, pooledBaselineCount }))).toBe('rise_kept');
     expect(verdict(trial({ ...lost, pooledTrialCount: 0, pooledBaselineCount: 0 }))).toBe('set_aside');
     expect(signalHomeLine(trial(lost), null)?.count).toBe('6 episodes of vomiting in the trial');
   });
@@ -74,6 +74,20 @@ describe('one lost number', () => {
     const f = trial({ pooledTrialCount, pooledBaselineCount, ...(pooledTrialCount ? { trialDayNumber: null } : {}) });
     for (const m of [masked([ON_NOW]), unreadableMasking('vomit', 'vomiting')]) expect(findingMaskVerdict(f, m, TODAY, TODAY).mode).toBe('rise_kept');
     expect(verdict(f, [])).toBe('show');
+  });
+
+  it.each([
+    ['6 over none, its earlier count lost', { pooledBaselineCount: null }, "6 episodes of vomiting in the trial's 30 days"],
+    ['4 in 10 days over 8 in 49, its day lost', { pooledTrialCount: 4, pooledBaselineCount: 8, trialDayNumber: null }, '4 episodes of vomiting in the trial'],
+    ['the same, its earlier weeks lost', { pooledTrialCount: 4, pooledBaselineCount: 8, trialDayNumber: 10, baselineWindowDays: null }, "4 episodes of vomiting in the trial's 10 days"],
+    ['a fall in rate, 15 in 180 days over 12 in 49', { pooledTrialCount: 15, pooledBaselineCount: 12, trialDayNumber: 180, baselineWindowDays: null }, "15 episodes of vomiting in the trial's 180 days"],
+    ['its count lost over none', { pooledTrialCount: null }, "Vomiting was logged in the trial's 30 days, but how many times couldn't be read"],
+    ['its count lost over some', { pooledTrialCount: null, pooledBaselineCount: 8 }, "How many times vomiting was logged in the trial's 30 days couldn't be read"],
+  ])('no direction saved, %s: the trial’s own count and no comparison', (_what, over, words) => {
+    const f = trial({ comparisonDirection: null, ...over });
+    expect(verdict(f)).toBe('rise_kept');
+    expect(trialSoFarClause(f)).toBe(words);
+    expect(signalHomeLine(f, null)?.count).toBe(words);
   });
 
   it('a card saved as a fall with more in a longer trial stays set aside', () => {
@@ -94,6 +108,29 @@ describe('one lost number', () => {
   });
 });
 
+// Every card the engine could write, less any one or two of the fields it is judged by.
+it('whatever one or two fields are lost, a rise is never dropped and a fall is never compared beside a span', () => {
+  const FIELDS = ['comparisonDirection', ...NUMBERS];
+  const losses = FIELDS.flatMap((a, i) => FIELDS.slice(i).map((b) => [a, b]));
+  const masks = [masked([]), masked([ON_NOW]), masked([LONG_AGO]), unreadableMasking('vomit', 'vomiting')];
+  let seen = 0;
+  for (const day of [7, 30, 120, 300]) for (const t of [0, 1, 4, 9, 40]) for (const b of [0, 1, 8, 30]) {
+    if (t / day === b / 49) continue;
+    const rose = t / day > b / 49;
+    const whole = { trialDayNumber: day, pooledTrialCount: t, pooledBaselineCount: b, comparisonDirection: rose ? 'more_during_trial' : 'fewer_during_trial' };
+    for (const lost of losses) for (const v of [undefined, null, 'x', 1e12]) {
+      const f = trial({ ...whole, ...Object.fromEntries(lost.map((k) => [k, v])) });
+      if (lost.every((k) => k === 'comparisonDirection')) continue; // nothing the numbers need is lost
+      const modes = masks.map((m) => findingMaskVerdict(f, m, TODAY, TODAY).mode);
+      const at = JSON.stringify({ ...whole, lost, v, modes });
+      if (rose) expect([at, modes.includes('set_aside'), signalHomeLine(f, null)?.count == null]).toEqual([at, false, false]);
+      else expect([at, modes[1] === 'show', modes[3] === 'show']).toEqual([at, false, false]);
+      seen += 1;
+    }
+  }
+  expect(seen).toBeGreaterThan(3000);
+});
+
 describe('what the kept rise says', () => {
   const REST = "The weeks before the trial aren't compared here.";
   it.each([
@@ -102,7 +139,7 @@ describe('what the kept rise says', () => {
     [{ pooledTrialCount: 'x' }, `Vomiting was logged in the trial's 30 days, but how many times couldn't be read. ${REST}`],
     [{ pooledTrialCount: 'x', trialDayNumber: 1e12 }, `Vomiting was logged in the trial, but how many times couldn't be read. ${REST}`],
     // Nothing rises to none: the zero is the damaged number, and it is never said over a rise.
-    [{ pooledTrialCount: 0 }, `Vomiting was logged in the trial's 30 days, but how many times couldn't be read. ${REST}`],
+    [{ pooledTrialCount: 0 }, `How many times vomiting was logged in the trial's 30 days couldn't be read. ${REST}`],
   ])('%p', (over, words) => {
     expect(verdict(trial(over))).toBe('rise_kept');
     expect(riseKeptSentence(trial(over), 'vomiting')).toBe(words);
