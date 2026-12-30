@@ -75,12 +75,15 @@ const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
 /** Where a color is as likely a bowl, a pill or an ear. */
 const COLOUR_CAN_BE_ELSEWHERE: ReadonlySet<string> = new Set(['meal', 'medication', 'weight_check', 'itch', 'lethargy']);
 const COLOUR = '(?:red|reddish|pink|pinkish|black|blackish)';
+/** Nothing further is being described: "red eye discharge" and "tummy red liquid after" go on to something else. */
+const ENDS = '(?=\\s*(?:$|[.,;?]|(?:and|again|today|tonight|now|after|from|when|since|in|on|at)\\b))';
 /** A color said of a thing that has one ("red itchy ears", "the black couch", "ears are red"). Only the color
  *  joined to it is let go: "Red puddle on the rug" and "Red discharge from ear" are still said, and so is a
  *  color beside any word not here. */
 const COLOURED_THINGS: readonly RegExp[] = [
-  new RegExp(`\\b${COLOUR}(?:,? (?:and )?(?:itchy|sore|dry|swollen|irritated|inflamed|hot))* (?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?|legs?|bumps?|rash|coat|fur|bowls?|dish|plate|couch|sofa|carpet|rug|blanket|towel|toys?|collar|leash|harness|crate|car|pills?|capsules?|tablets?|bottles?|labels?)\\b`, 'gi'),
-  new RegExp(`\\b(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?)(?: (?:is|are|was|were|looks?|looked|a|bit|little|very|really|still|quite|itchy|sore|swollen|hot))* ${COLOUR}\\b`, 'gi'),
+  new RegExp(`\\b${COLOUR}(?:,? (?:and )?(?:itchy|sore|dry|swollen|irritated|inflamed|hot))* (?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?|legs?|bumps?|rash|coat|fur|bowls?|dish|plate|couch|sofa|carpet|rug|blanket|towel|toys?|collar|leash|harness|crate|car|pills?|capsules?|tablets?|bottles?|labels?)\\b${ENDS}`, 'gi'),
+  // Only where the part opens the sentence: "Vomit on her paw was red" is about the vomit.
+  new RegExp(`(?:^|[.,;?])\\s*(?:(?:her|his|their|its|the|both|left|right|front|back|inner|inside) )*(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?)(?: (?:is|are|was|were|looks?|looked|a|bit|little|very|really|still|quite|itchy|sore|swollen|hot))* ${COLOUR}\\b${ENDS}`, 'gi'),
 ];
 
 /** Read off the raw note, whatever kind of entry holds it. */

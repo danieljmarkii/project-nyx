@@ -12,7 +12,7 @@
 // ONCE a run: drafting again until it says yes would be shopping for a yes.
 //
 // WHAT THE APP SAYS ITSELF IS NOT SENT (`Sheet.told`, CUL-3585): that a note mentions blood, and how many
-// entries are under Other, are nothing the ask names.
+// entries are under Other, are nothing the ask names. The one trace is a last meal without `plain`.
 //
 // WHAT IS SENT. Counts, dates and short notes on symptoms, as spec §6.4 names; and beyond its list,
 // the pet's name and pronouns, weights, a trial's dates, when the last vet visit was, and (second
