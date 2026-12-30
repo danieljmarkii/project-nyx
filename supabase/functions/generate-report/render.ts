@@ -3340,8 +3340,8 @@ export function safetyFlagRow(
       )
     }
     case 'weight_loss': {
-      // CUL-2026 — Home's weight card on the report, in the card's own facts: the latest reading
-      // and the highest before it, their days, where each was taken, whether either stands alone,
+      // CUL-2026 — Home's weight card on the report, in the card's own facts: the last reading
+      // that read low (the latest, unless `since` is set) and the highest before it, their days, where each was taken, whether either stands alone,
       // and the ask. No cause. kg to the column's 2 dp, so a small pet's loss never prints as
       // "1.9 kg, down from 1.9 kg" (adversarial pass); lb, what the owner read on Home, rides beside.
       //
@@ -3999,7 +3999,8 @@ function weightSinceBit(f: Extract<SafetyFlag, { kind: 'weight_loss' }>): string
 
 function weightFlagRecency(f: Extract<SafetyFlag, { kind: 'weight_loss' }>, snap: ReportSnapshot): string {
   const generated = localDayKeyOf(snap.generatedAt, snap.timezone)
-  const latestOnRecord = !snap.weight.latest || snap.weight.latest.date <= f.latest.day
+  // `since` first: a newer weigh-in on the SAME day compares equal by day key.
+  const latestOnRecord = !f.since && (!snap.weight.latest || snap.weight.latest.date <= f.latest.day)
   // Adversarial pass 2 (QUIET): a window-end row whose reading is still the latest on record counts
   // to the generation day too, or a 93-day-old reading on a past window printed no age beside "it
   // does not read so today". Only a reading a later one superseded is counted to the window's end.

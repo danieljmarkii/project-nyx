@@ -9,7 +9,8 @@
 //
 // What it decides, in one place:
 //   • the SENTENCE every surface says: the latest reading and the highest reading before it in
-//     the window, each with its date, source and whether it is a confirmed level (§5.2);
+//     the window, each with its date, source and whether it is a confirmed level (§5.2). A warning
+//     or a request says the last reading that read low instead (`says`, CUL-3547);
 //   • the STATE, which alone decides whether the Signal raises a row (§5.1). A raised row and the
 //     noise caveat are one decision, so they can never both hold (WG-6, §5.4).
 //

@@ -1859,7 +1859,7 @@ export type SafetyFlag =
       cardReadDay: string | null
     }
   | {
-      /** Home's weight card (CUL-2026): the latest reading and the highest before it, each with its
+      /** Home's weight card (CUL-2026): the last reading that read low and the highest before it, each with its
        *  local day, its source and whether it stands alone, and the ask the owner was given. */
       kind: 'weight_loss'
       /** `now`: the card Home shows today (the owner was told). `window_end`: found only as of a
