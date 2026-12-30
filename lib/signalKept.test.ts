@@ -208,6 +208,7 @@ describe('a card put beside a row keeps the start of the build that said it', ()
         ['the newer build knows of a good meal, and says the same', cat(2, 2), cat(2, 23), 'newer'],
         ['the newer says more of the meals', cat(3, 2, thenVomited), cat(2, 3), 'newer'],
         ['each is worse about the meals in its own way', cat(2, 2, thenVomited), cat(3, 3), 'newer'],
+        ['the older call is sooner, over meals the same but for the hours they are counted in', cat(2, 2, { sustainedRefusal: { windowHours: 30, days: 2 } }), cat(2, 23, { sustainedRefusal: { windowHours: 72, days: 3 } }), 'newer'],
         ['a dog has no such hour', { ...cat(2, 23), species: 'dog' }, { ...cat(3, 2), species: 'dog' }, 'older'],
       ])('%s', (_name, newer, older, whose) => {
         const stands = whose === 'newer' ? newer : older;

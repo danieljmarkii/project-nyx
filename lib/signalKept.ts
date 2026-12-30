@@ -194,8 +194,9 @@ function place({ finding }: CachedFinding, nowMs: number): number {
  *
  * A warning both hold is the newer one: `row`'s own when `rowIsLater`, else the one whose build started
  * later. With no order between them (`rowIsLater` false, or a start ahead of the clock), it is the one
- * that asks for more, then, for a cat not eating, the one whose call will come sooner unless the later build says
- * more of the meals, then the one that says more in every way (`saysMore`), then the one that started later. Being ahead decides nothing by itself: to a phone
+ * that asks for more. Then, for two cards of a cat not eating whose calls will come at different hours,
+ * the later build's, unless the earlier one's call comes sooner and it is the worse about the meals. Then
+ * the one that says more in every way (`saysMore`), then the one that started later. Being ahead decides nothing by itself: to a phone
  * whose clock runs slow every fresh build is. A photo's card is about its own photo, and in a damaged row
  * may have lost what it saw, so there both are drawn unless one says all of the other
  * (`sharedFoldIdentities`). `row` itself when nothing is added.
