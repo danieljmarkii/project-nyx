@@ -455,6 +455,13 @@ function isCallOnly(f: IncidentRedFlagFinding): boolean {
 
 export function templateIncidentRedFlag(f: IncidentRedFlagFinding, petName: string): string {
   const ask = incidentRedFlagAsk(f)
+  // CUL-3567: a "now" no read in hand says (photoMemory.ts) is said as an earlier read's, after what the
+  // photos showed and never on one of them.
+  const earlier = (f as { earlierCall?: { from: string } }).earlierCall
+  if (earlier !== undefined) {
+    const photos = f.flags.length > 0 ? `${incidentPhotoLead(f, petName)}. ` : ''
+    return `${photos}${earlierReadSentence(petName, earlier.from, `a ${INCIDENT_READ_NOUN[f.incidentType]} read that called for your vet`, ask)}${laterCallTodayClause(f)} This is a read of your logs, not a diagnosis.`
+  }
   if (isCallOnly(f)) {
     // PR-30a (K1 = A): a read that says to call, with no photo finding on the card. It names the
     // read, its day and the ask, and NEVER where the call came from: the row cannot tell a
@@ -467,7 +474,8 @@ export function templateIncidentRedFlag(f: IncidentRedFlagFinding, petName: stri
   return templateIncidentRedFlagPhoto(f, petName, ask)
 }
 
-function templateIncidentRedFlagPhoto(f: IncidentRedFlagFinding, petName: string, ask: string): string {
+/** What the family's photos showed, and the latest day one did. */
+function incidentPhotoLead(f: IncidentRedFlagFinding, petName: string): string {
   // Detector — per-incident visual red flag (B-340). SAFETY class, template-only (no LLM, like
   // ③–⑦) — a structural never-reassure guarantee. ESCALATE-ON-PRESENCE: it names what the photo
   // showed and routes to the vet. NEVER reassures, NEVER diagnoses, NEVER assigns a cause ("showed
@@ -483,10 +491,13 @@ function templateIncidentRedFlagPhoto(f: IncidentRedFlagFinding, petName: string
   const when = incidentDay(f.mostRecentFlaggedIso, f.mostRecentFlaggedLocalDay)
   // CUL-989 — over an incomplete read "a photo" may be one of several; the plural lead is true
   // of one flagged photo or many, and it names the most recent date either way.
-  const lead =
-    f.flaggedIncidentCount === 1 && !f.countIsFloor
-      ? `A photo you logged of ${petName}'s ${symptom} showed ${phrase}, on ${when}`
-      : `Photos you logged of ${petName}'s ${symptom} have shown ${phrase}, most recently on ${when}`
+  return f.flaggedIncidentCount === 1 && !f.countIsFloor
+    ? `A photo you logged of ${petName}'s ${symptom} showed ${phrase}, on ${when}`
+    : `Photos you logged of ${petName}'s ${symptom} have shown ${phrase}, most recently on ${when}`
+}
+
+function templateIncidentRedFlagPhoto(f: IncidentRedFlagFinding, petName: string, ask: string): string {
+  const lead = incidentPhotoLead(f, petName)
   // PR-30a: when the louder call is a DIFFERENT read from the flagged photo, the sentence says so
   // and dates it, rather than pinning the call on the older photo (adversarial pass, #3).
   // Instants compared parsed, never as text (C-40).
@@ -757,6 +768,11 @@ export function templateGapShortening(f: GapShorteningFinding, petName: string):
   return `For ${petName}, the gaps between ${symptom} episodes have been ${sequence} — a pattern worth keeping an eye on.`
 }
 
+/** What an earlier read found, dated by it, with its ask, and why it has not been checked again. */
+function earlierReadSentence(petName: string, fromIso: string, what: string, ask: string): string {
+  return `An earlier read of ${petName}'s record, on ${onsetDay(fromIso)}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
+}
+
 // CUL-989 — a safety card CARRIED from the previous Signal over an incomplete read. Never the
 // card's old sentence: that one was true on the day it was computed ("just turned down", "up from
 // 1 last week") and goes false as the days pass (adversarial pass, this PR). This names the lane,
@@ -789,7 +805,12 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
           : f.type === 'incident_red_flag'
             ? isCallOnly(f)
               ? `a ${INCIDENT_READ_NOUN[f.incidentType]} read that called for your vet`
-              : `a photo of ${INCIDENT_NOUN[f.incidentType]} showing ${f.flags.map((k) => INCIDENT_FLAG_PHRASE[k]).join(' and ')}`
+              : `a photo of ${INCIDENT_NOUN[f.incidentType]} showing ${f.flags.map((k) => INCIDENT_FLAG_PHRASE[k]).join(' and ')}${
+                // CUL-3567: a "now" from another read than the photo's is named, never put on the photo.
+                f.tier === 'call_now' && ((f as { earlierCall?: unknown }).earlierCall !== undefined || (f.tierIso !== undefined && Date.parse(f.tierIso) !== Date.parse(f.mostRecentFlaggedIso)))
+                  ? ` and a ${INCIDENT_READ_NOUN[f.incidentType]} read that called for your vet`
+                  : ''
+              }`
             : 'a pattern'
   const ask =
     f.type === 'incident_red_flag'
@@ -812,7 +833,7 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
             ? DEFERENTIAL_ASK.inline
             : FLOOR_ASK.inline
           : 'worth a word with your vet'
-  return `An earlier read of ${petName}'s record, on ${onsetDay(carriedFromIso)}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
+  return `${earlierReadSentence(petName, carriedFromIso, what, ask)}${f.type === 'incident_red_flag' ? laterCallTodayClause(f) : ''}`
 }
 
 const known = (map: object, k: unknown): boolean => typeof k === 'string' && Object.prototype.hasOwnProperty.call(map, k)

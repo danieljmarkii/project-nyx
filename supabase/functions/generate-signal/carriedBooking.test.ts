@@ -87,7 +87,9 @@ function today(stamp: boolean): Entry[] {
 
 Deno.test('CUL-2794: a carried escalation carries no booked visit, care state or care carry', () => {
   const carried = today(true).filter(carriedOf)
-  assertStrictEquals(carried.length, 1, 'the call-today card is carried')
+  // Both of yesterday's eating cards called for today (no good meal in 26 hours), so over this partial
+  // read neither may come back softer (CUL-3567). The first is the one the care step had stamped.
+  assertStrictEquals(carried.length, 2, 'both call-today cards are carried')
   const f = carried[0].finding as Record<string, unknown>
   assertStrictEquals((f as { priorityClass?: unknown }).priorityClass, 'safety')
   assertStrictEquals('bookedVisit' in f, false, 'a carried card names no booking a fresh read did not confirm')
