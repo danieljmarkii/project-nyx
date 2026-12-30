@@ -1367,6 +1367,64 @@ describe('a read that fails, and a record with nothing in it', () => {
     expect(text('record-only-before')).toMatch(/Mochi's record starts with the first log.*Vet visit/);
   });
 
+  // CUL-3608: Record never draws a run of calm looks for a pet that is not eating.
+  describe('a pet that is not eating', () => {
+    const calmLook = (n: number, pet: string) => {
+      const day = shiftDay(TODAY, -n);
+      event(`calm-${pet}-${n}`, 'check_in', at(day, 9).toISOString(), pet);
+      run(`INSERT INTO looks (id, event_id, pet_id, outcome, words, local_day, created_at) VALUES (?, ?, ?, 'nothing_unusual', '[]', ?, ?)`, `cl-${pet}-${n}`, `calm-${pet}-${n}`, pet, day, at(day, 9).toISOString());
+    };
+    const refuse = (n: number, pet: string) => meal(`no-${pet}-${n}`, at(shiftDay(TODAY, -n), 7).toISOString(), 'refused', 'food-meal', pet);
+    const spoken = () => screen.getByTestId('record-chart').props.accessibilityValue.text as string;
+    beforeEach(() => {
+      for (let n = 0; n < 6; n++) [NYX.id, MOCHI.id].forEach((pet) => calmLook(n, pet));
+      meal('mochi-ate', at(shiftDay(TODAY, -8), 7).toISOString(), 'all', 'food-meal', MOCHI.id);
+    });
+
+    it('Noticed holds the calm row, says why under Noticed alone, and keeps the worries and each dated look', async () => {
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      await open();
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      await pick('noticed');
+      expect(text('record-chart-held')).toMatch(/^While Nyx’s eating needs attention, her quiet-day counts aren’t shown/);
+      expect(screen.queryByTestId('record-chart-words-hollow')).toBeNull();
+      expect(spoken()).not.toMatch(/unusual/i);
+      expect(text('record-chart')).toMatch(/Hiding/);
+      expect(screen.getByTestId(`record-look-calm-${NYX.id}-0`)).toBeTruthy();
+    });
+
+    it('a refusal logged while the page is open takes the row down, and a pet that eats never sees the sentence', async () => {
+      await open();
+      await pick('noticed');
+      expect(screen.getAllByTestId('record-chart-words-hollow').length).toBeGreaterThan(0);
+      expect(spoken()).toMatch(/Nothing unusual/);
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      await settle();
+      expect(screen.queryByTestId('record-chart-words-hollow')).toBeNull();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
+    });
+
+    it('one pet’s answer is never the other’s, either way round', async () => {
+      [0, 1, 2].forEach((n) => refuse(n, MOCHI.id));
+      usePetStore.setState({ activePet: NYX, pets: [NYX, MOCHI] });
+      await open();
+      await pick('noticed');
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      act(() => usePetStore.setState({ activePet: MOCHI }));
+      await settle();
+      await pick('noticed');
+      expect(text('record-chart-held')).toMatch(/^While Mochi’s eating/);
+      expect(spoken()).not.toMatch(/unusual/i);
+      act(() => usePetStore.setState({ activePet: NYX }));
+      await settle();
+      await pick('noticed');
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      expect(spoken()).toMatch(/Nothing unusual/);
+    });
+  });
+
   it('a look and nothing else: All says so, and Noticed holds it', async () => {
     event('ml', 'check_in', at('2027-01-05', 20).toISOString(), MOCHI.id);
     run(`INSERT INTO looks (id, event_id, pet_id, outcome, words, local_day, created_at) VALUES ('mll', 'ml', ?, 'observed', '["hiding"]', '2027-01-05', '2027-01-05T20:00:00Z')`, MOCHI.id);

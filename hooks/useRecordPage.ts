@@ -248,7 +248,7 @@ export function useRecordPage(pet: Pet): RecordPage {
     owed.current = true;
     const today = toLocalDayKey(new Date());
     try {
-      const data = await readRecordPage(petId, today);
+      const data = await readRecordPage(petId, today, whose.current);
       if (!live(id)) return true;
       for (;;) {
         const was = current.current;

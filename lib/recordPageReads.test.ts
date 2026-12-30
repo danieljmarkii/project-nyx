@@ -9,14 +9,17 @@ jest.mock('./sync', () => ({ syncPendingFeedingArrangements: jest.fn(), syncPend
 const { DatabaseSync } = require('node:sqlite');
 let mockRaw: InstanceType<typeof DatabaseSync>;
 const mockSql: string[] = [];
+let mockFail: ((sql: string) => boolean) | null = null;
 jest.mock('expo-sqlite', () => ({
   openDatabaseSync: () => ({
     getAllAsync: async (sql: string, params: unknown[] = []) => {
       mockSql.push(sql);
+      if (mockFail?.(sql)) throw new Error('disk I/O error');
       return mockRaw.prepare(sql).all(...(params as never[]));
     },
     getFirstAsync: async (sql: string, params: unknown[] = []) => {
       mockSql.push(sql);
+      if (mockFail?.(sql)) throw new Error('disk I/O error');
       return mockRaw.prepare(sql).get(...(params as never[])) ?? null;
     },
     runAsync: async (sql: string, params: unknown[] = []) => mockRaw.prepare(sql).run(...(params as never[])),
@@ -38,6 +41,7 @@ import type { RecordView } from './recordViews';
 const PET = 'pet-1';
 const TODAY = '2027-01-20';
 const DAYS = 730;
+const NYX = { id: PET, name: 'Nyx', species: 'cat' as const };
 
 const run = (sql: string, ...params: (string | number | null)[]) => mockRaw.prepare(sql).run(...(params as never[]));
 function event(id: string, type: string, when: Date, pet = PET): void {
@@ -62,7 +66,10 @@ beforeEach(async () => {
   run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type, primary_protein) VALUES ('f1', 'Brand', 'Rabbit', 'wet_food', 'meal', 'rabbit')`);
   mockSql.length = 0;
 });
-afterEach(() => mockRaw.close());
+afterEach(() => {
+  mockFail = null;
+  mockRaw.close();
+});
 
 function firstScreen(data: RecordPageData, view: RecordView) {
   const all = recordSectionsOf({ facts: data.facts, view, breaks: chapterBreaksOf(data.chapters, view), itemDays: new Set(data.items.keys()), today: TODAY });
@@ -106,7 +113,7 @@ describe('the first screen of a two year record', () => {
     seedTwoYears();
     const open = async () => {
       const from = performance.now();
-      const data = await readRecordPage(PET, TODAY);
+      const data = await readRecordPage(PET, TODAY, NYX);
       await readRecordRows(PET, data.views[0], firstScreen(data, data.views[0]), NO_RECORD_ROWS);
       return performance.now() - from;
     };
@@ -214,5 +221,44 @@ describe('what is known of the photos (CUL-3439)', () => {
     expect([...drawn.answered]).toEqual(['here']);
     expect(withPhotoReads(NO_RECORD_ROWS, k).analysis.size).toBe(0);
     expect(says(k, 'elsewhere')).toBe('worth_a_call');
+  });
+});
+
+describe('whether the calm looks may be drawn (CUL-3608)', () => {
+  const HOUR = 3_600_000;
+  const bowl = (id: string, hoursAgo: number, rating: string, pet = PET) => {
+    event(id, 'meal', new Date(Date.now() - hoursAgo * HOUR), pet);
+    run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating) VALUES (?, ?, ?, 'f1', ?)`, `m-${id}`, id, pet, rating);
+  };
+  const openFor = async (pet?: { id: string; name: string; species: 'cat' | 'dog' }) => (await readRecordPage(PET, TODAY, pet)).looksOpen;
+
+  it('a pet that eats: they may', async () => {
+    [4, 16, 28, 40].forEach((h) => bowl(`b${h}`, h, 'all'));
+    expect(await openFor(NYX)).toBe(true);
+  });
+
+  it('refused bowls hold them, and another pet’s refusals do not', async () => {
+    [4, 16, 28, 40].forEach((h) => bowl(`b${h}`, h, 'all'));
+    [2, 14, 26].forEach((h) => bowl(`t${h}`, h, 'refused', 'pet-2'));
+    expect(await openFor(NYX)).toBe(true);
+    [1, 13, 25].forEach((h) => bowl(`r${h}`, h, 'refused'));
+    expect(await openFor(NYX)).toBe(false);
+  });
+
+  it('nobody said whose record it is, or named another pet: they are held', async () => {
+    bowl('b', 4, 'all');
+    expect(await openFor()).toBe(false);
+    expect(await openFor({ ...NYX, id: 'pet-2' })).toBe(false);
+  });
+
+  it('a trial that cannot be read holds them, and the record is still read', async () => {
+    bowl('b', 4, 'all');
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockFail = (sql) => /FROM diet_trials/.test(sql) && /LIMIT 1/.test(sql);
+    const data = await readRecordPage(PET, TODAY, NYX);
+    expect(data.looksOpen).toBe(false);
+    expect(data.facts.population).toHaveLength(1);
+    mockFail = null;
+    expect(await openFor(NYX)).toBe(true);
   });
 });

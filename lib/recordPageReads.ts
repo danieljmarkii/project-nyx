@@ -32,6 +32,9 @@ import { windowTrialOf } from './historyWindows';
 import { readHistoryCourses, readLookRows, readRecordFacts, readRecordStartDay, readWholeDays, type HistoryRow, type RecordFacts } from './historyQueries';
 import { loadLookDays } from './looks';
 import type { LookDayRow } from './lookDayCounts';
+import { notEatingFact } from './dietTrialCard';
+import { loadDietTrialFacts, type DietTrialFactsPet } from './dietTrialFacts';
+import { loadLookWithheldFacts, lookWithheld } from './lookWithheld';
 import { drugDisplayName } from './medications';
 import { examDaysOf, recordChaptersOf, type ChapterInput, type ChapterTrial, type RecordChapter } from './recordChapters';
 import { dayKeysOf, type RecordSection } from './recordList';
@@ -39,6 +42,7 @@ import { actsAs, recordViewsOf, type RecordView } from './recordViews';
 import { recordWeeksOf, type RecordWeek } from './recordWeeks';
 import { carryRosesAcrossFailedLook } from './readState';
 import type { SpineAnalysisRow } from './spineNode';
+import { withKnownTrialWarnings } from './trialWarningMemory';
 import { trialTargetProtein } from './trialProtein';
 import { proteinTrialLabel } from './trialProteinPicker';
 import { readCallsForHistory, type HistoryCallRow } from './vetCallReads';
@@ -60,6 +64,8 @@ export interface RecordPageData {
   /** When each weigh-in whose number has not reached this phone was taken. */
   weighInsUnread: readonly string[];
   looks: readonly LookDayRow[];
+  /** The calm looks may be drawn (`readLooksOpen`). */
+  looksOpen: boolean;
   medicineNames: ReadonlyMap<string, string>;
   /** Visits, course starts and bowl changes by day. */
   items: ReadonlyMap<string, DateOnlyItem[]>;
@@ -153,13 +159,35 @@ async function readWeighInsUnread(petId: string): Promise<string[]> {
 
 const earliest = (...days: (string | null)[]): string => days.filter((d): d is string => d !== null).sort()[0];
 
-/** Everything the page draws but the rows, for one pet on one local day. */
-export async function readRecordPage(petId: string, today: string): Promise<RecordPageData> {
+/**
+ * Whether the looks that say all is well may be drawn: the predicate Home and Patterns read
+ * (`lookWithheld`), over the trial register they read (`notEatingFact`), so the three agree on
+ * one record. True only when every part answered and none says the pet is not eating. It never
+ * rejects: a part that could not be read holds the words, and the record is still drawn.
+ */
+export async function readLooksOpen(pet: DietTrialFactsPet): Promise<boolean> {
+  try {
+    const trialNotEating = await loadDietTrialFacts({ pet, rethrowUnreadable: true })
+      .then((input) => notEatingFact(withKnownTrialWarnings(pet.id, input)))
+      .catch((e: unknown) => {
+        console.warn('[record] trial eating read failed:', e);
+        return null;
+      });
+    return !lookWithheld(pet, await loadLookWithheldFacts(pet, trialNotEating));
+  } catch (e) {
+    console.warn('[record] eating read failed:', e);
+    return false;
+  }
+}
+
+/** Everything the page draws but the rows, for one pet on one local day. Without the pet itself
+ *  nothing can say it is eating, so the calm looks stay held. */
+export async function readRecordPage(petId: string, today: string, pet?: DietTrialFactsPet): Promise<RecordPageData> {
   const [recordStart, looks] = await Promise.all([readRecordStartDay(petId), loadLookDays(petId)]);
   // From the first look when it came before the first entry: Noticed reaches back to it.
   const firstLook = looks.reduce<string | null>((first, l) => (first === null || l.localDay < first ? l.localDay : first), null);
   const range = { fromDay: earliest(recordStart, firstLook, today), toDay: today };
-  const [facts, visits, bowls, arrangements, courses, calls, trials, weighIns, weighInsUnread, medicineNames] = await Promise.all([
+  const [facts, visits, bowls, arrangements, courses, calls, trials, weighIns, weighInsUnread, medicineNames, looksOpen] = await Promise.all([
     readRecordFacts(petId, range),
     readVisitsForHistory(petId),
     getBoundaryMarkers(petId),
@@ -170,6 +198,7 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
     getWeightHistory(petId, ALL_WEIGH_INS),
     readWeighInsUnread(petId),
     readMedicineNames(petId),
+    pet?.id === petId ? readLooksOpen(pet) : Promise.resolve(false),
   ]);
   const chapterInput: ChapterInput = { examDays: examDaysOf(visits), trials: trials.trials };
   const shownVisits = historyVisitRows(visits, vetContactsOnNow());
@@ -184,6 +213,7 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
     weighIns,
     weighInsUnread,
     looks,
+    looksOpen,
     medicineNames,
     items: dateOnlyItemsOf({ visits: shownVisits, courses, bowls, calls, range }),
     preRecord: preRecordItemsOf({ visits: shownVisits, courses, bowls, calls, recordStart: facts.firsts.record, today }),
