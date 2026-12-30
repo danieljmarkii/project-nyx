@@ -268,11 +268,12 @@ describe('CUL-975 / CUL-989 — every pull in the covered functions paginates or
     // checkedDownload, which takes the bucket as an argument, so no covered file names a bucket
     // literal any more. A new `storage.from('<literal>')` here reds this line.
     expect(plain.filter((m) => m.storage).length).toBe(0);
-    // The Signal's cache replace (delete + insert), and the report's saved copy (CUL-2300:
+    // The report's saved copy (CUL-2300:
     // savedCopy.ts's draft insert, its three updates (hash stamp, keep, departure stamp) and
     // its two draft deletes), and the scheduled sweep's draft delete (CUL-2437; in
-    // reap-report-drafts/sweep.ts since CUL-2465).
-    expect(plain.filter((m) => m.write).length).toBe(9);
+    // reap-report-drafts/sweep.ts since CUL-2465). The Signal's own save is a function call since
+    // CUL-3500 (save_ai_signal), so its delete and insert are gone from here for good.
+    expect(plain.filter((m) => m.write).length).toBe(7);
     // And the tables are the ones this report is actually built from, not a subset the
     // extractor happened to reach.
     for (const t of ['events', 'medication_administrations', 'diet_trials', 'vet_visits', 'looks']) {
