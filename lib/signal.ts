@@ -911,7 +911,7 @@ const lastAnsweredRows = new Map<string, SignalInHand>();
  *  after a failed rebuild brought since (CUL-3534). `lastAnsweredRows` is the first with the second on it. */
 const ordinaryRows = new Map<string, SignalInHand>();
 const addedRows = new Map<string, { row: SignalCacheRow; asked: number }[]>();
-/** The latest-asked ordinary read that brought a row. */
+/** The latest-asked ordinary read that brought a row it could read in full. */
 const answeredAt = new Map<string, number>();
 /** The kept row as the server sent it, before any warning was put beside it: how the same build is known
  *  when it is read again. */
@@ -985,8 +985,8 @@ const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => J
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
   // An ordinary read saw the server after what was added before it was asked, and stands in its place.
   // "No row" takes no warning down, and one it could not read in full may have lost that very warning.
-  if (row !== null) {
-    if (!row.findingsUnreadable) addedRows.set(petId, (addedRows.get(petId) ?? []).filter((a) => a.asked > asked));
+  if (row !== null && !row.findingsUnreadable) {
+    addedRows.set(petId, (addedRows.get(petId) ?? []).filter((a) => a.asked > asked));
     answeredAt.set(petId, Math.max(asked, answeredAt.get(petId) ?? 0));
   }
   // Any answer asked for no earlier settles the question, so one that hangs never blocks the next.

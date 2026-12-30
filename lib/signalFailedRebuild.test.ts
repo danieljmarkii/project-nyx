@@ -219,6 +219,18 @@ describe('it never makes the phone say less', () => {
       expect(types().sort()).toEqual(['intake_decline', 'symptom_worsening']);
     });
 
+    it('one asked after it lands first, with a row that could not be read in full: the warning is still added', async () => {
+      await reads(built(5, []));
+      let land!: (v: { data: unknown; error: unknown }) => void;
+      saved = () => new Promise((resolve) => { land = resolve; });
+      await regenerateSignal('nyx', 'log');
+      await reads(built(0, [null]));
+      land({ data: built(1, [eating()]), error: null });
+      await settle();
+      expect(types()).toEqual(['intake_decline']);
+      expect(lastAnsweredSignal('nyx')?.row?.findingsUnreadable).toBe(true);
+    });
+
     it('"no row" from a read out all along: the next read is still the server\'s last word', async () => {
       const out = ask();
       const row = built(1, [vomiting, steady]);
