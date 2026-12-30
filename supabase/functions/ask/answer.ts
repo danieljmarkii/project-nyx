@@ -1619,7 +1619,9 @@ export function leadingSafetyText(
   // A call now sets the call for the whole class, wherever the saved order put it.
   const top = cards.filter((f) => f.urgency === cards[0].urgency)
   const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
-  const worded = top.find((f) => f.owes === owes && f.text !== '')
+  // A card known to be a warning is spoken for by its own kind, never by words that may not be one's.
+  const asking = top.filter((f) => f.owes === owes)
+  const worded = (asking.some((f) => f.sure) ? asking.filter((f) => f.sure) : asking).find((f) => f.text !== '')
   return sentenceOf(worded ?? { text: '', said: false }, owes, petName)
 }
 
@@ -1634,11 +1636,23 @@ interface SafetyCardAt extends WarningFields {
   owes: string | null
   /** Whether its own words already make that call. */
   said: boolean
+  /** Its type or its class says it is a warning, so its words are a warning's. */
+  sure: boolean
 }
 
 /** The tiers that are a call. No other card carries one of these words. */
 const CALL_TIERS: readonly unknown[] = ['call_now', 'call_today', 'today']
 const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal']
+
+/** Every type the engine writes as an insight, and its stand-down marker. A name not here under an
+ *  `insight` class is a damaged one, which may have been a warning's. Held to the engine's own types by
+ *  savedWarnings.test.ts, so a new insight cannot ship without its line here. */
+export const INSIGHT_TYPES: ReadonlySet<string> = new Set([
+  'food_symptom_correlation', 'reflection', 'weight_recheck', 'postprandial_timing', 'empty_stomach_timing', 'timing_story',
+  'trial_response', 'gap_shortening', 'timeofday_clustering', 'stood_down',
+])
+/** The stand-down marker's own words (`templateStoodDown`): what was NOT logged, never a warning's. */
+const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i
 
 /** What kind of card an entry is: its own type, or, where no warning has that name, the kind whose
  *  fields it carries. Without this an intake card that lost its type would lose its 24 hours too. */
@@ -1658,8 +1672,8 @@ const isFutureMeal = (v: unknown, nowMs: number): boolean => typeof v === 'strin
  *  entry (CUL-3527): the safety line and what the model is handed (`findingsAt`) both take this list,
  *  and nothing after it decides again whether an entry is a warning, how loud it is or what it says.
  *
- *  The engine always writes a class, so an entry is left out only when it says `insight` and nothing
- *  else in it is a warning's. A call in its words or its tier is a call whatever the other fields say,
+ *  The engine always writes a class, so an entry is left out only when it says `insight`, under a name
+ *  the engine gives one, and nothing else in it is a warning's. A call in its words or its tier is a call whatever the other fields say,
  *  "now" included, and even over a care state that would quiet it. */
 function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): SafetyCardAt[] {
   const cards = (raw ?? []).flatMap((f): SafetyCardAt[] => {
@@ -1671,10 +1685,12 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const known = warningKind(finding) !== UNKNOWN_KIND
     const saved = typeof payload.text === 'string' ? payload.text : ''
     const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')
-    if (insight && !known && !tierCalls && !CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))) return []
+    const savedCalls = CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))
+    if (insight && INSIGHT_TYPES.has(type) && !tierCalls && !savedCalls) return []
     // With neither a class nor a known type, words that never mention a vet may not be a warning's
-    // ("eats salmon most"), and a stood-down line says what was NOT logged: the generic line stands in.
-    const trusted = known || (type !== 'stood_down' && (f?.priorityClass === 'safety' || /\bvet\b/i.test(saved))) || CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))
+    // ("eats salmon most"), and the marker's words say what was NOT logged: the generic line stands in.
+    const sure = known || f?.priorityClass === 'safety'
+    const trusted = known || savedCalls || (!MARKER_WORDS_RE.test(saved) && (sure || /\bvet\b/i.test(saved)))
     const text = intakeSentenceAt(finding, petName, trusted ? saved : '', nowMs).trim()
     const says = (ask: string) => text.toLowerCase().includes(ask)
     const saysCall = CALL_ASKS.some(says)
@@ -1685,12 +1701,12 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const lostTier = type === 'incident_red_flag' && payload.tier != null && !tierCalls && !saysCall
     const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
-    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall }]
+    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure }]
   })
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
   // of the cards the engine writes only a red flag says now, and it is the first kind already.
   const today = (f: SafetyCardAt) => (f.owes === CALL_NOW ? 0 : 1)
-  return cards.sort((a, b) => a.urgency - b.urgency || today(a) - today(b) || compareAsks(a, b, (f) => f.urgency))
+  return cards.sort((a, b) => a.urgency - b.urgency || today(a) - today(b) || compareAsks(a, b, (f) => f.urgency) || Number(b.sure) - Number(a.sure))
 }
 
 /** A card's words, with the call after them when it owes one its words do not make. */

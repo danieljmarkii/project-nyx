@@ -7,8 +7,10 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, mapEngineFindings, refusedRowsAnswer } from './index.ts'
-import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, leadingSafetyText, type AskDataContext } from './answer.ts'
+import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, INSIGHT_TYPES, leadingSafetyText, type AskDataContext } from './answer.ts'
 import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import type { Finding } from '../generate-signal/detection.ts'
+import { templateStoodDown, type StoodDownMarker } from '../generate-signal/standDown.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 type Row = Record<string, unknown>
@@ -37,7 +39,7 @@ const booked = (on: unknown, over: Row = {}) => safety('symptom_chronicity', `${
   tier: 'standard', careState: { state: 'visit_booked', bookedVisit: { on, appointmentId: 'a', passed: false } }, ...over,
 })
 const EATS = card(`${NAME} eats salmon most.`, { type: 'reflection', priorityClass: 'insight' })
-const DOWN = card(`No vomiting logged for ${NAME} in 14 days. That isn't an all-clear.`, { type: 'stood_down', priorityClass: 'insight' })
+const DOWN = card(templateStoodDown({ symptomType: 'vomit', tier: 'standard', recencyDays: 14 } as StoodDownMarker, NAME), { type: 'stood_down', priorityClass: 'insight' })
 const GENERIC = GENERIC_SAFETY_LEAD.replace('{pet}', NAME)
 
 /** What a row must say. `lead` null is a list with no warning in it; `unread` is a list Ask could not read. */
@@ -83,6 +85,16 @@ const TABLE: Case[] = [
   { name: 'a last good meal a minute ahead, by skew', findings: [unfed(-1 / 60)], lead: SOFT_LOW, types: ['intake_decline'] },
   { name: 'a wordless photo flag whose tier cannot be read', findings: [TODAY, safety('incident_red_flag', '', { tier: 'CALL_NOW' })], lead: `${GENERIC} Call your vet now.`, types: ['incident_red_flag', 'incident_red_flag'] },
   { name: 'a tier that cannot be read over words that say today', findings: [safety('incident_red_flag', TODAY.text as string, { tier: 'x' })], lead: TODAY.text as string, types: ['incident_red_flag'] },
+  // Adversarial pass 2.
+  { name: 'a real warning renamed as a stood-down line', findings: [card('Worth booking a vet visit.', { type: 'stood_down', priorityClass: 'safety', tier: 'firm' })], lead: 'Worth booking a vet visit.', types: ['safety_flag'] },
+  { name: 'a burden card under a garbled name, saved as an insight', findings: [EATS, card('Worth booking a vet visit soon.', { type: 'zzz', priorityClass: 'insight', tier: 'soon' })], lead: 'Worth booking a vet visit soon.', types: ['zzz', 'reflection'] },
+  { name: 'a warning with no type, saved as an insight', findings: [card('Worth booking a vet visit soon.', { priorityClass: 'insight' })], lead: 'Worth booking a vet visit soon.', types: ['safety_flag'] },
+  { name: 'a wordless warning beside words that may be no warning', findings: [safety('intake_decline', '', { trigger: 'consecutive_low', species: 'dog' }), card('A vet visit is booked for Jan 4.', {})], lead: GENERIC, types: ['intake_decline', 'safety_flag'] },
+  { name: 'an insight whose tier is now', findings: [card('Eats salmon most.', { type: 'reflection', priorityClass: 'insight', tier: 'call_now' })], lead: `${GENERIC} Call your vet now.`, types: ['reflection'] },
+  { name: 'a stood-down line that also calls', findings: [card(`${DOWN.text} Or ${FLOOR_ASK.inline}.`, { type: 'stood_down', priorityClass: 'safety' })], lead: `${DOWN.text} Or ${FLOOR_ASK.inline}.`, types: ['safety_flag'] },
+  { name: 'a burden card with no class keeps its words', findings: [card(`${NAME} has vomited 4 times.`, { type: 'symptom_burden', tier: 'soon' })], lead: `${NAME} has vomited 4 times.`, types: ['symptom_burden'] },
+  { name: 'a named warning that mentions an all-clear keeps its words', findings: [safety('symptom_chronicity', "A quiet week isn't an all-clear. Worth booking a vet visit.", { tier: 'firm' })], lead: "A quiet week isn't an all-clear. Worth booking a vet visit.", types: ['symptom_chronicity'] },
+  { name: 'two unnamed cards, one of them classed', findings: [card(`${NAME}: ask a vet.`, {}), card(`${NAME}: a word with your vet.`, { priorityClass: 'safety' })], lead: `${NAME}: a word with your vet.`, types: ['safety_flag', 'safety_flag'] },
   { name: 'a burden card with no tier', findings: [SOFT, safety('symptom_burden', `${NAME} has vomited 4 times.`)], lead: `${NAME} has vomited 4 times. ${FLOOR_ASK.imperative}`, types: ['symptom_burden', 'symptom_worsening'] },
   { name: 'a care state over words that call', findings: [SOFT, safety('symptom_chronicity', `${NAME}: ${FLOOR_ASK.inline}.`, { careState: { state: 'with_vet' } })], lead: `${NAME}: ${FLOOR_ASK.inline}.`, types: ['symptom_chronicity', 'symptom_worsening'] },
   // ── not read ──
@@ -90,6 +102,15 @@ const TABLE: Case[] = [
   { name: 'the saved value is not a list', findings: 'x', unread: true, lead: null, types: [] },
   { name: 'the saved value is null', findings: null, unread: true, lead: null, types: [] },
 ]
+
+Deno.test('CUL-3527 — the insight names are the engine’s own, held by its types', () => {
+  // A new insight type in the engine fails the type check here until it is listed.
+  const ENGINE: Record<Extract<Finding, { priorityClass: 'insight' }>['type'], true> = {
+    food_symptom_correlation: true, reflection: true, weight_recheck: true, postprandial_timing: true, empty_stomach_timing: true,
+    timing_story: true, trial_response: true, gap_shortening: true, timeofday_clustering: true,
+  }
+  assert.deepEqual([...INSIGHT_TYPES].sort(), [...Object.keys(ENGINE), 'stood_down'].sort())
+})
 
 Deno.test('CUL-3527 — no field handed to the model is softer than the sentence beside it', () => {
   const first = (...findings: unknown[]) => {
