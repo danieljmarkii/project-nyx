@@ -17,7 +17,8 @@
 // THE WARNING (Q-1 ruled A, PM 2026-12-28: "AI writes underneath about everything else"). The
 // facts a live warning is about are left out here, so no answer can speak about them. Eating and
 // weight can each comfort under the other's warning, so there only the bad news is kept: meals
-// left, the last meal logged, a weight that went down (CUL-3474). A warning this file does not
+// left, the last meal logged, a weight that went down (CUL-3474). The meals left are said beside how
+// many meals were logged, under a weight warning too (CUL-3512, ruled A 2026-12-30). A warning this file does not
 // know leaves nothing out and yields no facts: `domainsOf` returns null.
 //
 // NO FOOD OR MEDICINE IS NAMED (CUL-3445, ruled A by the PM 2026-12-29). A typed name can be a promise
@@ -86,6 +87,7 @@ export function domainsOf(warnings: readonly Warning[]): Map<Domain, Hold> | nul
   const other = (d: Domain) => { if (!out.has(d)) out.set(d, 'other') }
   for (const w of warnings) {
     // Each comforts under the other: meals logged under a weight loss, a gain under a cat not eating.
+    // Meals logged are said there only beside the ones left (CUL-3512).
     if (w.type === 'intake_decline' || w.type === 'weight_loss') {
       own(w.type === 'weight_loss' ? 'weight' : 'eating')
       other(w.type === 'weight_loss' ? 'eating' : 'weight')
