@@ -36,6 +36,7 @@ import {
   resolveTrialCard,
   resolveTrialStrip,
   trialEndDayIndex,
+  trialGapLine,
   viewAllowedFoodsAction,
   type TrialCardAction,
   type TrialCardInput,
@@ -116,6 +117,8 @@ export interface TrialScreenTrial {
   subline: string | null;
   /** §3.2 — the card's register lines, in the card's order. First line is the fact. */
   safety: string[] | null;
+  /** What could not be read (`trialGapLine`, CUL-3554), drawn above the record on every face. */
+  gap: string | null;
   /** What those lines ask at their loudest (`loudestAsk`), null with none. Get ready places its
    *  trial row by it (CUL-3515). Never drawn. */
   safetyAsk: TrialVetAsk | null;
@@ -318,8 +321,11 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
       : buildTrialLedger({ input, facts: facts.facts, timeZone: args.timeZone });
   // S9 (CUL-1336): a failed ledger read is said where the ledger would be, never a silent
   // gap. Only on a state that would draw one: `buildTrialLedger`'s input-side gates.
+  // The ledger's own read can also come back with no facts beside a card that was read whole
+  // (CUL-3554). A hand-built state carries no trial id and is not a failed read.
   const ledgerUnreadable =
-    facts.status === 'unreadable' &&
+    (facts.status === 'unreadable' ||
+      (facts.status === 'ready' && facts.facts === null && facts.trialId !== undefined)) &&
     !safety &&
     state !== 'milestone' &&
     notEating === false &&
@@ -385,6 +391,7 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
     title: strip?.header ?? card.kicker,
     subline: sublineFor(input, card.foodLabel, card.dayLine, state),
     safety: safety ? safetyLines : null,
+    gap: trialGapLine(input),
     safetyAsk: loudestAsk(card.lines),
     forTheCall: safety ? buildForTheCall(input, state, card.foodLabel) : null,
     headline: card.dayLineRole === 'headline' ? card.dayLine : null,

@@ -72,6 +72,8 @@ import {
   TRIAL_RESPONSE_COUNTS_DEFAULTS,
   type TrialResponseCounts,
 } from './trialResponseCounts';
+import { forgetTrialWarnings, rememberTrialWarnings } from './trialWarningMemory';
+import { currentSignOutEpoch } from './signOutEpoch';
 import { antigenPausedNote, loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { offendingFoodLabel } from './trialExposuresScreen';
 import { trialTargetProtein } from './trialProtein';
@@ -80,6 +82,7 @@ import {
   mayImplyRecordClean,
   type IntakeDeclineFact,
   type TrialCardInput,
+  type TrialUnreadPart,
   type TrialCardTrial,
 } from './dietTrialCard';
 import { trialStartDayKey } from './trialWindowDates';
@@ -255,6 +258,9 @@ export interface TrialPredicateFacts {
   /** Null when the four predicate inputs (or the computation) could not be read —
    *  see the call site. NEVER a zero-valued `TrialFacts` standing in for that. */
   facts: TrialFacts | null;
+  /** What `facts` is missing, or could not be trusted without (CUL-3554). Absent when every
+   *  read answered with something to work from. */
+  unreadParts?: readonly TrialUnreadPart[];
 }
 
 export async function loadTrialPredicateFacts(
@@ -380,6 +386,17 @@ export async function loadTrialPredicateFacts(
   // animal outranks the trial, including when the trial's own data is the part that
   // cannot be read.
   let facts: TrialFacts | null = null;
+  const unreadParts: TrialUnreadPart[] = [];
+  if (feedings === null) unreadParts.push('meals');
+  if (allowedFoods === null) unreadParts.push('food_list');
+  if (doses === null) unreadParts.push('medicines');
+  if (arrangements === null) unreadParts.push('bowls');
+  // Asked of the LIST, never of `facts.allowedSetUnavailable`, which is also true for a list
+  // whose trial food no feeding matches. That one is fully read and can last the whole trial
+  // (CUL-3553, ruled: it must not carry an unread line for good).
+  if (allowedFoods !== null && !allowedFoods.some((f) => f.role === 'primary_diet')) {
+    unreadParts.push('food_list_missing');
+  }
   if (allowedFoods !== null && feedings !== null && doses !== null && arrangements !== null) {
     try {
       facts = computeTrialFacts({
@@ -397,6 +414,7 @@ export async function loadTrialPredicateFacts(
     } catch (e) {
       // A predicate failure degrades the same way, for the same reason.
       console.error('[DietTrial] compute failed:', e);
+      unreadParts.push('record');
     }
   }
 
@@ -419,15 +437,8 @@ export async function loadTrialPredicateFacts(
     trial: { ...trial, trialProtein },
     stoppedForRefusal: row.stopped_reason === 'refused',
     facts,
+    ...(unreadParts.length > 0 ? { unreadParts } : {}),
   };
-}
-
-/** What the loader hands back: the card's input, and whether a line it feeds went unread. */
-export interface LoadedTrialInput extends TrialCardInput {
-  /** The vomiting counts or the standing-note read FAILED, so their null is not "nothing to say"
-   *  (CUL-3545): a rise, or the trial food's own contaminant, may be missing. Present only when
-   *  true. The four predicate inputs and the eating check say so in their own fields. */
-  linesUnread?: true;
 }
 
 /** Reads the pet's active trial and everything the card needs to describe it.
@@ -458,8 +469,9 @@ export async function loadDietTrialFacts(args: {
    *  it (as do the widget and the Signal screen) and maps the rejection to its `unreadable` status, and Get ready passes it and names
    *  the gap (CUL-3545). */
   rethrowUnreadable?: boolean;
-}): Promise<LoadedTrialInput> {
+}): Promise<TrialCardInput> {
   const { pet } = args;
+  const epoch = currentSignOutEpoch();
   const nowMs = args.nowMs ?? Date.now();
 
   const base: TrialCardInput = {
@@ -480,7 +492,10 @@ export async function loadDietTrialFacts(args: {
     if (args.rethrowUnreadable) throw e;
     return base;
   }
-  if (!core) return base;
+  if (!core) {
+    forgetTrialWarnings(pet.id);
+    return base;
+  }
   const { trial, facts } = core;
 
   // THE TWO INDEPENDENT LANES RUN AFTER THE TRIAL IS KNOWN TO EXIST, not beside
@@ -550,7 +565,14 @@ export async function loadDietTrialFacts(args: {
   // reason to go quiet about the animal.
   const readable = facts && facts.range ? facts : null;
 
-  return {
+  // The counts or the note FAILED, so their null is not "nothing to say" (CUL-3545): a rise, or
+  // the trial food's own contaminant, may be missing.
+  const unreadParts: TrialUnreadPart[] = [
+    ...(core.unreadParts ?? []),
+    ...(countsRead === 'unread' ? (['vomiting'] as const) : []),
+    ...(noteRead === 'unread' ? (['ingredients'] as const) : []),
+  ];
+  const input: TrialCardInput = {
     ...base,
     trial,
     // §10 S3 PARITY WITH THE REPORT (B-537). The denominator is the module's
@@ -665,8 +687,12 @@ export async function loadDietTrialFacts(args: {
       ? { loggedFeedings: readable.exposures.totalFeedings }
       : null,
     standingNote: resolvedStandingNote,
-    ...(noteRead === 'unread' || countsRead === 'unread' ? { linesUnread: true as const } : {}),
+    ...(unreadParts.length > 0 ? { unreadParts } : {}),
   };
+  // Noted for every caller, so a refusal the phone read behind one screen is known to the next.
+  // The input itself is returned as read: a screen that keeps warnings asks for them.
+  rememberTrialWarnings(pet.id, input, epoch);
+  return input;
 }
 
 /** Day key shifted by N local days, via the UTC-anchored index. */

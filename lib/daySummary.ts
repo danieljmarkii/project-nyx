@@ -126,6 +126,9 @@ export interface DaySummaryPetInput {
    *  the strip count and the "Trial diet" sub-lines; it never classifies a feeding
    *  itself. */
   trialItems?: readonly TrialExposureItem[] | null;
+  /** The trial's meals or its food list could not be read (CUL-3554), so no count of trial-diet
+   *  meals is a fact: the strip says so instead of printing a zero. Present only when true. */
+  trialMealsUnread?: true;
   /** The med-strip input (`loadMedStripInput`) for `resolveMedStrips` — carries the
    *  §7 collapse rule, `dosesTowardTarget` and the withholding set. Null when the
    *  pet has no active/recent medication. */
@@ -252,7 +255,7 @@ export function buildDaySummary(input: DaySummaryInput): DaySummaryModel {
 
     chips = buildCountChips(section.rows);
     lead = buildLeadLine(section.rows, pet.pet.name, trial);
-    trialStrip = trial ? buildTrialStrip(trial, trialDietMeals) : null;
+    trialStrip = trial ? buildTrialStrip(trial, pet.trialMealsUnread ? null : trialDietMeals) : null;
     // `resolveMedStrips` (pure) applies the §7 collapse rule, `dosesTowardTarget` and
     // the withholding set; the recap only re-homes the models onto flat strips. The
     // med input is LOADED against a wide window (real now), so thread the RENDERED day
@@ -646,13 +649,15 @@ function mealRefusalClause(mealRows: readonly DaySummaryRow[]): string {
 /** C3 — the trial strip fact. `Day N of M` (or an overrun form matching the Home
  *  strip) · the today trial-diet meal count as a FLOOR ("K trial-diet meals logged
  *  today"), never a ratio/coverage/adherence figure. */
-export function buildTrialStrip(trial: RecapTrialFacts, trialDietMeals: number): RecapTrialStrip {
+export function buildTrialStrip(trial: RecapTrialFacts, trialDietMeals: number | null): RecapTrialStrip {
   const overrun = trial.dayCounter - trial.targetDays;
   const dayPart =
     overrun > 0
       ? `Day ${trial.dayCounter} — ${overrun} ${pluralize(overrun, 'day')} past`
       : `Day ${trial.dayCounter} of ${trial.targetDays}`;
-  const mealPart = `${trialDietMeals} trial-diet ${pluralize(trialDietMeals, 'meal')} logged today`;
+  const mealPart = trialDietMeals === null
+    ? 'couldn’t check which meals were the trial food'
+    : `${trialDietMeals} trial-diet ${pluralize(trialDietMeals, 'meal')} logged today`;
   return { title: trial.name, fact: `${dayPart} · ${mealPart}` };
 }
 

@@ -30,7 +30,7 @@ import type { TrialFacts } from './dietTrial';
 import { trialTargetEndDayIndex } from './dietTrial';
 import {
   formatTrialDate,
-  isAnimalNotEating,
+  notEatingFact,
   planTrialCard,
   withholdingReasons,
   type TrialCardInput,
@@ -154,8 +154,8 @@ export interface BuildTrialLedgerArgs {
  *
  * ABSENT, IN THE ORDER CHECKED:
  *  • no trial, no facts, no range, or an unreadable start date or target;
- *  • the pet may not be eating (`isAnimalNotEating`, on the RAW withholding
- *    reasons, so a refusal the card's register has stood down still hides it:
+ *  • the pet may not be eating, or nobody could check (`notEatingFact`, on the RAW
+ *    withholding reasons, so a refusal the card's register has stood down still hides it:
  *    a refused bowl counts as a logged day, and a filled mark would paint it
  *    like a good one, §12 finding 3). The facts' own refusal fields are read too
  *    — a gate may be added here, never dropped;
@@ -185,7 +185,7 @@ export function buildTrialLedger(args: BuildTrialLedgerArgs): TrialLedger | null
   if (!trial || !facts || !facts.range || !facts.coverage) return null;
 
   // ── The gates ──────────────────────────────────────────────────────────────
-  if (isAnimalNotEating(input)) return null;
+  if (notEatingFact(input) !== false) return null;
   if (facts.trialDietRefusal || facts.rangeRefusal) return null;
   if (input.freeFed || input.freeFedOverlap) return null;
   if (facts.intakeNotDirectlyObserved || facts.intakeNotDirectlyObservedNow) return null;

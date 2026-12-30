@@ -22,7 +22,7 @@ import { AppointmentStrip } from '../../components/vetvisits/AppointmentStrip';
 import { LookExits, exitVisibility, lookRectInPage, type LayoutBox } from '../../components/home/LookExits';
 import { pullThreshold } from '../../lib/haptics';
 import { useDietTrial } from '../../hooks/useDietTrial';
-import { resolveTrialStrip, isAnimalNotEating, notEatingFact } from '../../lib/dietTrialCard';
+import { resolveTrialStrip, notEatingFact, trialResponseSoFarLine } from '../../lib/dietTrialCard';
 import { readIntakeDecline, vomitLineMayReassure } from '../../lib/dietTrialFacts';
 import { TodayCard } from '../../components/surfaces/home/TodayCard';
 import { CoverageDoor } from '../../components/surfaces/home/CoverageDoor';
@@ -172,7 +172,8 @@ export default function HomeScreen() {
   // refusing the prescribed diet from day 1 has uniform-low intake, so the relative-decline detector
   // never fires and no safety card leads — yet a reassuring "0 vomiting · was 20" would render over a
   // starving cat. Computed from the SAME `trialInput` the strip below withholds its vomit line on
-  // (`isAnimalNotEating`), so the card and the strip can never disagree about the same refusal.
+  // (`notEatingFact`), so the card and the strip can never disagree about the same refusal. Null,
+  // a trial read in part (CUL-3554), withholds too: it is not evidence of eating.
   //
   // FAIL CLOSED on stale/unloaded facts (adversarial-reviewer): `useDietTrial` loads async and is
   // heavier than the Signal-cache read, and it RETAINS the previous pet's `trialInput` across a
@@ -193,7 +194,7 @@ export default function HomeScreen() {
   // another pet is not evidence of eating, so only a confirmed "no decline" for the
   // active pet lets the pair through.
   const withholdFallingVomit =
-    (trialFactsFresh && trialInput ? isAnimalNotEating(trialInput) : !trialFactsFresh) ||
+    (trialFactsFresh && trialInput ? notEatingFact(trialInput) !== false : !trialFactsFresh) ||
     !deviceSaysEating;
   // CUL-1360 — the trial row, for the Signal's anchor: which trial a cached trial finding
   // counted. From the same `trialInput`, only once it is confirmed for the active pet (the
@@ -235,10 +236,19 @@ export default function HomeScreen() {
   // The FALL only (the adversarial pass, #7): with the check merely unanswered nothing
   // louder leads Home, so a rising count keeps its line. `!trialFactsFresh` keeps its
   // whole-line rule, which is about whose facts these are.
+  // A check that did not answer keeps the count without the comparison (CUL-3554); one that found
+  // a decline, or facts that are another pet's, take the whole line.
+  const deviceUnknown = deviceIntake?.petId !== activePetId || deviceIntake.declining === null;
+  const counts = trialInput?.trialResponse ?? null;
   const trialStripModel =
-    rawTrialStrip &&
-    (!trialFactsFresh || (!deviceSaysEating && vomitLineMayReassure(trialInput?.trialResponse)))
-      ? { ...rawTrialStrip, trialResponseLine: null }
+    rawTrialStrip && (!trialFactsFresh || (!deviceSaysEating && vomitLineMayReassure(counts)))
+      ? {
+          ...rawTrialStrip,
+          trialResponseLine:
+            trialFactsFresh && deviceUnknown && counts && rawTrialStrip.trialResponseLine !== null
+              ? trialResponseSoFarLine(counts)
+              : null,
+        }
       : rawTrialStrip;
   // Design v2 — the whole day (D2-4 / CUL-1066; GA by CUL-1071). Today is the spine with
   // the look as its header, the medication strip's one-tap write is retired (a dose is a

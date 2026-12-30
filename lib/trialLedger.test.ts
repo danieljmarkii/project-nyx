@@ -343,11 +343,21 @@ describe('the off-diet mark is an overlay on any fill', () => {
     expect(l.rows[0].countLabel).toBe('3 of 4'); // days 4–7: head days are not counted
   });
 
-  it('draws no marks while the allowed set is unusable', async () => {
-    const { input, facts, ledger } = await load({
+  // CUL-3553: with no trial food on the list nobody can tell a refused trial meal from another
+  // meal, and a refused bowl paints like a good one.
+  it('is not drawn while the list has no trial food on it', async () => {
+    const { facts, ledger } = await load({
       target: 56, mealDays: [1, 2, 3, 4], treatDays: [2], noAllowedSet: true, nowDay: 5,
     });
     expect(facts!.allowedSetUnavailable).toBe(true);
+    expect(ledger).toBeNull();
+  });
+
+  it('draws no marks while the list matches none of the meals', async () => {
+    const read = await load({ target: 56, mealDays: [1, 2, 3, 4], treatDays: [2], nowDay: 5 });
+    const { input } = read;
+    const facts = { ...read.facts!, allowedSetUnavailable: true };
+    const ledger = buildTrialLedger({ input, facts });
     expect(facts!.exposures.items.length).toBeGreaterThan(0);
     expect(days(ledger!).some((d) => d.offDiet)).toBe(false);
     assertInvariants(ledger!, facts!, input);

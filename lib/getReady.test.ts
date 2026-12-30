@@ -1517,6 +1517,7 @@ function screenTrial(over: Partial<TrialScreenTrial> = {}): TrialScreenTrial {
     title: 'Rabbit trial · day 23 of 56',
     subline: 'Royal Canin Rabbit · since Jul 3 · ends Aug 27',
     safety: null,
+    gap: null,
     safetyAsk: null,
     forTheCall: null,
     headline: null,

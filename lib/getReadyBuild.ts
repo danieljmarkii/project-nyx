@@ -12,7 +12,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { isAnimalNotEating, resolveTrialStrip, trialResponseSoFarLine } from './dietTrialCard';
+import { isAnimalNotEating, resolveTrialStrip, trialEatingUnknown, trialReadGap, trialResponseSoFarLine } from './dietTrialCard';
 import { readSignalCache } from './signal';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
@@ -168,18 +168,17 @@ export async function buildForAppointment(
     ? await loadMaskingRecord({ petId: subjectId, today, engineFlags: signalRow.engineFlags })
     : null;
   const counts = trialInput?.trialResponse ?? null;
-  // CUL-3545: the refusal lines come from the trial's feedings, foods, doses and bowls, which
-  // degrade together to no facts (`loadTrialPredicateFacts`), and the input then holds no
-  // exposures; the decline's ask comes from the trial's own eating check. Missing either, the
-  // row reads as a trial with nothing wrong, so nothing on this page may treat it as eating.
+  // CUL-3545, the shared rule since CUL-3554 (`trialEatingUnknown`): missing any part the refusal
+  // comes from, the row reads as a trial with nothing wrong, so nothing on this page may treat it
+  // as eating. No exposures with every part read is a trial whose days cannot be placed.
   const trialPartlyRead =
-    trialInput !== null && trialInput.trial !== null && (trialInput.exposures == null || trialInput.intakeDeclineUnknown === true);
+    trialInput !== null && trialInput.trial !== null && (trialEatingUnknown(trialInput) || trialInput.exposures == null);
   const trialUnread = trialInput === null || trialPartlyRead;
   // An ended trial has no row here (D3), so its unread facts leave no gap in this list to name.
   // The rest of the row's reads (the vomiting counts, the food's own note, the by-mouth doses) can
   // lose a rise or an exposure, so they name the gap too; they say nothing about eating.
   const trialFacts = recheckFactsState(recheckRead, trialInput?.trial?.id ?? null);
-  const linesUnread = trialInput?.linesUnread === true || trialFacts.status !== 'ready' || trialFacts.facts === null;
+  const linesUnread = (trialInput !== null && trialReadGap(trialInput)) || trialFacts.status !== 'ready' || trialFacts.facts === null;
   const trialUnavailable =
     trialInput === null || (trialInput.trial?.status === 'active' && (trialPartlyRead || linesUnread));
   const running = trialScreenModel && trialScreenModel.kind === 'trial' ? trialScreenModel : null;
@@ -201,15 +200,15 @@ export async function buildForAppointment(
   // beside "couldn't check how Mochi has been eating" (or beside the pet read's decline)
   // while the Signal's own falling pair was withheld (the adversarial pass, CUL-1972 #6).
   // The fall only: a rise or the trial-so-far count stays, as on Home.
-  // CUL-3545: with only the trial's own record unread, the comparison goes and the trial's COUNT
-  // stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
+  // CUL-3545, CUL-3554: where eating is only UNKNOWN (a failed check, or the trial's own record
+  // unread), the comparison goes and the trial's COUNT stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
   // in the 49 before is a rise in rate that a raw comparison calls a fall. A line already withheld
   // (masking, the strip) stays withheld.
   const mayFall = maskedScreen && maskedScreen.kind === 'trial' && maskedScreen.vomiting !== null && vomitLineMayReassure(counts);
   const trialScreen =
-    mayFall && (intakeUnavailable || intakeDecline.length > 0)
+    mayFall && intakeDecline.length > 0
       ? { ...maskedScreen, vomiting: null }
-      : mayFall && trialUnread
+      : mayFall && (trialUnread || intakeUnavailable)
         ? { ...maskedScreen, vomiting: counts ? trialResponseSoFarLine(counts) : null }
         : maskedScreen;
   // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
