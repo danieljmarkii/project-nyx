@@ -517,6 +517,10 @@ Deno.test('a stored answer hides, and stays, when something newer would make it 
     ['a new vomit', (s) => add(s, new Pet().sign('vomit', 0))],
     ['a meal refused', (s) => add(s, new Pet().meal(0, undefined, { rating: 'refused' }))],
     ['a weigh-in', (s) => add(s, new Pet().weigh(0, 4))],
+    ['a dose refused', (s) => add(s, new Pet().dose(0, 'Motozol', 'refused'))],
+    ['a dose missed', (s) => add(s, new Pet().dose(0, 'Motozol', 'missed'))],
+    ['an entry under Other', (s) => add(s, new Pet().sign('other', 0, 'Seizure'))],
+    ['a note of blood on a formed stool', (s) => add(s, new Pet().sign('stool_normal', 0, 'Bright red blood'))],
     ['a warning that was not there', (s) => { s.tables.ai_signals = [signal([WEIGHT])] }],
     ['a warning that grew more urgent', (s) => { s.tables.ai_signals = [signal([{ ...WEIGHT, finding: { ...WEIGHT.finding, tier: 'now' } }])] }],
     ['a visit since', (s) => { s.now = NOW + 2 * DAY_MS; s.tables.ai_signals = [signal([], 100)]; s.tables.vet_visits.push({ id: 'v9', pet_id: PET, visited_at: '2026-12-22', channel: 'in_clinic', deleted_at: null }) }],
@@ -533,6 +537,10 @@ Deno.test('a stored answer hides, and stays, when something newer would make it 
   s.now = later
   add(s, new Pet().meal(0))
   assertEquals((await ask(s, 'read')).body.ok, true, 'an ordinary meal took the answer down')
+  const given = await written()
+  given.now = later
+  add(given, new Pet().dose(0))
+  assertEquals((await ask(given, 'read')).body.ok, true, 'a dose given took the answer down')
 })
 
 Deno.test('an answer written beside a warning goes when that warning moves up', async () => {
@@ -768,4 +776,33 @@ Deno.test('pass 3, B2: a Signal built from a record it could not finish reading 
     assertEquals((await ask(s, 'write')).body.reason, reason)
     assert(stored(s), 'an unknown warning only hides it')
   }
+})
+
+Deno.test('CUL-3585: whatever the model writes, a dose refused, an entry under Other and a note of blood are on the page, and none was sent', async () => {
+  const s = scene(usual().sign('other', 9, 'PLANTED Seizure').sign('vomit', 8, 'PLANTED bright red blood').dose(3, 'Motozol', 'refused'))
+  s.draft = { summary: ['{pet} had {vomit_recent}.'], more: [], notes: [], chapters: [] }
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assertEquals(s.sent.length, 2)
+  for (const x of s.sent) for (const word of ['PLANTED', 'notes mention', 'under Other', '1 dose refused']) assert(!x.body.includes(word), `${word} was sent`)
+  const r = await ask(s, 'read')
+  const said = (r.body.answer as { summary: { t: string }[][] }).summary.map((l) => l.map((x) => x.t).join('')).join(' ')
+  for (const line of ['Your notes mention blood (last on Dec 13).', '1 dose refused from Dec 8 to 21 (1 dose logged), on Dec 18.', '1 entry under Other on Dec 12. AI doesn’t read it.']) assert(said.includes(line), said)
+  // An edit to any of the three is an edit to what the answer rests on.
+  mine(s).find((e) => e.event_type === 'other')!.deleted_at = 'x'
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'facts_changed' })
+})
+
+Deno.test('CUL-3585, 4: no count of vomits reaches the writer beside a cat that vomited after refusing, or a cough card that names vomiting', async () => {
+  const p = () => usual().sign('itch', 4).sign('cough', 4)
+  const about = async (finding: Row) => {
+    const s = scene(p())
+    s.tables.ai_signals = [signal([{ rank: 0, text: 'Worth mentioning to your vet.', finding: { priorityClass: 'safety', ...finding } }])]
+    await ask(s, 'write')
+    return /[0-9] vomits?/.test(s.sent[0].body)
+  }
+  assertEquals(await about({ type: 'intake_decline', trigger: 'consecutive_low' }), true, 'the case is vacuous')
+  assertEquals(await about({ type: 'intake_decline', trigger: 'refused_then_vomited' }), false)
+  assertEquals(await about({ type: 'intake_decline', trigger: 'consecutive_low', refusedThenVomited: { episodeCount: 2 } }), false)
+  assertEquals(await about({ type: 'symptom_chronicity', symptomType: 'cough' }), true)
+  assertEquals(await about({ type: 'symptom_chronicity', symptomType: 'cough', coughVomitAdjacent: true }), false)
 })

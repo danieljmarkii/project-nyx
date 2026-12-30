@@ -27,6 +27,15 @@
 //              never part of what is read, and never vouches for a number, a date, a food or a
 //              medicine: it can be a month, a number or a food itself (CUL-3513).
 //
+//   subject    after a fact a verb needs its own subject, and "is" stands before a fact only after "there"
+//              or "here": "The last meal logged on Dec 18 had 2 vomits" is two true facts and one false
+//              sentence (CUL-3585).
+//
+// CODE SAYS WHAT NO SUMMARY MAY LEAVE OUT (`Sheet.told`, CUL-3585): a dose not given, an entry under
+// Other, a note of blood. They are lines of the first part, the note first, in the app's own words. No
+// model writes them, is told of them or judges them, so none is asked to remember them, and a draft
+// that is refused is never refused for them. The cause line counts what they name.
+//
 // CODE ADDS THE CAUSE LINE. Wherever a food, medicine or trial stands in one block with a sign,
 // the fixed sentence is appended here. The model is not asked for it and can't leave it out.
 
@@ -98,6 +107,27 @@ const WEEKDAY = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b/i
 const readsAsDateOrNumber = (name: string): boolean =>
   extractDates(`1 ${name} 1`, '2026')[0].length > 0 || extractNumbers(name).length > 0 || WEEKDAY.test(name)
 
+const VERB = /\b(?:is|are|was|were|has|have|had|been|shows|holds|lists|includes|logged)\b/i
+const SUBJECT = /\{pet\}|\b(?:record|she|he|they|there|here)\b/i
+/** "is", and nothing but filler, straight before a fact. */
+const IS_BEFORE = /\b(?:is|are|was|were|been)\b(?:[\s,;]|\b(?:also|and|a|an|the)\b)*$/i
+
+/** Does a sentence make one fact the subject of another? `text` has no opener. */
+function subjectIssue(text: string): string | null {
+  // What stands before, between and after the facts, and the fact each piece leads to.
+  const pieces = text.split(/\{(?!pet\})[a-z0-9_]+\}/)
+  const facts = [...text.matchAll(/\{(?!pet\})([a-z0-9_]+)\}/g)].map((m) => m[1])
+  for (const [i, piece] of pieces.entries()) {
+    const verb = piece.search(VERB), before = piece.slice(0, Math.max(verb, 0))
+    // "{pet} had {a} and also had {b}": the subject before the first fact still holds.
+    const carried = /\band\b/i.test(before) && pieces.slice(0, i).some((p) => SUBJECT.test(p))
+    if (i > 0 && verb >= 0 && !SUBJECT.test(before) && !carried) return 'a verb after a slot has no subject of its own. Name who or what: "{pet} had" or "the record shows"'
+    // "{pet} was {weight}" is English.
+    if (i < facts.length && facts[i] !== 'weight' && IS_BEFORE.test(piece) && !/\b(?:there|here)\b/i.test(piece)) return `"is", "are", "was" or "been" can't stand straight before {${facts[i]}}. Use "had" or "the record shows"`
+  }
+  return null
+}
+
 interface Sentence {
   segs: Seg[]
   facts: Fact[]
@@ -133,6 +163,8 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
     if (w !== "'s" && !FRAME.has(w) && !pronouns.includes(w)) fail(`"${w}" is not an allowed word`)
   }
   for (const why of leadIssues(bare)) fail(`the words around the slots hold ${why}`)
+  const odd = subjectIssue(text.slice(opener.length))
+  if (odd !== null) fail(odd)
   if (words.length > LIMITS.wordsPerSentence) fail('too many words')
   if (facts.length === 0) fail('names no fact')
   if (facts.length > LIMITS.slotsPerSentence) fail('too many slots')
@@ -235,38 +267,43 @@ export function checkDraft(sheet: Sheet, draft: unknown): Checked {
   if (reasons.length > 0) return { ok: false, reasons }
 
   // The cause line, once, at the end of the first part that sets the two side by side.
-  const block = (part: readonly Sentence[], sofar: readonly Fact[]): Seg[][] => {
-    const facts = part.flatMap((s) => s.facts)
+  const block = (part: readonly Sentence[], sofar: readonly Fact[], told: readonly Fact[] = []): Seg[][] => {
+    const facts = [...part.flatMap((s) => s.facts), ...told]
     const all = [...sofar, ...facts]
     const line = causeLine(all)
-    const out = part.map((s) => s.segs)
+    const isBlood = (f: Fact) => f.id === 'told_blood'
+    const out = [...told.filter(isBlood).map(toldLine), ...part.map((s) => s.segs), ...told.filter((f) => !isBlood(f)).map(toldLine)]
     const said = (sheet.warned || hasSign(sofar)) && causeLine(sofar) === line
     return part.length > 0 && line !== null && (sheet.warned || hasSign(all)) && !said ? [...out, [{ t: line }]] : out
   }
   const answer: Answer = {
     version: ANSWER_VERSION,
-    summary: block(summary, []),
-    more: block(more, summary.flatMap((s) => s.facts)),
+    summary: block(summary, [], sheet.told),
+    more: block(more, [...summary.flatMap((s) => s.facts), ...sheet.told]),
     chapters, notes,
   }
-  const cited = [...new Set([...summary, ...more, ...noteLines].flatMap((s) => s.facts).concat(chapterFacts))]
+  const cited = [...new Set([...summary, ...more, ...noteLines].flatMap((s) => s.facts).concat(chapterFacts, sheet.told))]
   return {
     ok: true,
     answer,
     facts: cited.map((f) => ({ id: f.id, text: textOf(f), parts: f.parts })),
     quotes: cited.flatMap((f) => (f.quote ? [f.quote] : [])),
-    lines: linesOf(answer),
+    lines: linesOf(answer, new Set(sheet.told.map((f) => drawn(toldLine(f))))),
   }
 }
 
 const CAUSE_LINES = new Set(Object.values(CAUSE_LINE))
 
-/** Every line an owner would read, in order: what the second look judges. */
-export function linesOf(a: Answer): Line[] {
+/** A line the app says itself. */
+const toldLine = (f: Fact): Seg[] => [...f.parts.map((p): Seg => ({ t: p.t, ...(p.src ? { fact: f.id, src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })), { t: '.' }]
+
+/** Every line a model wrote and an owner would read, in order: what the second look judges. `told` are
+ *  the app's own, which are not sent (`Sheet.told`). */
+export function linesOf(a: Answer, told: ReadonlySet<string> = new Set()): Line[] {
   const part = (p: readonly Seg[][]): Line[] => {
     const text = p.map(drawn)
     const also = text.find((t) => CAUSE_LINES.has(t)) ?? null
-    return text.filter((t) => !CAUSE_LINES.has(t)).map((t) => ({ text: t, also }))
+    return text.filter((t) => !CAUSE_LINES.has(t) && !told.has(t)).map((t) => ({ text: t, also }))
   }
   // "Read the rest" opens the second part under the first, so a cause line in either is on screen
   // with the second. The first is read alone until then.

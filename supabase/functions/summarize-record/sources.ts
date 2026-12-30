@@ -178,12 +178,20 @@ export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: 
         type: f.type, text, state: `${stateOf(f)};${agedOut(f, nowMs)}`,
         ...(typeof f.symptomType === 'string' ? { symptomType: f.symptomType } : {}),
         ...(typeof f.incidentType === 'string' ? { incidentType: f.incidentType } : {}),
+        ...(alsoOf(f).length > 0 ? { also: alsoOf(f) } : {}),
       })
     }
     return { list: out, builtAt: row.generated_at as string }
   } catch {
     return null
   }
+}
+
+/** The signs a warning speaks of beside its own (CUL-3585): a cat that vomits after turning food down is
+ *  an eating card, and a long cough card says that vomiting is logged too (`phrasing.ts`). */
+export function alsoOf(f: Record<string, unknown>): string[] {
+  if (f.coughVomitAdjacent === true) return ['cough', 'vomit']
+  return f.trigger === 'refused_then_vomited' || (f.refusedThenVomited !== undefined && f.refusedThenVomited !== null) ? ['vomit'] : []
 }
 
 /** A warning's words with no food or medicine named, for the second model (CUL-3445). The engine

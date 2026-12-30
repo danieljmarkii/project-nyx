@@ -181,3 +181,17 @@ describe('the visits and trials (CUL-3504)', () => {
     }
   });
 });
+
+it('a dose marked refused later says when it was changed, as a meal does (CUL-3585)', async () => {
+  const touched = async () => (await readSummaryEntries(PET)).find((e) => e.id === 'course')!.touchedMs;
+  mockRaw.exec('SAVEPOINT whole');
+  try {
+    const before = await touched();
+    // What `lib/db.ts` writes: the dose's own row, and nothing on its entry.
+    run(`UPDATE medication_administrations SET adherence = 'refused', updated_at = ? WHERE event_id = 'course'`, '2030-01-01T00:00:00.000Z');
+    expect(await touched()).toBe(Date.parse('2030-01-01T00:00:00.000Z'));
+    expect(await touched()).toBeGreaterThan(before);
+  } finally {
+    mockRaw.exec('ROLLBACK TO whole; RELEASE whole');
+  }
+});

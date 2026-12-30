@@ -23,7 +23,6 @@ import { contextOf, isMeal, lastMealOwed, matching, MAX_AGE_MS, MIN_DAYS, MIN_EN
 import type { SummaryEntry } from './recordSummaryReads';
 import type { RecordView } from './recordViews';
 import { supabase } from './supabase';
-import { SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import { kgToLbs } from './weightUnits';
 
 export const ANSWER_VERSION = 'record-1';
@@ -184,8 +183,6 @@ export interface Drawn {
   context: RecordContext;
 }
 
-const isSign = (type: string): boolean => SYMPTOM_TYPES.has(type as EventTypeKey);
-
 /** Enough on record to write about, so enough to offer to (§7, day five). The server's floor. */
 export function enoughToWrite(entries: readonly SummaryEntry[], nowMs: number, tz: string): boolean {
   const past = entries.filter((e) => e.ms <= nowMs);
@@ -241,7 +238,7 @@ function stillSays(seg: Seg, e: SummaryEntry): boolean {
  *  server's can be minutes apart. The visit and trials it spoke from are in it too, as they stood at
  *  the answer's own moment: the clock moving them is `ranOut`'s. */
 export const vouchedOf = (entries: readonly SummaryEntry[], context: RecordContext, s: { asOfMs: number; tz: string }): ReadonlySet<string> =>
-  new Set([...entries.filter((e) => takesDown(e, isSign)).map((e) => `${e.id} ${e.touchedMs}`), `context ${contextOf(context, s.asOfMs, s.tz)}`]);
+  new Set([...entries.filter(takesDown).map((e) => `${e.id} ${e.touchedMs}`), `context ${contextOf(context, s.asOfMs, s.tz)}`]);
 export const stillVouched = (s: { vouched: ReadonlySet<string>; asOfMs: number; tz: string }, entries: readonly SummaryEntry[], context: RecordContext): boolean =>
   [...vouchedOf(entries, context, s)].every((k) => s.vouched.has(k));
 
@@ -279,7 +276,7 @@ export const eatingWarned = (findings: readonly { finding?: unknown }[]): boolea
  */
 export function drawnOf(answer: Answer, asOfMs: number, entries: readonly SummaryEntry[], at: { nowMs: number; tz: string; today: string; eatingWarned: boolean; context: RecordContext }): Drawn | null {
   // Something it would now hide: after it was written, or logged or changed since and dated earlier.
-  if (entries.some((e) => e.ms <= at.nowMs && (e.ms > asOfMs || e.touchedMs > asOfMs) && takesDown(e, isSign))) return null;
+  if (entries.some((e) => e.ms <= at.nowMs && (e.ms > asOfMs || e.touchedMs > asOfMs) && takesDown(e))) return null;
   const asOfDay = dayKeyFromIndex(localDayIndex(asOfMs, at.tz));
   const meals = entries.filter((e) => isMeal(e) && e.ms <= at.nowMs);
   const lastMealMs = latest(meals);

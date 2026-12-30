@@ -57,10 +57,36 @@ const isLeft = (e: Entry): boolean => {
   return rating !== null && RATED.has(rating) && !FINISHED.has(rating);
 };
 
-/** An entry an answer written before it would hide: a sign, food left, or a weigh-in.
- *  Ordinary entries don't take an answer down. */
-export function takesDown(e: Entry, isSign: (type: string) => boolean): boolean {
-  return isSign(e.type) || e.type === 'weight_check' || isLeft(e);
+/** Refused, missed or given in part. One nobody marked is not known to be any of them. */
+export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== null && e.dose.adherence !== 'given';
+
+/** What an owner's note can say of blood, or of what looks like it (CUL-3585). */
+export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
+// "Bloodwork" is a test. Everything else errs toward saying it: a note this misses is one nobody hears of.
+const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp, off: readonly string[]])[] = [
+  ['blood', /blood(?!\s?work)|\bbleed|\bbled\b|\bha?emorrh|\bha?emat|\bmela?ena\b/i, []],
+  ['red', /\b(?:red(?:dish)?|pink(?:ish)?|maroon|burgundy|crimson)\b/i, ['meal', 'medication', 'weight_check', 'itch', 'lethargy']],
+  ['black', /\b(?:black(?:ish)?|tarry|tar)\b/i, ['meal', 'medication', 'weight_check']],
+  ['grounds', /\bcoffee[\s-]*grounds?\b/i, []],
+];
+/** Read off the raw note, whatever kind of entry holds it. A red ear is not blood, so a colour counts
+ *  only where something came out of the pet, or where nobody knows what the entry is. */
+export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
+  const note = e.note?.normalize('NFKC') ?? '';
+  const said = BLOOD_WORDS.filter(([, re, off]) => !off.includes(e.type) && re.test(note)).map(([sign]) => sign);
+  // "Bright red blood" is one thing, not two.
+  return said.includes('blood') ? said.filter((sign) => sign !== 'red') : said;
+}
+
+/** The kinds of entry that can be ordinary. Any other is a sign, a weigh-in, one under Other, or a kind
+ *  this build does not know. */
+const CAN_BE_ORDINARY = new Set(['meal', 'medication', 'stool_normal']);
+
+/** An entry an answer written before it would hide. Only a meal, a dose or a formed stool with nothing
+ *  wrong on it leaves the words standing, so a kind added later takes them down until somebody says
+ *  otherwise (CUL-3585). */
+export function takesDown(e: Entry): boolean {
+  return !CAN_BE_ORDINARY.has(e.type) || isLeft(e) || isShort(e) || bloodIn(e).length > 0;
 }
 
 /** A meal, whatever was eaten of it. Treats alone are not one. */
@@ -105,11 +131,14 @@ export function trialDays(trials: readonly Trial[], todayIx: number): TrialDays[
   return out.sort((a, b) => a.first - b.first);
 }
 
+/** Is there a visit on this very day? The last one is then not the last (CUL-3585). */
+export const visitedOn = (exams: readonly string[], dayIx: number): boolean => exams.some((d) => localDayIndexOf(d) === dayIx);
+
 /** The visit and trials an answer speaks from. "Since the last visit" is false after the next one.
  *  A new day alone can move it, so the phone asks this too, as its clock moves (CUL-3504). */
 export function contextOf(c: RecordContext, ms: number, tz: string): string {
   const todayIx = localDayIndex(ms, tz);
-  return JSON.stringify([latestVisitBefore(c.exams, dayKeyFromIndex(todayIx)), trialDays(c.trials, todayIx).map((t) => [t.first, t.closed ? t.last : null, t.last !== null && t.last < todayIx])]);
+  return JSON.stringify([latestVisitBefore(c.exams, dayKeyFromIndex(todayIx)), visitedOn(c.exams, todayIx), trialDays(c.trials, todayIx).map((t) => [t.first, t.closed ? t.last : null, t.last !== null && t.last < todayIx])]);
 }
 
 /** The phone raises an eating warning to "call today" by the clock alone, with no new finding
@@ -152,7 +181,7 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
         return src.kind === 'logged' ? true : isLeft(e) && (src.kind === 'refused') === (e.meal.rating === 'refused');
       case 'doses':
         if (e.dose?.drugKey !== src.drug) return false;
-        return src.kind === 'logged' ? true : src.kind === 'unmarked' ? e.dose.adherence === null : e.dose.adherence !== null && e.dose.adherence !== 'given';
+        return src.kind === 'logged' ? true : src.kind === 'unmarked' ? e.dose.adherence === null : isShort(e);
       case 'meals':
         if (!e.meal) return false;
         if (src.kind === 'treat') return e.meal.treat;

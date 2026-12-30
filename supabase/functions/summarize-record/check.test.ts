@@ -3,6 +3,7 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { CAUSE_LINE, checkDraft, drawnIssues, leadIssues, linesOf } from './check.ts'
 import { buildSheet, type Sheet, textOf } from './facts.ts'
+import { secondLookRequest, writerInput } from './model.ts'
 import { NOW, Pet, TZ } from './pets.testutil.ts'
 import { CHAPTER_FRAME, FRAME, pronounsFor } from './words.ts'
 
@@ -99,6 +100,31 @@ Deno.test('each rule, alone', () => {
   // The lead's checker is asked too, and says so beside the word list.
   assert(reasons(withSummary('{pet} had {itch_total}, and is better.')).some((x) => /the words around the slots hold banned words/.test(x)))
   for (const junk of [null, 'x', 7, [], {}, { summary: 'x' }, { ...GOOD, summary: [7] }, { ...GOOD, notes: ['x'] }, { ...GOOD, chapters: [null] }]) assert(reasons(junk).length > 0, JSON.stringify(junk))
+})
+
+Deno.test('CUL-3585: no fact is made the subject of another', () => {
+  for (const bad of ['{vomit_total} is {vomit_recent}.', '{weight} had {vomit_total}.', '{itch_total} has {vomit_total}.', '{itch_total}, was {vomit_total}.', '{itch_total} and had {vomit_total}.', '{itch_total} has been {weight}.', '{pet} is {vomit_total}.', 'The record is also {vomit_total}.', '{pet} had {itch_total} and is {vomit_total}.', '{vomit_total} was logged.']) {
+    const r = reasons(withSummary(bad))
+    assert(r.length > 0 && r.every((x) => /subject of its own|straight before/.test(x)), `${bad} ${JSON.stringify(r)}`)
+  }
+  for (const ok of ['{pet} had {itch_total}, and the record shows {vomit_total}.', '{pet} had {itch_total} and also had {vomit_total}.', 'The record holds {itch_total} and lists {vomit_total}.', 'There were {itch_total}, and there was {vomit_total}.', 'Here is {itch_total}.', '{pet} was {weight}.', 'She had {itch_total}, and she had {vomit_total}.', "{pet}'s record shows {itch_total}.", '{itch_total}, and also {vomit_total}.']) assertEquals(reasons(withSummary(ok)), [], ok)
+})
+
+Deno.test('CUL-3585: what no summary may leave out is in every answer, in the first part, and no model sees it', () => {
+  const p = new Pet().meals(60, 0).signs('itch', [20, 9]).sign('vomit', 3, 'Bright red blood in it').sign('other', 2, 'Seizure').dose(5).dose(1, 'Motozol', 'refused')
+  const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
+  assert(r.ok)
+  const c = checkDraft(r.sheet, { summary: ['{pet} had {itch_recent}, and {vomit_recent}.'], more: ['The record also lists {medicine_1}.'], notes: [], chapters: [] })
+  assert(c.ok, JSON.stringify(c))
+  const drawn = c.answer.summary.map((l) => l.map((s) => s.t).join(''))
+  assertEquals([drawn[0], ...drawn.slice(2)], [
+    'Your notes mention blood (last on Dec 18).', '1 dose refused from Dec 8 to 21 (2 doses logged), on Dec 20.', '1 entry under Other on Dec 19. AI doesn’t read it.', CAUSE_LINE.medicine,
+  ])
+  // Said once, in the first part, for what stands under it too.
+  assertEquals(c.answer.more.length, 1)
+  const sent = JSON.stringify([c.lines, writerInput(r.sheet), secondLookRequest(c.lines, [])])
+  assert(!/notes mention|under Other|dose refused|Seizure|Bright red/.test(sent), 'a line of the app’s own was sent')
+  assertEquals(c.lines.length, 2)
 })
 
 Deno.test('the lines with no name in them read as English after every opener (CUL-3445)', () => {

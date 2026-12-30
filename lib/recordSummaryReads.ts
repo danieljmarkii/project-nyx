@@ -34,6 +34,7 @@ interface Row {
   created_at: string | null;
   updated_at: string | null;
   meal_updated_at: string | null;
+  dose_updated_at: string | null;
   notes: string | null;
   meal_row_id: string | null;
   food_item_id: string | null;
@@ -52,7 +53,7 @@ interface Row {
 
 /** Parameters: pet, the look's parent type. */
 export const SUMMARY_ENTRIES_SQL = `
-  SELECT e.id, e.event_type, e.occurred_at, e.created_at, e.updated_at, m.updated_at AS meal_updated_at, e.notes,
+  SELECT e.id, e.event_type, e.occurred_at, e.created_at, e.updated_at, m.updated_at AS meal_updated_at, ma.updated_at AS dose_updated_at, e.notes,
          m.id AS meal_row_id, m.food_item_id, f.id AS food_row_id, f.food_type, f.brand, f.product_name, m.intake_rating,
          ma.medication_id, ma.medication_item_id, ma.adherence,
          c.drug_name, i.generic_name, w.weight_kg
@@ -72,7 +73,7 @@ const BOWLS_SQL = `
 
 /** The latest of its stamps, and never before it happened. */
 function touched(r: Row, ms: number): number {
-  return Math.max(ms, ...[r.created_at, r.updated_at, r.meal_updated_at].map((at) => parseTs(at) ?? ms));
+  return Math.max(ms, ...[r.created_at, r.updated_at, r.meal_updated_at, r.dose_updated_at].map((at) => parseTs(at) ?? ms));
 }
 
 export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]> {

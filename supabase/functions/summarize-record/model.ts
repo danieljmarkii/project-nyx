@@ -11,6 +11,9 @@
 // answer, and so does a missing verdict, a failed call or a reply it can't read. It is asked
 // ONCE a run: drafting again until it says yes would be shopping for a yes.
 //
+// WHAT THE APP SAYS ITSELF IS NOT SENT (`Sheet.told`, CUL-3585): that a note mentions blood, and how many
+// entries are under Other, are nothing the ask names.
+//
 // WHAT IS SENT. Counts, dates and short notes on symptoms, as spec §6.4 names; and beyond its list,
 // the pet's name and pronouns, weights, a trial's dates, when the last vet visit was, and (second
 // look only) the warning's words. Never a food's or a medicine's name (CUL-3445): facts.ts makes no
@@ -43,6 +46,7 @@ export const WRITER_SYSTEM = [
   '4. A sentence may open with "Worth telling your vet about is" (or "are") straight before a slot. A sentence made only of note slots opens with "You wrote". Those words appear nowhere else.',
   '5. Every fact marked "required" is in "summary".',
   '6. Use each slot once in a sentence, and read the sentence with the slot\'s text in place: it must be good English. Put a long slot last, and say "worth telling your vet about" before it: "Worth telling your vet about is {new_food_1}." Say that only about a sign, a food or medicine first logged, or a trial, never about a count of ordinary meals, and never in a sentence with a fact marked "plain": "The record shows {last_meal}." is a good sentence for that one.',
+  'After a slot, name who or what before another verb: "{pet} had {vomit_visit}, and the record shows {last_meal}." Never write "is", "are", "was" or "been" straight before a slot, except after "there" or "here", or as rule 4 says.',
   '7. No two notes sit on the same week.',
   'What to write.',
   '"summary": two to four sentences an owner reads first. Lead with what is happening lately. "{pet} had {vomit_visit}." is a good sentence.',
