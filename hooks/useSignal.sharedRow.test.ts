@@ -137,6 +137,23 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current.findings).toEqual([]);
   });
 
+  // CUL-3528, adversarial pass 1: what is on the screen is not the row in hand, so it does not wait.
+  it.each([
+    ['one with an entry it could not read', [null], [], true],
+    ['only a request to weigh again', [{ ...steady, finding: { type: 'weight_recheck', priorityClass: 'insight' } }], ['weight_recheck'], false],
+    ['one with nothing in it', [], [], false],
+    ['another calm one', [steady], [], false],
+  ])('an old calm line goes the moment a newer row is in hand, though Home\'s read hangs: %s', async (_what, lands, shown, unread) => {
+    server[PET_A.id] = says(built(5, [stoodDown]));
+    const { result, focus } = await mount(useSignal);
+    expect(result.current.findings).toEqual([stoodDown]);
+    await focus(false);
+    await anotherScreenReads(PET_A.id, built(1, lands));
+    await focus(true);
+    expect(result.current.findings.map((f) => f.finding.type)).toEqual(shown);
+    expect(result.current.findingsUnreadable).toBe(unread);
+  });
+
   it('a rise that is not safety class is drawn for a pet Home has not drawn', async () => {
     await anotherScreenReads(PET_A.id, built(1, [rising, steady]));
     const { result } = await mount(useSignal);

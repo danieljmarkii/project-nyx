@@ -897,7 +897,8 @@ const lastAnsweredRows = new Map<string, SignalInHand>();
 /** How many reads had been asked when each kept row's warnings last landed: a later number was asked
  *  after them. */
 const keptAt = new Map<string, number>();
-/** The same count when the server last said "no row". */
+/** The same count when each kept row itself last landed, and when the server last said "no row". */
+const landedAt = new Map<string, number>();
 const emptyAt = new Map<string, number>();
 /** The build the server last said it no longer has. */
 const goneBuild = new Map<string, string>();
@@ -925,9 +926,11 @@ export function signalThatCounts({ row, lastWord }: SignalInHand, onScreen: Sign
   return { ...row, signalText: null, coverage: [], findings: row.findings.filter((f) => raises(f) || f.finding.type === 'weight_recheck') };
 }
 
-/** The findings are compared too: a kept row can gain another build's warning, and lose it again. */
+/** What it says is compared too: a kept row can gain another build's warning and lose it again, and
+ *  a row already cut to its asks is not the whole of it. */
 const sameBuild = (row: SignalCacheRow, other: SignalCacheRow | null): boolean =>
-  other !== null && row.generatedAt !== null && row.generatedAt === other.generatedAt && JSON.stringify(row.findings) === JSON.stringify(other.findings);
+  other !== null && row.generatedAt !== null && row.generatedAt === other.generatedAt && saidBy(row) === saidBy(other);
+const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => JSON.stringify([findings, coverage, signalText]);
 
 /**
  * Two reads of one pet can answer out of order, so the row the server BUILT last is kept, never the
@@ -951,7 +954,8 @@ function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): v
   const kept = held?.row ?? null;
   if (row === null) {
     emptyAt.set(petId, readsAsked);
-    if (kept?.generatedAt) goneBuild.set(petId, kept.generatedAt);
+    // Asked before the kept row landed, it may be from before that build was written.
+    if (kept?.generatedAt && asked > (landedAt.get(petId) ?? 0)) goneBuild.set(petId, kept.generatedAt);
     keep(petId, { row: kept, lastWord: kept === null });
     return;
   }
@@ -960,19 +964,20 @@ function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): v
   const current = asked > (emptyAt.get(petId) ?? 0) && (row.generatedAt === null || row.generatedAt !== goneBuild.get(petId));
   let next = row;
   let lastWord = current;
+  let base = row;
   if (held && kept) {
     const older = Date.parse(row.generatedAt ?? '') < Date.parse(kept.generatedAt ?? '');
     // The kept row is not what the server holds, and this is: a calm one gives way whatever its stamp.
     const replaces = current && !held.lastWord && !holdsWarning(kept);
     if (older && !replaces) {
       if (!holdsWarning(row)) return;
+      base = kept;
       next = withWarningsOf(kept, row);
       lastWord = held.lastWord;
-    } else {
-      if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
-      else if (row.findingsUnreadable) next = { ...withWarningsOf(row, kept), expiresAt: row.expiresAt };
-    }
+    } else if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
+    else if (row.findingsUnreadable) next = { ...withWarningsOf(row, kept), expiresAt: row.expiresAt };
   }
+  if (base === row) landedAt.set(petId, readsAsked);
   // A row that brings no warning does not make the ones it carries any newer.
   if (next === row || holdsWarning(row)) keptAt.set(petId, readsAsked);
   keep(petId, { row: next, lastWord });
@@ -1392,6 +1397,7 @@ export function cancelPendingSignalRegens(): void {
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
   keptAt.clear();
+  landedAt.clear();
   emptyAt.clear();
   goneBuild.clear();
   answerListeners.forEach((heard) => heard());

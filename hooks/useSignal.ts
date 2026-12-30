@@ -255,9 +255,6 @@ export function useSignal(): SignalState {
       const drawShared = () => {
         const kept = lastAnsweredSignal(petId);
         if (!kept?.row) return;
-        // A newer calm row waits for this focus's read while another calm one is up. Over a warning
-        // it does not wait: what resolved it is known, so only the calm lines do.
-        if (asked && !warns(kept.row) && onScreenRef.current?.findings.length && !warns(onScreenRef.current)) return;
         show({ row: kept.row, lastWord: kept.lastWord && !asked && kept !== unconfirmed }, false);
       };
       const unfollow = onSignalAnswered(drawShared);

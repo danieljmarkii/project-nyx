@@ -87,6 +87,15 @@ describe('is this row the server’s last word?', () => {
     expect(held()?.lastWord).toBe(true);
   });
 
+  it('a "no row" asked before the kept build landed never marks that build gone: the next read of it settles it', async () => {
+    const slow = ask();
+    await read(built(1, [steady]));
+    await slow(none);
+    expect(held()?.lastWord).toBe(false);
+    await read(built(1, [steady]));
+    expect(held()?.lastWord).toBe(true);
+  });
+
   it('a slow row after a first "no row", with nothing kept, is not', async () => {
     const slow = ask();
     await read(none);
@@ -168,6 +177,12 @@ describe('what a screen may take from it', () => {
     expect(signalThatCounts({ row: all, lastWord: false }, row([steady], iso(-2)))?.findings).toEqual([]);
     expect(signalThatCounts({ row: all, lastWord: false }, row([warning]))?.findings).toEqual([]);
     expect(signalThatCounts({ row: row([steady], null), lastWord: false }, row([steady], null))?.findings).toEqual([]);
+  });
+
+  it('a row cut to its asks never grows its calm half back', () => {
+    const asks = row([warning]);
+    const cut = signalThatCounts({ row: asks, lastWord: false });
+    expect(signalThatCounts({ row: asks, lastWord: false }, cut)).toMatchObject({ coverage: [], signalText: null });
   });
 
   it('a row that could not be read whole still says so', () => {

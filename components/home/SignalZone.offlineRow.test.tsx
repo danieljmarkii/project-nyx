@@ -121,6 +121,26 @@ it('and when Home had drawn a weight warning, and the server lost the calm row r
   expect(screen.queryByText(/not a diagnosis/i)).toBeNull();
 });
 
+it.each<[string, unknown[], RegExp, number]>([
+  ['could not be read whole', [null], /Couldn.t read everything/i, 0],
+  ['asks for a second weigh-in', [recheck], /Weigh again/i, 1],
+  ['is empty', [], new RegExp(QUIET_TOO_EARLY_HEADER), 0],
+])('and the moment a newer row that %s is in hand, though Home’s own read hangs (CUL-3528)', async (_what, lands, says, cards) => {
+  reply = async () => ({ data: { ...row([stoodDown]), generated_at: ago(2) }, error: null });
+  render(<SignalZone />);
+  await screen.findByText(/not a diagnosis/i);
+  reply = async () => ({ data: row(lands), error: null });
+  const other = readSignalCache('pet-1');
+  reply = () => new Promise(() => {});
+  act(() => useSyncStore.getState().bumpSignalTick());
+  await act(async () => { await other; await new Promise((r) => setTimeout(r, 20)); });
+  expect(screen.getByText(SIGNAL_DOOR_LABEL)).toBeTruthy();
+  expect(screen.getAllByText(says).length).toBeGreaterThan(0);
+  // One disclaimer for a card that is up: the weigh-again's own, and never the old line's.
+  expect(screen.queryAllByText(/not a diagnosis/i)).toHaveLength(cards);
+  expect(screen.queryAllByTestId('signal-row')).toHaveLength(cards);
+});
+
 it('control: online, the same row draws its line and no door', async () => {
   reply = async () => ({ data: row([stoodDown]), error: null });
   render(<SignalZone />);

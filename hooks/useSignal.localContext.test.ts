@@ -31,7 +31,7 @@ jest.mock('../lib/signal', () => ({
   regenerateSignal: jest.fn(),
   readSignalsAndRefresh: jest.fn(),
   lastAnsweredSignal: jest.fn(),
-  signalThatCounts: jest.fn(({ row }) => row),
+  signalThatCounts: ({ row }: { row: unknown }) => row,
   onSignalAnswered: jest.fn(() => () => {}),
 }));
 
