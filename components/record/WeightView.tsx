@@ -27,9 +27,11 @@ interface Props {
   petName: string;
   /** The profile's weight. */
   setupKg: number | null;
+  /** A live warning counts entries this phone does not hold, so none here is no answer. */
+  behind?: boolean;
 }
 
-export function WeightView({ petId, petName, setupKg }: Props) {
+export function WeightView({ petId, petName, setupKg, behind = false }: Props) {
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   // Held with the number it was asked about: another number is a question not answered yet.
@@ -60,7 +62,7 @@ export function WeightView({ petId, petName, setupKg }: Props) {
       </View>
     );
   }
-  const unread = answer.is === 'unread';
+  const unread = answer.is === 'unread' || behind;
   const setup = setupWeightText(setupKg);
   const arriving = `Any weigh-ins already logged for ${petName} will show here once they reach this phone. You can still log one now.`;
   return (

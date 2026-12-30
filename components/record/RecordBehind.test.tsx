@@ -102,7 +102,7 @@ function said(): string[] {
   (Array.isArray(tree) ? tree : [tree]).forEach(walk);
   return out;
 }
-const DENIES = /\b(no|none|nothing)\b[^.,]*\blogged\b|when you log one|every one logged|first log\b|not weighed/i;
+const DENIES = /\b(no|none|nothing)\b[^.,]*\blogged\b|when you log one|every one logged|first log\b|not weighed|starts here/i;
 // The timing card lists why a vomit could not be timed ("... or with no meal logged in the day before"):
 // a reason that may hold, about vomits that are here.
 const denials = () => said().filter((s) => DENIES.test(s) && !s.includes('could be timed against a meal'));
@@ -181,6 +181,19 @@ it('goes by itself once they arrive, and the page is then the one a phone holdin
   expect(screen.queryByTestId('record-warning')).toBeNull();
   expect(after).toEqual(said());
   expect(denials().length).toBeGreaterThan(0);
+});
+
+it('a weight warning over a profile weight and no weigh-in here', async () => {
+  usePetStore.setState({ pets: [{ ...NYX, weight_kg: 4 }], activePet: { ...NYX, weight_kg: 4 } });
+  mockSignal = signalOf({ type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latestDay: shiftDay(TODAY, -2), highBeforeDay: shiftDay(TODAY, -60), latest: { kg: 3.6, confirmed: true }, highBefore: { kg: 4.4, confirmed: true } });
+  others();
+  await open();
+  fireEvent.press(screen.getByTestId('record-view-weight'));
+  await settle();
+  await settle();
+  expect(screen.getByTestId('record-weigh-ins-unread')).toHaveTextContent(/once they reach this phone/);
+  expect(screen.getByTestId('record-short')).toHaveTextContent("The warning above counts weigh-ins that haven't reached this phone yet.");
+  expect(denials()).toEqual([]);
 });
 
 it('removed ones are never said to be on their way', async () => {

@@ -7,8 +7,9 @@
 // THE COMPARISON is with what the warning itself counted: its window, ending when the server built
 // it, with repeats folded as the engine folds them (`generate-signal/detection.ts`, by detector).
 // So a phone holding every entry is never behind. A warning carries counts, never ids: whether the
-// phone holds FEWER can be known, which ones it lacks cannot. Its day counts (the server's timezone)
-// and its earlier week are not compared. A field an older saved warning lacks asks for one entry.
+// phone holds FEWER can be known, which ones it lacks cannot. Its days are the server's timezone's, so
+// they are compared by the reading that spreads the entries over the most days; its earlier week is
+// not compared. A field an older saved warning lacks asks for one entry.
 //
 // WHILE ANY WARNING IS SHORT every absence on the page says "on this phone" (`hereWords`), which is
 // true whichever entries they are, and one line says why.
@@ -20,6 +21,7 @@
 import { EVENT_TYPES } from '../constants/eventTypes';
 import { getDb } from './db';
 import { filterNoun, type HistoryTypeKey, type PopulationRow } from './historyDays';
+import { INTAKE_SCORE } from './intakeEvidence';
 import { DEFAULT_MEAL_TIMING_CONFIG, collapseEpisodes } from './mealTiming';
 import { liveWarnings } from './recordWarning';
 import type { CachedFinding, IncidentRedFlagFinding, IntakeDeclineFinding, SignalCacheRow, WeightLossFinding } from './signal';
@@ -36,7 +38,7 @@ const GAP_DAYS = 180;
 /** An edit this long before the build may have reached the server after it. */
 const EDIT_SLACK_DAYS = 1;
 
-type Row = Pick<PopulationRow, 'eventType' | 'occurredAt' | 'intakeRating' | 'foodType'>;
+type Row = Pick<PopulationRow, 'eventType' | 'occurredAt' | 'intakeRating' | 'foodType' | 'hasPhoto'>;
 
 /** A warning that counts more than this phone holds. */
 export interface ShortWarning {
@@ -44,6 +46,9 @@ export interface ShortWarning {
   noun: string;
   /** About one entry, named by its time. */
   one: boolean;
+  /** Short of photos alone: a photo can be taken off an entry and leave no trace here, so nothing is
+   *  ever said to be on its way. */
+  photos?: true;
   types: readonly string[];
   /** Where its window starts, and when it was built (null when the row does not say). */
   fromMs: number;
@@ -56,6 +61,7 @@ interface Need {
   /** True when the phone holds what this part of the warning counts. */
   held: boolean;
   one?: true;
+  photos?: true;
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -63,6 +69,14 @@ const instant = (v: unknown): number | null => {
   const ms = typeof v === 'string' ? Date.parse(v) : NaN;
   return Number.isFinite(ms) ? ms : null;
 };
+
+/** On how many days these fall, by the clock that spreads them the most: this phone's, or any other
+ *  the server may have counted by. So a phone holding them all is never short of a day. */
+function mostDays(times: readonly number[]): number {
+  let most = new Set(times.map((ms) => toLocalDayKey(new Date(ms)))).size;
+  for (let quarter = -48; quarter <= 56; quarter++) most = Math.max(most, new Set(times.map((ms) => Math.floor((ms + quarter * (HOUR / 4)) / DAY))).size);
+  return most;
+}
 
 function relogsFolded(times: readonly number[]): number {
   let n = 0;
@@ -78,11 +92,11 @@ function relogsFolded(times: readonly number[]): number {
 function needsOf(f: CachedFinding, rows: readonly Row[], toMs: number): Need[] {
   const timesOf = (types: readonly string[]): number[] =>
     rows.filter((r) => types.includes(r.eventType)).map((r) => Date.parse(r.occurredAt)).filter((ms) => Number.isFinite(ms));
-  const episodes = (sign: string, days: number, count: unknown): Need => {
+  const episodes = (sign: string, days: number, count: unknown, onDays?: unknown): Need => {
     const fromMs = toMs - days * DAY;
     // Folded over everything held, then cut to the window, as the engine does.
-    const held = collapseEpisodes(timesOf([sign]).map((ms) => ({ ms })), DEFAULT_MEAL_TIMING_CONFIG.episodeGapHours).filter((e) => e.ms >= fromMs && e.ms <= toMs).length;
-    return { types: [sign], fromMs, held: held >= Math.max(1, num(count) ?? 1) };
+    const held = collapseEpisodes(timesOf([sign]).map((ms) => ({ ms })), DEFAULT_MEAL_TIMING_CONFIG.episodeGapHours).flatMap((e) => (e.ms >= fromMs && e.ms <= toMs ? [e.ms] : []));
+    return { types: [sign], fromMs, held: held.length >= Math.max(1, num(count) ?? 1) && mostDays(held) >= (num(onDays) ?? 0) };
   };
 
   // The engine emits it and this build's types do not list it (`gapWarnings`).
@@ -95,16 +109,16 @@ function needsOf(f: CachedFinding, rows: readonly Row[], toMs: number): Need[] {
   const { finding } = f;
   switch (finding.type) {
     case 'symptom_worsening':
-      return [episodes(finding.symptomType, num(finding.windowDays) ?? 7, finding.currentCount)];
+      return [episodes(finding.symptomType, num(finding.windowDays) ?? 7, finding.currentCount, finding.currentDays)];
     case 'symptom_chronicity':
-      return [episodes(finding.symptomType, num(finding.windowDays) ?? 56, finding.episodeCount)];
+      return [episodes(finding.symptomType, num(finding.windowDays) ?? 56, finding.episodeCount, finding.symptomDays)];
     case 'symptom_burden': {
       const fromMs = toMs - (num(finding.windowDays) ?? 7) * DAY;
-      const held = relogsFolded(timesOf([finding.symptomType]).filter((ms) => ms >= fromMs && ms <= toMs));
-      return [{ types: [finding.symptomType], fromMs, held: held >= Math.max(1, num(finding.count) ?? 1) }];
+      const times = timesOf([finding.symptomType]).filter((ms) => ms >= fromMs && ms <= toMs);
+      return [{ types: [finding.symptomType], fromMs, held: relogsFolded(times) >= Math.max(1, num(finding.count) ?? 1) && mostDays(times) >= (num(finding.days) ?? 0) }];
     }
     case 'incident_red_flag':
-      return photoNeeds(finding, timesOf, toMs);
+      return photoNeeds(finding, rows, timesOf, toMs);
     case 'intake_decline':
       return eatingNeeds(finding, rows, toMs, episodes);
     case 'weight_loss':
@@ -114,7 +128,7 @@ function needsOf(f: CachedFinding, rows: readonly Row[], toMs: number): Need[] {
   }
 }
 
-function photoNeeds(f: IncidentRedFlagFinding, timesOf: (types: readonly string[]) => number[], toMs: number): Need[] {
+function photoNeeds(f: IncidentRedFlagFinding, rows: readonly Row[], timesOf: (types: readonly string[]) => number[], toMs: number): Need[] {
   const types = f.incidentType === 'stool' ? ['stool_normal', 'diarrhea'] : ['vomit'];
   const times = timesOf(types);
   const fromMs = toMs - (num(f.windowDays) ?? 14) * DAY;
@@ -122,18 +136,23 @@ function photoNeeds(f: IncidentRedFlagFinding, timesOf: (types: readonly string[
     .map(instant)
     .filter((ms) => ms !== null)
     .map((ms) => ({ types, fromMs: Math.min(fromMs, ms), held: times.includes(ms), one: true }));
-  needs.push({ types, fromMs, held: times.filter((ms) => ms >= fromMs).length >= Math.max(1, num(f.flaggedIncidentCount) ?? 1) });
+  const count = Math.max(1, num(f.flaggedIncidentCount) ?? 1);
+  needs.push({ types, fromMs, held: times.filter((ms) => ms >= fromMs).length >= count });
+  const photographed = rows.filter((r) => r.hasPhoto && types.includes(r.eventType) && Date.parse(r.occurredAt) >= fromMs).length;
+  needs.push({ types, fromMs, held: photographed >= count, photos: true });
   return needs;
 }
 
 const MEALS: readonly string[] = ['meal'];
 const POOR: ReadonlySet<string> = new Set(['refused', 'picked', 'some']);
+const scoreOf = (rating: string): number => INTAKE_SCORE[rating] ?? 0;
 
 function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], toMs: number, episodes: (sign: string, days: number, count: unknown) => Need): Need[] {
-  const rated = rows
-    .filter((r) => r.eventType === 'meal' && r.intakeRating !== null && r.foodType !== 'treat' && r.foodType !== 'other')
-    .map((r) => ({ ms: Date.parse(r.occurredAt), rating: r.intakeRating as string }))
+  const ratedAll = rows
+    .filter((r) => r.eventType === 'meal' && r.intakeRating !== null)
+    .map((r) => ({ ms: Date.parse(r.occurredAt), rating: r.intakeRating as string, treat: r.foodType === 'treat' || r.foodType === 'other' }))
     .filter((r) => Number.isFinite(r.ms));
+  const rated = ratedAll.filter((r) => !r.treat);
   const need = (fromMs: number, endMs: number, count: number, which: (rating: string) => boolean = () => true): Need => ({
     types: MEALS,
     fromMs,
@@ -147,21 +166,36 @@ function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], toMs: number
     const { firstIso, endIso, meals } = f.sustainedRefusal;
     out.push(need(instant(firstIso) ?? window, instant(endIso) ?? toMs, num(meals) ?? 1, (r) => POOR.has(r)));
   } else if (f.trigger === 'consecutive_low') {
-    // Its normal is counted from the meals before the low days, and each low day has one at least.
-    // Those days end today or yesterday, by the owner's clock (an hour of slack for its changes).
-    const low = num(f.daysBelowBaseline) ?? 0;
-    out.push(need(window, toMs, considered + low), need(toMs - (low + 1) * DAY - HOUR, toMs, low));
+    // Its normal is counted from the meals before the low days. Those days end today or yesterday, by
+    // the owner's clock (an hour of slack for its changes). Each averages under the normal, so each has
+    // a meal under it, and one of those is at or under what the days average together.
+    const low = Math.max(1, num(f.daysBelowBaseline) ?? 1);
+    const { baselineScore, recentScore } = f as { baselineScore?: unknown; recentScore?: unknown };
+    const normal = num(baselineScore) ?? Infinity;
+    const average = num(recentScore) ?? (f.allRefused === true ? 0 : Infinity);
+    const fromMs = toMs - (low + 1) * DAY - HOUR;
+    const under = rated.filter((r) => r.ms >= fromMs && r.ms <= toMs && scoreOf(r.rating) < normal);
+    out.push(need(window, toMs, considered + low), {
+      types: MEALS,
+      fromMs,
+      held: mostDays(under.map((r) => r.ms)) >= low && under.some((r) => scoreOf(r.rating) <= average),
+    });
   } else if (f.trigger === 'refused_normal_food') {
     out.push(need(window, toMs, considered), need(toMs - REFUSED_FOOD_DAYS * DAY, toMs, 1, refused));
   } else if (f.trigger !== 'refused_then_vomited') {
     out.push(need(window, toMs, 1));
   }
-  // The card's claim, or its extra line. Each vomit has a refused meal of its own just before it.
+  // The card's claim, or its extra line. Each vomit has a refusal of its own just before it, and a
+  // refused treat is one: the engine times a vomit from anything offered.
   const after = f.refusedThenVomited;
   if (after) {
     const vomits = num(after.episodeCount) ?? 1;
     const first = (instant(after.firstIso) ?? window) - (num(after.windowMinutes) ?? 30) * 60_000;
-    out.push(episodes('vomit', EATING_DAYS, vomits), need(first, toMs, vomits, refused));
+    out.push(episodes('vomit', EATING_DAYS, vomits), {
+      types: MEALS,
+      fromMs: first,
+      held: ratedAll.filter((r) => r.ms >= first && r.ms <= toMs && refused(r.rating)).length >= vomits,
+    });
   }
   return out;
 }
@@ -183,12 +217,15 @@ export function shortWarningsOf(row: SignalCacheRow | null | undefined, populati
   const isGap = (f: CachedFinding | null | undefined): boolean => (f?.finding as { type?: unknown } | null | undefined)?.type === 'gap_shortening';
   const live = [...liveWarnings(row.findings, nowMs).said, ...row.findings.filter(isGap)];
   return live.flatMap((f) => {
-    const builtMs = instant(f.builtAt) ?? instant(row.generatedAt);
+    // One carried over from an earlier build counted what that build saw.
+    const builtMs = instant((f.finding as { carriedFrom?: unknown }).carriedFrom) ?? instant(f.builtAt) ?? instant(row.generatedAt);
     const lacking = needsOf(f, population, builtMs ?? nowMs).filter((n) => !n.held);
     if (lacking.length === 0) return [];
     const types = [...new Set(lacking.flatMap((n) => n.types))];
+    const photos = lacking.every((n) => n.photos);
     return [{
-      noun: types.length === 1 ? nounOf(types[0]) : 'entries',
+      ...(photos ? { photos } : {}),
+      noun: photos ? 'photos' : types.length === 1 ? nounOf(types[0]) : 'entries',
       one: lacking.some((n) => n.one),
       types,
       fromMs: Math.min(...lacking.map((n) => n.fromMs)),
@@ -217,7 +254,7 @@ async function touchedHere(petId: string, w: ShortWarning): Promise<boolean> {
 export function readArriving(petId: string, short: readonly ShortWarning[]): Promise<boolean[]> {
   return Promise.all(
     short.map((w) =>
-      touchedHere(petId, w).then((touched) => !touched, (e: unknown) => {
+      touchedHere(petId, w).then((touched) => !touched && w.photos === undefined, (e: unknown) => {
         console.warn('[record] could not check for removed entries:', e);
         return false;
       }),

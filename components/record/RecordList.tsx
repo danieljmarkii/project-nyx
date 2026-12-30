@@ -499,7 +499,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
             ) : view.found !== undefined ? (
               <FoundNothing data={data} view={view} found={view.found} />
             ) : view.kind === 'weight' ? (
-              <WeightView petId={data.petId} petName={petName} setupKg={setupKg} />
+              <WeightView petId={data.petId} petName={petName} setupKg={setupKg} behind={view.behind === true} />
             ) : (
               <NothingInView view={view} petName={petName} />
             )
@@ -515,7 +515,8 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
               )
             ) : view.kind === 'all' && start !== null ? (
               <View onLayout={measureTail('footer', lastKey)}>
-                <RecordStart text={`${petName}'s record starts here, ${recordDay(start, today) ?? start}`} />
+                {/* What has not come may be older than all of this. */}
+                {view.behind ? null : <RecordStart text={`${petName}'s record starts here, ${recordDay(start, today) ?? start}`} />}
                 {data.preRecord.map((d) => <BeforeRecord key={d.day} day={d.day} items={d.items} today={today} />)}
               </View>
             ) : undefined

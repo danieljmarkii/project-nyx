@@ -58,7 +58,7 @@ function rng(seed: number): () => number {
 function record(seed: number): { found: { type: string }[]; rows: PopulationRow[] } {
   const r = rng(seed);
   const rows: PopulationRow[] = [];
-  const add = (type: string, ms: number, more: Partial<PopulationRow> = {}) => rows.push(row(`e${rows.length}`, type, new Date(ms), more));
+  const add = (type: string, ms: number, more: Partial<PopulationRow> = {}) => rows.push(row(`e${rows.length}`, type, new Date(ms), { hasPhoto: type === 'vomit' && rows.length % 10 === 7, ...more }));
   const ill = Math.floor(r() * 4) * 7 + 3;
   const ratings: IntakeRating[] = ['refused', 'picked', 'some', 'most', 'all'];
   for (let d = 0; d < 60; d++) {
@@ -70,7 +70,11 @@ function record(seed: number): { found: { type: string }[]; rows: PopulationRow[
       let ms = NOW - d * DAY - r() * DAY;
       const n = r() < (d < ill ? 0.6 : 0.08) ? 1 + Math.floor(r() * 3) : 0;
       // Repeats seconds, minutes and hours apart: what each lane folds, and what it does not.
-      for (let i = 0; i < n; i++, ms -= [20_000, 20 * 60_000, 4 * HOUR][Math.floor(r() * 3)]) add(sign, ms);
+      for (let i = 0; i < n; i++, ms -= [20_000, 20 * 60_000, 4 * HOUR][Math.floor(r() * 3)]) {
+        add(sign, ms);
+        // A refused treat just before it, which the engine times a vomit from as it does a meal.
+        if (sign === 'vomit' && r() < 0.5) add('meal', ms - 10 * 60_000, { foodItemId: 'treat', foodType: 'treat', intakeRating: 'refused' });
+      }
     }
   }
   const input: DetectionInput = {
@@ -78,7 +82,7 @@ function record(seed: number): { found: { type: string }[]; rows: PopulationRow[
     now: new Date(NOW).toISOString(),
     timezone: ['UTC', 'America/Los_Angeles', 'Pacific/Kiritimati'][Math.floor(r() * 3)],
     symptomEvents: rows.filter((x) => x.eventType !== 'meal').map((x) => ({ id: x.id, type: x.eventType, occurredAt: x.occurredAt, occurredAtConfidence: 'witnessed' })) as unknown as DetectionInput['symptomEvents'],
-    mealEvents: rows.filter((x) => x.eventType === 'meal').map((x) => ({ id: x.id, occurredAt: x.occurredAt, foodItemId: x.foodItemId, foodType: 'meal', foodLabel: 'Kibble', primaryProtein: null, intakeRating: x.intakeRating })) as unknown as DetectionInput['mealEvents'],
+    mealEvents: rows.filter((x) => x.eventType === 'meal').map((x) => ({ id: x.id, occurredAt: x.occurredAt, foodItemId: x.foodItemId, foodType: x.foodType, foodLabel: 'Kibble', primaryProtein: null, intakeRating: x.intakeRating })) as unknown as DetectionInput['mealEvents'],
     incidentAnalyses: rows.filter((x) => x.eventType === 'vomit' && x.id.endsWith('7')).map((x) => ({ incidentType: 'vomit', occurredAt: x.occurredAt, bloodPresent: 'fresh_red', foreignMaterial: null, call: null })) as unknown as DetectionInput['incidentAnalyses'],
   };
   const en5 = withEn5Config(DEFAULT_CONFIG);
@@ -102,7 +106,7 @@ describe('against the engine that writes the warnings', () => {
       }
     }
     expect(wrong).toEqual([]);
-    for (const name of ['symptom_worsening', 'symptom_burden', 'symptom_chronicity', 'gap_shortening', 'incident_red_flag', 'eating consecutive_low', 'eating refused_normal_food', 'eating sustained_refusal']) {
+    for (const name of ['symptom_worsening', 'symptom_burden', 'symptom_chronicity', 'gap_shortening', 'incident_red_flag', 'eating consecutive_low', 'eating refused_normal_food', 'eating sustained_refusal', 'eating refused_then_vomited']) {
       expect([name, (seen[name] ?? 0) >= 5]).toEqual([name, true]);
     }
   });
@@ -111,12 +115,38 @@ describe('against the engine that writes the warnings', () => {
     const wrong: object[] = [];
     for (const { found, rows } of records) {
       for (const f of found) {
-        const sign = (f as unknown as { symptomType?: string }).symptomType ?? (f.type === 'incident_red_flag' ? 'vomit' : 'meal');
+        const both = (f as unknown as { trigger?: string }).trigger === 'refused_then_vomited';
+        const sign = both ? 'meal' : (f as unknown as { symptomType?: string }).symptomType ?? (f.type === 'incident_red_flag' ? 'vomit' : 'meal');
         if (short([f], rows.filter((x) => x.eventType !== sign)).length !== 1) wrong.push(f);
       }
     }
     expect(wrong).toEqual([]);
   });
+});
+
+it('sees a day of refusals that only another phone logged, however well the days before went', () => {
+  const missed: object[] = [];
+  let asked = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const r = rng(seed);
+    const cat = seed % 2 === 0;
+    const lowDays = cat ? 1 : 2;
+    const rows: PopulationRow[] = [];
+    for (let d = 0; d < 14; d++) {
+      for (const h of [2, 9]) rows.push(row(`m${d}-${h}`, 'meal', ago(d, h), { foodType: 'meal', foodItemId: `f${d % 5}`, intakeRating: d < lowDays ? (r() < 0.6 ? 'refused' : 'picked') : r() < 0.7 ? 'all' : 'most' }));
+    }
+    const found = detectIntakeDecline({
+      pet: { species: cat ? 'cat' : 'dog', dietTrialActive: false } as DetectionInput['pet'], now: new Date(NOW).toISOString(), timezone: 'UTC', symptomEvents: [],
+      mealEvents: rows.map((x) => ({ id: x.id, occurredAt: x.occurredAt, foodItemId: x.foodItemId, foodType: 'meal', foodLabel: 'Kibble', primaryProtein: null, intakeRating: x.intakeRating })) as unknown as DetectionInput['mealEvents'],
+    }).filter((f) => f.trigger === 'consecutive_low');
+    for (const f of found) {
+      asked += 1;
+      if (short([f], rows).length > 0) missed.push({ full: f });
+      if (short([f], rows.filter((x) => !['refused', 'picked'].includes(x.intakeRating ?? ''))).length !== 1) missed.push({ gone: f });
+    }
+  }
+  expect(asked).toBeGreaterThan(20);
+  expect(missed).toEqual([]);
 });
 
 const cough = { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'cough', currentCount: 5, priorCount: 1, currentDays: 5, priorDays: 1, trigger: 'more_days', tier: 'firm', windowDays: 7 };
@@ -134,16 +164,31 @@ describe('what is short', () => {
     kept.findings[0].builtAt = ago(3).toISOString();
     expect(shortWarningsOf(kept, coughs(5), NOW)).toHaveLength(1);
   });
+  it('is read at the build it was carried from', () => {
+    const five = Array.from({ length: 5 }, (_, i) => row(`c${i}`, 'cough', ago(5 + i, 2)));
+    expect(short([{ ...cough, carriedFrom: ago(5).toISOString() }], five)).toEqual([]);
+    expect(short([cough], five)).toHaveLength(1);
+  });
+  it('sees as many entries on fewer days', () => {
+    expect(short([cough], Array.from({ length: 5 }, (_, i) => row(`c${i}`, 'cough', ago(4, i * 4))))).toHaveLength(1);
+  });
   it('asks for one entry when a saved warning carries no count or no build time', () => {
-    const bare = { ...cough, currentCount: undefined };
+    const bare = { ...cough, currentCount: undefined, currentDays: undefined };
     expect(shortWarningsOf(signal([bare], null), [], NOW)).toHaveLength(1);
     expect(shortWarningsOf(signal([bare], null), coughs(1), NOW)).toEqual([]);
   });
   it('finds a photo by its own time, whichever family it is of', () => {
     const at = ago(2).toISOString();
     const photo = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'stool', flags: ['blood'], mostRecentFlaggedIso: at, flaggedIncidentCount: 1, windowDays: 14 };
-    expect(short([photo], [row('a', 'diarrhea', new Date(at))])).toEqual([]);
+    expect(short([photo], [row('a', 'diarrhea', new Date(at), { hasPhoto: true })])).toEqual([]);
     expect(short([photo], [row('a', 'diarrhea', ago(1))])[0]).toMatchObject({ one: true });
+  });
+  it('counts photos as photos, and never says one is on its way', () => {
+    const at = ago(2).toISOString();
+    const two = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: at, flaggedIncidentCount: 2, windowDays: 14 };
+    const rows = [row('a', 'vomit', new Date(at), { hasPhoto: true }), row('b', 'vomit', ago(4))];
+    expect(short([two], rows)[0]).toMatchObject({ noun: 'photos', photos: true });
+    expect(short([two], [rows[0], { ...rows[1], hasPhoto: true }])).toEqual([]);
   });
   it('finds both weigh-ins, a day either side', () => {
     const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latestDay: '2026-12-28', highBeforeDay: '2026-06-15' };
@@ -206,6 +251,9 @@ describe('removed, or on its way', () => {
     put('cough', ago(20), { updated: new Date(NOW + HOUR) });
     expect(await readArriving('pet-1', [w])).toEqual([false]);
   });
+  it('is not for a photo, which can be taken off an entry and leave no trace', async () => {
+    expect(await readArriving('pet-1', [{ ...w, photos: true }])).toEqual([false]);
+  });
   it('is not when that could not be read', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockGet.mockRejectedValue(new Error('disk I/O error'));
@@ -227,6 +275,7 @@ describe('an absence, while the page is behind', () => {
     ['No vomit logged in this date range', 'No vomit on this phone in this date range'],
     ['none logged in the 3 days', 'none on this phone in the 3 days'],
     ['not weighed', 'no weigh-in on this phone'],
+    ['no Apoquel 5.4 mg dose logged', 'no Apoquel 5.4 mg dose on this phone'],
     ['28 logged', '28 logged'],
     ['1 dose not given in full, 2 doses logged', '1 dose not given in full, 2 doses logged'],
   ])('%s', (said, here) => {

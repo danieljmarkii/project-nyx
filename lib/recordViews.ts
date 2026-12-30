@@ -163,7 +163,7 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
 export function hereWords(view: Pick<RecordView, 'behind'>, text: string): string {
   if (view.behind === undefined) return text;
   return text
-    .replace(/\b(no(?:thing(?: else)?|ne)?\b[^,.·]*?) logged\b/gi, '$1 on this phone')
+    .replace(/\b(no(?:thing(?: else)?|ne)?\b(?:[^,.·]|\.(?=\d))*?) logged\b/gi, '$1 on this phone')
     .replace(/\bnot weighed\b/g, 'no weigh-in on this phone');
 }
 
