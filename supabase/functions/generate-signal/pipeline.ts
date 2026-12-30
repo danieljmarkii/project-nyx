@@ -62,6 +62,7 @@ import {
   type FoodFormat,
   type Species,
   type OccurredAtConfidence,
+  incidentCategory,
   type IncidentAnalysisInput,
   type IncidentCall,
   type DetectionInput,
@@ -88,6 +89,7 @@ import {
 import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposition.ts'
 import { stampAskSince } from './askSince.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
+import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
 import { isTieredRow, tierDisplayOf, TIER_WORDS } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
@@ -100,6 +102,7 @@ import {
   canRenderCarried,
   curateFindings,
   INTAKE_TRIGGERS,
+  intakeMeetsCatFloor,
   mendCarried,
   templateCarried,
   templateForFinding,
@@ -912,12 +915,21 @@ export function runSignalPipeline(
     readIncomplete && priorSignal
       ? readPriorSafetyEntries(priorSignal.findings, priorSignal.generatedAt, nowMs)
       : { entries: [], lostFromIso: null }
-  const held = decoratedWithOnsets.map((r, i) => ({
-    rank: r.rank,
-    finding: readIncomplete
-      ? holdPriorTier({ ...strippedFindings[i], countIsFloor: true } as Finding, priorSafety)
-      : strippedFindings[i],
-  }))
+  // CUL-3567: a card this run states more softly, whose louder ask cannot honestly sit on it, gives
+  // its place to the previous one (`carriedInstead`, by card key).
+  const carriedInstead = new Map<string, PriorSafetyEntry>()
+  const reached: Reached = {
+    photos: incidentAnalyses,
+    photosWhole: !args.incompletePulls.includes('incidentAnalyses'),
+    bowlsWhole: !args.incompletePulls.includes('arrangements'),
+  }
+  const held = decoratedWithOnsets.flatMap((r, i) => {
+    if (!readIncomplete) return [{ rank: r.rank, finding: strippedFindings[i] }]
+    const kept = holdPriorAsk({ ...strippedFindings[i], countIsFloor: true } as Finding, priorSafety, reached, nowMs)
+    if (!('carry' in kept)) return [{ rank: r.rank, finding: kept.finding }]
+    carriedInstead.set(safetyKey(kept.carry.finding), kept.carry)
+    return []
+  })
   // A held tier can turn a card's ask back into a call today, so the band is put in order again.
   const decoratedBase = readIncomplete ? orderSafetyBand(held) : held
   // 3c. EN-10 (PR-22, CUL-1420): the context lines, behind `engines_v3_en10`. Last, so the
@@ -1007,7 +1019,11 @@ export function runSignalPipeline(
   // withholds, so the prior card is carried forward as it was shown. It drops its care state
   // (EN-9 D1), so its stamp is taken again against the card as now shown (CUL-2834 B1).
   const carried: CachedFinding[] = readIncomplete
-    ? stampAskSince(carryPriorSafety(priorSafety, stamped.map((r) => r.finding), petName).map((c) => ({ ...c, finding: withLatch(c.finding) })), priorRowFindings, nowMs)
+    ? stampAskSince(carryPriorSafety(priorSafety, stamped.map((r) => r.finding), petName, carriedInstead).map((c) => ({
+      ...c,
+      // A card carried in a detected one's place was seen by this read, so it keeps the answer state too.
+      finding: carriedInstead.has(safetyKey(c.finding)) ? withCarry(withLatch(c.finding)) : withLatch(c.finding),
+    })), priorRowFindings, nowMs)
     : []
   // CUL-3463: a carried weight warning stands alone. "One reading so far" beside it would read as
   // taking it back.
@@ -1328,7 +1344,9 @@ const CARRYABLE = new Set(['symptom_chronicity', 'symptom_worsening', 'symptom_b
  */
 export const CARRY_MAX_DAYS = 14
 
-type PriorSafetyEntry = { rank: number; finding: Finding; carriedFromIso: string }
+/** `asks`: every ask the card holds, each from the read that computed it, the newest first. More than one
+ *  only on a photo card holding an earlier call (CUL-3567); the last is the one `finding` shows. */
+type PriorSafetyEntry = { rank: number; finding: Finding; carriedFromIso: string; asks: { finding: Finding; fromIso: string }[] }
 
 /** What the engine writes that is not a warning, held to its own types by the type check. */
 const NOT_WARNINGS: Readonly<Record<Extract<Finding | StoodDownMarker, { priorityClass: 'insight' }>['type'], true>> = {
@@ -1410,14 +1428,19 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     if (isPlainInsight(f, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
     if (!CARRYABLE.has(type)) return lost(originMs)
-    const { finding: mended, lostSome } = mendCarried({ ...f, type })
-    const sayable = canRenderCarried(mended)
-    if (!sayable || lostSome) lost(originMs)
+    // An earlier call past its own CARRY_MAX_DAYS is let go, which leaves the card's own ask.
+    const forms = heldForms({ ...f, type }, originMs, (from) => originOf(from, generatedMs, nowMs))
+      .filter((h) => recent(h.fromMs))
+      .map((h) => ({ ...mendCarried(h.card), fromIso: new Date(h.fromMs).toISOString() }))
+    const shown = forms[forms.length - 1] ?? mendCarried({ ...f, type })
+    const sayable = canRenderCarried(shown.finding)
+    if (!sayable || shown.lostSome) lost(originMs)
     if (!sayable || !recent(originMs)) return
     entries.push({
       rank: typeof rank === 'number' && Number.isFinite(rank) ? rank : i,
-      finding: mended as unknown as Finding,
+      finding: shown.finding as unknown as Finding,
       carriedFromIso: new Date(originMs).toISOString(),
+      asks: forms.filter((h) => canRenderCarried(h.finding)).map((h) => ({ finding: h.finding as unknown as Finding, fromIso: h.fromIso })),
     })
   })
   return { entries: entries.sort((a, b) => a.rank - b.rank), lostFromIso: lostMs === -Infinity ? null : new Date(lostMs).toISOString() }
@@ -1432,6 +1455,162 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
  */
 function unreadEntry(lostFromIso: string, rank: number): CachedEntry {
   return { rank, text: '', finding: { priorityClass: 'safety', carriedFrom: lostFromIso } } as unknown as CachedEntry
+}
+
+// ── A photo's call over an incomplete read (CUL-3567) ─────────────────────────
+//
+// A red flag card's ask belongs to one photo's read, so its tier cannot be raised alone: "call your
+// vet now" would land on a photo that did not say it. The earlier call moves with everything that
+// dates it, as if its read were in this run's window, and the card is built as
+// `detectIncidentRedFlags` builds one from both reads. What the card would have said without it is
+// kept beside it (`heldCall`), with the date of the read that computed the call, so holding it again
+// on the next incomplete read never restarts CARRY_MAX_DAYS.
+
+/** The fields a red flag card's call and its dates live in. They move together or not at all. */
+const PHOTO_CALL_FIELDS = [
+  'flags', 'mostRecentFlaggedIso', 'mostRecentFlaggedLocalDay', 'flaggedIncidentCount', 'callOnly',
+  'tier', 'tierIso', 'tierLocalDay', 'tierReadIso', 'laterCallTodayIso', 'laterCallTodayLocalDay', 'callTodaySaidIso',
+] as const
+
+type PhotoCard = Extract<Finding, { type: 'incident_red_flag' }> & { heldCall?: HeldCall }
+/** `from`: the read that computed the held call. `own`: the card's fields without it. */
+interface HeldCall {
+  from: string
+  own: Record<string, unknown>
+}
+
+/** How many earlier calls one card can hold. Each held one is louder than the last, so an engine row
+ *  holds one or two; the bound is for a row somebody else wrote. */
+const MAX_HELD_CALLS = 8
+
+const photoCall = (f: object): Record<string, unknown> => {
+  const x = f as Record<string, unknown>
+  return Object.fromEntries([...PHOTO_CALL_FIELDS, 'heldCall'].flatMap((k) => (x[k] === undefined ? [] : [[k, x[k]]])))
+}
+const withoutPhotoCall = (f: object): Record<string, unknown> => {
+  const gone: readonly string[] = [...PHOTO_CALL_FIELDS, 'heldCall']
+  return Object.fromEntries(Object.entries(f).filter(([k]) => !gone.includes(k)))
+}
+
+/** The card with each held call let go in turn, its own form first and the form it was saved in last. */
+function heldForms<T extends { type: string }>(saved: T, originMs: number, fromOf: (from: unknown) => number): { card: T; fromMs: number }[] {
+  const forms: { card: T; fromMs: number }[] = []
+  let card = saved as T & { heldCall?: unknown }
+  while (saved.type === 'incident_red_flag' && forms.length < MAX_HELD_CALLS) {
+    const held = card.heldCall as Partial<HeldCall> | null | undefined
+    if (!held || typeof held !== 'object' || !held.own || typeof held.own !== 'object') break
+    forms.unshift({ card, fromMs: fromOf(held.from) })
+    card = { ...withoutPhotoCall(card), ...photoCall(held.own) } as T & { heldCall?: unknown }
+  }
+  const { heldCall: _unread, ...own } = card
+  return [{ card: own as unknown as T, fromMs: originMs }, ...forms]
+}
+
+/** What this run reached: its photo reads, whether every one loaded, and whether every free-fed bowl did. */
+interface Reached {
+  photos: readonly IncidentAnalysisInput[]
+  photosWhole: boolean
+  bowlsWhole: boolean
+}
+
+/**
+ * This run's red flag card with an earlier card's "call now" held on it, or null when that call has no
+ * readable date and so cannot be said here. The card comes back as it was when the call adds nothing,
+ * and when the owner took it back: every photo row loaded, and the read that said it no longer does.
+ */
+function holdPhotoCall(f: PhotoCard, prior: PhotoCard, fromIso: string, reached: Reached): PhotoCard | null {
+  if (prior.tier !== 'call_now') return f
+  const at = (iso: unknown) => reached.photos.filter((a) => incidentCategory(a.incidentType) === f.incidentType && Date.parse(a.occurredAt) === storedInstant(iso))
+  const calledAgain = at(prior.tierIso)
+  if (reached.photosWhole && calledAgain.length > 0 && calledAgain.every((a) => a.call !== 'call_now')) return f
+  const dated = Number.isFinite(storedInstant(prior.tierIso)) && (prior.flags.length === 0 || Number.isFinite(storedInstant(prior.mostRecentFlaggedIso)))
+  if (!dated) return f.tier === 'call_now' ? f : null
+
+  // The most recently said "now" leads. One with no said-at is never dated by the phone, so it is the latest.
+  const saidMs = (c: PhotoCard) => (Number.isFinite(storedInstant(c.tierReadIso)) ? storedInstant(c.tierReadIso) : Infinity)
+  const lead = f.tier === 'call_now' && saidMs(f) >= saidMs(prior) ? f : prior
+  const latest = <T extends { iso?: unknown }>(xs: readonly T[]): T | undefined =>
+    xs.filter((x) => Number.isFinite(storedInstant(x.iso))).sort((a, b) => storedInstant(b.iso) - storedInstant(a.iso))[0]
+  // A call today after the leading call is its own dated clause, by the event's order, as detection says it.
+  const later = latest([
+    { iso: prior.laterCallTodayIso, day: prior.laterCallTodayLocalDay },
+    { iso: f.laterCallTodayIso, day: f.laterCallTodayLocalDay },
+    ...(f.tier === 'call_today' ? [{ iso: f.tierIso, day: f.tierLocalDay }] : []),
+  ].filter((x) => storedInstant(x.iso) > storedInstant(lead.tierIso)))
+  const todaySaid = latest([prior.callTodaySaidIso, f.callTodaySaidIso, f.tier === 'call_today' ? f.tierReadIso ?? f.tierIso : undefined].map((iso) => ({ iso })))
+
+  // A flagged photo this run did not reach is still named and still dates the card. One it did reach
+  // speaks for itself, so blood the owner cleared does not come back.
+  const unreachedPhoto = lead === prior && prior.flags.length > 0 && at(prior.mostRecentFlaggedIso).length === 0
+  const count = (c: PhotoCard) => (Number.isFinite(c.flaggedIncidentCount) ? c.flaggedIncidentCount : 1)
+  const flagged = [...(unreachedPhoto ? [prior] : []), ...(f.flags.length > 0 ? [f] : [])]
+  const photo = latest(flagged.map((c) => ({ iso: c.mostRecentFlaggedIso, day: c.mostRecentFlaggedLocalDay })))
+  const flags = flagged.length === 0
+    ? { flags: [], callOnly: true, mostRecentFlaggedIso: lead.tierIso, mostRecentFlaggedLocalDay: lead.tierLocalDay, flaggedIncidentCount: count(f) + (lead === prior && calledAgain.length === 0 ? 1 : 0) }
+    : {
+      flags: (['blood', 'foreign_material'] as const).filter((k) => flagged.some((c) => c.flags.includes(k))),
+      mostRecentFlaggedIso: photo?.iso,
+      mostRecentFlaggedLocalDay: photo?.day,
+      flaggedIncidentCount: flagged.length === 2 ? Math.max(count(prior), count(f) + 1) : count(flagged[0]),
+    }
+  const call = photoCall({
+    ...flags,
+    tier: 'call_now',
+    tierIso: lead.tierIso,
+    tierLocalDay: lead.tierLocalDay,
+    tierReadIso: Number.isFinite(saidMs(lead)) ? lead.tierReadIso : undefined,
+    laterCallTodayIso: later?.iso,
+    laterCallTodayLocalDay: later?.day,
+    callTodaySaidIso: todaySaid?.iso,
+  })
+  const own = photoCall(f)
+  if (PHOTO_CALL_FIELDS.every((k) => JSON.stringify(call[k]) === JSON.stringify(own[k]))) return f
+  return { ...withoutPhotoCall(f), ...call, heldCall: { from: fromIso, own } } as unknown as PhotoCard
+}
+
+const WEIGHT_TIER_RANK: Record<string, number> = { soft: 0, firm: 1 }
+
+/**
+ * Whether this run's weight or eating card asks for less than the earlier one. Those sentences state
+ * the facts of their own read (a latest weigh-in, a meal just turned down), so a louder ask is never
+ * put on them: the earlier card is carried in their place, dated.
+ *
+ * The eating card is judged as the phone reads it (`lib/warningClock.ts`), at the read that wrote it.
+ * A call the hours alone raised since then is not held: this run's card can only sit under the floor
+ * by a meal eaten well that it read, which is the owner's own answer. Unless the free-fed bowls did
+ * not all load, when such a meal may be a bowl nobody watched, and the call stands.
+ */
+function asksForLess(f: Finding, p: PriorSafetyEntry, bowlsWhole: boolean, nowMs: number): boolean {
+  const prior = p.finding
+  if (f.type === 'weight_loss' && prior.type === 'weight_loss') return WEIGHT_TIER_RANK[prior.tier] > WEIGHT_TIER_RANK[f.tier]
+  if (f.type !== 'intake_decline' || prior.type !== 'intake_decline') return false
+  return intakeFloorAt(prior, bowlsWhole ? Date.parse(p.carriedFromIso) : nowMs) && !intakeFloorAt(f, nowMs)
+}
+
+/**
+ * CUL-989's floor for one of this run's cards: over an incomplete read it never asks for less than the
+ * previous Signal's card with the same key. Every entry for the key is read, not the first: a damaged
+ * row can hold a card twice. `carry` names the earlier card that takes this one's place.
+ */
+function holdPriorAsk(f: Finding, prior: readonly PriorSafetyEntry[], reached: Reached, nowMs: number): { finding: Finding } | { carry: PriorSafetyEntry } {
+  const same = prior.filter((p) => safetyKey(p.finding) === safetyKey(f))
+  if (f.type === 'incident_red_flag') {
+    let card: PhotoCard = f
+    let undated: PriorSafetyEntry | null = null
+    for (const p of same) {
+      for (const ask of p.asks) {
+        const kept = holdPhotoCall(card, ask.finding as PhotoCard, ask.fromIso, reached)
+        if (kept === null) undated ??= p
+        else card = kept
+      }
+    }
+    return undated !== null && card.tier !== 'call_now' ? { carry: undated } : { finding: card }
+  }
+  const louder = same.find((p) => asksForLess(f, p, reached.bowlsWhole, nowMs))
+  if (louder === undefined) return { finding: holdPriorTier(f, prior) }
+  // The carried sentence has no clock, so a call only the phone's reading raised is written on the card.
+  const byClock = louder.finding.type === 'intake_decline' && !intakeMeetsCatFloor(louder.finding)
+  return { carry: byClock ? { ...louder, finding: { ...louder.finding, noGoodMeal24h: true } as Finding } : louder }
 }
 
 /** A floored card never shows a lower tier than the prior card for the same lane and symptom. */
@@ -1453,13 +1632,13 @@ function orderSafetyBand<T extends { rank: number; finding: Finding }>(rows: rea
   return [...band, ...rows.filter((r) => !isSafety(r))].map((r, i) => ({ ...r, rank: i }))
 }
 
-/** The prior safety cards this run did not reproduce, in their prior order: the finding marked
- *  with the date of the read that computed it, and a dated sentence (never its old one). */
-function carryPriorSafety(prior: readonly PriorSafetyEntry[], current: readonly Finding[], petName: string): CachedFinding[] {
+/** The prior safety cards this run did not reproduce, in their prior order, then those that take a
+ *  softer card's place (`instead`): the finding marked with the date of the read that computed it, and a dated sentence (never its old one). */
+function carryPriorSafety(prior: readonly PriorSafetyEntry[], current: readonly Finding[], petName: string, instead: ReadonlyMap<string, PriorSafetyEntry>): CachedFinding[] {
   const shown = new Set(current.map(safetyKey))
   // A same-sign ④ this run's burden card replaced is not missing: the burden card says it.
   const burdenSigns = new Set(current.flatMap((f) => (f.type === 'symptom_burden' ? [String(f.symptomType)] : [])))
-  return prior
+  return [...prior.filter((p) => !instead.has(safetyKey(p.finding))), ...instead.values()]
     .filter((p) => !shown.has(safetyKey(p.finding)))
     .filter((p) => !(p.finding.type === 'symptom_worsening' && burdenSigns.has(String(p.finding.symptomType))))
     .map((p, i) => {

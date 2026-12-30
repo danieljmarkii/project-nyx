@@ -789,7 +789,12 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
           : f.type === 'incident_red_flag'
             ? isCallOnly(f)
               ? `a ${INCIDENT_READ_NOUN[f.incidentType]} read that called for your vet`
-              : `a photo of ${INCIDENT_NOUN[f.incidentType]} showing ${f.flags.map((k) => INCIDENT_FLAG_PHRASE[k]).join(' and ')}`
+              : `a photo of ${INCIDENT_NOUN[f.incidentType]} showing ${f.flags.map((k) => INCIDENT_FLAG_PHRASE[k]).join(' and ')}${
+                // CUL-3567: a "now" from another read than the photo's is named, never put on the photo.
+                f.tier === 'call_now' && f.tierIso !== undefined && Date.parse(f.tierIso) !== Date.parse(f.mostRecentFlaggedIso)
+                  ? ` and a ${INCIDENT_READ_NOUN[f.incidentType]} read that called for your vet`
+                  : ''
+              }`
             : 'a pattern'
   const ask =
     f.type === 'incident_red_flag'
