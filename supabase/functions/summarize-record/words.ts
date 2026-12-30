@@ -109,16 +109,18 @@ const CLAIMS: readonly RegExp[] = [
 ]
 const VERDICT = /^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|recovered|stable|vet|safe|not|no|none|nothing|never|barely|hardly|only|just|less|fewer|thriving|recovering|improving|improved|resolved|settled|she|he|they|it)$/i
 
-/** Comfort written as one word. A list, so not whole: "itsover" prints. A pet's name is on every page of
- *  the app, and here it is only ever who the counts are about. */
-const RUN_TOGETHER = /better|healthy|cured|recover|nothing|nowor|notsick|novet|(?:all|is|its|im)(?:fine|ok|okay|well|good|clear|gone)$/i
-/** Letters by class that show as a mark or a space. */
+/** Comfort run together, a word at a time. A list, so not whole. A pet's name is on every page of the
+ *  app, and here it is only ever who the counts are about. */
+const RUN_TOGETHER = /better|healthy|cured|recover|nothing|nowor|notsick|novet|^(?:all|(?:s?he|it|i)(?:s|is|m|am)?|is)(?:fine|ok|okay|well|good|clear|gone|over)$/i
+/** What a word joined by a mark or a capital may not be. Shorter than CLAIMS: "HappyFeet" is a name. */
+const STATE = /\b(?:better|fine|ok|okay|well|normal|healthy|cured|recovered|gone|stopped|not|nothing|never|safe|calm|stable|clear|vet|again|now|always|today|over)\b/i
+/** Letters by class that show as a mark or a space, and every other mark. */
 const NOT_A_LETTER = /[^\p{L}]|[\p{Lm}\u115F\u1160\u3164\uFFA0]/gu
 
 /** A pet's own name, or null. Never shortened. One plain word is a name whatever else it means ("Will",
- *  "May", "Happy"), short of a verdict. Anything longer is judged by the rules above, and so are the
- *  words of one joined by a mark or a capital: "all_better_now", "all'better'now" and "AllBetterNow"
- *  (CUL-3445). Of two joined parts a pronoun is no sentence: "Ma'am", "Be'Elanna", "BeBe". */
+ *  "May", "Happy"), short of a verdict. Anything longer is held to the rules above: "no-need-to-call-
+ *  the-vet" is a sentence (privacy pass 4). Then the words of a joined one are judged apart, which only
+ *  ever refuses more: "all_better_now", "all'better'now", "AllBetterNow" (CUL-3445). */
 export function petNameOf(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null
   const t = tidy(raw)
@@ -127,10 +129,13 @@ export function petNameOf(raw: string | null | undefined): string | null {
   // Compared without marks and in one width, so an accent or a wide letter can't hide a word.
   // A title's full stop ends no sentence ("Mr. Whiskers").
   const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1')
-  const parts = plain.replace(NOT_A_LETTER, ' ').replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').trim()
   const claims = (s: string) => CLAIMS.some((re) => re.test(s))
-  if (VERDICT.test(parts) || (!parts.includes(' ') && RUN_TOGETHER.test(parts))) return null
-  if (!parts.includes(' ') && /^\p{L}+$/u.test(plain)) return t.length <= 30 ? t : null
-  if (/[.!?:;]\s|[!?]$/.test(plain) || SENTENCE_WORD.test(/^\P{Z}+$/u.test(plain) && parts.split(' ').length < 3 ? '' : `${plain} ${parts}`)) return null
-  return claims(plain) || claims(parts) ? null : t
+  // An apostrophe alone makes no sentence of a name: "Ma'am", "Be'Elanna".
+  if (!/^\p{L}[\p{L}'’]{0,29}$/u.test(t) && (/[.!?:;]\s|[!?]$/.test(plain) || SENTENCE_WORD.test(plain) || claims(plain))) return null
+  const marked = plain.replace(NOT_A_LETTER, ' ').trim()
+  const parts = marked.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').split(/ +/)
+  const whole = marked.includes(' ') ? [] : [marked]
+  if ([...parts, ...whole].some((w) => RUN_TOGETHER.test(w)) || (parts.length === 1 ? VERDICT : STATE).test(parts.join(' '))) return null
+  if (parts.length > 2 && SENTENCE_WORD.test(parts.join(' '))) return null
+  return marked.includes(' ') && claims(marked) ? null : t
 }

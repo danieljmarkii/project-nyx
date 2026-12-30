@@ -109,7 +109,7 @@ Deno.test('the lines with no name in them read as English after every opener (CU
   assert(c.ok, JSON.stringify(c))
   assertEquals(c.lines.slice(1).map((l) => l.text), [
     'Worth telling your vet about is more than one food first logged on Dec 12.', 'Worth telling your vet about is more than one medicine first logged on Dec 9.',
-    'The record also lists a medicine first logged on Dec 9, 1 dose logged since then, and another medicine first logged on Dec 9, 1 dose logged since then.',
+    'The record also lists medicine 1 of 2 first logged on Dec 9, 1 dose logged since then, and medicine 2 of 2 first logged on Dec 9, 1 dose logged since then.',
   ])
 })
 

@@ -188,7 +188,7 @@ Both need the `ai_boundary` yes **and** the `record_reading` yes under today's w
 | Sign facts: counts, days, windows, possible repeats, days with entries | "counts and dates worked out from what you logged" |
 | Meal facts: meals, treats, refused, not finished, no mark, bowls left out, the last meal's day | the same line: "meals and treats and how much was eaten" |
 | Food facts: the days a food was first logged | "counts and dates worked out from what you logged" |
-| Medicine facts: the day each was first logged, doses logged, not given in full, unconfirmed | the same line: "medicines and doses" |
+| Medicine facts: the day each was first logged, doses logged, not given in full, unconfirmed, and the day of a missed or unconfirmed dose with no medicine recorded | the same line: "medicines and doses" |
 | Weight fact: the last two weigh-ins and a higher earlier one, with days | "weights and their dates" |
 | Trial facts: first and last day | "a diet trial's name and dates" (the name is no longer sent) |
 | Chapter `from` and `to`, "since the last visit" windows (visits in the clinic only) | "the dates of vet visits" |

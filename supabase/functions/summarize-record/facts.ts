@@ -22,9 +22,10 @@
 //
 // NO FOOD OR MEDICINE IS NAMED (CUL-3445, ruled A by the PM 2026-12-29). A typed name can be a promise
 // ("Belly Soother"), and no word list is whole. So no phrase holds one, and neither model nor the page is
-// given one to read. `src.drug`, which finds a dose's entries, is still its medicine's name, in lower case: the
-// phone counts by it, and it is in the stored answer, but it is never drawn or sent to a model. Instead a food or a medicine is told by the day it was first logged, a trial by its dates. A food's
-// protein is typed too. Every meal left and every dose not given is still counted.
+// given one to read. A food or a medicine is told by the day it was first logged, a trial by its dates (a
+// food's protein is typed too). Every meal left and every dose missed is still counted. `src.drug`, which
+// finds a dose's entries, is still its medicine's name in lower case: the phone counts by it, and it is in
+// the stored answer, never drawn and never sent to a model.
 //
 // AS OF. The facts are built as the record stood at `asOfMs`, in one zone. A stored answer is
 // checked by rebuilding them at its own moment: later entries don't move them, and an edit, a
@@ -297,7 +298,8 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const mealsWhen = sinceIx !== null ? 'since the last visit' : `from ${range(mealsIx, todayIx)}`
   const of = (kind: Extract<Src, { what: 'meals' }>['kind'], a: number): Src => ({ what: 'meals', kind, ...span(a, todayIx) })
   /** Treats, or bowls left out, that were left. One rule counts refused and part eaten together, so how
-   *  many were refused is said beside it: no food's own line is left to say it (CUL-3445). */
+   *  many were refused is said beside it: no food's own line is left to say it (CUL-3445). That number opens
+   *  nothing: a rule of its own is one the phones in the field don't know, and they would refuse the answer. */
   const leftOf = (kind: 'treat_left' | 'bowl_left', a: number): Part[] => {
     const src = of(kind, a), all = n(src)
     if (all === 0) return []
@@ -424,17 +426,19 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const nth = seen.get(first) ?? 0
     seen.set(first, nth + 1)
     const logged = doses(k, first, 'logged')
-    // Two on one day are told apart, or the second would read as the first said again.
-    const which = ['a', 'another', 'a third', 'a fourth'][nth] ?? 'one more'
-    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts: [{ t: `${which} medicine first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, { t: ' since then' }, ...missed(k, first)] })
+    // Two on one day are told apart, each by itself, or the second would read as the first said again.
+    const sameDay = [...drugs.values()].filter((d) => d === first).length
+    const which = sameDay === 1 ? 'a medicine' : `medicine ${nth + 1} of ${sameDay}`
+    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts: [{ t: `${which} first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, { t: ' since then' }, ...missed(k, first)] })
     // One there from the first days is not a start, as with foods: only the log is.
     if (nth > 0 || first < startIx + RECENT_DAYS) return
-    const one = [...drugs.values()].filter((d) => d === first).length === 1
+    const one = sameDay === 1
     facts.push({ id: `medicine_${i + 1}_start`, classes: ['medicine'], week: key(weekOf(first)), title: one ? 'A medicine first logged' : 'Medicines first logged', parts: [{ t: `${one ? 'a medicine' : 'more than one medicine'} first logged on ${say(first)}` }] })
   })
-  loose.filter((e) => e.dose!.adherence !== null && e.dose!.adherence !== 'given').forEach((e, i) => {
-    const day = dayOf(e), src: Src = { what: 'doses', drug: e.dose!.drugKey, kind: 'short', ...span(day, day) }
-    facts.push({ id: `medicine_${shown.length + i + 1}`, classes: ['medicine'], parts: [{ t: '1 dose', n: 1, src }, { t: `, not given in full on ${say(day)}, with no medicine recorded` }] })
+  loose.filter((e) => e.dose!.adherence !== 'given').forEach((e, i) => {
+    const unmarked = e.dose!.adherence === null
+    const day = dayOf(e), src: Src = { what: 'doses', drug: e.dose!.drugKey, kind: unmarked ? 'unmarked' : 'short', ...span(day, day) }
+    facts.push({ id: `medicine_${shown.length + i + 1}`, classes: ['medicine'], parts: [{ t: '1 dose', n: 1, src }, { t: `, ${unmarked ? 'unconfirmed' : 'not given in full'} on ${say(day)}, with no medicine recorded` }] })
   })
 
   // Trials: the app's one rule for when an unclosed trial stops being believed.

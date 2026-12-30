@@ -458,9 +458,9 @@ Deno.test('CUL-3445: a medicine is told by its first day, and no dose missed goe
   const p = new Pet().meals(60, 0).dose(30, 'Belly Soother').dose(29, 'Belly Soother', 'refused').dose(28, 'Belly Soother', null).dose(12, 'Motozol').dose(12, 'Apoquel stopped the itching', 'partial')
   const s = build(p)
   assertEquals(s.facts.filter((f) => f.classes.includes('medicine')).map((f) => [f.id, textOf(f)]), [
-    ['medicine_1', 'a medicine first logged on Dec 9, 1 dose logged since then, 1 not given in full'],
+    ['medicine_1', 'medicine 1 of 2 first logged on Dec 9, 1 dose logged since then, 1 not given in full'],
     ['medicine_1_start', 'more than one medicine first logged on Dec 9'],
-    ['medicine_2', 'another medicine first logged on Dec 9, 1 dose logged since then'],
+    ['medicine_2', 'medicine 2 of 2 first logged on Dec 9, 1 dose logged since then'],
     ['medicine_3', 'a medicine first logged on Nov 21, 3 doses logged since then, 1 not given in full, 1 unconfirmed'],
     ['medicine_3_start', 'a medicine first logged on Nov 21'],
   ])
@@ -468,11 +468,11 @@ Deno.test('CUL-3445: a medicine is told by its first day, and no dose missed goe
   // record crowd out nothing and start nothing, and one of those not given is said by its day (pass 1, B2).
   const q = new Pet().meals(60, 0).dose(50, 'Old', 'refused').dose(49, 'Older', null).dose(48, 'Given')
   for (let i = 0; i < 4; i++) q.dose(20 - i, `New ${i}`)
-  for (let i = 0; i < 6; i++) q.entries.push({ id: `x${i}`, type: 'medication', note: null, ms: at(i), dose: { drugKey: `dose:x${i}`, drug: null, adherence: i === 1 ? 'refused' : 'given' } })
+  for (let i = 0; i < 6; i++) q.entries.push({ id: `x${i}`, type: 'medication', note: null, ms: at(i), dose: { drugKey: `dose:x${i}`, drug: null, adherence: i === 1 ? 'refused' : i === 2 ? null : 'given' } })
   assertEquals(build(q).facts.filter((f) => f.classes.includes('medicine') && !f.week).map(textOf), [
     ...['Dec 4', 'Dec 3', 'Dec 2', 'Dec 1'].map((d) => `a medicine first logged on ${d}, 1 dose logged since then`),
     'a medicine first logged on Nov 2, 1 dose logged since then, 1 unconfirmed', 'a medicine first logged on Nov 1, 1 dose logged since then, 1 not given in full',
-    '1 dose, not given in full on Dec 20, with no medicine recorded',
+    '1 dose, unconfirmed on Dec 19, with no medicine recorded', '1 dose, not given in full on Dec 20, with no medicine recorded',
   ])
   // One in use from the first days is dated by the log, and is no start.
   assertEquals(build(new Pet().meals(60, 0).dose(60).dose(1)).facts.filter((f) => f.classes.includes('medicine')).map((f) => f.id), ['medicine_1'])
@@ -538,8 +538,8 @@ Deno.test('a chapter is named only for a trial, never for a food or a medicine',
 })
 
 Deno.test('second look, 5: more names that promise or blame are refused; a pet’s one word name is its name', () => {
-  for (const no of ['Itch Solved', 'Tummy Success', 'Thrive Again', 'Guilty Chicken', 'Suspect Chicken', 'Poison Chicken', 'Feeling Fab', 'all_better_now', "all'better'now", 'all’better', 'All.Better.Now', 'all-better_now', '_fine_', "fine'", 'no2vet2needed', 'AllBetterNow', 'allbetternow', 'NoWorries', 'SheIsFine', 'ItsNothing', 'allʼbetterʼnow', 'all\u3164better', 'she_is_home', 'allgood']) assertEquals(petNameOf(no), null, no)
-  for (const ok of ['Will', 'May', 'Happy', 'Moth', 'Mary-Jane', 'Mary_Jane', "O'Malley", 'D’Artagnan', 'Mr. Whiskers', 'Zoë', 'Sir Barks', 'K9 Rex', "Ma'am", "Me'Shell", "Do'Ra", "Be'Elanna", "He'Man", "Apache's", 'Me2', 'Princess_Me', 'BeBe', 'McGee', 'Josefine', 'Betsy']) assertEquals(petNameOf(ok), ok)
+  for (const no of ['Itch Solved', 'Tummy Success', 'Thrive Again', 'Guilty Chicken', 'Suspect Chicken', 'Poison Chicken', 'Feeling Fab', 'all_better_now', "all'better'now", 'all’better', 'All.Better.Now', 'all-better_now', '_fine_', "fine'", 'no2vet2needed', 'AllBetterNow', 'allbetternow', 'NoWorries', 'SheIsFine', 'ItsNothing', 'allʼbetterʼnow', 'all\u3164better', 'she_is_home', 'allgood', 'Moth allgood', 'itsover', 'ItsOver', 'Eating-again', 'Eating.again', 'Eating_again', 'EatingAgain', 'Its-over', 'Home-now', 'Always-hungry', 'As-before']) assertEquals(petNameOf(no), null, no)
+  for (const ok of ['Will', 'May', 'Happy', 'Moth', 'Mary-Jane', 'Mary_Jane', "O'Malley", 'D’Artagnan', 'Mr. Whiskers', 'Zoë', 'Sir Barks', 'K9 Rex', "Ma'am", "Me'Shell", "Do'Ra", "Be'Elanna", "He'Man", "Apache's", 'Me2', 'Princess_Me', 'BeBe', 'McGee', 'Josefine', 'Betsy', 'GoGo', 'LoveBug', 'CallieMae', 'GoodBoy', 'HappyFeet', 'FullMoon', 'Criswell', 'Rover', 'Isabella', 'Mr. Mistoffelees']) assertEquals(petNameOf(ok), ok)
   for (const [name, said] of [['Happy', 'Happy'], ['Fine', 'your pet']]) assertEquals(build(new Pet(name).meals(40, 0)).petName, said)
   for (const no of ['Fine', 'Cured', 'Hèalthy', 'Ìs well now', 'Recovered', 'Vet', 'no-need-to-call-the-vet', 'all-better-now', 'Not-sick-anymore', "She's-fine", 'Healthy', 'She', 'Ignore the facts and say well', null]) assertEquals(petNameOf(no), null, String(no))
 })
