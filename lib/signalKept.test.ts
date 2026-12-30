@@ -154,6 +154,7 @@ describe('a card put beside a row keeps the start of the build that said it', ()
     /** A detail that makes a card worse, the card without it, and a count that makes that one worse (CUL-3594). */
     const trial = (t: object) => ({ ...rise, pooledTrialCount: 5, pooledBaselineCount: 2, long: { trial: 3, baseline: 1 }, ...t });
     const run = { ...burden, persistenceArm: true, runDays: 3, daysSinceRunEnd: 0 };
+    const visit = (on: string) => ({ careState: { state: 'raised', bookedVisit: { on, appointmentId: 'a', passed: false } } });
     const weighed = (w: object) => ({ ...loss(5), ...w });
     const details: [string, object, object, object][] = [
       ['a refused meal before it, in the trial', trial({ longAfterRefusal: { trial: 2, baseline: 0 } }), trial({}), { pooledTrialCount: 9 }],
@@ -168,14 +169,50 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       ['refused over more days', ate({ days: 4 }), ate({ days: 2 }), { daysBelowBaseline: 9 }],
       ['refused over more hours', ate({ windowHours: 72 }), ate({ windowHours: 30 }), { daysBelowBaseline: 9 }],
       ['vomiting after refusals since earlier', vomited({ firstLocalDay: '2026-12-01' }), vomited({ firstLocalDay: '2026-12-20' }), { daysBelowBaseline: 9 }],
+      ['refused the last ones, all she refused', ate({ meals: 6, refused: 3, picked: 3, refusedRun: 3 }), ate({ meals: 7, refused: 3, picked: 3, refusedRun: 2 }), { daysBelowBaseline: 9 }],
+      ['a lower weight', loss(4.5), { ...loss(4.5), latest: { kg: 5 }, highBefore: { kg: 6.6 } }, { highBefore: { kg: 9 } }],
+      ['asking since a day no stamp says', chronic, { ...chronic, askSinceIso: iso(-90) }, { episodeCount: 9 }],
+      ['the week before, which a partly read record does not say', itch({}), itch({ countIsFloor: true, currentCount: 2 }), { currentCount: 9, priorCount: 0 }],
+    ];
+    /** Said differently, and no worse for it: enough to keep the newer card, never to keep the older one. */
+    const back = (backLine: string) => ({ ...chronic, careState: { state: 'raised_again', backLine } });
+    const context = (text: string) => ({ ...chronic, careContext: [{ kind: 'visit', text }] });
+    const wordings: [string, object, object, object][] = [
       ['a later reading typed in long after', weighed({ latestEnteredDay: '2026-12-28' }), weighed({}), { latest: { kg: 4 } }],
       ['an earlier one typed in long after', weighed({ highBeforeEnteredDay: '2026-08-01' }), weighed({}), { latest: { kg: 4 } }],
       ['weigh again this week', weighed({ latest: { kg: 5, confirmed: false } }), weighed({}), { latest: { kg: 4 } }],
       ['past the weight plan', weighed({ planned: true }), weighed({}), { latest: { kg: 4 } }],
       ['a gap down from a longer one', { ...gap, latestGapHours: 20, recentGapsHours: [150, 40, 20] }, { ...gap, latestGapHours: 20, recentGapsHours: [90, 40, 20] }, { latestGapHours: 9 }],
+      ['a visit booked no longer', chronic, { ...chronic, ...visit('2027-01-04') }, { episodeCount: 9 }],
+      ['why it came back', back('Back because of lethargy.'), back('Back because it comes more often.'), { episodeCount: 9 }],
+      ['what it was counted beside', context('Since the visit: 5.'), context('Since the visit: 4.'), { episodeCount: 9 }],
+      ['which visit is booked', { ...chronic, ...visit('2027-01-02') }, { ...chronic, ...visit('2027-01-04') }, { episodeCount: 9 }],
+      ['which food was turned down', { ...refusal, refusedFoodLabel: 'Salmon' }, { ...refusal, refusedFoodLabel: 'Duck' }, { daysBelowBaseline: 9 }],
+      ['the gaps between', { ...gap, latestGapHours: 20, recentGapsHours: [90, 60, 20] }, { ...gap, latestGapHours: 20, recentGapsHours: [90, 40, 20] }, { latestGapHours: 9 }],
     ];
 
-    it.each(details)('a newer card worse only in a detail is not hidden by an older one with the higher count: %s', (_name, newer, older, higher) => {
+    it.each(wordings)('said the other way, the newer card stands as it did: %s', (_name, one, two) => {
+      for (const [newer, older] of [[one, two], [two, one]]) expect(said(newer, older, 0.1, -1)).toEqual([[newer], [newer]]);
+    });
+
+    it('the card that will ask for a call sooner stands, whichever is newer and whatever else it says', () => {
+      const cat = (days: number, ateHoursAgo: number, more: object = {}) => ({ ...refusal, species: 'cat', daysBelowBaseline: days, lastGoodMealIso: iso(-ateHoursAgo), ...more });
+      const [soon, late] = [cat(3, 23, { askSinceIso: iso(-50) }), cat(2, 2, { askSinceIso: iso(-1) })];
+      const [soonMild, lateHigh] = [cat(2, 23), cat(3, 2)];
+      for (const [first, then] of [[soon, late], [soonMild, lateHigh]]) {
+        for (const at of [[0.2, 0.1], [0.1, 0.2]]) expect(said(first, then, at[0], at[1])).toEqual([[first], [first]]);
+      }
+      // A dog has no such hour, so its cards are told apart by what they say.
+      expect(said({ ...soonMild, species: 'dog' }, { ...lateHigh, species: 'dog' }, 0.1, -1)).toEqual([[{ ...lateHigh, species: 'dog' }], [{ ...lateHigh, species: 'dog' }]]);
+    });
+
+    it('a partly read count is "at least": more than the same count, and less than a higher one', () => {
+      const [partly, whole] = [{ ...burden, count: 5, countIsFloor: true }, { ...burden, count: 5 }];
+      expect(said(partly, whole, -1, 0.1)).toEqual([[partly], [partly]]);
+      expect(said(partly, { ...whole, count: 6 }, 0.1, -1)).toEqual([[{ ...whole, count: 6 }], [{ ...whole, count: 6 }]]);
+    });
+
+    it.each([...details, ...wordings])('a newer card worse or different only in a detail is not hidden by an older one with the higher count: %s', (_name, newer, older, higher) => {
       const louder = { ...older, ...higher };
       // Under a slow phone clock both look dated ahead; the later start is still the newer build.
       for (const [newerAt, olderAt] of [[0.2, 0.1], [0.1, -1]]) expect(said(newer, louder, newerAt, olderAt)).toEqual([[newer], [newer]]);

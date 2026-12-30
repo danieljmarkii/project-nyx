@@ -2,11 +2,11 @@
 //
 // `worse` (`lib/signalKept.ts`) decides which of two cards stands when their order is not known, so a
 // detail it does not read can be hidden. This holds the two together from the sentences' side: every
-// field of a warning, and every other field the sentence code is SEEN to read, is either read by the
-// comparison or named below with why it cannot be the worse part of a card.
+// field of a warning, and every other field the sentence code is SEEN to read, either decides the
+// comparison or is named below with why it cannot be the worse part of a card.
 //
-// A field the comparison reads only to tell which card asks sooner counts as read. The one that is also a
-// detail, a care state that came back, has its own case in `lib/signalKept.test.ts`.
+// Read is not enough: each field is changed alone on the newer card, and one of the changes must keep it
+// from being hidden by an older card with the higher count.
 //
 // The fields are complete by type (`Full`), so one added to a warning fails the typecheck here first.
 jest.mock('./db', () => ({ getDb: () => ({}) }));
@@ -29,9 +29,9 @@ const iso = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
 type Full<T> = T extends readonly unknown[] ? T : T extends object ? { [K in keyof T]-?: Full<Exclude<T[K], undefined>> } : T;
 /** What the server writes beside a concern or a call, which no finding type here lists. */
 const care = {
-  careState: { state: 'raised_again', text: 'Back.', backLine: 'Back because it came more often.', bookedVisit: { on: '2027-01-04', appointmentId: 'a', passed: false } },
+  askSinceIso: iso(-30), careState: { state: 'raised_again', raisedAgainAt: iso(-31), text: 'Back.', backLine: 'Back because it came more often.', bookedVisit: { on: '2027-01-04', appointmentId: 'a', passed: false } },
 };
-const booked = { bookedVisit: { on: '2027-01-04', appointmentId: 'a', passed: false } };
+const booked = { askSinceIso: iso(-30), bookedVisit: { on: '2027-01-04', appointmentId: 'a', passed: false } };
 
 const chronicity: Full<SymptomChronicityFinding> = {
   type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', episodeCount: 9, spanDays: 40, activeWeeks: 5, episodeWeeks: 6, symptomDays: 8,
@@ -44,7 +44,7 @@ const worsening: Full<SymptomWorseningFinding> = {
   trigger: 'more_episodes', tier: 'firm', windowDays: 7, countIsFloor: true,
 };
 const burden: Full<SymptomBurdenFinding> = {
-  type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 3, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true,
+  type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 3, runDays: 3, daysSinceRunEnd: 2, countArm: true, persistenceArm: true,
   tier: 'today', windowDays: 7, countIsFloor: true,
 };
 const intake: Full<IntakeDeclineFinding> = {
@@ -67,49 +67,52 @@ const photo: Full<IncidentRedFlagFinding> = {
   type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: iso(-60), flaggedIncidentCount: 2, windowDays: 14, tier: 'call_now',
   tierIso: iso(-40), laterCallTodayIso: iso(-5), tierReadIso: iso(-39), callTodaySaidIso: iso(-4), callOnly: true, mostRecentFlaggedLocalDay: '2026-12-27', tierLocalDay: '2026-12-28', laterCallTodayLocalDay: '2026-12-29',
 };
+const readEarlier = { earlierCall: { from: iso(-80) } };
 const gap = { type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit', recentGapsHours: [150, 70, 40, 20], medianGapHours: 90, latestGapHours: 20, gapCount: 8, episodeCount: 9, lastOnsetIso: iso(-3), countIsFloor: true };
 
 const WINDOW = 'the window the counts are taken over: the engine fixes it';
-const FLOOR = '"at least" on a count the comparison reads: a partly read record never makes a lower count the worse one';
 const UNSAID = 'no sentence says it';
-const BOOKED = 'a visit already booked, never a worse sign';
+const FLOOR = '"at least" on the count, which it settles only when the counts are the same';
+const STATE = 'the words of the state, and the state decides';
+const BESIDE = 'on this kind a visit is carried in its state';
 const NO_STATE = 'read for a booked visit alone: on this kind no state changes what it asks';
 
 /** Why each field the comparison does not read cannot be the worse part of a card. A name covers what is under it. */
 const NOT_WORSE: Record<string, Record<string, string>> = {
   symptom_chronicity: {
-    spanDays: UNSAID, symptomDays: UNSAID, windowDays: WINDOW, countIsFloor: FLOOR,
+    spanDays: UNSAID, symptomDays: UNSAID, windowDays: WINDOW,
     activeWeeks: 'the weeks said are `episodeWeeks`; this stands in only where that is absent, and is read then',
     'compare.halfDays': WINDOW, 'compare.priorCount': 'the rest of the total and the recent half, both read',
     'compare.recentLoggingDays': 'how much was logged, not how bad', 'compare.priorLoggingDays': 'how much was logged, not how bad', 'compare.comparable': 'how much was logged, not how bad',
-    careContext: 'the same episodes, counted from a visit, a trial or a course',
-    'careState.text': 'the words of the state, which is read', 'careState.backLine': 'the words of the state, which is read', 'careState.bookedVisit': BOOKED, bookedVisit: BOOKED,
+    'careState.text': STATE, bookedVisit: BESIDE,
   },
   symptom_worsening: {
-    windowDays: WINDOW, countIsFloor: FLOOR, trigger: 'which of the two counts leads; both are read',
-    'careState.text': 'the words of the state, which is read', 'careState.backLine': 'the words of the state, which is read', 'careState.bookedVisit': BOOKED,
+    windowDays: WINDOW, trigger: 'which of the two counts leads; both are read',
+    'careState.text': STATE,
   },
-  symptom_burden: { windowDays: WINDOW, countIsFloor: FLOOR, countArm: 'whether the count is said; the count is read', bookedVisit: BOOKED, careState: NO_STATE },
+  symptom_burden: { windowDays: WINDOW, countIsFloor: FLOOR, countArm: 'whether the count is said; the count is read', careState: NO_STATE },
   intake_decline: {
-    refusedFoodLabel: 'which food, and no food is worse than another', ratedMealsConsidered: 'how many meals it was compared with, not how bad',
+    ratedMealsConsidered: 'how many meals it was compared with, not how bad',
     'refusedThenVomited.firstIso': UNSAID, 'refusedThenVomited.windowMinutes': WINDOW,
     'sustainedRefusal.some': 'meals partly eaten: the milder part of a total that is read', 'sustainedRefusal.opensAtGoodMeal': 'why there is no comparison, not how bad',
     'sustainedRefusal.firstIso': UNSAID, 'sustainedRefusal.endIso': UNSAID, 'sustainedRefusal.endLocalDay': 'which hours; how many is read', 'sustainedRefusal.anchoredToLastRating': 'which hours; how many is read',
-    bookedVisit: BOOKED, careState: NO_STATE,
+    careState: NO_STATE,
   },
   weight_loss: {
     'latest.source': 'where it was weighed', 'highBefore.source': 'where it was weighed', 'highBefore.confirmed': 'a caution about the drop, which makes it less sure',
-    latestDay: 'which weigh-in; the drop between the two is read', highBeforeDay: 'which weigh-in; the drop between the two is read', bookedVisit: BOOKED, careState: NO_STATE,
+    latestDay: 'which weigh-in; the drop between the two is read', highBeforeDay: 'which weigh-in; the drop between the two is read', careState: NO_STATE,
   },
   trial_response: {
     trialDayNumber: 'how far into the trial', targetDurationDays: 'how long the trial is', trialLoggedDays: 'how much was logged, not how bad', baselineLoggedDays: 'how much was logged, not how bad',
     baselineWindowDays: WINDOW, trialWindowDays: WINDOW, rapidWindowMinutes: WINDOW, longGapHours: WINDOW, densityComparable: 'how much was logged, not how bad', countIsFloor: FLOOR,
+    comparisonDirection: 'a fall is no warning, and none is ever put beside a rise',
     rapid: 'when the episodes came, all counted in the total', mid: 'when the episodes came, all counted in the total',
     treatShare: 'what was fed', mealsPerDay: 'what was fed', medContext: 'a medicine given in those days',
   },
   incident_red_flag: {
     windowDays: WINDOW, tierIso: 'the day of the read whose call it is: when it was said is read', callOnly: 'no photo flag, and the flags are read',
-    mostRecentFlaggedLocalDay: 'the day of an instant that is read', tierLocalDay: 'the day of the read whose call it is', laterCallTodayLocalDay: 'the day of an instant that is read', bookedVisit: BOOKED, careState: NO_STATE,
+    mostRecentFlaggedLocalDay: 'the day of an instant that is read', tierLocalDay: 'the day of the read whose call it is', laterCallTodayLocalDay: 'the day of an instant that is read', careState: NO_STATE,
+    bookedVisit: 'a visit booked beside the call, which keeps its ask word for word',
     earlierCall: 'which read the call came from: the call, and when it was said, are read',
   },
   gap_shortening: { medianGapHours: UNSAID, gapCount: UNSAID, episodeCount: UNSAID, lastOnsetIso: UNSAID, countIsFloor: UNSAID, trigger: 'another kind of card is asked for it' },
@@ -117,13 +120,13 @@ const NOT_WORSE: Record<string, Record<string, string>> = {
 
 /** Each warning, in enough forms that every branch of its words is taken. */
 const FORMS: Record<string, object[]> = {
-  symptom_chronicity: [{ ...chronicity, ...care }, { ...chronicity, countIsFloor: undefined, tier: 'firm' }],
-  symptom_worsening: (['firm', 'standard', 'soft'] as const).flatMap((tier) => (['more_episodes', 'more_days'] as const).flatMap((trigger) => [true, undefined].map((countIsFloor) => ({ ...worsening, ...care, tier, trigger, countIsFloor })))),
+  symptom_chronicity: [{ ...chronicity, ...care }, { ...chronicity, countIsFloor: undefined, coughVomitAdjacent: undefined, tier: 'firm' }],
+  symptom_worsening: (['firm', 'standard', 'soft'] as const).flatMap((tier) => (['more_episodes', 'more_days'] as const).flatMap((trigger) => [true, undefined].map((countIsFloor) => ({ ...worsening, ...care, tier, trigger, countIsFloor })))).concat({ ...worsening, ...care, careState: { ...care.careState, state: 'raised' } } as never),
   symptom_burden: (['today', 'soon'] as const).flatMap((tier) => [true, false].flatMap((persistenceArm) => [true, false].map((countArm) => ({ ...burden, ...booked, tier, persistenceArm, countArm })))),
-  intake_decline: (['sustained_refusal', 'refused_then_vomited', 'consecutive_low', 'refused_normal_food'] as const).flatMap((trigger) => [{}, { allRefused: true }, { noGoodMeal24h: true }, { species: 'dog' }].map((x) => ({ ...intake, ...booked, trigger, ...x }))),
-  weight_loss: [{ ...weight, ...booked }],
-  trial_response: [trial],
-  incident_red_flag: [{ ...photo, ...booked }, { ...photo, callOnly: undefined }, { ...photo, callOnly: undefined, tier: undefined }, { ...photo, tier: 'call_today' }],
+  intake_decline: (['sustained_refusal', 'refused_then_vomited', 'consecutive_low', 'refused_normal_food'] as const).flatMap((trigger) => [{}, { allRefused: true }, { noGoodMeal24h: true }, { species: 'dog' }, { sustainedRefusal: { ...intake.sustainedRefusal, refusedRun: 0 } }].map((x) => ({ ...intake, ...booked, trigger, ...x }))),
+  weight_loss: [{ ...weight, bookedVisit: booked.bookedVisit }, { ...weight, tier: 'soft', planned: false, latest: { ...weight.latest, confirmed: true } }],
+  trial_response: [trial, { ...trial, longAfterRefusal: { trial: 6, baseline: 3 } }, { ...trial, long: { trial: 4, baseline: 5 } }],
+  incident_red_flag: [{ ...photo, bookedVisit: booked.bookedVisit, ...readEarlier }, { ...photo, callOnly: undefined }, { ...photo, callOnly: undefined, tier: undefined }, { ...photo, tier: 'call_today' }],
   gap_shortening: [gap],
 };
 
@@ -160,26 +163,47 @@ const rowOf = (finding: object, generatedAt = iso(-1)): SignalCacheRow => ({
   signalText: null, isBuilding: false, coverage: [], generatedAt, expiresAt: iso(24), findings: [{ rank: 0, text: '', finding } as CachedFinding],
 });
 
+/** What makes an older card of each kind the worse one in the count alone. */
+const HIGHER: Record<string, object> = {
+  symptom_chronicity: { episodeCount: 90 }, symptom_worsening: { currentCount: 90 }, symptom_burden: { count: 90 }, intake_decline: { daysBelowBaseline: 90 },
+  weight_loss: { highBefore: { ...weight.highBefore, kg: 60 } }, trial_response: { pooledTrialCount: 90 }, incident_red_flag: { flaggedIncidentCount: 90 }, gap_shortening: { latestGapHours: 1 },
+};
+/** One of these is another value for any field, higher or later or simply different. */
+const VALUES: unknown[] = [undefined, true, false, 0, 1, 2, 3, 4, 5, 6, 500, iso(-2000), iso(-23), iso(-1), '2025-01-02', '2027-06-07', 'firm', 'today', 'call_now', 'call_today', 'dog', 'cat', 'raised', 'raised_again',
+  'refused_then_vomited', 'consecutive_low', 'vomit', 'stool', 'cough', 'Back because of a new reason.', ['blood', 'foreign_material'], [150, 71, 40, 20], [{ kind: 'visit', text: 'Since the visit: 6.' }]];
+
+const changed = (o: object, [key, ...rest]: string[], value: unknown): object =>
+  ({ ...o, [key]: rest.length === 0 ? value : changed((o as Record<string, object | undefined>)[key] ?? {}, rest, value) });
+
+/** Whether the newer card is still shown beside the older one, on a slow phone, whichever landed first. */
+const stands = (older: object, newer: object): boolean => {
+  const [was, is] = [rowOf(older, iso(0.1)), rowOf(newer, iso(0.2))];
+  return [withWarningsBeside(was, is, false, NOW), withWarningsBeside(is, was, false, NOW)].every((r) => r.findings.some((f) => f.finding === newer));
+};
+
 describe.each(Object.keys(FORMS))('%s', (type) => {
-  const [said, compared] = [new Set<string>(FORMS[type].flatMap((f) => fieldsOf(f))), new Set<string>()];
+  const said = new Set<string>(FORMS[type].flatMap((f) => fieldsOf(f)));
   const failed: string[] = [];
   for (const form of FORMS[type]) {
     SAYS.forEach((say, i) => {
       try { say(watched(form, said) as SignalFinding); } catch (e) { failed.push(`${i}: ${String(e)}`); }
     });
-    // Only the row's own finding is watched: the other's is read by the screens' reader on the way in.
-    withWarningsBeside(rowOf(watched(form, compared)), rowOf(form), false, NOW);
   }
+  const decides = (field: string) => FORMS[type].some((form) => VALUES.some((value) => stands({ ...form, ...HIGHER[type] }, changed(form, field.split('.'), value))));
   const reasons = Object.keys(NOT_WORSE[type]);
   const under = (field: string, name: string) => field === name || field.startsWith(`${name}.`);
 
   it('is worded by every place that words it', () => expect(failed).toEqual([]));
 
-  it('has no detail that is neither compared nor named', () => {
-    expect([...said].filter((f) => !compared.has(f) && f !== 'type' && f !== 'priorityClass' && !reasons.some((r) => under(f, r))).sort()).toEqual([]);
+  it('hides the newer card behind the higher count when nothing else differs', () => {
+    for (const form of FORMS[type]) expect(stands({ ...form, ...HIGHER[type] }, form)).toBe(false);
+  });
+
+  it('has no detail that neither decides nor is named', () => {
+    expect([...said].filter((f) => f !== 'type' && f !== 'priorityClass' && !reasons.some((r) => under(f, r)) && !decides(f)).sort()).toEqual([]);
   });
 
   it('and no name that is out of date', () => {
-    expect(reasons.filter((r) => ![...said].some((f) => under(f, r)) || [...compared].some((f) => under(f, r)))).toEqual([]);
+    expect(reasons.filter((r) => ![...said].some((f) => under(f, r)) || [...said].some((f) => under(f, r) && decides(f)))).toEqual([]);
   });
 });
