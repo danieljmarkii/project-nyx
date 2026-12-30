@@ -113,7 +113,7 @@ const VERDICT = /^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|re
  *  app, and here it is only ever who the counts are about. */
 const RUN_TOGETHER = /better|healthy|cured|recover|nothing|nowor|notsick|novet|^(?:all|(?:s?he|it|i)(?:s|is|m|am)?|is)(?:fine|ok|okay|well|good|clear|gone|over)$/i
 /** What a word joined by a mark or a capital may not be. Shorter than CLAIMS: "HappyFeet" is a name. */
-const STATE = /\b(?:better|fine|ok|okay|well|normal|healthy|cured|recovered|gone|stopped|not|nothing|never|safe|calm|stable|clear|vet|again|now|always|today|over)\b/i
+const STATE = /\b(?:better|fine|ok|okay|well|normal|healthy|cured|recovered|gone|stopped|not|nothing|never|safe|calm|stable|clear|vet|again|now|always|today|over|free|great|no|feels?|feeling|doing|false|remission|perfect|resolved|healed|fixed|settled|ended|is|as)\b/i
 /** Letters by class that show as a mark or a space, and every other mark. */
 const NOT_A_LETTER = /[^\p{L}]|[\p{Lm}\u115F\u1160\u3164\uFFA0]/gu
 
