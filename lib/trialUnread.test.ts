@@ -169,6 +169,7 @@ describe('one part of a running trial could not be read', () => {
     // So does the meal record, while every meal logged was refused.
     expect(kept).toBe(!['the eating check', 'an empty food list'].includes(_n));
     expect(screen.gap).toBe(kept ? `${line} What this says about Mochi’s eating is from the last time I could.` : line);
+    expect(row?.subline?.endsWith(', so this is from earlier')).toBe(kept);
     // Through a second failure too.
     expect((await draw(species)).screen.safety).toEqual(screen.safety);
     // And a read that answers is the record.
@@ -259,6 +260,9 @@ describe('a part that says nothing about eating', () => {
     (loadTrialProteinContext as jest.Mock).mockResolvedValue(null);
     const { screen } = await draw();
     expect(screen.standingNote?.title).toBe('Also lists Beef');
+    const paused = { title: 'Antigen check paused', body: 'b' };
+    const read = { ...(await draw('cat', false)).input, standingNote: paused };
+    expect(withKnownTrialWarnings('pet-1', read).standingNote?.title).toBe('Also lists Beef');
     expect(screen.gap).toBe('I couldn’t read the trial food’s ingredients for Mochi’s trial just now.');
   });
 });
@@ -339,6 +343,46 @@ describe('what is remembered', () => {
     expect(input.keptWarnings).toEqual(['refusal']);
     expect(screen.safety?.join(' ')).toContain('has eaten less than usual today');
     expect(screen.gap).toBe('I couldn’t read the meals for Mochi’s trial just now.');
+  });
+
+  // Adversarial pass 2.
+  it('a decline held from before never covers a refusal read today, and is still there after it', async () => {
+    seed('all');
+    (getIntakeDecline as jest.Mock).mockResolvedValue(LOW);
+    await draw();
+    seed('refused');
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+    const { screen } = await draw();
+    expect(screen.safety?.join(' ')).toContain('trial-diet feedings you rated');
+    expect(screen.gap).toBe('I couldn’t check how Mochi has been eating just now.');
+    seed('all');
+    expect((await draw()).screen.safety?.join(' ')).toContain('has eaten less than usual today');
+  });
+
+  it.each([['decline', () => { seed('all'); (getIntakeDecline as jest.Mock).mockResolvedValue(LOW); }, () => { (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('x')); }],
+    ['refusal', () => seed('refused'), () => { mockDb.fails = [MEALS]; }]] as Array<[string, () => void, () => void]>)(
+    'beside a %s only held from before: a rise is said, a fall keeps its count alone', async (_n, first, breakIt) => {
+      first();
+      mockDb.events = vomits(7, 0);
+      expect((await draw()).strip?.trialResponseLine).toBeNull(); // read today: as on main
+      breakIt();
+      const rise = await draw();
+      expect(rise.strip?.trialResponseLine).toContain("Vomiting: 7 in the trial's 10 days · 0 in the 49 days before");
+      expect(rise.screen.vomiting).toBe(rise.strip?.trialResponseLine);
+      mockDb.events = vomits(1);
+      expect((await draw()).strip?.trialResponseLine).toBe("Vomiting: 1 in the trial's 10 days.");
+    });
+
+  it('a full read overtaken by a later one that failed is still known', async () => {
+    seed('refused');
+    const full = (await draw('cat', false)).input;
+    mockDb.fails = [MEALS];
+    const failed = (await draw('cat', false)).input;
+    clearTrialWarnings();
+    const [older, newer] = [beginTrialRead(), beginTrialRead()];
+    rememberTrialWarnings('pet-1', failed, newer);
+    rememberTrialWarnings('pet-1', full, older);
+    expect(withKnownTrialWarnings('pet-1', failed).trialDietRefusal).toEqual(full.trialDietRefusal);
   });
 
   it('a read that began first and finished last does not replace a newer one', async () => {

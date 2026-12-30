@@ -1,6 +1,6 @@
 import { resolveRecordPetName, usePetStore, type Pet } from '../store/petStore';
 import type { Rundown } from './rundown';
-import { buildWorthRaising, type WorthRaising } from './getReady';
+import { buildWorthRaising, type WorthRaising, type WorthRaisingRow } from './getReady';
 import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
@@ -196,8 +196,13 @@ export async function buildForAppointment(
   // CUL-2965: each with its floor; a decline only the trial input holds counts as met.
   // CUL-2982: with no pet too, so no decline reaches the page without its ask (species unknown
   // counts as not a dog: the floor).
-  // Today's read alone: a decline held from before is the trial row's to say, marked there.
-  const intakeDecline = visitDeclinesFor(petDeclines, trialRead, pet?.species ?? null, pet?.name ?? '');
+  // Today's read alone: a decline held from before is the trial row's to say, marked there. An ended
+  // trial has no row (D3), so there the page says it itself, marked below, unless the pet's own
+  // check answered.
+  const heldDecline =
+    petDeclines === null && trialInput?.trial != null && trialInput.trial.status !== 'active' &&
+    !!trialInput.intakeDeclineHeadline && shownWarningIsEarlier(trialInput);
+  const intakeDecline = visitDeclinesFor(petDeclines, heldDecline ? trialInput : trialRead, pet?.species ?? null, pet?.name ?? '');
   const maskedScreen =
     running && vomitMasking && counts
       ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }
@@ -296,12 +301,15 @@ export async function buildForAppointment(
   const signalUnavailable = raised.signalUnavailable || signalRow?.unreadable === true;
   const trialId = trialInput?.trial?.id;
   const earlier = trialInput !== null && shownWarningIsEarlier(trialInput);
+  const marked = (r: WorthRaisingRow) =>
+    ({ fromBefore: true as const, sourceLabel: `${r.sourceLabel}${READ_EARLIER}` });
   const rows = trialId
     ? raised.rows.map((r) =>
+        heldDecline && r.source === 'intake' ? { ...r, ...marked(r) } :
         r.source === 'trial'
           ? {
               ...r, trialId, trialSafetyRead: !trialPartlyRead,
-              ...(earlier && r.isSafety ? { fromBefore: true as const, sourceLabel: `${r.sourceLabel}${READ_EARLIER}` } : {}),
+              ...(earlier && r.isSafety ? marked(r) : {}),
             }
           : r,
       )

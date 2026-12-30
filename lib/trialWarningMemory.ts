@@ -19,11 +19,18 @@ export function beginTrialRead(): TrialReadStart {
   return { order: reads, epoch: currentSignOutEpoch() };
 }
 
-/** Note a read; one that failed in part keeps what it could not check. Dropped: a read that began
- *  before the one already held (it knows less), or before a sign-out. */
+/** Note a read; one that failed in part keeps what it could not check. A read that began before the
+ *  one already held only fills in what that one could not check. One that began before a sign-out
+ *  is dropped. */
 export function rememberTrialWarnings(petId: string, input: TrialCardInput, began: TrialReadStart): void {
-  if (began.epoch !== currentSignOutEpoch() || began.order < (lastRead.get(petId)?.order ?? 0)) return;
-  lastRead.set(petId, { input: withKnownTrialWarnings(petId, input), order: began.order });
+  if (began.epoch !== currentSignOutEpoch()) return;
+  const held = lastRead.get(petId);
+  lastRead.set(
+    petId,
+    held && began.order < held.order
+      ? { input: keepTrialWarnings(input, held.input, true), order: held.order }
+      : { input: keepTrialWarnings(held?.input ?? null, input, true), order: began.order },
+  );
 }
 
 /** The input as a screen should draw it: with the warnings this read could not check. */

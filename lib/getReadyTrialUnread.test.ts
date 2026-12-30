@@ -350,4 +350,17 @@ describe('the shared rule (CUL-3554)', () => {
     expect(out.rows.map((r) => [r.source, r.isSafety, r.sourceLabel])).toEqual([['trial', true, EARLIER]]);
     expect(out.intakeUnavailable).toBe(true);
   });
+
+  it('a decline another screen read, on a trial that has since ended: said by the page itself, marked', async () => {
+    seed('all');
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    await loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: NOW.getTime() });
+    mockDb.trial = { ...mockDb.trial, status: 'completed', ended_at: '2026-07-12' };
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+    const out = await build();
+    expect(out.rows.map((r) => [r.source, r.isSafety, r.fromBefore])).toEqual([['intake', true, true]]);
+    expect(out.rows[0].sourceLabel).toContain(', read earlier');
+    // The next rebuild, failing too, says it once.
+    expect(carryUnanswered(out, await build(), clock).rows).toHaveLength(1);
+  });
 });

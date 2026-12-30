@@ -33,7 +33,7 @@
 //
 // Lives in `lib/` rather than the namespace: it is a pure model, and the namespace draws.
 
-import { resolveTrialStrip, trialGapClause, type TrialCardInput } from './dietTrialCard';
+import { resolveTrialStrip, shownWarningIsEarlier, trialGapClause, type TrialCardInput } from './dietTrialCard';
 import {
   TRIAL_SCREEN_HEADER,
   trialDoorSafetyLines,
@@ -79,7 +79,7 @@ export function buildTrialDoorRow(input: TrialCardInput | null): TrialDoorRowMod
   if (end !== null) parts.push(end);
   // CUL-3554: said on the row too, so a row with no alert is not read as nothing wrong.
   const gap = trialGapClause(input);
-  if (gap !== null) parts.push(gap);
+  if (gap !== null) parts.push(alert && shownWarningIsEarlier(input) ? `${gap}, so this is from earlier` : gap);
   const subline = parts.length > 0 ? parts.join(' · ') : null;
 
   return {
