@@ -2,7 +2,7 @@
 // uses them: `lib/signal.test.ts` and, over the server's own save rule, `lib/signalServerOrder.test.ts`.
 import type { CachedFinding, SignalCacheRow } from './signal';
 import { raises } from './signalEntry';
-import { besideUnreadable, compareStarts, holdsWarning, rowAsk, startsAhead } from './signalKept';
+import { compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside } from './signalKept';
 
 const NOW = Date.parse('2026-12-29T17:00:00Z');
 const HOUR = 3_600_000;
@@ -36,7 +36,8 @@ describe('compareStarts', () => {
   });
   it('says neither for one instant in two spellings, or a start it cannot read', () => {
     expect(compareStarts('2026-12-29T17:00:00Z', '2026-12-29T17:00:00.000000+00:00')).toBe(0);
-    for (const odd of [null, '', 'soon']) for (const pair of [[odd, iso(0)], [iso(0), odd]]) expect(compareStarts(pair[0], pair[1])).toBe(0);
+    const start = '2026-12-29T17:00:00.123+00:00';
+    for (const odd of [null, '', 'soon', 'infinity']) for (const pair of [[odd, start], [start, odd]]) expect(compareStarts(pair[0], pair[1])).toBe(0);
   });
 });
 
@@ -45,7 +46,7 @@ it('a start is ahead past a minute, and an unread one never is', () => {
 });
 
 it('a row asks as soon as its most urgent warning, then for what it could not read, then for nothing', () => {
-  const asks = [row([entry(chronic), entry(burden)]), row([entry(chronic)]), row([entry(watched)]), row([entry(stoodDown)], { findingsUnreadable: true }), row([entry(correlation), entry(fall)])].map((r) => rowAsk(r, NOW));
+  const asks = [row([entry({ ...photo, tier: 'call_now' })]), row([entry(chronic), entry(burden)]), row([entry(chronic)]), row([entry(watched)]), row([entry(stoodDown)], { findingsUnreadable: true }), row([entry(correlation), entry(fall)])].map((r) => rowAsk(r, NOW));
   expect(asks).toEqual([...asks].sort((a, b) => a - b));
   expect(new Set(asks).size).toBe(asks.length);
 });
@@ -55,9 +56,9 @@ it('holdsWarning: a warning, a rise, or a part it could not read', () => {
   expect([row([]), row([entry(correlation), entry(stoodDown), entry(improving), entry(fall)])].some(holdsWarning)).toBe(false);
 });
 
-describe('besideUnreadable', () => {
+describe('withWarningsBeside', () => {
   const beside = (ours: object[], kept: object[]) =>
-    besideUnreadable(row(ours.map((f, i) => entry(f, i, 'ours')), { findingsUnreadable: true }), row(kept.map((f, i) => entry(f, i, 'kept'))), NOW);
+    withWarningsBeside(row(ours.map((f, i) => entry(f, i, 'ours')), { findingsUnreadable: true }), row(kept.map((f, i) => entry(f, i, 'kept'))), NOW);
   const said = (r: SignalCacheRow) => r.findings.map((f) => [f.text, f.finding.type]);
 
   it('puts each warning in hand above the insights, the most urgent ask first, ranked afresh', () => {
@@ -73,7 +74,7 @@ describe('besideUnreadable', () => {
 
   it('never carries an insight, and says no reassuring line beside a warning it carries', () => {
     const ours = row([entry(correlation)], { findingsUnreadable: true });
-    expect(besideUnreadable(ours, row([entry(correlation), entry(stoodDown), entry(improving), entry(fall)]), NOW)).toBe(ours);
+    expect(withWarningsBeside(ours, row([entry(correlation), entry(stoodDown), entry(improving), entry(fall)]), NOW)).toBe(ours);
     expect(said(beside([stoodDown, improving, correlation], [chronic]))).toEqual([['kept', 'symptom_chronicity'], ['ours', 'food_symptom_correlation']]);
     expect(beside([fall], [rise]).findings.map((f) => f.finding)).toEqual([rise]);
   });
@@ -82,13 +83,22 @@ describe('besideUnreadable', () => {
     ['asks sooner in the kept row', watched, chronic, 'kept'],
     ['asks sooner in the new row', watched, watched, 'ours'],
     ['asks the same: the newer count stands', { ...chronic, episodeCount: 5 }, { ...chronic, episodeCount: 6 }, 'ours'],
+    ['call your vet now, over a card whose call was lost', photo, { ...photo, tier: 'call_now' }, 'kept'],
     ['a photo whose flags were lost', { ...photo, flags: [] }, photo, 'kept'],
-    ['a call with no photo flag, which lost nothing', { ...photo, flags: [], callOnly: true }, photo, 'ours'],
+    ['a photo that lost one of two', photo, { ...photo, flags: ['blood', 'foreign_material'] }, 'kept'],
+    ['the newer photo names more', { ...photo, flags: ['blood', 'foreign_material'] }, photo, 'ours'],
   ])('a warning both hold is one of the two, whole: %s', (_name, ours, kept, whose) => {
     const { findings } = beside([ours], [kept]);
     expect(findings).toHaveLength(1);
     expect(findings[0]).toEqual(entry(whose === 'ours' ? ours : kept, 0, whose));
   });
+});
+
+it('two photo cards that each say something the other does not are both drawn, and read again change nothing', () => {
+  const [ours, kept] = [row([entry({ ...photo, tier: 'call_now' }, 0, 'ours')], { findingsUnreadable: true }), row([entry({ ...photo, flags: ['foreign_material'] }, 0, 'kept')])];
+  const both = withWarningsBeside(ours, kept, NOW);
+  expect(both.findings.map((f) => [f.text, f.finding])).toEqual([['ours', ours.findings[0].finding], ['kept', kept.findings[0].finding]]);
+  expect(withWarningsBeside(ours, both, NOW)).toEqual(both);
 });
 
 it('raises: safety and the two rises, and nothing calm', () => {

@@ -338,14 +338,56 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
     expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
   });
 
-  it('an earlier row still in flight tells no screen anything', async () => {
+  it('an earlier calm row still in flight tells no screen anything, and asks for nothing', async () => {
     const slow = ask();
     await ask()(built(2, [safetyFinding()]));
     const heard = jest.fn();
     const stop = onSignalAnswered(heard);
-    await slow(built(1, [other]));
+    await slow(built(1, []));
     stop();
     expect(heard).not.toHaveBeenCalled();
+    expect(asks).toHaveLength(2);
+  });
+
+  // It looks the same as one that replaced a row dated ahead, when this phone could not tell it was.
+  it('an earlier warning still in flight is not drawn, and the server is asked which it holds', async () => {
+    const slow = ask();
+    await ask()(built(2, []));
+    await slow(built(1, [safetyFinding()]));
+    expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: false, row: { findings: [] } });
+    expect(asks).toHaveLength(3);
+    asks[2](built(1, [safetyFinding()]));
+    await flush();
+    expect(kinds()).toEqual(['intake_decline']);
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+    expect(asks).toHaveLength(3);
+  });
+
+  it('one that lands while the question is out makes its answer doubtful, so it is asked once more, and then no more', async () => {
+    const [one, two] = [ask(), ask()];
+    await ask()(built(3, []));
+    await one(built(1, [safetyFinding()]));
+    await two(built(2, [other]));
+    expect(asks).toHaveLength(4);
+    asks[3](built(3, []));
+    await flush();
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+    expect(asks).toHaveLength(5);
+    asks[4](built(3, []));
+    await flush();
+    expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: true, row: { generatedAt: at(3) } });
+    expect(asks).toHaveLength(5);
+  });
+
+  it('a question that fails leaves the row in hand unconfirmed, and the next read settles it', async () => {
+    const slow = ask();
+    await ask()(built(2, []));
+    await slow(built(1, [safetyFinding()]));
+    asks[2]({ data: null, error: { message: 'offline' } } as never);
+    await flush();
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+    await ask()(built(1, [safetyFinding()]));
+    expect(kinds()).toEqual(['intake_decline']);
   });
 
   // The save replaces a row dated over five minutes ahead with a build stamped earlier.
@@ -374,14 +416,21 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
       await first(stamped(ahead(5), []));
       const today = { ...safetyFinding(), finding: { ...safetyFinding().finding, species: 'cat', noGoodMeal24h: true, lastGoodMealIso: '2026-12-01T00:00:00.000Z' } };
       await second(built(1, [today]));
-      expect(kinds()).toEqual(['intake_decline']);
+      expect(held().map((f) => f.finding.type)).toEqual(['intake_decline', 'symptom_chronicity']);
     });
+  });
+
+  it('equal starts and two warnings: both stay, each as its own row said it, until the next read', async () => {
+    await together(built(1, [safetyFinding()]), built(1, [other]));
+    expect(held().map((f) => f.finding)).toEqual([safetyFinding().finding, other.finding]);
+    await ask()(built(1, [other]));
+    expect(held()).toEqual([other]);
   });
 
   it.each([['equal starts', at(1)], ['no start', null], ['a start that cannot be read', 'soon']])('%s, in flight together: the warning stays until the next read', async (_name, start) => {
     for (const warnedFirst of [true, false]) {
       cancelPendingSignalRegens();
-      const [warned, calm] = [stamped(start, [safetyFinding()]), stamped(start, [])];
+      const [warned, calm] = [stamped(start, [safetyFinding()]), stamped(start === at(1) ? start : at(1).replace('.000', '.123'), [])];
       await (warnedFirst ? together(warned, calm) : together(calm, warned));
       expect(held()).toHaveLength(1);
       expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
@@ -405,6 +454,14 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
       expect(kinds()).toEqual(['intake_decline']);
       await ask()(built(4, []));
       expect(held()).toEqual([]);
+    });
+    it('nor does it keep out an older warning that lands after it', async () => {
+      const [one, two] = [ask(), ask()];
+      await ask()(built(3, [null]));
+      await one(built(1, [safetyFinding()]));
+      await two(built(2, [other]));
+      await ask()(built(3, [null]));
+      expect(kinds()).toEqual(['intake_decline', 'symptom_chronicity']);
     });
     it('and runs out when the new row does', async () => {
       await ask()(built(1, [safetyFinding()]));

@@ -251,7 +251,7 @@ export function useSignal(): SignalState {
         if (own || drawn) setAnswered(true);
         if (!own && drawn) setIsLoading(false);
       };
-      // The shared row is never older than the one drawn here (`keepAnswer`).
+      // The shared row is the one `keepAnswer` settled on, so it always replaces the one drawn here.
       const drawShared = () => {
         const kept = lastAnsweredSignal(petId);
         if (!kept?.row) return;
