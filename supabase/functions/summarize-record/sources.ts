@@ -95,9 +95,12 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
 const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'black_coffee_ground', 'red_streaked', 'black_tarry', 'fresh_red', 'dark_tarry'])
 
 /** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
- *  The words are the photo read's own until the owner edits them, and "no blood seen" still mentions it. */
+ *  The words are the photo read's own until the owner edits them. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
-  const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodIn({ type: 'vomit', note }))
+  // "No blood seen" is let go only where the blood field beside it says none too.
+  const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
+  const said = (note: string | null) => (none ? note?.replace(/\b(?:no|without)(?: (?:visible|obvious|fresh|sign of|signs of|any))* (?:blood|bleeding)\b/gi, ' ') ?? null : note)
+  const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodIn({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
   const colour = !blood && (typed.length > 0 || BLOOD_COLOURS.has(r.colour ?? '') || BLOOD_COLOURS.has(r.stool_colour ?? '') || BLOOD_COLOURS.has(r.stool_blood_type ?? ''))

@@ -814,7 +814,7 @@ Deno.test('CUL-3585, pass 1, B6: blood or foreign material marked on a vomit or 
     return JSON.stringify((await ask(s, 'read')).body.answer)
   }
   const blood = 'Blood is marked or mentioned in the details of a vomit or stool you logged'
-  for (const over of [{ blood_present: 'fresh_red' }, { blood_present: 'coffee_ground' }, { stool_blood_present: 'yes' }, { description: 'PLANTED streaks of blood' }, { description: 'PLANTED like coffee grounds' }, { foreign_material_note: 'PLANTED bloody string' }]) assert((await page((s) => row(s, over))).includes(blood), JSON.stringify(over))
+  for (const over of [{ blood_present: 'fresh_red' }, { blood_present: 'coffee_ground' }, { stool_blood_present: 'yes' }, { description: 'PLANTED streaks of blood' }, { blood_present: 'none_visible', description: 'PLANTED no blood at first, then blood' }, { blood_present: 'unsure', description: 'PLANTED no blood' }, { description: 'PLANTED like coffee grounds' }, { foreign_material_note: 'PLANTED bloody string' }]) assert((await page((s) => row(s, over))).includes(blood), JSON.stringify(over))
   assert((await page((s) => row(s, { foreign_material_present: 'yes' }))).includes('Something that may not be food is marked in the details'))
   const colour = 'Something red or black is marked or mentioned in the details of a vomit or stool you logged'
   for (const over of [{ stool_colour: 'black_tarry', stool_blood_present: 'unsure' }, { stool_colour: 'red_streaked' }, { colour: 'dark_red', blood_present: 'unsure' }, { colour: 'pink_red' }, { colour: 'black_coffee_ground' }, { stool_blood_type: 'dark_tarry' }, { description: 'PLANTED dark red liquid' }]) assert((await page((s) => row(s, over))).includes(colour), JSON.stringify(over))
@@ -825,7 +825,7 @@ Deno.test('CUL-3585, pass 1, B6: blood or foreign material marked on a vomit or 
   assertEquals((await ask(later, 'read')).body.ok, true)
   later.tables.event_ai_analysis = [row(later, { event_id: 'new', stool_colour: 'black_tarry' })]
   assertEquals((await ask(later, 'read')).body.reason, 'out_of_date')
-  for (const over of [{ colour: 'yellow', stool_colour: 'dark_brown', blood_present: 'none_visible', stool_blood_present: 'no', foreign_material_present: 'unsure', description: 'PLANTED yellow' }, { pet_id: OTHERS_PET, blood_present: 'fresh_red' }, { event_id: 'gone-1', blood_present: 'fresh_red' }]) assert(!(await page((s) => row(s, over))).includes('in the details of'), JSON.stringify(over))
+  for (const over of [{ colour: 'yellow', stool_colour: 'dark_brown', blood_present: 'none_visible', stool_blood_present: 'no', foreign_material_present: 'unsure', description: 'PLANTED yellow' }, { stool_blood_present: 'no', description: 'PLANTED brown, no visible blood' }, { pet_id: OTHERS_PET, blood_present: 'fresh_red' }, { event_id: 'gone-1', blood_present: 'fresh_red' }]) assert(!(await page((s) => row(s, over))).includes('in the details of'), JSON.stringify(over))
   // Marked later: the stored answer is no longer what the record says. Unread, there is none.
   const s = await written()
   s.tables.event_ai_analysis = [row(s, { blood_present: 'fresh_red' })]
