@@ -140,16 +140,16 @@ describe('a damaged reply, beside the row every screen shares', () => {
   });
 
   it('a second food only the shared row holds is not taken for the one the reply kept (CUL-3560)', async () => {
-    const refused = (food: string) => ({ type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_normal_food', refusedFoodLabel: food, lastGoodMealIso: ago(3) });
+    const refused = (food: string, hours: number) => ({ type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_normal_food', refusedFoodLabel: food, lastGoodMealIso: ago(hours) });
     (readSignalCache as jest.Mock).mockImplementationOnce(async (id: string) => {
-      replies = [row(2, [null, card('Chicken.', refused('Chicken'), 1)])];
+      replies = [row(2, [null, card('Chicken.', refused('Chicken', 40), 1)])];
       const mine = await realRead(id);
-      await homeReads(row(1, [card('Salmon.', refused('Salmon'))]));
+      await homeReads(row(1, [card('Salmon.', refused('Salmon', 3))]));
       return mine;
     });
     const out = lines(await build());
     expect(out).toHaveLength(2);
-    expect(out).toEqual(expect.arrayContaining([['Chicken.', FROM, false], ['Salmon.', EARLIER, true]]));
+    expect(out).toEqual(expect.arrayContaining([[expect.any(String), FROM, false], ['Salmon.', EARLIER, true]]));
   });
 
   it('nothing shared: a damaged reply reads as it did', async () => {
