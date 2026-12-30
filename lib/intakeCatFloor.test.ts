@@ -162,7 +162,7 @@ describe('the card’s own sentence firms up with the clock (intakeSentenceAt, a
     const i5 = 'Kiki vomited soon after turning down a meal.';
     expect(intakeSentenceAt(lost, 'Kiki', STALE, NOW)).toBe(`Kiki has eaten less than usual today — ${FLOOR_ASK.inline}.`);
     expect(intakeSentenceAt({ ...lost, trigger: 'refused_normal_food', refusedFoodLabel: 'tuna pâté' }, 'Kiki', STALE, NOW)).toBe(`Kiki just turned down tuna pâté, which Kiki normally eats — ${FLOOR_ASK.inline}.`);
-    expect(intakeSentenceAt({ ...lost, trigger: 'refused_then_vomited' }, 'Kiki', i5, NOW)).toBe(`${i5} ${FLOOR_ASK.imperative}`);
+    expect(intakeSentenceAt({ ...lost, trigger: 'refused_then_vomited' }, 'Kiki', i5, NOW)).toBe(`${i5} Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.`);
     expect(intakeSentenceAt({ ...lost, trigger: undefined }, 'Kiki', '', NOW)).toBe(`Kiki had something stand out in the meals you logged — ${FLOOR_ASK.inline}.`);
     for (const trigger of ['consecutive_low', 'refused_normal_food', 'refused_then_vomited'] as const) {
       const a = asks({ ...lost, trigger });

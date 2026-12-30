@@ -97,7 +97,7 @@ export function intakeSentenceAt(finding: WarningFields, petName: string | null 
   // them, as phrasing.ts does for the refused-then-vomited card.
   const said = serverText.trim();
   if (checked) return `${said} ${name} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.`.trim();
-  return said ? `${said} ${FLOOR_ASK.imperative}` : `${name} had something stand out in the meals you logged — ${FLOOR_ASK.inline}.`;
+  return said ? `${said} Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.` : `${name} had something stand out in the meals you logged — ${FLOOR_ASK.inline}.`;
 }
 
 /**
