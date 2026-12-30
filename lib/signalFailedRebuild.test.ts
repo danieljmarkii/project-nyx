@@ -157,6 +157,23 @@ describe('it never makes the phone say less', () => {
     expect(finding('intake_decline')).toEqual((heldHours === 20 ? held : now).finding);
   });
 
+  it('when both already call, the one that says more stands, whichever meal was earlier', async () => {
+    const card = (hours: number, daysBelowBaseline: number) => eating({ lastGoodMealIso: iso(Date.now() - hours * HOUR), daysBelowBaseline });
+    await failsOver(built(5, [card(30, 6)]), built(1, [card(40, 2)]));
+    expect(finding('intake_decline')).toMatchObject({ daysBelowBaseline: 6 });
+  });
+
+  it('an ordinary row that could not be read in full does not take what was added down', async () => {
+    await failsOver(built(5, []), built(1, [vomiting]));
+    holds(built(0, [null]));
+    await readSignalCache('nyx');
+    expect(types()).toEqual(['symptom_worsening']);
+    expect(lastAnsweredSignal('nyx')?.row?.findingsUnreadable).toBe(true);
+    holds(built(0, []));
+    await readSignalCache('nyx');
+    expect(types()).toEqual([]);
+  });
+
   // Adversarial passes 1 and 2: the ordinary reads are ordered as if this one had never been made, so
   // each ends where main ends, with what was added still on top until one asked later brings a row.
   describe('with ordinary reads still out', () => {

@@ -984,9 +984,9 @@ const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => J
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
   // An ordinary read saw the server after what was added before it was asked, and stands in its place.
-  // "No row" takes no warning down.
+  // "No row" takes no warning down, and one it could not read in full may have lost that very warning.
   if (row !== null) {
-    addedRows.set(petId, (addedRows.get(petId) ?? []).filter((a) => a.asked > asked));
+    if (!row.findingsUnreadable) addedRows.set(petId, (addedRows.get(petId) ?? []).filter((a) => a.asked > asked));
     answeredAt.set(petId, Math.max(asked, answeredAt.get(petId) ?? 0));
   }
   // Any answer asked for no earlier settles the question, so one that hangs never blocks the next.
@@ -1116,12 +1116,13 @@ function withAdded(inHand: SignalInHand | undefined, { row }: { row: SignalCache
 }
 
 /** True when the clock will turn the first card into a call before the second, the same warning, becomes
- *  one: a cat's day without a good meal, counted from an earlier meal. */
+ *  one: a cat's day without a good meal, counted from an earlier meal. Once it has turned, what each asks
+ *  and says now decides. */
 function callsBefore(first: CachedFinding, second: CachedFinding, row: SignalCacheRow): boolean {
   if (first.finding.type !== 'intake_decline' || findingIdentity(first.finding) !== findingIdentity(second.finding)) return false;
   const turns = Date.parse(first.finding.lastGoodMealIso ?? '') + NO_GOOD_MEAL_HOURS * 3_600_000;
   const ask = (f: CachedFinding, ms: number) => rowAsk({ ...row, findingsUnreadable: undefined, findings: [f] }, ms);
-  return Number.isFinite(turns) && ask(second, turns) > ask(first, turns);
+  return turns > Date.now() && ask(second, turns) > ask(first, turns);
 }
 
 function keep(petId: string, next: SignalInHand): void {
