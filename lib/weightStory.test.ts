@@ -1165,6 +1165,12 @@ describe('only an answer ends what the app said about a loss (CUL-3547 and CUL-3
     for (const more of [[], [v(48, 3.92)]]) expect(tier(asOf(71, [...s, ...more]))).toBe('soft');
   });
 
+  it('a request held past a year is not made a warning by a loss that ended before it', () => {
+    const r = [v(0, 4.16), v(43, 3.74), h(101, 4.16), h(149, 4.2), h(164, 3.74)];
+    const now = Date.parse('2022-02-05T00:00:00Z') - Date.parse('2020-01-16T00:00:00Z');
+    expect(tier(asOf(now / 86_400_000, r))).toBe('asked');
+  });
+
   it('getting back to a lower high never closes the door on a higher one typed in later', () => {
     const r = [v(3, 4.31), v(33, 4.0), h(133, 4.31), h(363, 3.74), h(366, 4.31), h(396, 4.4), h(163, 4.4, { createdAt: at(463) })];
     expect(asOf(464, r).row).toMatchObject({ high: { kg: 4.4 }, says: { latest: { kg: 3.74 } } });
@@ -1172,8 +1178,7 @@ describe('only an answer ends what the app said about a loss (CUL-3547 and CUL-3
 
   it('after a stand-down, a low typed in late never prints a drop from its own weight', () => {
     const s = asOf(361, [h(30, 7.84), h(160, 7.2), h(60, 7.2, { createdAt: at(360) })], { standDowns: [at(142)] });
-    const says = s.unconfirmed?.says ?? s.row?.says;
-    if (says) expect(says.highBefore.kg).toBeGreaterThan(says.latest.kg);
+    expect(s.unconfirmed?.says ?? s.row?.says).toMatchObject({ latest: { kg: 7.2 }, highBefore: { kg: 7.84 } });
   });
 
   it('at a stand-down, a vet reading before or after the home one leaves the home level standing', () => {
