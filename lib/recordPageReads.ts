@@ -64,8 +64,6 @@ export interface RecordPageData {
   /** When each weigh-in whose number has not reached this phone was taken. */
   weighInsUnread: readonly string[];
   looks: readonly LookDayRow[];
-  /** The calm looks may be drawn (`readLooksOpen`). */
-  looksOpen: boolean;
   medicineNames: ReadonlyMap<string, string>;
   /** Visits, course starts and bowl changes by day. */
   items: ReadonlyMap<string, DateOnlyItem[]>;
@@ -163,7 +161,8 @@ const earliest = (...days: (string | null)[]): string => days.filter((d): d is s
  * Whether the looks that say all is well may be drawn: the predicate Home and Patterns read
  * (`lookWithheld`), over the trial register they read (`notEatingFact`), so the three agree on
  * one record. True only when every part answered and none says the pet is not eating. It never
- * rejects: a part that could not be read holds the words, and the record is still drawn.
+ * rejects: a part that could not be read holds the words, and the record is still drawn. Not part
+ * of the record's own read, so a failed one never leaves an older "eating" up (CUL-3608).
  */
 export async function readLooksOpen(pet: DietTrialFactsPet): Promise<boolean> {
   try {
@@ -180,14 +179,13 @@ export async function readLooksOpen(pet: DietTrialFactsPet): Promise<boolean> {
   }
 }
 
-/** Everything the page draws but the rows, for one pet on one local day. Without the pet itself
- *  nothing can say it is eating, so the calm looks stay held. */
-export async function readRecordPage(petId: string, today: string, pet?: DietTrialFactsPet): Promise<RecordPageData> {
+/** Everything the page draws but the rows, for one pet on one local day. */
+export async function readRecordPage(petId: string, today: string): Promise<RecordPageData> {
   const [recordStart, looks] = await Promise.all([readRecordStartDay(petId), loadLookDays(petId)]);
   // From the first look when it came before the first entry: Noticed reaches back to it.
   const firstLook = looks.reduce<string | null>((first, l) => (first === null || l.localDay < first ? l.localDay : first), null);
   const range = { fromDay: earliest(recordStart, firstLook, today), toDay: today };
-  const [facts, visits, bowls, arrangements, courses, calls, trials, weighIns, weighInsUnread, medicineNames, looksOpen] = await Promise.all([
+  const [facts, visits, bowls, arrangements, courses, calls, trials, weighIns, weighInsUnread, medicineNames] = await Promise.all([
     readRecordFacts(petId, range),
     readVisitsForHistory(petId),
     getBoundaryMarkers(petId),
@@ -198,7 +196,6 @@ export async function readRecordPage(petId: string, today: string, pet?: DietTri
     getWeightHistory(petId, ALL_WEIGH_INS),
     readWeighInsUnread(petId),
     readMedicineNames(petId),
-    pet?.id === petId ? readLooksOpen(pet) : Promise.resolve(false),
   ]);
   const chapterInput: ChapterInput = { examDays: examDaysOf(visits), trials: trials.trials };
   const shownVisits = historyVisitRows(visits, vetContactsOnNow());
@@ -213,7 +210,6 @@ export async function readRecordPage(petId: string, today: string, pet?: DietTri
     weighIns,
     weighInsUnread,
     looks,
-    looksOpen,
     medicineNames,
     items: dateOnlyItemsOf({ visits: shownVisits, courses, bowls, calls, range }),
     preRecord: preRecordItemsOf({ visits: shownVisits, courses, bowls, calls, recordStart: facts.firsts.record, today }),

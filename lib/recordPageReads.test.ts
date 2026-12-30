@@ -34,7 +34,7 @@ import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { chapterBreaksOf } from './recordChapters';
 import { chunkEndOf, dayKeysOf, recordSectionsOf } from './recordList';
-import { NO_KNOWN_READS, NO_RECORD_ROWS, keepPhotoAnswer, readRecordPage, readRecordRows, withPhotoReads, type KnownReads, type RecordPageData, type RecordRows } from './recordPageReads';
+import { NO_KNOWN_READS, NO_RECORD_ROWS, keepPhotoAnswer, readLooksOpen, readRecordPage, readRecordRows, withPhotoReads, type KnownReads, type RecordPageData, type RecordRows } from './recordPageReads';
 import type { SpineAnalysisRow } from './spineNode';
 import type { RecordView } from './recordViews';
 
@@ -113,7 +113,7 @@ describe('the first screen of a two year record', () => {
     seedTwoYears();
     const open = async () => {
       const from = performance.now();
-      const data = await readRecordPage(PET, TODAY, NYX);
+      const [data] = await Promise.all([readRecordPage(PET, TODAY), readLooksOpen(NYX)]);
       await readRecordRows(PET, data.views[0], firstScreen(data, data.views[0]), NO_RECORD_ROWS);
       return performance.now() - from;
     };
@@ -230,35 +230,26 @@ describe('whether the calm looks may be drawn (CUL-3608)', () => {
     event(id, 'meal', new Date(Date.now() - hoursAgo * HOUR), pet);
     run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating) VALUES (?, ?, ?, 'f1', ?)`, `m-${id}`, id, pet, rating);
   };
-  const openFor = async (pet?: { id: string; name: string; species: 'cat' | 'dog' }) => (await readRecordPage(PET, TODAY, pet)).looksOpen;
 
   it('a pet that eats: they may', async () => {
     [4, 16, 28, 40].forEach((h) => bowl(`b${h}`, h, 'all'));
-    expect(await openFor(NYX)).toBe(true);
+    expect(await readLooksOpen(NYX)).toBe(true);
   });
 
   it('refused bowls hold them, and another pet’s refusals do not', async () => {
     [4, 16, 28, 40].forEach((h) => bowl(`b${h}`, h, 'all'));
     [2, 14, 26].forEach((h) => bowl(`t${h}`, h, 'refused', 'pet-2'));
-    expect(await openFor(NYX)).toBe(true);
+    expect(await readLooksOpen(NYX)).toBe(true);
     [1, 13, 25].forEach((h) => bowl(`r${h}`, h, 'refused'));
-    expect(await openFor(NYX)).toBe(false);
+    expect(await readLooksOpen(NYX)).toBe(false);
   });
 
-  it('nobody said whose record it is, or named another pet: they are held', async () => {
-    bowl('b', 4, 'all');
-    expect(await openFor()).toBe(false);
-    expect(await openFor({ ...NYX, id: 'pet-2' })).toBe(false);
-  });
-
-  it('a trial that cannot be read holds them, and the record is still read', async () => {
+  it('a trial that cannot be read holds them, and says so without failing', async () => {
     bowl('b', 4, 'all');
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     mockFail = (sql) => /FROM diet_trials/.test(sql) && /LIMIT 1/.test(sql);
-    const data = await readRecordPage(PET, TODAY, NYX);
-    expect(data.looksOpen).toBe(false);
-    expect(data.facts.population).toHaveLength(1);
+    expect(await readLooksOpen(NYX)).toBe(false);
     mockFail = null;
-    expect(await openFor(NYX)).toBe(true);
+    expect(await readLooksOpen(NYX)).toBe(true);
   });
 });

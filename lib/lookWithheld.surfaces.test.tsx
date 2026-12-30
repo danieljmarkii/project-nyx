@@ -125,6 +125,8 @@ async function calmOn(): Promise<{ home: boolean; patterns: boolean; record: boo
   render(<View><Home /></View>);
   await settle();
   const home = screen.queryByText(/^Nothing unusual/) !== null;
+  // Not merely blank: with every read answered, Home says it is holding the look.
+  if (!home && mockFail === null) expect(screen.getByTestId('look-header-withheld')).toBeTruthy();
   screen.rerender(<View><PatternsScreen /></View>);
   await settle();
   expect(screen.getByTestId('what-you-noticed-card')).toBeTruthy();

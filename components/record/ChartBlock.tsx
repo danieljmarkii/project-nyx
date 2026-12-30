@@ -38,6 +38,8 @@ interface Props {
   view: RecordView;
   lookPet: LookPetContext;
   petName: string;
+  /** The calm looks may be drawn (`readLooksOpen`). */
+  looksOpen: boolean;
   /** The page's column. */
   width: number;
   /** A drag, a tap or a swipe came to rest on a day. */
@@ -54,8 +56,8 @@ interface Props {
   ref?: Ref<ChartBlockHandle>;
 }
 
-export function ChartBlock({ data, view, lookPet, petName, width, onSettle, held: marker, onDates, threaded, ref }: Props) {
-  const { facts, weeks, views, chapterInput, weighIns, looks, looksOpen, medicineNames, today } = data;
+export function ChartBlock({ data, view, lookPet, petName, looksOpen, width, onSettle, held: marker, onDates, threaded, ref }: Props) {
+  const { facts, weeks, views, chapterInput, weighIns, looks, medicineNames, today } = data;
   const chapters = useNamedChapters(data.petId, data.chapters);
   const written = useWrittenByAi(data.petId);
   const notes = useMemo(() => notesOn(view, written), [view, written]);

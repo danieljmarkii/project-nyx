@@ -1406,6 +1406,33 @@ describe('a read that fails, and a record with nothing in it', () => {
       expect(screen.getByTestId('record-chart-held')).toBeTruthy();
     });
 
+    // The answer is its own read: an older "eating" never outlives a refusal because something
+    // else could not be read, or because a tap overtook the re-read.
+    it.each([
+      ['the weigh-ins fail', 'weight_checks', false],
+      ['the medicines fail', 'medication_items_cache', false],
+      ['the entries fail', 'look_outcome', false],
+      ['the entries fail under a tap', 'look_outcome', true],
+      ['the bowls fail', 'intake_rating', false],
+    ])('a refusal takes the row down though %s', async (_what, table, tap) => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      await open();
+      if (!tap) {
+        await pick('noticed');
+        expect(spoken()).toMatch(/Nothing unusual/);
+      }
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      mockFail = (sql) => sql.includes(table);
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      if (tap) fireEvent.press(screen.getByTestId('record-view-noticed'));
+      await settle();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
+      expect(screen.queryByTestId('record-chart-words-hollow')).toBeNull();
+      expect(spoken()).not.toMatch(/unusual/i);
+      jest.restoreAllMocks();
+    });
+
     it('one pet’s answer is never the other’s, either way round', async () => {
       [0, 1, 2].forEach((n) => refuse(n, MOCHI.id));
       usePetStore.setState({ activePet: NYX, pets: [NYX, MOCHI] });
