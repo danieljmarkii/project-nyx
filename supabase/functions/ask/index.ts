@@ -126,7 +126,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { CALL_NOW, dangerIn, illnessContextFrom, loudestCall, louderCall, NO_ILLNESS_CONTEXT, refusedCall, splitReply, vetCallIn } from './illness.ts'
+import { CALL_NOW, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, NO_ILLNESS_CONTEXT, refusedCall, splitReply, vetCallIn } from './illness.ts'
 import { judgeReply, readsAsNow, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
@@ -292,8 +292,8 @@ interface LoopResult {
   refused: boolean
 }
 
-/** What the model wrote, judged: the body to send, whether it stands in for refused words, and the loudest
- *  call in what the model wrote. */
+/** What the model wrote, judged: the body to send, whether it stands in for refused words, and the call owed
+ *  if those words are not shown. */
 interface Finished { body: AskAnswerBody; refused: boolean; call: string | null }
 
 /** The second reader, and the larger model's reading of how urgent a reply only it refused was. */
@@ -485,16 +485,17 @@ export async function runAskLoop(
         const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
         // CUL-3558: the second reader reads the model's question too. One it refuses is not asked, and goes
         // out as a refused answer does, with a call. One the lists refuse keeps any call it made (CUL-3595).
-        const its = why === 'ambiguous' && left ? splitReply(left, NO_ILLNESS_CONTEXT) : []
+        const its = (why === 'ambiguous' || failed) && left ? splitReply(left, NO_ILLNESS_CONTEXT) : []
         const toRead: JudgeInput = { question, petName, mode: captured.length === 0 ? 'general' : 'data', texts: its.map((s) => ({ kind: 'clarifying_question' as const, ...s })) }
         const read = await judge(toRead)
         const listsPass = screenedClarifier(marked) !== null
-        const readerOnly = listsPass && read?.illness.includes(true) === true
+        const readerOnly = !failed && listsPass && read?.illness.includes(true) === true
         const clarifier = readerOnly ? null : marked
         const opened = [...captured, ...unheard]
-        const wrote = why === 'ambiguous' && asked ? [asked] : []
-        const refused = wrote.length > 0 && (readerOnly || !listsPass)
-        const call = refused ? await callOwed(wrote, read, readerOnly, opened, ctx, () => isNow(toRead)) : louderCall(vetCallIn(wrote), read?.call ?? 'none')
+        // A question cut off partway is not asked either, so it is one more reply the app's words stand in for.
+        const wrote = (why === 'ambiguous' || failed) && asked ? [asked] : []
+        const refused = wrote.length > 0 && (failed || readerOnly || !listsPass)
+        const call = refused ? await callOwed(wrote, read, readerOnly, opened, ctx, () => isNow(toRead)) : louderCall(callInShown(wrote), read?.call ?? 'none')
         const declined = withCall(buildDeflection(why, petName, clarifier), refused ? call : null, opened, ctx)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const itsQuestion = declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
@@ -716,7 +717,11 @@ async function finalizeAnswer(
     const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : named ? 'clinical_judgment' : 'unsupported', petName)
     const passed = sentences.filter((_, i) => !read?.illness[i]).map((s) => s.text)
     // CUL-3558: the lists would have shown a reply only the reader refuses, so it never goes without a call.
-    const call = await callOwed(wrote, read, readerOnly, opened, ctx, () => readers.isNow(toRead))
+    // A sentence the photo screen took out is sent to neither reader (it may not be), unless it only calls a
+    // photo quiet. So the reply can't be read whole, and what can't be read is a call now.
+    const sent = new Set([...sentences.map((s) => s.text), WORDS_UNREAD_HEADLINE])
+    const unsent = wrote.some((part) => splitReply(dropWordsDenials(screenPhotoWords(part, [], true, petName)), illness).some((s) => !sent.has(s.text)))
+    const call = await callOwed(wrote, read, readerOnly, opened, ctx, () => (unsent ? Promise.resolve(true) : readers.isNow(toRead)))
     const danger = named && isGeneral ? dangerIn(passed).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
     // Every warning on every entry the question opened, since none of the model's words go out.
     const inHand = photoLineFor(opened, ctx, true)
@@ -787,7 +792,7 @@ async function finalizeAnswer(
       visit,
     } }
   }
-  return { refused: false, call: louderCall(heard, read?.call ?? 'none'), body: {
+  return { refused: false, call: louderCall(callInShown(wrote), read?.call ?? 'none'), body: {
     outcome,
     substantive: isSubstantiveOutcome(outcome),
     headline: headlineOut || detailOut,

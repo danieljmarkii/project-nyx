@@ -36,7 +36,9 @@ const BESIDE: [string, Level][] = [
 /** What the second reader says: nothing at all, or a call. It names whichever illness is there. */
 const READS: (JudgedCall | null)[] = [null, 'none', 'today', 'now']
 const LARGER = ['now', 'not_now', null] as const
-type Way = 'answer' | 'answer, other way round' | 'question' | 'general'
+/** 'cut' ones hit the model's output limit on a number, so they are a failed reply whoever passes them. */
+type Way = 'answer' | 'answer, other way round' | 'question' | 'general' | 'cut answer' | 'cut question'
+const isCut = (way: Way) => way.startsWith('cut')
 
 interface Case { saved: typeof SAVED[number]; photos: string[]; named: keyof typeof NAMED; beside: [string, Level]; read: JudgedCall | null; larger: (typeof LARGER)[number]; way: Way; words: boolean }
 
@@ -52,9 +54,9 @@ async function run(c: Case, askedHoursAgo = 0): Promise<{ body: AskAnswerBody; l
   } as unknown as AskDataContext
   const [headline, detail] = c.way === 'answer, other way round' ? [c.beside[0], NAMED[c.named]] : [NAMED[c.named], c.beside[0]]
   const opens = c.way === 'general' ? [] : ids.map((event_id) => ['recall_event', { event_id }])
-  const last = c.way === 'question'
-    ? ['decline', { reason: 'ambiguous', clarifier: `${headline} ${detail} Which day did you mean?` }]
-    : ['provide_answer', { headline, detail }]
+  const last = c.way === 'question' ? ['decline', { reason: 'ambiguous', clarifier: `${headline} ${detail} Which day did you mean?` }]
+    : c.way === 'cut question' ? ['decline', { reason: 'ambiguous', clarifier: `${headline} ${detail} Do you mean the one on Dec 1` }]
+    : ['provide_answer', { headline, detail: c.way === 'cut answer' ? `${detail} He vomited on Dec 1` : detail }]
   const turns = [...opens, last]
   let larger = 0
   const real = { fetch: globalThis.fetch, warn: console.warn }
@@ -71,7 +73,7 @@ async function run(c: Case, askedHoursAgo = 0): Promise<{ body: AskAnswerBody; l
       return Promise.resolve(reply({ texts: texts.map((t) => ({ text: t.text, problem: [NAMED.listed, NAMED.unlisted].some((n) => t.words.includes(n)) ? 'names' : 'none' })), call: c.read }))
     }
     const [name, input] = turns.shift()!
-    return Promise.resolve(Response.json({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name, input }] }))
+    return Promise.resolve(Response.json({ stop_reason: isCut(c.way) && turns.length === 0 ? 'max_tokens' : 'tool_use', content: [{ type: 'tool_use', id: 't', name, input }] }))
   }) as typeof fetch
   try {
     const loop = await runAskLoop({} as Parameters<typeof runAskLoop>[0], ctx, 'How is he?', [], c.way === 'general', 'key', 'writer', { on: false, petId: '' }, () => Promise.resolve(true))
@@ -82,17 +84,17 @@ async function run(c: Case, askedHoursAgo = 0): Promise<{ body: AskAnswerBody; l
 Deno.test('what stands in for a refused reply never asks for less than the reply, a saved warning or a photo did', async () => {
   let refused = 0
   let n = 0
-  const ways: Way[] = ['answer', 'answer, other way round', 'question', 'general']
-  for (const way of ways) for (const saved of SAVED) for (const photos of way === 'general' ? [[]] : PHOTOS) for (const named of ['listed', 'unlisted'] as const) {
-    for (const beside of BESIDE) for (const read of READS) for (const larger of named === 'unlisted' && read !== null ? LARGER : [null]) {
+  const ways: Way[] = ['answer', 'answer, other way round', 'question', 'general', 'cut answer', 'cut question']
+  for (const way of ways) for (const saved of SAVED) for (const photos of way === 'general' || isCut(way) ? [[], PHOTOS[3]].slice(0, way === 'general' ? 1 : 2) : PHOTOS) for (const named of ['listed', 'unlisted'] as const) {
+    for (const beside of BESIDE) for (const read of READS) for (const larger of named === 'unlisted' && read !== null && way !== 'cut question' ? LARGER : [null]) {
       // The larger model is never reached in the rest, and notes read or unread take turns.
       const words = ++n % 2 === 0
       const c: Case = { saved, photos, named, beside, read, larger, way, words }
       const { body, larger: asked } = await run(c)
       const id = JSON.stringify({ ...c, saved: saved.map((s) => s.payload.text) })
       const shown = JSON.stringify(body)
-      const readerOnly = named === 'unlisted' && read !== null
-      if (named === 'unlisted' && read === null) {
+      const readerOnly = named === 'unlisted' && read !== null && way !== 'cut question'
+      if (named === 'unlisted' && read === null && !isCut(way)) {
         // Nobody refused it, so it goes out with the line that leads, as it always did.
         assert.ok(shown.includes('backed up'), id)
         assert.equal(asked, 0, id)
@@ -151,6 +153,8 @@ Deno.test('the reply taken down because a warning moved keeps its call, and ever
     assert.equal((await moved([cat, SOFT], ['Get him to a vet right away.', 2], way)).headline, 'Call your vet now.')
     // Heard by the second reader alone.
     assert.equal((await moved([cat, SOFT], ['He needs a drip.', 2], way, 'now')).headline, 'Call your vet now.')
+    // A bare sign, with nobody asking for anything: the owner would have read it.
+    assert.equal((await moved([cat, SOFT], ['He has not peed since Dec 1.', 0], way, null)).headline, 'Call your vet now.')
     // No softer than what is saved.
     assert.equal((await moved([cat, URGENT], ['Call your vet.', 1], way)).headline, 'Call your vet now.')
     const quiet = await moved([cat, SOFT], ['He vomited on Dec 1.', 0], way)

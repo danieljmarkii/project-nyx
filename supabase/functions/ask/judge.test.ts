@@ -373,6 +373,19 @@ Deno.test('it is asked only where the second reader alone refused and the call i
   assert.equal(await asked(UNLISTED, HEAT, verdict('today', /heat/), { findings: [{ type: 'incident_red_flag', priorityClass: 'safety', payload: { text: 'Call your vet now.', tier: 'call_now' } }] }), 0)
 })
 
+Deno.test('a sentence the photo screen took out is not sent, so the reply is a call now', async () => {
+  const read = { eventId: 'a', incidentType: 'vomit', status: 'completed', bloodPresent: 'none_visible', foreignMaterialPresent: 'no', recommendation: 'monitor', tierWords: 'Keep an eye out', readText: null }
+  const o = { read, photo: true }
+  const drum = await answer('He is backed up.', 'In the photo his belly looks swollen and tight as a drum.', verdict('none', /backed up/), o)
+  assert.equal(drum.body.headline, NOW)
+  assert.deepEqual(drum.reread, [])
+  assert.doesNotMatch(drum.judged.join(), /drum/)
+  // A sentence that only calls the photo quiet hides nothing.
+  const quiet = await answer('He is backed up.', 'There was no blood in that photo.', verdict('none', /backed up/), o)
+  assert.equal(quiet.body.headline, TODAY)
+  assert.equal(quiet.reread.length, 1)
+})
+
 Deno.test('a yes taken back before the larger model reads: nothing more is sent, and the call is now', async () => {
   let asked = 0
   const { body, judged, reread } = await answer(UNLISTED, HEAT, verdict('today', /heat/), { may: () => ++asked < 4 })
