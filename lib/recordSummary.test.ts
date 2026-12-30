@@ -124,6 +124,7 @@ describe('an answer that would now hide something is not drawn', () => {
     ['a treat refused since', (x) => x.meal(0, 'Little Bites', { treat: true, rating: 'refused' }), false],
     ['a dose given since', (x) => x.dose(0), true],
     ['a dose refused since', (x) => x.dose(0, 'Motozol', 'refused'), false],
+    ['a dose nobody confirmed since', (x) => x.dose(0, 'Motozol', null), false],
     ['a dose missed since', (x) => x.dose(0, 'Motozol', 'missed'), false],
     ['an entry under Other since', (x) => x.sign('other', 0, 'Seizure'), false],
     ['a formed stool since', (x) => x.sign('stool_normal', 0), true],

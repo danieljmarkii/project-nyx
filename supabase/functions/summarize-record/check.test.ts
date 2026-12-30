@@ -103,11 +103,11 @@ Deno.test('each rule, alone', () => {
 })
 
 Deno.test('CUL-3585: no fact is made the subject of another', () => {
-  for (const bad of ['{vomit_total} is {vomit_recent}.', '{weight} had {vomit_total}.', '{itch_total} has {vomit_total}.', '{itch_total}, was {vomit_total}.', '{itch_total} and had {vomit_total}.', '{itch_total} has been {weight}.', '{pet} is {vomit_total}.', 'The record is also {vomit_total}.', '{pet} had {itch_total} and is {vomit_total}.', '{vomit_total} was logged.']) {
+  for (const bad of ['{vomit_total} is {vomit_recent}.', '{weight} had {vomit_total}.', '{itch_total} has {vomit_total}.', '{itch_total}, was {vomit_total}.', '{itch_total} and had {vomit_total}.', '{itch_total} has been {weight}.', '{pet} is {vomit_total}.', 'The record is also {vomit_total}.', '{pet} had {itch_total} and is {vomit_total}.', '{itch_total} here has {vomit_total}.', '{itch_total} there had {vomit_total}.', '{itch_total} was logged {vomit_total}.']) {
     const r = reasons(withSummary(bad))
     assert(r.length > 0 && r.every((x) => /subject of its own|straight before/.test(x)), `${bad} ${JSON.stringify(r)}`)
   }
-  for (const ok of ['{pet} had {itch_total}, and the record shows {vomit_total}.', '{pet} had {itch_total} and also had {vomit_total}.', 'The record holds {itch_total} and lists {vomit_total}.', 'There were {itch_total}, and there was {vomit_total}.', 'Here is {itch_total}.', '{pet} was {weight}.', 'She had {itch_total}, and she had {vomit_total}.', "{pet}'s record shows {itch_total}.", '{itch_total}, and also {vomit_total}.']) assertEquals(reasons(withSummary(ok)), [], ok)
+  for (const ok of ['{pet} had {itch_total}, and the record shows {vomit_total}.', '{pet} had {itch_total} and also had {vomit_total}.', 'The record holds {itch_total} and lists {vomit_total}.', 'There were {itch_total}, and there was {vomit_total}.', 'Here is {itch_total}.', '{pet} was {weight}.', 'She had {itch_total}, and she had {vomit_total}.', "{pet}'s record shows {itch_total}.", '{itch_total}, and also {vomit_total}.', '{vomit_total} was logged.', '{pet} had {itch_total}, and {vomit_total} was also logged.', 'There have been {itch_total}.']) assertEquals(reasons(withSummary(ok)), [], ok)
 })
 
 Deno.test('CUL-3585: what no summary may leave out is in every answer, in the first part, and no model sees it', () => {
@@ -125,6 +125,11 @@ Deno.test('CUL-3585: what no summary may leave out is in every answer, in the fi
   const sent = JSON.stringify([c.lines, writerInput(r.sheet), secondLookRequest(c.lines, [])])
   assert(!/notes mention|under Other|dose refused|Seizure|Bright red/.test(sent), 'a line of the app’s own was sent')
   assertEquals(c.lines.length, 2)
+  assertEquals(c.facts.filter((f) => f.id.startsWith('told_')).map((f) => f.id), ['told_blood', 'told_doses', 'told_other'])
+  // A cause line only the app's own lines bring is not sent either.
+  const bare = checkDraft(r.sheet, { summary: ['{pet} had {itch_recent}, and {vomit_recent}.'], more: [], notes: [], chapters: [] })
+  assert(bare.ok)
+  assertEquals([bare.lines.map((l) => l.also), bare.answer.summary.at(-1)![0].t], [[null], CAUSE_LINE.medicine])
 })
 
 Deno.test('the lines with no name in them read as English after every opener (CUL-3445)', () => {

@@ -436,7 +436,8 @@ Deno.test('out of date: a new sign, meal left or weigh-in, a new visit, a trial 
   // CUL-3585: a dose not given, an entry under Other, a note of blood on any kind of entry, and a kind nobody has listed.
   const newer = (more: (p: Pet) => Pet) => newerSign(more(new Pet().meals(40, 0)).record(), then, NOW)
   for (const a of ['refused', 'missed', 'partial']) assertEquals(newer((x) => x.dose(1, 'Motozol', a)), true, a)
-  for (const a of ['given', null]) assertEquals(newer((x) => x.dose(1, 'Motozol', a)), false, String(a))
+  assertEquals([newer((x) => x.dose(1, 'Motozol', 'given')), newer((x) => x.dose(1, 'Motozol', null))], [false, true])
+  assertEquals([newer((x) => x.meal(1, undefined, { note: 'Threw up red after' })), newer((x) => { x.dose(1).entries.at(-1)!.note = 'Vomited it up, pink foam'; return x })], [true, true])
   assertEquals([newer((x) => x.sign('other', 1)), newer((x) => x.sign('limp', 1)), newer((x) => x.sign('stool_normal', 1))], [true, true, false])
   assertEquals([newer((x) => x.sign('stool_normal', 1, 'Bright red streaks')), newer((x) => x.meal(1, undefined, { note: 'blood on the bowl' })), newer((x) => x.meal(1, undefined, { note: 'red bowl' }))], [true, true, false])
   const same = (a: Pet) => contextOf(a.record(), then, TZ) === contextOf(a.record(), NOW, TZ)
@@ -620,8 +621,8 @@ Deno.test('pass 3, B3: a burst does not read as a fall', () => {
 })
 
 Deno.test('pass 3, B4: no note on the list can be put together into comfort', () => {
-  for (const no of ['Right again', 'Tummy right again', 'Tummy right', 'Skin dry again', 'Nose wet', 'Wet nose', 'Fur in it', 'Chewing rug', 'Licking the carpet', 'Belly soft again', 'Ears dry and pink', 'Paws again']) assert(!quotable(no), no)
-  for (const ok of ['Right ear', 'Right front paw', 'Left and right paws', 'Licking fur', 'Wet and slimy', 'On the rug', 'Chewing paws']) assert(quotable(ok), ok)
+  for (const no of ['Right again', 'Tummy right again', 'Tummy right', 'Skin dry again', 'Nose wet', 'Wet nose', 'Fur in it', 'Lots of fur', 'Fur and foam', 'Fur', 'Chewing rug', 'Licking the carpet', 'Belly soft again', 'Ears dry and pink', 'Paws again']) assert(!quotable(no), no)
+  for (const ok of ['Right ear', 'Right front paw', 'Left and right paws', 'Licking fur', 'Licking fur in the morning', 'Belly fur', 'Wet and slimy', 'On the rug', 'Chewing paws']) assert(quotable(ok), ok)
 })
 
 Deno.test('pass 3, B5: a treat or a bowl left out that she marked is said, and takes an answer down', () => {
@@ -833,7 +834,11 @@ Deno.test('CUL-3585, 1: doses not given are said, how many were refused, and bes
   const p = new Pet().meals(50, 0)
   assertEquals(told(p), [])
   for (let a = 30; a >= 0; a--) p.dose(a, 'Motozol', a === 25 || a === 3 ? 'refused' : a === 20 ? 'missed' : a === 2 ? 'partial' : a === 1 ? null : 'given')
-  assertEquals(told(p), ['2 doses not given in full (1 refused) from Dec 8 to 21 (14 doses logged), and 4 in all (2 refused) since Nov 1 (31 doses logged), the last on Dec 19'])
+  assertEquals(told(p), [
+    '2 doses not given in full (1 refused) from Dec 8 to 21 (14 doses logged), and 4 in all (2 refused) since Nov 1 (31 doses logged), the last on Dec 19',
+    // The app leaves a dose unconfirmed when the food it was in was not finished (pass 1, B4).
+    '1 dose unconfirmed from Dec 8 to 21 (14 doses logged), on Dec 20',
+  ])
   assertEquals(told(new Pet().meals(50, 0).dose(40, 'Motozol', 'refused').dose(39, 'Motozol', 'refused')), ['2 doses refused since Nov 1 (2 doses logged), the last on Nov 12'])
   assertEquals(told(new Pet().meals(50, 0).dose(4).dose(3, 'Motozol', 'missed')), ['1 dose not given in full from Dec 8 to 21 (2 doses logged), on Dec 18'])
   // Two medicines: one total, which no one selector opens.
@@ -853,14 +858,28 @@ Deno.test('CUL-3585, 3: a note of blood is said whether or not it can be quoted,
     assertEquals(told(p)[0], 'Your notes mention blood (last on Dec 18)', note)
   }
   assertEquals(told(new Pet().meals(50, 0).sign('diarrhea', 9, 'Black and tarry').sign('vomit', 3, 'like coffee-grounds').sign('vomit', 2, 'Pink foam')), ['Your notes mention something red (last on Dec 19), something black or tarry (last on Dec 12) and something like coffee grounds (last on Dec 18)'])
-  for (const [type, note] of [['itch', 'Red ears'], ['vomit', 'Bloodwork booked'], ['vomit', 'Bored and scared'], ['vomit', null], ['vomit', 'Start of the walk']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), [], String(note))
+  // Pass 1, B1 and B2: words owners use, and a colour on an entry where it could be a bowl or an ear.
+  for (const [type, note] of [['sneeze', 'Nosebleed after sneezing'], ['cough', 'Hemoptysis?'], ['sneeze', 'epistaxis'], ['vomit', 'blod in it'], ['vomit', 'blood test, then blood in it'], ['vomit', '\u{1FA78}'], ['vomit', 'some ｂｌｏｏｄ'], ['vomit', 'hemorage']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), ['Your notes mention blood (last on Dec 18)'], note)
+  for (const [type, note] of [['lethargy', 'Red urine'], ['itch', 'Red discharge from ear'], ['vomit', 'Rust colored'], ['vomit', 'RedStreaks'], ['diarrhea', 'red_streaks'], ['vomit', 'raspberry jam']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), ['Your notes mention something red (last on Dec 18)'], note)
+  for (const [note, said] of [['Threw up red after eating', 'something red'], ['Stool was black and tarry', 'something black or tarry'], ['threw up, looked coffee colored', 'something like coffee grounds']]) assertEquals(told(new Pet().meals(50, 0).meal(3, undefined, { note })), [`Your notes mention ${said} (last on Dec 18)`], note)
+  for (const [type, note] of [['itch', 'Red ears'], ['lethargy', 'on the red couch'], ['vomit', 'Scrambled eggs, enabled'], ['vomit', 'Bloodwork booked'], ['vomit', 'blood-work, blood test and blood pressure'], ['lethargy', 'lying on the black couch'], ['itch', 'Black specks in fur'], ['vomit', 'Bored and scared'], ['vomit', null], ['vomit', 'Start of the walk']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), [], String(note))
   // An old one is still said.
   assertEquals(told(new Pet().meals(300, 0).sign('vomit', 200, 'blood')), ['Your notes mention blood (last on Jun 4)'])
 })
 
 Deno.test('CUL-3585: under every warning they are still said', () => {
   const p = new Pet().meals(50, 0).sign('vomit', 3, 'blood').sign('other', 2).dose(1, 'Motozol', 'refused').weigh(4, 4)
-  for (const w of Object.values(WARNINGS)) assertEquals(build(p, [w]).told.map((f) => f.id), ['told_blood', 'told_doses', 'told_other'])
+  p.entries[0].marked = { blood: true, foreign: true }
+  for (const w of Object.values(WARNINGS)) assertEquals(build(p, [w]).told.map((f) => f.id), ['told_blood', 'told_marked_blood', 'told_marked_foreign', 'told_doses', 'told_other'])
+  // Pass 1, B3: beside a warning about vomits or stools an old day would say the blood is old.
+  assertEquals(told(p, [WARNINGS.vomit]).slice(0, 3), ['Your notes mention blood', 'Blood is marked or mentioned in the details of a vomit or stool you logged', 'Something that may not be food is marked in the details of a vomit or stool you logged'])
+  assertEquals(told(p, [{ type: 'incident_red_flag', incidentType: 'stool', state: '', text: 'x' }])[0], 'Your notes mention blood')
+  assertEquals(told(p, [WARNINGS.weight])[0], 'Your notes mention blood (last on Dec 18)')
+})
+
+Deno.test('CUL-3585, pass 1, B5: a last meal is never plain beside an entry under Other or blood', () => {
+  const plain = (more: (p: Pet) => Pet) => { const p = new Pet(); for (let a = 45; a >= 3; a -= 7) p.meal(a); for (let a = 45; a >= 0; a--) p.sign('stool_normal', a); return fact(build(more(p)), 'last_meal')!.plain }
+  assertEquals([plain((p) => p), plain((p) => p.sign('other', 2, 'Seizure')), plain((p) => p.sign('stool_normal', 2, 'bloody'))], [true, undefined, undefined])
 })
 
 Deno.test('CUL-3585: over 300 records, no dose not given, entry under Other or note of blood goes unsaid, and every number is its entries', () => {
@@ -873,6 +892,7 @@ Deno.test('CUL-3585: over 300 records, no dose not given, entry under Other or n
     if (!r.ok) continue
     const said = (id: string) => r.sheet.told.find((f) => f.id === id)
     for (const x of r.sheet.told.flatMap((f) => f.parts)) if (x.n !== undefined) assertEquals([matching(x.src!, p.entries, TZ).length, Number(x.t.match(/^\d+/)![0])], [x.n, x.n])
+    assertEquals(said('told_unconfirmed') !== undefined, p.entries.some((e) => e.dose && e.dose.adherence === null))
     const short = p.entries.filter((e) => e.dose && ['refused', 'missed', 'partial'].includes(e.dose.adherence ?? '')).length
     assertEquals(said('told_doses') !== undefined, short > 0)
     if (short > 0) { doses++; assertEquals(Math.max(...said('told_doses')!.parts.map((x) => x.n ?? 0)), short) }

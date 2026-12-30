@@ -134,8 +134,8 @@ export interface Sheet {
   sex: Sex
   today: string
   facts: readonly Fact[]
-  /** What the app says itself, whole, in the first part (`check.ts`): a dose not given, an entry under
-   *  Other, a note of blood (CUL-3585). Never sent to a model: one that is not asked for a line can't
+  /** What the app says itself, whole, in the first part (`check.ts`): a dose not given or not confirmed,
+   *  an entry under Other, blood in a note or marked on a photo (CUL-3585). Never sent to a model: one that is not asked for a line can't
    *  leave it out, and what is sent stays what the owner said yes to. */
   told: readonly Fact[]
   chapters: readonly Chapter[]
@@ -407,10 +407,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       // pet, and a bowl nobody marked after it does not show she ate (adversarial pass 2).
       const eaten = entries.filter((e) => e.meal && dayOf(e) > dayOf(last) - HABIT_DAYS).every((e) => [null, 'most', 'all'].includes(e.meal!.rating))
       // Nor when anything else says the pet may be ill: a live warning, or from three days before that
-      // meal on, a symptom, a dose not given in full or a weight below an earlier one. The habit may be
+      // meal on, a symptom, an entry under Other, blood in a note, a dose not given in full or not confirmed, or a weight below an earlier one. The habit may be
       // real, and the silence still worth telling.
       const near = entries.filter((e) => dayOf(e) >= dayOf(last) - 3)
-      const ill = warnings.length > 0 || near.some((e) => e.type in SIGNS || (e.dose && e.dose.adherence !== null && e.dose.adherence !== 'given') ||
+      const ill = warnings.length > 0 || near.some((e) => e.type in SIGNS || e.type === 'other' || e.marked || bloodIn(e).length > 0 || (e.dose && e.dose.adherence !== 'given') ||
         (typeof e.kg === 'number' && entries.some((x) => x.ms < e.ms && typeof x.kg === 'number' && x.kg > e.kg!)))
       const rarely = eaten && !ill && rarelyLogged([...new Set(fed.map(dayOf))], todayIx, loggedDays)
       // The phone reads these words to know the line is there (`lib/recordSummary.ts` `LAST_MEAL`).
@@ -523,33 +523,41 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const out: Fact[] = []
     const lastOf = (es: readonly Entry[]): string => (es.length === 1 ? ` on ${say(dayOf(es[0]))}` : `, the last on ${say(dayOf(es[es.length - 1]))}`)
 
-    // First, and under any warning: it can't comfort. Which note is not said, so nothing of it is.
+    // First, and under any warning. Beside one about vomits or stools the day is left out: "last on Nov 1"
+    // under a warning about blood yesterday says the blood is old.
+    const dated = held!.get('sign:vomit') !== 'own' && held!.get('sign:diarrhea') !== 'own'
+    const last = (d: number) => (dated ? ` (last on ${say(d)})` : '')
     const blood = new Map<BloodSign, number>()
     for (const e of entries) for (const sign of bloodIn(e)) blood.set(sign, dayOf(e))
-    const seenIn = (Object.keys(BLOOD_SAID) as BloodSign[]).filter((sign) => blood.has(sign)).map((sign) => `${BLOOD_SAID[sign]} (last on ${say(blood.get(sign)!)})`)
+    const seenIn = (Object.keys(BLOOD_SAID) as BloodSign[]).filter((sign) => blood.has(sign)).map((sign) => `${BLOOD_SAID[sign]}${last(blood.get(sign)!)}`)
     if (seenIn.length > 0) out.push({ id: 'told_blood', classes: ['sign'], parts: [{ t: `Your notes mention ${seenIn.length === 1 ? seenIn[0] : `${seenIn.slice(0, -1).join(', ')} and ${seenIn[seenIn.length - 1]}`}` }] })
-
-    const short = entries.filter(isShort)
-    if (short.length > 0) {
-      // One word for the whole line, or "3 refused, and 9 in all" would call 9 refused.
-      const allRefused = short.every((e) => e.dose!.adherence === 'refused')
-      /** The doses not given from a day on, beside how many were logged: few can mean few logged. */
-      const shortSince = (a: number, when: string, all: boolean): Part[] => {
-        const mine = short.filter((e) => dayOf(e) >= a), refused = mine.filter((e) => e.dose!.adherence === 'refused').length
-        const logged = entries.filter((e) => e.dose && dayOf(e) >= a).length
-        const by = new Map<string, number>()
-        for (const e of mine) by.set(e.dose!.drugKey, (by.get(e.dose!.drugKey) ?? 0) + 1)
-        // A number opens one medicine's doses: a selector over all of them is one installed phones don't know.
-        const parts: Part[] = by.size === 1 ? [{ t: all ? count(mine.length) : plural(mine.length, 'dose', 'doses'), n: mine.length, src: doses([...by.keys()][0], a, 'short') }]
-          : [{ t: all ? count(mine.length) : plural(mine.length, 'dose', 'doses') }]
-        const some = !allRefused && refused > 0 ? ` (${count(refused)} refused)` : ''
-        return [...parts, { t: ` ${all ? 'in all' : allRefused ? 'refused' : 'not given in full'}${some} ${when} (${plural(logged, 'dose', 'doses')} logged)` }]
-      }
-      const lately = short.some((e) => dayOf(e) >= recentIx), older = short.some((e) => dayOf(e) < recentIx)
-      const whole = `since ${say(startIx)}`
-      const parts = !lately ? shortSince(startIx, whole, false) : [...shortSince(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...shortSince(startIx, whole, true)] : [])]
-      out.push({ id: 'told_doses', classes: ['medicine'], parts: [...parts, { t: short.length === 1 ? `,${lastOf(short)}` : lastOf(short) }] })
+    // Who marked it, the owner or the photo's read, is not said: the row can't always tell.
+    for (const [id, what, on] of [['told_marked_blood', 'Blood is marked or mentioned', (e: Entry) => e.marked?.blood], ['told_marked_foreign', 'Something that may not be food is marked', (e: Entry) => e.marked?.foreign]] as const) {
+      const es = entries.filter(on)
+      if (es.length > 0) out.push({ id, classes: ['sign'], parts: [{ t: `${what} in the details of a vomit or stool you logged${last(dayOf(es[es.length - 1]))}` }] })
     }
+
+    const doseLine = (id: string, kind: 'short' | 'unmarked', mineAll: readonly Entry[]) => {
+      if (mineAll.length === 0) return
+      // One word for the whole line, or "3 refused, and 9 in all" would call 9 refused.
+      const word = kind === 'unmarked' ? 'unconfirmed' : mineAll.every((e) => e.dose!.adherence === 'refused') ? 'refused' : 'not given in full'
+      /** From a day on, beside how many were logged: few can mean few logged. */
+      const since = (a: number, when: string, all: boolean): Part[] => {
+        const mine = mineAll.filter((e) => dayOf(e) >= a), refused = mine.filter((e) => e.dose!.adherence === 'refused').length
+        const logged = entries.filter((e) => e.dose && dayOf(e) >= a).length
+        const drugKeys = [...new Set(mine.map((e) => e.dose!.drugKey))]
+        const t = all ? count(mine.length) : plural(mine.length, 'dose', 'doses')
+        // A number opens one medicine's doses: a selector over all of them is one installed phones don't know.
+        return [drugKeys.length === 1 ? { t, n: mine.length, src: doses(drugKeys[0], a, kind) } : { t },
+          { t: ` ${all ? 'in all' : word}${word === 'not given in full' && refused > 0 ? ` (${count(refused)} refused)` : ''} ${when} (${plural(logged, 'dose', 'doses')} logged)` }]
+      }
+      const lately = mineAll.some((e) => dayOf(e) >= recentIx), older = mineAll.some((e) => dayOf(e) < recentIx)
+      const whole = `since ${say(startIx)}`
+      const parts = !lately ? since(startIx, whole, false) : [...since(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...since(startIx, whole, true)] : [])]
+      out.push({ id, classes: ['medicine'], parts: [...parts, { t: mineAll.length === 1 ? `,${lastOf(mineAll)}` : lastOf(mineAll) }] })
+    }
+    doseLine('told_doses', 'short', entries.filter(isShort))
+    doseLine('told_unconfirmed', 'unmarked', entries.filter((e) => e.dose && e.dose.adherence === null))
 
     // Counted with a sign's selector, which every phone has. Classed as one too: it can be anything.
     const others = entries.filter((e) => e.type === 'other')

@@ -5,7 +5,8 @@
 // LOOKS ARE NEVER FETCHED (T-8). The `looks` table is not named in this function, and their
 // parent entry (`check_in`) is excluded in the query itself, so no row of one reaches it.
 //
-// ONLY `events.notes` IS READ. A meal's, a weigh-in's, a visit's or a trial's own notes are
+// ONLY `events.notes` IS QUOTED. What was typed on a photo's details is read too, for the word blood alone
+// (`markedOn`, CUL-3585), and no word of it leaves this file. A meal's, a weigh-in's, a visit's or a trial's own notes are
 // other fields: 137's guard can only vouch for the entry's, so no other may be quoted.
 //
 // EVERY ROW IS THE OWNER'S, CHILDREN INCLUDED (rls-privacy-reviewer pass 1, B2). RLS is off on this
@@ -22,7 +23,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from '../../../lib/freeFedIntake.ts'
-import { agedOut, drugKeyOf } from '../../../lib/recordSummaryEntries.ts'
+import { agedOut, bloodIn, drugKeyOf } from '../../../lib/recordSummaryEntries.ts'
 import { bowlFoodType, bowlOf, type MealComponentJoin } from '../_shared/mealBowl.ts'
 import { fetchAll } from '../_shared/pull.ts'
 import type { Owned } from './gate.ts'
@@ -44,6 +45,9 @@ export interface EntryRow {
   weight_checks?: One<{ pet_id: string; weight_kg: number | string }>
   medication_administrations?: One<{ pet_id: string; medication_id: string | null; medication_item_id: string | null; adherence: string | null; medication_items?: One<{ generic_name: string | null; created_by_user_id: string | null }> }>
 }
+/** What a photo of a vomit or stool showed, as it stands after the owner's edits (clinical-guardrails
+ *  Pattern 9: the fields, never the cached read). */
+interface PhotoRow { event_id: string; blood_present: string | null; stool_blood_present: string | null; foreign_material_present: string | null; foreign_material_note: string | null; description: string | null }
 interface CourseRow { id: string; medication_item_id: string | null; drug_name: string | null }
 interface BowlRow { id: string; food_item_id: string | null; active_from: string | null; active_until: string | null; created_at: string | null; ended_at: string | null }
 interface VisitRow { id: string; visited_at: string }
@@ -87,6 +91,14 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
   return e
 }
 
+/** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing. */
+export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
+  const typed = [r.description, r.foreign_material_note].some((note) => bloodIn({ type: 'vomit', note }).some((sign) => sign === 'blood' || sign === 'grounds'))
+  const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed
+  const foreign = r.foreign_material_present === 'yes'
+  return blood || foreign ? { blood, foreign } : undefined
+}
+
 /** Are these notes still on live entries of this pet, word for word? Asked before each request
  *  that carries them: an entry deleted while the model writes is not sent again. */
 export async function notesStand(admin: SupabaseClient, petId: string, quotes: readonly { event_id: string; quote: string }[]): Promise<boolean> {
@@ -105,7 +117,7 @@ export async function notesStand(admin: SupabaseClient, petId: string, quotes: r
 export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<PetRecord | null> {
   const petId = owned.petId
   try {
-    const [events, courses, bowls, visits, trials] = await Promise.all([
+    const [events, courses, bowls, visits, trials, photos] = await Promise.all([
       fetchAll<EntryRow>('events', (r) => r.id, (from, to) => admin.from('events').select(
         'id, event_type, occurred_at, notes, ' +
           'meals(pet_id, food_item_id, intake_rating, component_count, food_items(id, food_type, created_by_user_id)), ' +
@@ -124,13 +136,19 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
         .eq('pet_id', petId).is('deleted_at', null).eq('channel', 'in_clinic').order('visited_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       fetchAll<TrialRow>('diet_trials', (r) => r.id, (from, to) => admin.from('diet_trials').select('id, started_at, ended_at, completed_at, target_duration_days', { count: 'exact' })
         .eq('pet_id', petId).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
+      // Tested here and never sent, the typed words included (`Sheet.told`).
+      fetchAll<PhotoRow>('event_ai_analysis', (r) => r.event_id, (from, to) => admin.from('event_ai_analysis').select('event_id, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description', { count: 'exact' })
+        .eq('pet_id', petId).order('event_id', { ascending: false }).range(from, to)),
     ])
-    if (![events, courses, bowls, visits, trials].every((p) => p.complete)) return null
+    if (![events, courses, bowls, visits, trials, photos].every((p) => p.complete)) return null
     const byId = new Map(courses.rows.map((c) => [c.id, c]))
     const spans = parseFreeFedIntakeSpans(bowls.rows.map((b) => ({
       foodItemId: b.food_item_id, activeFrom: b.active_from, activeUntil: b.active_until, createdAt: b.created_at, endedAt: b.ended_at,
     })) as Parameters<typeof parseFreeFedIntakeSpans>[0])
     const entries = events.rows.map((r) => entryOf(r, { petId, uid: owned.uid }, byId, spans))
+    // Hung on this pet's own live entries alone: a row for any other finds nothing to hang on.
+    const marks = new Map(photos.rows.map((r) => [r.event_id, markedOn(r)]))
+    for (const e of entries) { const m = e && marks.get(e.id); if (m) e.marked = m }
     // An entry with no readable time can't be placed, so it can't be counted: not a whole record.
     if (entries.some((e) => e === null)) return null
     return {

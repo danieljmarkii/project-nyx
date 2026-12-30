@@ -22,6 +22,8 @@ export interface Entry {
   meal?: { foods: readonly { key: string; name: string | null }[]; treat: boolean; rating: string | null; freeFed: boolean };
   dose?: { drugKey: string; drug: string | null; adherence: string | null };
   kg?: number;
+  /** Marked or typed on what a photo showed. The server's alone: this phone keeps no copy of those. */
+  marked?: { blood: boolean; foreign: boolean };
 }
 
 export interface Span { from: string; to: string }
@@ -57,23 +59,32 @@ const isLeft = (e: Entry): boolean => {
   return rating !== null && RATED.has(rating) && !FINISHED.has(rating);
 };
 
-/** Refused, missed or given in part. One nobody marked is not known to be any of them. */
+/** Refused, missed or given in part. One nobody confirmed is not known to be any of them, and is said as
+ *  itself: the app leaves a dose unconfirmed when the food it was in was not finished. */
 export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== null && e.dose.adherence !== 'given';
 
 /** What an owner's note can say of blood, or of what looks like it (CUL-3585). */
 export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
-// "Bloodwork" is a test. Everything else errs toward saying it: a note this misses is one nobody hears of.
-const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp, off: readonly string[]])[] = [
-  ['blood', /blood(?!\s?work)|\bbleed|\bbled\b|\bha?emorrh|\bha?emat|\bmela?ena\b/i, []],
-  ['red', /\b(?:red(?:dish)?|pink(?:ish)?|maroon|burgundy|crimson)\b/i, ['meal', 'medication', 'weight_check', 'itch', 'lethargy']],
-  ['black', /\b(?:black(?:ish)?|tarry|tar)\b/i, ['meal', 'medication', 'weight_check']],
-  ['grounds', /\bcoffee[\s-]*grounds?\b/i, []],
+// "Bloodwork" and "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
+const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
+  ['blood', /bl(?:oo?|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|\u{1FA78}/iu],
+  ['red', /\b(?:red(?:dish)?|pink(?:ish)?|maroon|burgundy|crimson|scarlet|rust(?:y|[\s-]colou?red)?|raspberry)\b/i],
+  ['black', /\b(?:black(?:ish)?|tarry|tar)\b/i],
+  ['grounds', /\bcoffee[\s-]*(?:grounds?|colou?red)\b|\bground\s+coffee\b/i],
 ];
-/** Read off the raw note, whatever kind of entry holds it. A red ear is not blood, so a colour counts
- *  only where something came out of the pet, or where nobody knows what the entry is. */
+/** On these a colour is as likely a bowl, a pill or an ear, so it counts only beside a word for something
+ *  that came out of the pet. */
+const COLOUR_ELSEWHERE: Readonly<Record<'red' | 'black', readonly string[]>> = {
+  red: ['meal', 'medication', 'weight_check', 'itch', 'lethargy'], black: ['meal', 'medication', 'weight_check', 'itch', 'lethargy'],
+};
+const CAME_OUT = /vomit|threw|throw|puk(?:e|ing)|barf|sick|foam|froth|bile|urin|\bpee|\bwee|stool|\bpoo|diarr|discharge|spit|spat|saliva|drool|mucus|slim[ey]|liquid|phlegm|snot|\btarry\b|cough|sneez/i;
+
+/** Read off the raw note, whatever kind of entry holds it. */
 export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
-  const note = e.note?.normalize('NFKC') ?? '';
-  const said = BLOOD_WORDS.filter(([, re, off]) => !off.includes(e.type) && re.test(note)).map(([sign]) => sign);
+  // "RedStreaks" and "red_streaks" are words too.
+  const note = (e.note ?? '').normalize('NFKC').replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replace(/_/g, ' ');
+  const said = BLOOD_WORDS.filter(([sign, re]) => re.test(note) &&
+    !((sign === 'red' || sign === 'black') && COLOUR_ELSEWHERE[sign].includes(e.type) && !CAME_OUT.test(note))).map(([sign]) => sign);
   // "Bright red blood" is one thing, not two.
   return said.includes('blood') ? said.filter((sign) => sign !== 'red') : said;
 }
@@ -83,10 +94,10 @@ export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
 const CAN_BE_ORDINARY = new Set(['meal', 'medication', 'stool_normal']);
 
 /** An entry an answer written before it would hide. Only a meal, a dose or a formed stool with nothing
- *  wrong on it leaves the words standing, so a kind added later takes them down until somebody says
+ *  wrong on it, and no dose in doubt, leaves the words standing, so a kind added later takes them down until somebody says
  *  otherwise (CUL-3585). */
 export function takesDown(e: Entry): boolean {
-  return !CAN_BE_ORDINARY.has(e.type) || isLeft(e) || isShort(e) || bloodIn(e).length > 0;
+  return !CAN_BE_ORDINARY.has(e.type) || isLeft(e) || (!!e.dose && e.dose.adherence !== 'given') || bloodIn(e).length > 0 || !!e.marked;
 }
 
 /** A meal, whatever was eaten of it. Treats alone are not one. */

@@ -274,6 +274,8 @@ Deno.test('the exact columns read, so a new one is argued here', async () => {
     'medication_administrations!medication_administrations_event_id_fkey(pet_id, medication_id, medication_item_id, adherence, medication_items(generic_name, created_by_user_id))',
     'id, notes',
   ])
+  // Tested here and never sent (CUL-3585).
+  assertEquals(cols('event_ai_analysis'), ['event_id, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description'])
   assertEquals(['medications', 'feeding_arrangements', 'vet_visits', 'diet_trials', 'ai_signals', 'pets'].map(cols), [
     ['id, medication_item_id, drug_name'], ['id, food_item_id, active_from, active_until, created_at, ended_at'], ['id, visited_at'],
     ['id, started_at, ended_at, completed_at, target_duration_days'], ['findings, expires_at, generated_at'], ['id, user_id, name, sex'],
@@ -788,8 +790,40 @@ Deno.test('CUL-3585: whatever the model writes, a dose refused, an entry under O
   const said = (r.body.answer as { summary: { t: string }[][] }).summary.map((l) => l.map((x) => x.t).join('')).join(' ')
   for (const line of ['Your notes mention blood (last on Dec 13).', '1 dose refused from Dec 8 to 21 (1 dose logged), on Dec 18.', '1 entry under Other on Dec 12. AI doesn’t read it.']) assert(said.includes(line), said)
   // An edit to any of the three is an edit to what the answer rests on.
-  mine(s).find((e) => e.event_type === 'other')!.deleted_at = 'x'
-  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'facts_changed' })
+  const edits: ((s: State) => void)[] = [
+    (x) => { mine(x).find((e) => e.event_type === 'other')!.deleted_at = 'x' },
+    (x) => { mine(x).find((e) => String(e.notes).includes('red blood'))!.notes = 'Yellow' },
+    (x) => { (mine(x).find((e) => e.event_type === 'medication')!.medication_administrations as Row[])[0].adherence = 'given' },
+  ]
+  for (const edit of edits) {
+    const again = structuredClone({ ...s, look: undefined, fail: undefined }) as unknown as State
+    again.look = s.look
+    again.fail = new Set()
+    edit(again)
+    assertEquals((await ask(again, 'read')).body, { ok: false, reason: 'facts_changed' })
+  }
+})
+})
+
+Deno.test('CUL-3585, pass 1, B6: blood or foreign material marked on a vomit or stool is on the page, from this pet’s own live entries alone, and is not sent', async () => {
+  const row = (s: State, over: Row): Row => ({ pet_id: PET, event_id: mine(s).find((e) => e.event_type === 'vomit')!.id, blood_present: null, stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null, ...over })
+  const page = async (over: (s: State) => Row): Promise<string> => {
+    const s = scene()
+    s.tables.event_ai_analysis = [over(s)]
+    assertEquals((await ask(s, 'write')).body.ok, true)
+    for (const x of s.sent) for (const word of ['PLANTED', 'in the details of']) assert(!x.body.includes(word), `${word} was sent`)
+    return JSON.stringify((await ask(s, 'read')).body.answer)
+  }
+  const blood = 'Blood is marked or mentioned in the details of a vomit or stool you logged'
+  for (const over of [{ blood_present: 'fresh_red' }, { blood_present: 'coffee_ground' }, { stool_blood_present: 'yes' }, { description: 'PLANTED streaks of blood' }, { foreign_material_note: 'PLANTED bloody string' }]) assert((await page((s) => row(s, over))).includes(blood), JSON.stringify(over))
+  assert((await page((s) => row(s, { foreign_material_present: 'yes' }))).includes('Something that may not be food is marked in the details'))
+  for (const over of [{ blood_present: 'none_visible', stool_blood_present: 'no', foreign_material_present: 'unsure', description: 'PLANTED yellow' }, { pet_id: OTHERS_PET, blood_present: 'fresh_red' }, { event_id: 'gone-1', blood_present: 'fresh_red' }]) assert(!(await page((s) => row(s, over))).includes('in the details of'), JSON.stringify(over))
+  // Marked later: the stored answer is no longer what the record says. Unread, there is none.
+  const s = await written()
+  s.tables.event_ai_analysis = [row(s, { blood_present: 'fresh_red' })]
+  assertEquals((await ask(s, 'read')).body.reason, 'facts_changed')
+  const f = scene(undefined, { fail: new Set(['event_ai_analysis']) })
+  assertEquals([(await ask(f, 'write')).body.reason, f.sent.length], ['record_incomplete', 0])
 })
 
 Deno.test('CUL-3585, 4: no count of vomits reaches the writer beside a cat that vomited after refusing, or a cough card that names vomiting', async () => {
