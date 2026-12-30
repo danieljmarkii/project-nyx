@@ -1100,14 +1100,12 @@ function addWarnings(petId: string, row: SignalCacheRow | null, asked: number): 
 }
 
 /** True when the clock will turn the held card into a call before `fresh`, the same warning, becomes
- *  one: a cat's day without a good meal, counted from an earlier meal. Not when `fresh` already asks for
- *  more. */
+ *  one: a cat's day without a good meal, counted from an earlier meal. */
 function callsBefore(held: CachedFinding, fresh: CachedFinding, row: SignalCacheRow): boolean {
   if (held.finding.type !== 'intake_decline' || findingIdentity(held.finding) !== findingIdentity(fresh.finding)) return false;
   const turns = Date.parse(held.finding.lastGoodMealIso ?? '') + NO_GOOD_MEAL_HOURS * 3_600_000;
   const ask = (f: CachedFinding, ms: number) => rowAsk({ ...row, findingsUnreadable: undefined, findings: [f] }, ms);
-  const now = Date.now();
-  return Number.isFinite(turns) && ask(fresh, now) >= ask(held, now) && ask(fresh, turns) > ask(held, turns);
+  return Number.isFinite(turns) && ask(fresh, turns) > ask(held, turns);
 }
 
 function keep(petId: string, next: SignalInHand): void {
