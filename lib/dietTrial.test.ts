@@ -2497,6 +2497,9 @@ describe('B-530 — the copy never names a diet the app could not identify', () 
     expect(note).not.toMatch(/A diet Miso isn’t eating/);
     // The narrow form is unchanged, and is still the default.
     expect(trialViabilityNote('Miso', 'cat')).toMatch(/A diet Miso isn’t eating/);
+    // CUL-3546: any species but a dog escalates here too, and only a cat is called one.
+    expect(trialViabilityNote('Pip', 'other', 'meal_record')).toContain('a pet that isn’t eating what’s put down needs a call today');
+    expect(trialViabilityNote('Rex', 'dog', 'meal_record')).toContain('it’s worth a call to your vet, whatever');
   });
 });
 

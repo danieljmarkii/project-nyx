@@ -551,10 +551,10 @@ export function loudestAsk(lines: readonly TrialCardLine[]): TrialVetAsk | null 
  * What both refusal notes ask (CUL-3515): `pastRefusalNote` below, and `trialViabilityNote`, whose
  * file the Edge Functions ship, so its words are held to this by `trialRecheck.test.ts` instead.
  * The past note's call is conditional ("if she still isn't eating"), and the condition may be true
- * now, so a cat's is a call there too.
+ * now, so it is a call there too. Any species but a dog calls, as `trialDeclineVet` has it (CUL-3546).
  */
 export function trialRefusalAsk(species: TrialSpecies): TrialVetAsk {
-  return species === 'cat' ? 'call' : 'asks';
+  return species === 'dog' ? 'asks' : 'call';
 }
 
 /** Actions are declared by the model but rendered ONLY when the surface passes a
@@ -1139,7 +1139,7 @@ export function pastRefusalNote(
 ): string {
   const call =
     trialRefusalAsk(species) === 'call'
-      ? 'a cat that isn’t eating needs a call today, whatever the trial is doing'
+      ? `a ${species === 'cat' ? 'cat' : 'pet'} that isn’t eating needs a call today, whatever the trial is doing`
       : 'it’s worth a call to your vet';
   const tail = ' Rating the next few meals tells Culprit. Culprit isn’t reading this trial as a clean run.';
   if (population === 'meal_record') {
