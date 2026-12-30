@@ -23,7 +23,9 @@
 //              rest" (rule 4, and rule 2's other face: an omission can comfort too).
 //   length     bounds on every list.
 //   drawn      the finished text goes through the lead's checker against the facts it cites, so a
-//              fault in the drawing itself can't print a number no fact holds.
+//              fault in the drawing itself can't print a number no fact holds. The pet's name is
+//              never part of what is read, and never vouches for a number, a date, a food or a
+//              medicine: it can be a month, a number or a food itself (CUL-3513).
 //
 // CODE ADDS THE CAUSE LINE. Wherever a food, medicine or trial stands in one block with a sign,
 // the fixed sentence is appended here. The model is not asked for it and can't leave it out.
@@ -83,11 +85,15 @@ export function leadIssues(words: string): string[] {
   return out
 }
 
+const BAR = ' | '
+/** A fact as both sides of the lead's checker read it: the same string in the sentence and in the fact. */
+const barred = (f: Fact): string => `${BAR}${textOf(f)}${BAR}`
+
 interface Sentence {
   segs: Seg[]
   facts: Fact[]
-  /** The same text with a bar either side of each fact. The lead's date reader would otherwise
-   *  run "Dec 8 to 21, and 16 before" into one list of days. */
+  /** The same text with a bar either side of each fact, and a bar for the pet's name. The lead's date
+   *  reader would otherwise run "Dec 8 to 21, and 16 before" into one list of days. */
   marked: string
 }
 
@@ -126,18 +132,28 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
 
   const segs: Seg[] = []
   let marked = ''
-  const put = (t: string) => { if (t !== '') segs.push({ t }); marked += t }
+  // The line as printed but for bars round the name, to tell a date the name completes.
+  let apart = ''
+  const put = (t: string) => { if (t !== '') segs.push({ t }); marked += t; apart += t }
   let at = 0
   for (const m of text.matchAll(SLOT)) {
     put(text.slice(at, m.index).replace(/'/g, '’'))
-    if (m[1] === 'pet') put(sheet.petName)
-    else {
-      for (const p of byId.get(m[1])!.parts) segs.push({ t: p.t, ...(p.src ? { fact: m[1], src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })
-      marked += ` | ${byId.get(m[1])!.parts.map((p) => p.t).join('')} | `
+    if (m[1] === 'pet') {
+      segs.push({ t: sheet.petName })
+      marked += BAR
+      apart += `${BAR}${sheet.petName}${BAR}`
+    } else {
+      const f = byId.get(m[1])!
+      for (const p of f.parts) segs.push({ t: p.t, ...(p.src ? { fact: m[1], src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })
+      marked += barred(f)
+      apart += textOf(f)
     }
     at = m.index + m[0].length
   }
   put(text.slice(at).replace(/'/g, '’'))
+  // "May 2 vomits", or "Dec 8 to 21 May had": an owner reads a day nobody logged.
+  const datesIn = (t: string) => extractDates(t, sheet.today.slice(0, 4))[0].join()
+  if (datesIn(drawn(segs)) !== datesIn(apart)) { fail('{pet} reads as part of a date beside that fact. Put a word or a comma between them'); return null }
   segs[0] = { ...segs[0], t: segs[0].t.charAt(0).toUpperCase() + segs[0].t.slice(1) }
   return { segs, facts, marked }
 }
@@ -150,7 +166,7 @@ export function drawnIssues(sheet: Sheet, sentences: readonly { marked: string; 
   if (sentences.length === 0) return []
   const used = [...new Set(sentences.flatMap((s) => s.facts))]
   const r = verifyBakeoff(
-    { facts: used.map((f) => ({ id: f.id, text: `${textOf(f)} ${sheet.petName}` })), year: Number(sheet.today.slice(0, 4)) },
+    { facts: used.map((f) => ({ id: f.id, text: barred(f) })), year: Number(sheet.today.slice(0, 4)) },
     { sentences: sentences.map((s) => ({ text: s.marked, cites: s.facts.map((f) => f.id) })) },
     { minSentences: 0, maxSentences: 999, maxWordsPerSentence: 999 },
   )
