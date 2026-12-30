@@ -137,7 +137,7 @@ const MARKER = { raisedAgainAt: new Date(NOW_MS - 5 * DAY).toISOString(), raised
 
 // Adversarial pass 1, B1 and B2: the return itself can begin during a failed read. A dog coughs every
 // three days and vomits now and then; the next vomit makes the vomiting chronic too, which brings the
-// answered cough back. The record does not replay that return for an answer still standing. With a vomit
+// answered cough back. That return is not replayed for an answer still standing, only by the full run after a failed read. With a vomit
 // in the record a failed read vouches for no answer on the cough, so a second one, which rewrites the row
 // after the owner answers, lapses that answer too and the cough asks again.
 const PAIR_VOMITS = [-20, -16, -12, -9, -6]
@@ -258,6 +258,25 @@ Deno.test('CUL-3569: the return is dated on the day the other sign turned, howev
   const care = cough.finding.careState as Loose
   assertEquals([care.state, care.raisedAgainOn], ['raised_again', dayKey(pairDay(3))])
   assertStrictEquals(/^Back since Sep 13\./.test(cough.text), true, cough.text)
+})
+
+Deno.test('CUL-3569: an answer a trial was covering when the other sign turned comes back when the trial ends, not before', () => {
+  const first = about('first', 0, 0.1)
+  const trial: AckFact = { ...about('trial', 1, 1.1), source: 'vet_started_trial', visit: null, trial: { startedOn: dayKey(pairDay(1)), endedOn: dayKey(pairDay(5)), initialTargetDays: 56 } }
+  const row = rowOf(pairGo(ON, rowOf(pairGo(ON, null, 0, [], null), pairDay(0)), 1, [first], null), pairDay(1), ON)
+  const failed = rowOf(pairGo(UNREAD, row, 8, [], 3), pairDay(8))
+  const care = coughOf(pairGo(ON, failed, 9, [first, trial], 3)).finding.careState as Loose
+  assertStrictEquals(String(care.raisedAgainOn) > dayKey(pairDay(4)), true, `marked on ${care.raisedAgainOn}, while the trial still covered it`)
+})
+
+Deno.test('CUL-3569: a card carried beside one this run vouched for does not take the vouch back', () => {
+  // Loose stools, so no pair: the ongoing card is found again and the getting-worse one is carried.
+  const rows = { ...COURSE, symptoms: COURSE.symptoms.map((e) => ({ ...e, event_type: 'diarrhea' })) } as SignalRows
+  const found = rowOf(go({ rows, flags: OFF, prior: null }), NOW_MS - HOUR)
+  const worse = { rank: 9, text: 'x', finding: { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'diarrhea', currentCount: 6, priorCount: 2, currentDays: 5, priorDays: 2, trigger: 'more_episodes', tier: 'standard', windowDays: 7 } }
+  const prior = withCare({ ...found, findings: [...(found.findings as unknown[]), worse] }, {})
+  const cards = concernsOf(go({ rows, flags: UNREAD, prior, incomplete: true }))
+  assertEquals(cards.map((e) => [e.finding.type, e.finding.careCarry]), [['symptom_chronicity', { lapsed: [], reason: null }], ['symptom_worsening', undefined]])
 })
 
 Deno.test('CUL-3569: an incomplete read between two failed ones hands on that the cough was followed', () => {

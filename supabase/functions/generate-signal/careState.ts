@@ -42,7 +42,8 @@
 // (CUL-1600, ruling B: `rebuiltMarker`) and a run that skips the step stamps the prior marker on
 // its concern cards, but the replay cannot see the cough/vomit pair (it reads the lane as it
 // stands now) or an answer whose reference left the read; those hold only while a prior row
-// carries them. A re-raise from before the concern left the set and came back within one course
+// carries them. (The full run after a failed flag read is the exception: it does replay the pair,
+// CUL-3569.) A re-raise from before the concern left the set and came back within one course
 // is rebuilt too (louder). The D4 lapse list lives in the cache row; a prior row the shell could
 // not read lapses every answer written before the run (CUL-1663, ruled expire: the owner answers
 // once more), and so does a missing row, or one whose findings say nothing (CUL-1667, ruled A). A run that
@@ -1146,7 +1147,8 @@ function pairInputs(sign: SymptomType, ack: AckFact, args: CareStateArgs, chroni
 
 const NO_PAIR = { pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStartMs: null } as const
 
-/** CUL-2964: the most evenings a taken-back answer's pair replay asks the record about, per run. */
+/** CUL-2964: the most evenings a taken-back answer's pair replay asks the record about, per run. The
+ *  replay after a failed flag read (CUL-3569) has its own walk of the same length, one for the sign. */
 // The step's own four-week horizon: one detection run per evening, ~4 to 17 ms each measured
 // (adversarial pass 2, #D), so a sign's walk stays well inside the function's 2 s CPU limit.
 export const TAKE_BACK_PROBE_CAP = 28

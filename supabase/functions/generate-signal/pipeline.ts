@@ -1021,8 +1021,8 @@ export function runSignalPipeline(
   // show nothing was missed. Elsewhere the answers lapse and the card asks again, as before the carry.
   //   • The concern stayed: this run detected on the default config, whose ④ fires sooner than EN-11's,
   //     so EN-11's config has to hold the concern too.
-  //   • No return hides behind it: the cough and vomit pair's is the one the record does not replay, and
-  //     a later run may be first to see it, so a whole read has to hold no log of the other sign at all.
+  //   • No return hides behind it: the cough and vomit pair's is not replayed for an answer that stands,
+  //     and a later run may be first to see it, so a whole read has to hold no log of the other sign at all.
   // (The latch is louder, so it needs neither test.)
   if (priorCarry && priorCarry.size > 0 && !engineFlags.readOk) {
     const heldEitherWay = new Set(detectWith(en11Config).map((r) => concernSignOf(r.finding)))
