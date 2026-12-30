@@ -1,0 +1,156 @@
+// CUL-3599: a saved trial card with a damaged number keeps its place, says no number nobody checked,
+// and costs nothing beside it. A fall is never let through beside a mask for want of a number.
+const mockGetAllAsync = jest.fn(async (..._a: unknown[]): Promise<unknown[]> => []);
+jest.mock('./db', () => ({ getDb: () => ({ getAllAsync: (...a: unknown[]) => mockGetAllAsync(...a) }) }));
+jest.mock('./supabase', () => ({ supabase: { from: jest.fn() } }));
+const mockRow = jest.fn();
+jest.mock('./signal', () => ({
+  ...jest.requireActual('./signal'),
+  readSignalCacheOrLast: async () => ({ row: mockRow(), lastWord: true, fromLast: false }),
+}));
+jest.mock('./dietTrialFacts', () => ({
+  loadTrialPredicateFacts: jest.fn(async () => null),
+  loadDietTrialFacts: jest.fn(async () => ({ trial: null, nowMs: Date.now(), petName: 'Nyx', species: 'cat', petObjectPronoun: 'her', otherPetNames: [] })),
+  readIntakeDecline: jest.fn(async () => []),
+}));
+
+import type { MaskCourse } from './maskingSpans';
+import { findingMaskVerdict, maskSignalRows, riseKeptSentence, screenMaskingOf, unreadableMasking, type MaskingRecord } from './screenMasking';
+import type { CachedFinding, TrialResponseFinding } from './signal';
+import { evidenceText } from './signalCopy';
+import { readEntries } from './signalEntry';
+import { signalHomeLine, trialSoFarClause } from './signalHomeLine';
+import { loadSignalScreen, setAsideLines } from './signalScreen';
+import { signalTitle } from './signalTitle';
+import { usePetStore } from '../store/petStore';
+import { toLocalDayKey } from './utils';
+
+const TODAY = '2026-09-30';
+const course = (startedOn: string, endedOn: string | null = null): MaskCourse => ({ drugLabel: 'Cerenia', names: [], startedOn, endedOn, status: endedOn ? 'completed' : 'active' });
+const ON_NOW = course('2026-07-20');
+const LONG_AGO = course('2020-01-01', '2020-01-05');
+const masked = (courses: MaskCourse[]) => screenMaskingOf({ sign: 'vomit', signWord: 'vomiting', courses, visitsOn: [], today: TODAY });
+
+const trial = (over: Record<string, unknown> = {}): TrialResponseFinding =>
+  ({
+    type: 'trial_response', priorityClass: 'insight', trialDayNumber: 30, targetDurationDays: 56, trialLoggedDays: 28, baselineLoggedDays: 40, baselineWindowDays: 49,
+    pooledTrialCount: 6, pooledBaselineCount: 0, rapid: { trial: 0, baseline: 0 }, long: { trial: 0, baseline: 0 }, rapidWindowMinutes: 30, longGapHours: 6,
+    treatShare: { trial: null, baseline: null }, mealsPerDay: { trial: null, baseline: null }, comparisonDirection: 'more_during_trial', trialWindowDays: 30, ...over,
+  }) as TrialResponseFinding;
+const fall = (over: Record<string, unknown> = {}) => trial({ comparisonDirection: 'fewer_during_trial', pooledTrialCount: 1, pooledBaselineCount: 12, ...over });
+
+const LOST = [undefined, null, 'x', '30', {}, [], true, NaN, Infinity, -5, 2.5, 1_000_000, 1e12, 1e18];
+const NUMBERS = ['trialDayNumber', 'baselineWindowDays', 'pooledTrialCount', 'pooledBaselineCount'] as const;
+const damage = NUMBERS.flatMap((field) => LOST.map((v) => [field, v] as const));
+const BROKEN = /undefined|null|NaN|object|Infinity|-5|2\.5|1000000|1e\+?|\bx\b/;
+const verdict = (f: CachedFinding['finding'], courses: MaskCourse[] = [ON_NOW]) => findingMaskVerdict(f, masked(courses), TODAY, TODAY).mode;
+
+describe('one lost number', () => {
+  it.each(damage)('%s is %p: the rise is kept, its words hold no lost number, and a fall is set aside', (field, v) => {
+    const rise = trial({ [field]: v });
+    for (const m of [null, masked([]), masked([ON_NOW]), masked([LONG_AGO]), unreadableMasking('vomit', 'vomiting')]) {
+      expect(['show', 'rise_kept']).toContain(findingMaskVerdict(rise, m, TODAY, TODAY).mode);
+    }
+    expect(verdict(rise)).toBe('rise_kept');
+    expect(verdict(fall({ [field]: v }))).toBe('set_aside');
+    // No mask, nothing hidden: the fall is as it was.
+    expect(findingMaskVerdict(fall({ [field]: v }), null, TODAY, TODAY).mode).toBe('show');
+
+    const said = [riseKeptSentence(rise, 'vomiting'), trialSoFarClause(rise), signalTitle(rise, null), JSON.stringify(Object.values(signalHomeLine(rise, null) ?? {}).filter(Boolean)), evidenceText(rise, 'Nyx')];
+    for (const words of said) expect(words).not.toMatch(BROKEN);
+  });
+
+  it.each(LOST)('a direction that is %p may be a fall, so with a number lost too it is set aside', (comparisonDirection) => {
+    expect(verdict(trial({ comparisonDirection, trialDayNumber: null }))).toBe('set_aside');
+  });
+
+  it('a lost target leaves the day, and a lost day leaves the trial', () => {
+    expect(signalTitle(trial(), null)).toBe('Diet trial, day 30 of 56');
+    for (const v of LOST) {
+      expect(signalTitle(trial({ targetDurationDays: v }), null)).toBe('Diet trial, day 30');
+      expect(signalTitle(trial({ trialDayNumber: v }), null)).toBe('Diet trial');
+    }
+  });
+});
+
+describe('what the kept rise says', () => {
+  const REST = "The weeks before the trial aren't compared here.";
+  it.each([
+    [{}, `6 episodes of vomiting in the trial's 30 days. ${REST}`],
+    [{ trialDayNumber: null }, `6 episodes of vomiting in the trial. ${REST}`],
+    [{ pooledTrialCount: 'x' }, `Vomiting was logged in the trial's 30 days, but how many times couldn't be read. ${REST}`],
+    [{ pooledTrialCount: 'x', trialDayNumber: 1e12 }, `Vomiting was logged in the trial, but how many times couldn't be read. ${REST}`],
+    // Nothing rises to none: the zero is the damaged number, and it is never said over a rise.
+    [{ pooledTrialCount: 0 }, `Vomiting was logged in the trial's 30 days, but how many times couldn't be read. ${REST}`],
+  ])('%p', (over, words) => {
+    expect(verdict(trial(over))).toBe('rise_kept');
+    expect(riseKeptSentence(trial(over), 'vomiting')).toBe(words);
+  });
+
+  it('an earlier count that was read and is not none stays beside it', () => {
+    expect(verdict(trial({ trialDayNumber: null, pooledBaselineCount: 2 }))).toBe('show');
+  });
+
+  it('Home says the trial’s count alone, and half of a fall is not said', () => {
+    expect(signalHomeLine(trial({ baselineWindowDays: null }), null)?.count).toBe('6 episodes of vomiting in the trial');
+    expect(signalHomeLine(trial({ pooledTrialCount: null }), null)?.count).toBeNull();
+    expect(signalHomeLine(fall({ pooledBaselineCount: null, pooledTrialCount: 0 }), null)?.count).toBeNull();
+    expect(signalHomeLine(trial(), null)?.count).toBe('6 episodes of vomiting in the trial, 0 in the 49 days before, a longer stretch');
+  });
+});
+
+describe('a calm card whose window was lost', () => {
+  const reflection = (over: object) => ({ type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 1, priorCount: 5, direction: 'improving', windowDays: 7, ...over }) as CachedFinding['finding'];
+  const stoodDown = (recencyDays: unknown) => ({ type: 'stood_down', priorityClass: 'insight', symptomType: 'vomit', recencyDays }) as CachedFinding['finding'];
+  it.each(LOST)('%p: set aside beside a span, never thrown', (v) => {
+    for (const f of [reflection({ windowDays: v }), reflection({ currentCount: v }), reflection({ priorCount: v }), stoodDown(v)]) {
+      expect(verdict(f)).toBe('set_aside');
+      expect(findingMaskVerdict(f, null, TODAY, TODAY).mode).toBe('show');
+    }
+  });
+
+  it('the screen names the drug that covers today, or says it could not read the card', () => {
+    const f = fall({ trialDayNumber: null });
+    const lines = (courses: MaskCourse[]) => { const m = masked(courses); return setAsideLines(m, 'Nyx', f, findingMaskVerdict(f, m, TODAY, TODAY)); };
+    expect(lines([ON_NOW])[0]).toBe('Cerenia from Jul 20 can hide vomiting.');
+    expect(lines([LONG_AGO])).toEqual(["Part of this couldn't be read, so it is set aside for now.", "If you're worried about Nyx, your vet is the best call."]);
+  });
+});
+
+it('a stamp that is no day places the card from today', () => {
+  expect(findingMaskVerdict(fall(), masked([ON_NOW]), TODAY, 'NaN-NaN-NaN').mode).toBe('set_aside');
+});
+
+describe('the list on the page before a visit', () => {
+  const record: MaskingRecord = { courses: [ON_NOW], visitsOn: [] };
+  const warning = { rank: 0, text: 'Itching for weeks.', finding: { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'itch', tier: 'standard', episodeCount: 9, activeWeeks: 5, windowDays: 56 } } as unknown as CachedFinding;
+  it.each(damage)('%s is %p: the warning beside it stays, the rise stays, the fall does not come back', (field, v) => {
+    const saved = [warning, { rank: 1, text: 'ROSE', finding: trial({ [field]: v }) }, { rank: 2, text: 'FELL', finding: fall({ [field]: v }) }];
+    const read = readEntries(saved).findings;
+    const texts = maskSignalRows(read, record, (f) => (f.type === 'trial_response' ? 'vomit' : null), () => 'vomiting', TODAY, TODAY).map((r) => r.text);
+    expect(texts).toEqual(['Itching for weeks.', riseKeptSentence(trial({ [field]: v }), 'vomiting')]);
+  });
+});
+
+describe('the rise’s own screen', () => {
+  const nowMs = Date.now();
+  const open = (finding: TrialResponseFinding, engineFlags: string[] | null) => {
+    mockRow.mockReturnValue({ findings: [{ rank: 0, text: 'ROSE', finding }], engineFlags, generatedAt: new Date(nowMs).toISOString(), isBuilding: false });
+    return loadSignalScreen('pet-1', 'trial_response', nowMs);
+  };
+  beforeEach(() => {
+    usePetStore.setState({ pets: [{ id: 'pet-1', name: 'Nyx', species: 'cat', sex: 'female' }] as never });
+    const started_at = toLocalDayKey(new Date(nowMs - 60 * 86_400_000));
+    mockGetAllAsync.mockImplementation(async (sql: unknown) => (/FROM medications/.test(String(sql)) ? [{ drug_name: 'Cerenia', started_at, ended_at: null, status: 'active', generic_name: null, brand_name: null }] : []));
+  });
+
+  it.each(damage)('%s is %p: it opens, masked or not', async (field, v) => {
+    const finding = trial({ [field]: v, trialWindowDays: v });
+    const plain = await open(finding, null);
+    expect(plain.status).toBe('ready');
+    if (plain.status === 'ready') expect(plain.model.title).not.toMatch(BROKEN);
+    const beside = await open(finding, ['engines_v3_en10']);
+    expect(beside.status).toBe('set_aside');
+    if (beside.status === 'set_aside') expect(beside.lines).toContain(riseKeptSentence(finding, 'vomiting'));
+  });
+});

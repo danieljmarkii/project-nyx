@@ -1753,6 +1753,8 @@ export function setAsideLines(m: ScreenMasking, petName: string, finding: Cached
     // zero beside it does not.
     return [...lead, riseKeptSentence(finding, m.signWord), vet];
   }
+  // No drug or visit is named only where a damaged card could not be placed beside one (CUL-3599).
+  if (!named) return [`Part of this couldn't be read, so it is set aside for now.`, vet];
   const why =
     finding.type === 'stood_down'
       ? `A quiet stretch beside it isn't a sign ${petName}'s ${m.signWord} has settled, so this is set aside for now.`

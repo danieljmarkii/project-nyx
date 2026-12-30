@@ -12,6 +12,7 @@ import { trialResponseLineCompares, trialResponseSoFarLine } from './dietTrialCa
 import type { TrialResponseCounts } from './trialResponseCounts';
 import { readVisitDaysBefore } from './visitWindow';
 import type { CachedFinding, TrialResponseFinding } from './signal';
+import { daysOf, episodesOf, isTrialRise, trialNumbersOf } from './trialNumbers';
 import { dayKeyFromIndex, formatCalendarDate, localDayIndexOf } from './utils';
 
 // No zero beside a masking drug or a recent visit, on the screens around EN-10's lines
@@ -89,6 +90,11 @@ export function screenMaskingOf(input: {
 /** The masking when the record could not be read: every window masked. */
 export function unreadableMasking(sign: MaskSign, signWord: string): ScreenMasking {
   return { sign, signWord, spans: [], unreadable: true };
+}
+
+/** Whether a window whose days cannot be placed may touch a span: any span at all may be the one. */
+function mayTouch(m: ScreenMasking | null): boolean {
+  return m !== null && (m.unreadable || m.spans.length > 0);
 }
 
 /** Whether the window [fromKey, toKey] (inclusive day keys) touches a span. */
@@ -388,7 +394,8 @@ export interface FindingMaskVerdict {
    *  trial pair that ROSE over a baseline zero a span touches, whose trial count must still reach
    *  the reader (D2: a rise always shows) without the zero beside it. */
   mode: 'show' | 'set_aside' | 'rise_kept';
-  /** The days the finding's sentence counted, earliest to today: what the set-aside names. */
+  /** The days the finding's sentence counted, earliest to today: what the set-aside names. Where a
+   *  damaged card's days cannot be placed, only the ones that can be: today, or the trial's own. */
   fromKey: string;
   toKey: string;
 }
@@ -406,6 +413,9 @@ export interface FindingMaskVerdict {
  * yesterday says "day 29", and placing it from today shifts every window a day late (the second
  * adversarial pass). With no date, a day of slack widens each window toward the past.
  * `m` is the masking for the finding's own sign. Everything else carries no compare of its own.
+ *
+ * NEVER THROWS (CUL-3599): one damaged number took down every row beside it. A number that cannot be
+ * read is unknown, and unknown keeps a RISE and never lets a fall through beside a span.
  */
 export function findingMaskVerdict(
   finding: CachedFinding['finding'],
@@ -413,27 +423,33 @@ export function findingMaskVerdict(
   todayKey: string,
   generatedOn: string | null,
 ): FindingMaskVerdict {
-  const anchor = generatedOn ?? todayKey;
-  const slack = generatedOn ? 0 : 1;
+  const placedOn = generatedOn !== null && localDayIndexOf(generatedOn) !== null ? generatedOn : null;
+  const anchor = placedOn ?? todayKey;
+  const slack = placedOn ? 0 : 1;
   const show = (fromKey: string): FindingMaskVerdict => ({ mode: 'show', fromKey, toKey: todayKey });
   if (finding.type === 'trial_response') {
-    const start = indexOfKey(anchor) - Math.max(1, Math.floor(finding.trialDayNumber)) + 1;
-    const baseFrom = dayKeyFromIndex(start - finding.baselineWindowDays - slack);
+    const { day, baselineDays, trial, baseline } = trialNumbersOf(finding);
+    if (day === null || baselineDays === null || trial === null || baseline === null) {
+      return damagedTrialVerdict(finding, m, todayKey, indexOfKey(anchor), slack);
+    }
+    const start = indexOfKey(anchor) - day + 1;
+    const baseFrom = dayKeyFromIndex(start - baselineDays - slack);
     const verdict = (mode: FindingMaskVerdict['mode']): FindingMaskVerdict => ({ mode, fromKey: baseFrom, toKey: todayKey });
     if (!m) return verdict('show');
     const trialTouched = touches(m, dayKeyFromIndex(start - slack), todayKey);
     const baseTouched = touches(m, baseFrom, dayKeyFromIndex(start - 1));
     if (trialTouched) {
-      if (finding.pooledTrialCount === 0) return verdict('set_aside');
-      const trialRate = finding.pooledTrialCount / Math.max(1, finding.trialDayNumber);
-      const baseRate = finding.pooledBaselineCount / Math.max(1, finding.baselineWindowDays);
-      if (trialRate < baseRate) return verdict('set_aside');
+      if (trial === 0) return verdict('set_aside');
+      if (trial / day < baseline / baselineDays) return verdict('set_aside');
     }
-    if (baseTouched && finding.pooledBaselineCount === 0) return verdict(finding.pooledTrialCount > 0 ? 'rise_kept' : 'set_aside');
+    if (baseTouched && baseline === 0) return verdict(trial > 0 ? 'rise_kept' : 'set_aside');
     return verdict('show');
   }
   if (finding.type === 'reflection') {
-    const w = Math.max(1, Math.floor(finding.windowDays));
+    const w = daysOf(finding.windowDays);
+    if (w === null || episodesOf(finding.currentCount) === null || episodesOf(finding.priorCount) === null) {
+      return { mode: mayTouch(m) ? 'set_aside' : 'show', fromKey: todayKey, toKey: todayKey };
+    }
     const recent = { fromKey: keyMinus(anchor, w + 1), toKey: todayKey, count: finding.currentCount };
     const prior = { fromKey: keyMinus(anchor, 2 * w + 1 + slack), toKey: keyMinus(anchor, w - 1), count: finding.priorCount };
     if (!m) return show(prior.fromKey);
@@ -448,10 +464,36 @@ export function findingMaskVerdict(
     return { mode: mode === 'show' ? 'show' : 'set_aside', fromKey: prior.fromKey, toKey: todayKey };
   }
   if (finding.type === 'stood_down') {
-    const from = keyMinus(anchor, Math.max(1, Math.floor(finding.recencyDays)) + slack);
+    const quiet = daysOf(finding.recencyDays);
+    if (quiet === null) return { mode: mayTouch(m) ? 'set_aside' : 'show', fromKey: todayKey, toKey: todayKey };
+    const from = keyMinus(anchor, quiet + slack);
     return { mode: m && touches(m, from, todayKey) ? 'set_aside' : 'show', fromKey: from, toKey: todayKey };
   }
   return show(todayKey);
+}
+
+/**
+ * The verdict on a trial card that lost a number. A rise stays whatever was lost; what may go is the
+ * earlier weeks beside it, when a span may touch them and they may be the zero. Anything else may be
+ * a fall, so it is set aside wherever a span may touch its days.
+ */
+function damagedTrialVerdict(
+  finding: TrialResponseFinding,
+  m: ScreenMasking | null,
+  todayKey: string,
+  anchor: number,
+  slack: number,
+): FindingMaskVerdict {
+  const { day, baselineDays, baseline } = trialNumbersOf(finding);
+  const start = day === null ? null : anchor - day + 1;
+  const baseFrom = start === null || baselineDays === null ? null : dayKeyFromIndex(start - baselineDays - slack);
+  const fromKey = baseFrom ?? (start === null ? todayKey : dayKeyFromIndex(start - slack));
+  const verdict = (mode: FindingMaskVerdict['mode']): FindingMaskVerdict => ({ mode, fromKey, toKey: todayKey });
+  if (isTrialRise(finding)) {
+    const baseTouched = start === null || baseFrom === null ? mayTouch(m) : touches(m, baseFrom, dayKeyFromIndex(start - 1));
+    return verdict(baseTouched && !baseline ? 'rise_kept' : 'show');
+  }
+  return verdict((baseFrom === null ? mayTouch(m) : touches(m, baseFrom, todayKey)) ? 'set_aside' : 'show');
 }
 
 /** Whether the finding's own sentence must not be shown (Get ready drops the row). */
@@ -466,11 +508,16 @@ export function findingWithheldByMask(
 
 /** A trial pair that ROSE over a masked baseline zero, said without the zero (D2): "6 episodes
  *  of vomiting in the trial's 30 days. The weeks before the trial aren't compared here." The
- *  Signal screen's set-aside state and Get ready's row both say it in these words. */
+ *  Signal screen's set-aside state and Get ready's row both say it in these words. A number that
+ *  cannot be read is left out, never the rise (CUL-3599). */
 export function riseKeptSentence(finding: TrialResponseFinding, signWord: string): string {
-  const n = finding.pooledTrialCount;
-  const d = finding.trialDayNumber;
-  return `${n} ${n === 1 ? 'episode' : 'episodes'} of ${signWord} in the trial's ${d} ${d === 1 ? 'day' : 'days'}. The weeks before the trial aren't compared here.`;
+  const { trial: n, day: d } = trialNumbersOf(finding);
+  const when = d === null ? 'in the trial' : `in the trial's ${d} ${d === 1 ? 'day' : 'days'}`;
+  const said =
+    n === null
+      ? `${signWord[0].toUpperCase()}${signWord.slice(1)} was logged ${when}, but how many times couldn't be read`
+      : `${n} ${n === 1 ? 'episode' : 'episodes'} of ${signWord} ${when}`;
+  return `${said}. The weeks before the trial aren't compared here.`;
 }
 
 /**

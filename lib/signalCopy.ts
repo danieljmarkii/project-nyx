@@ -49,6 +49,7 @@ import { careClaimReason } from './careClaimScreens';
 import { correlationCluster } from './findingIdentity';
 import { DEFERENTIAL_ASK, FLOOR_ASK, WORD_STRIP_ASKS } from './incidentAskWords';
 import { TIER_WORDS } from './incidentTierWords';
+import { trialNumbersOf } from './trialNumbers';
 import { careStateQuietsAsk } from './careState';
 import {
   BANNER_SAFETY_PRIORITY,
@@ -58,6 +59,7 @@ import {
   intakeMeetsCatFloor,
   intakeSentenceAt,
   NO_GOOD_MEAL_CLAUSE,
+  noGoodMealChecked,
   urgencyOf,
   warningKind,
 } from './warningClock';
@@ -1201,10 +1203,9 @@ export function evidenceText(
     // trial (the RTM/confound box + the §3.4 adjacency below carry the "can't say why yet" honesty);
     // NO attribution (G1), NO syndrome (G3). The pooled counts + day-count are in the lead sentence,
     // so this adds the framing rather than repeating them.
-    const weeks = baselineWeeksOf(finding);
     return (
       `These are counts from the days you logged — during the trial, and in the ` +
-      `${weeks === 1 ? 'week' : `${weeks} weeks`} before it. A change like this is worth reviewing with your ` +
+      `${baselineWeeksWords(finding)} before it. A change like this is worth reviewing with your ` +
       `vet. It's a read of your logs, never a verdict on the trial.`
     );
   }
@@ -1235,7 +1236,9 @@ export function evidenceText(
   if (finding.trigger === 'refused_then_vomited') {
     // Only witnessed vomits count (a found pile's time is a guess), and nothing is said of the
     // nights she refused and did not vomit: ratings are exception-only, so no rate is honest.
-    const floorTail = intakeMeetsCatFloor(finding, nowMs) ? ` ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : '';
+    const floorTail = !intakeMeetsCatFloor(finding, nowMs)
+      ? ''
+      : noGoodMealChecked(finding) ? ` ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : ` ${FLOOR_ASK.imperative}`;
     return i5
       ? `${i5} Only vomiting you saw is counted, each time measured from a meal you marked Refused.${floorTail}`
       : `${petName} vomited soon after turning down a meal. That's worth mentioning to your vet.${floorTail}`;
@@ -1244,7 +1247,7 @@ export function evidenceText(
     const food = finding.refusedFoodLabel ?? 'a food they normally finish';
     // CUL-2680: the mirror of phrasing.ts's floor sentence for this trigger.
     if (intakeMeetsCatFloor(finding, nowMs)) {
-      return `${petName} just turned down ${food}, which is normally eaten, and ${NO_GOOD_MEAL_CLAUSE}. Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`;
+      return `${petName} just turned down ${food}, which is normally eaten${noGoodMealChecked(finding) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`;
     }
     return (
       `${petName} just turned down ${food}, which is normally eaten. Eating less can be an early sign ` +
@@ -1269,7 +1272,7 @@ export function evidenceText(
     // whatever the card's trigger. The mirror of phrasing.ts templateIntakeDecline.
     return (
       `${petName} has eaten less than usual for ${count(finding.daysBelowBaseline, 'day', 'days')}, ` +
-      `compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}, and ${NO_GOOD_MEAL_CLAUSE}. ` +
+      `compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}${noGoodMealChecked(finding) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. ` +
       `Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`
     );
   }
@@ -2329,8 +2332,11 @@ export function trialResponseSampleLine(_f: TrialResponseFinding): string {
 
 /** Whole weeks the baseline window spans (49d → 7), for the "N weeks before" copy. Matches the
  *  server template's `Math.max(1, Math.round(baselineWindowDays / 7))`. */
-function baselineWeeksOf(f: TrialResponseFinding): number {
-  return Math.max(1, Math.round(f.baselineWindowDays / 7));
+function baselineWeeksWords(f: TrialResponseFinding): string {
+  const { baselineDays } = trialNumbersOf(f);
+  if (baselineDays === null) return 'weeks'; // unreadable: no number is said (CUL-3599)
+  const weeks = Math.max(1, Math.round(baselineDays / 7));
+  return weeks === 1 ? 'week' : `${weeks} weeks`;
 }
 
 /** The logged-days density disclosure (§4.2) — the C5 denominators named, plus the honest caveat
@@ -2338,8 +2344,7 @@ function baselineWeeksOf(f: TrialResponseFinding): number {
  *  logging; the fewer direction is already gated server-side, §3.3). `densityComparable` absent on an
  *  old cache ⇒ treated as comparable (no caveat), matching the server's pre-gate behaviour. */
 export function trialResponseDensityLine(f: TrialResponseFinding): string {
-  const weeks = baselineWeeksOf(f);
-  const base = `Counted from the days you logged — ${count(f.trialLoggedDays, 'day', 'days')} during the trial, ${f.baselineLoggedDays} in the ${weeks === 1 ? 'week' : `${weeks} weeks`} before.`;
+  const base = `Counted from the days you logged — ${count(f.trialLoggedDays, 'day', 'days')} during the trial, ${f.baselineLoggedDays} in the ${baselineWeeksWords(f)} before.`;
   if (f.densityComparable === false) {
     return `${base} One stretch was logged more often than the other, so read the counts as a rough comparison.`;
   }

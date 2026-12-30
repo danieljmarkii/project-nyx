@@ -52,6 +52,17 @@ export const NO_GOOD_MEAL_HOURS = 24;
 export const NO_GOOD_MEAL_CLAUSE = "hasn't eaten most of any meal you rated in the last 24 hours";
 
 /**
+ * Whether anyone checked the 24 hours the clause above speaks of (CUL-3599): the engine at its run, or
+ * the clock from a last good meal that can be read. A null beside the engine's own yes or no is its
+ * answer too: no meal eaten well on the record. Otherwise the floor stands and its reason goes unsaid.
+ */
+export function noGoodMealChecked(finding: WarningFields): boolean {
+  const { lastGoodMealIso: anchor, noGoodMeal24h: ran } = finding;
+  if (ran === true || (anchor === null && ran === false)) return true;
+  return typeof anchor === 'string' && Number.isFinite(Date.parse(anchor));
+}
+
+/**
  * CUL-2680 (adversarial pass 1, F4): an intake card's SENTENCE at the moment of showing. The
  * server wrote it at its last run; a cat who crossed 24 h without a good meal since then has a
  * stored sentence that still says "a word with your vet if it carries on" while Home's own ask,
@@ -69,20 +80,24 @@ export function intakeSentenceAt(finding: WarningFields, petName: string | null 
   // the server's template already words; only a card raised by the clock is re-phrased here.
   if (intakeAllRefusedCallsToday(finding) || finding.trigger === 'sustained_refusal') return serverText;
   if (serverText.toLowerCase().includes(FLOOR_ASK.inline)) return serverText;
+  const checked = noGoodMealChecked(finding);
+  const why = checked ? `, and ${NO_GOOD_MEAL_CLAUSE}` : '';
   if (finding.trigger === 'refused_normal_food') {
     const label = finding.refusedFoodLabel;
     const food = typeof label === 'string' && label.trim() !== '' ? label : 'a food they usually finish';
-    return `${name} just turned down ${food}, which ${name} normally eats, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`;
+    return `${name} just turned down ${food}, which ${name} normally eats${why} — ${FLOOR_ASK.inline}.`;
   }
   const days = finding.daysBelowBaseline;
   if (finding.trigger === 'consecutive_low' && !intakeAllRefused(finding) && typeof days === 'number' && Number.isFinite(days)) {
     const span = days <= 1 ? 'today' : `for ${days} days`;
-    return `${name} has eaten less than usual ${span}, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`;
+    return `${name} has eaten less than usual ${span}${why} — ${FLOOR_ASK.inline}.`;
   }
   // Any other shape (the refused-then-vomited sentence, a model sentence, a trigger this build
   // does not know, a count that cannot be read): the server's words stand, and the floor follows
   // them, as phrasing.ts does for the refused-then-vomited card.
-  return `${serverText.trim()} ${name} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.`.trim();
+  const said = serverText.trim();
+  if (checked) return `${said} ${name} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.`.trim();
+  return said ? `${said} ${FLOOR_ASK.imperative}` : `${name} had something stand out in the meals you logged — ${FLOOR_ASK.inline}.`;
 }
 
 /**

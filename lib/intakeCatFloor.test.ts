@@ -156,6 +156,28 @@ describe('the card’s own sentence firms up with the clock (intakeSentenceAt, a
     expect(intakeSentenceAt({ ...stale, species: 'dog' }, 'Rex', STALE, NOW)).toBe(STALE);
   });
 
+  // CUL-3599: the call is right when the last good meal cannot be read; that nothing was eaten is not known.
+  it.each(['zz', undefined, {}, 7])('a last good meal that is %p: the call stays, and the 24 hours nobody checked go unsaid', (lastGoodMealIso) => {
+    const lost = card({ noGoodMeal24h: false, lastGoodMealIso: lastGoodMealIso as never });
+    const i5 = 'Kiki vomited soon after turning down a meal.';
+    expect(intakeSentenceAt(lost, 'Kiki', STALE, NOW)).toBe(`Kiki has eaten less than usual today — ${FLOOR_ASK.inline}.`);
+    expect(intakeSentenceAt({ ...lost, trigger: 'refused_normal_food', refusedFoodLabel: 'tuna pâté' }, 'Kiki', STALE, NOW)).toBe(`Kiki just turned down tuna pâté, which Kiki normally eats — ${FLOOR_ASK.inline}.`);
+    expect(intakeSentenceAt({ ...lost, trigger: 'refused_then_vomited' }, 'Kiki', i5, NOW)).toBe(`${i5} ${FLOOR_ASK.imperative}`);
+    expect(intakeSentenceAt({ ...lost, trigger: undefined }, 'Kiki', '', NOW)).toBe(`Kiki had something stand out in the meals you logged — ${FLOOR_ASK.inline}.`);
+    for (const trigger of ['consecutive_low', 'refused_normal_food', 'refused_then_vomited'] as const) {
+      const a = asks({ ...lost, trigger });
+      expect(a.evidence).not.toContain(NO_GOOD_MEAL_CLAUSE);
+      expect(a.evidence.toLowerCase()).toContain(FLOOR_ASK.inline);
+      expect([a.home, a.strip, a.level]).toEqual([FLOOR_ASK.inline, STRIP_ASKS.call, 1]);
+    }
+    // The engine's own yes needs no meal to count from.
+    expect(intakeSentenceAt({ ...lost, noGoodMeal24h: true }, 'Kiki', STALE, NOW)).toContain(NO_GOOD_MEAL_CLAUSE);
+  });
+
+  it('no good meal on the record, by the engine’s own read, is still said', () => {
+    expect(intakeSentenceAt({ ...stale, lastGoodMealIso: null }, 'Kiki', STALE, NOW)).toContain(NO_GOOD_MEAL_CLAUSE);
+  });
+
   it('Home’s arrival speech says the same floor sentence, a pet with no name included (pass 2, B4)', () => {
     const cached = { rank: 0, text: STALE, finding: stale } as CachedFinding;
     expect(safetyArrivalSpoken('Kiki', [cached], NOW)).toContain(FLOOR_ASK.inline);

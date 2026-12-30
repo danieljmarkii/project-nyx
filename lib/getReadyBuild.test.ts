@@ -247,6 +247,17 @@ describe('a damaged reply, beside the row every screen shares', () => {
     expect(said).toContainEqual(['Itching for weeks.', EARLIER, true]);
   });
 
+  // CUL-3599: the page's own reply went through the same throw, unguarded.
+  it.each([['trialDayNumber', undefined], ['trialDayNumber', 'x'], ['trialDayNumber', 1e18], ['baselineWindowDays', undefined], ['pooledTrialCount', undefined]])('the reply’s own rise with %s %p stays, and so does the warning beside it', async (field, v) => {
+    const rise = { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial', pooledTrialCount: 5, pooledBaselineCount: 0, baselineWindowDays: 49, trialDayNumber: 20, [field]: v };
+    replies = [row(1, [card('Vomiting 5 times.', burden), card('More vomiting in the trial.', rise, 1)])];
+    (loadMaskingRecord as jest.Mock).mockResolvedValueOnce('unreadable');
+    const said = lines(await build());
+    expect(said).toHaveLength(2);
+    expect(said[0]).toEqual(['Vomiting 5 times.', FROM, false]);
+    expect(said[1][0]).toMatch(/in the trial.*The weeks before the trial aren't compared here\.$/);
+  });
+
   it('anything else that breaks while adding leaves the page the reply built', async () => {
     await homeReads(row(2, [card('Itching for weeks.', chronic)]));
     replies = [row(1, [null, card('Vomiting 5 times.', burden, 1)])];
