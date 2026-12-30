@@ -119,6 +119,8 @@ Deno.test('CUL-3527 — no field handed to the model is softer than the sentence
   }
   assert.equal(first(safety('incident_red_flag', NOW_WORDS, { tier: 'call_today' })).tier, 'call_now')
   assert.equal(first(safety('symptom_burden', 'Worth a look.', { tier: 'x' })).tier, 'today')
+  assert.equal(first(safety('symptom_worsening', `${NAME}: ${FLOOR_ASK.inline}.`, { tier: 'soft' })).tier, 'call_today')
+  assert.equal(first(SOFT).tier, 'soft')
   assert.equal(first(unfed(-9999)).lastGoodMealIso, null)
   // A good card keeps every field as saved, and gains none.
   assert.equal(first(TODAY).tier, 'call_today')

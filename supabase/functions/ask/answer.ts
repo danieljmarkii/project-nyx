@@ -1744,7 +1744,7 @@ export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined,
       payload: {
         ...fields,
         ...(asSaved ? {} : { type, priorityClass: 'safety' }),
-        ...(c.owes === CALL_NOW ? { tier: 'call_now' } : c.owes !== null && c.type === 'symptom_burden' ? { tier: 'today' } : {}),
+        ...tierOwed(c, fields),
         ...(isFutureMeal(fields.lastGoodMealIso, nowMs) ? { lastGoodMealIso: null } : {}),
         ...('careState' in fields && !careStateHolds(c, fields) ? { careState: null } : {}),
         ...(unfed ? { noGoodMeal24h: true } : {}),
@@ -1757,6 +1757,15 @@ export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined,
 
 /** What the model is told a warning is when its own name cannot be read. */
 const UNNAMED_WARNING = 'safety_flag'
+
+/** The tier a card was read at, where the saved one is softer than the call it owes. A card with no
+ *  tier gains none, but a burden card, which the engine never writes without. */
+function tierOwed(card: SafetyCardAt, fields: Record<string, unknown>): { tier?: string } {
+  if (card.owes === null) return {}
+  if (card.owes === CALL_NOW) return { tier: 'call_now' }
+  if (card.type === 'symptom_burden') return { tier: 'today' }
+  return 'tier' in fields && !CALL_TIERS.includes(fields.tier) ? { tier: 'call_today' } : {}
+}
 
 /** Whether a card's care state is what the card was read as: one that quiets holds only on a card that
  *  was quieted, or on the weight card, where a booking is said and the ask stays. */
