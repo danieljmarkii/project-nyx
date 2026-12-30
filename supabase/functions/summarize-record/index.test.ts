@@ -803,7 +803,6 @@ Deno.test('CUL-3585: whatever the model writes, a dose refused, an entry under O
     assertEquals((await ask(again, 'read')).body, { ok: false, reason: 'facts_changed' })
   }
 })
-})
 
 Deno.test('CUL-3585, pass 1, B6: blood or foreign material marked on a vomit or stool is on the page, from this pet’s own live entries alone, and is not sent', async () => {
   const row = (s: State, over: Row): Row => ({ pet_id: PET, event_id: mine(s).find((e) => e.event_type === 'vomit')!.id, blood_present: null, stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null, ...over })
