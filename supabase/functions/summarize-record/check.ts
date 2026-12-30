@@ -23,7 +23,9 @@
 //              rest" (rule 4, and rule 2's other face: an omission can comfort too).
 //   length     bounds on every list.
 //   drawn      the finished text goes through the lead's checker against the facts it cites, so a
-//              fault in the drawing itself can't print a number no fact holds.
+//              fault in the drawing itself can't print a number no fact holds. The pet's name is
+//              never part of what is read, and never vouches for a number, a date, a food or a
+//              medicine: it can be a month, a number or a food itself (CUL-3513).
 //
 // CODE ADDS THE CAUSE LINE. Wherever a food, medicine or trial stands in one block with a sign,
 // the fixed sentence is appended here. The model is not asked for it and can't leave it out.
@@ -83,11 +85,24 @@ export function leadIssues(words: string): string[] {
   return out
 }
 
+const BAR = ' | '
+/** A fact as both sides of the lead's checker read it: the same string in the sentence and in the fact. */
+const barred = (f: Fact): string => `${BAR}${textOf(f)}${BAR}`
+
+/** `{pet}` with nothing but spaces between it and a fact: "May 2 vomits", "Dec 8 to 21 May had" and
+ *  "Luna 2 2 vomits" each tell an owner of a day or a count nobody logged. The checker below can't see
+ *  it, as it reads no name. Never asked of a name with a word or a comma beside it: those drafts are
+ *  sound, and refusing one hides what it owes (CUL-3513, adversarial pass 1). */
+const PET_TOUCHES = /\{pet\}\s*\{(?!pet\})|\{(?!pet\})[a-z0-9_]+\}\s*\{pet\}/
+const WEEKDAY = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b/i
+const readsAsDateOrNumber = (name: string): boolean =>
+  extractDates(`1 ${name} 1`, '2026')[0].length > 0 || extractNumbers(name).length > 0 || WEEKDAY.test(name)
+
 interface Sentence {
   segs: Seg[]
   facts: Fact[]
-  /** The same text with a bar either side of each fact. The lead's date reader would otherwise
-   *  run "Dec 8 to 21, and 16 before" into one list of days. */
+  /** The same text with a bar either side of each fact, and a bar for the pet's name. The lead's date
+   *  reader would otherwise run "Dec 8 to 21, and 16 before" into one list of days. */
   marked: string
 }
 
@@ -122,6 +137,7 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
   if (facts.length === 0) fail('names no fact')
   if (facts.length > LIMITS.slotsPerSentence) fail('too many slots')
   if (hasSign(facts) && facts.some((f) => EXPOSURES.some((c) => f.classes.includes(c)))) fail('a symptom, a meal left or a weight shares a sentence with a food, medicine or trial')
+  if (PET_TOUCHES.test(text) && readsAsDateOrNumber(sheet.petName)) fail('{pet} stands straight against a fact, where the name reads as part of a date or a number. Put a word between them')
   if (!clean) return null
 
   const segs: Seg[] = []
@@ -130,10 +146,13 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
   let at = 0
   for (const m of text.matchAll(SLOT)) {
     put(text.slice(at, m.index).replace(/'/g, '’'))
-    if (m[1] === 'pet') put(sheet.petName)
-    else {
-      for (const p of byId.get(m[1])!.parts) segs.push({ t: p.t, ...(p.src ? { fact: m[1], src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })
-      marked += ` | ${byId.get(m[1])!.parts.map((p) => p.t).join('')} | `
+    if (m[1] === 'pet') {
+      segs.push({ t: sheet.petName })
+      marked += BAR
+    } else {
+      const f = byId.get(m[1])!
+      for (const p of f.parts) segs.push({ t: p.t, ...(p.src ? { fact: m[1], src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })
+      marked += barred(f)
     }
     at = m.index + m[0].length
   }
@@ -150,7 +169,7 @@ export function drawnIssues(sheet: Sheet, sentences: readonly { marked: string; 
   if (sentences.length === 0) return []
   const used = [...new Set(sentences.flatMap((s) => s.facts))]
   const r = verifyBakeoff(
-    { facts: used.map((f) => ({ id: f.id, text: `${textOf(f)} ${sheet.petName}` })), year: Number(sheet.today.slice(0, 4)) },
+    { facts: used.map((f) => ({ id: f.id, text: barred(f) })), year: Number(sheet.today.slice(0, 4)) },
     { sentences: sentences.map((s) => ({ text: s.marked, cites: s.facts.map((f) => f.id) })) },
     { minSentences: 0, maxSentences: 999, maxWordsPerSentence: 999 },
   )

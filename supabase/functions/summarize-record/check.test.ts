@@ -179,6 +179,63 @@ Deno.test('the drawn text is read back: a number no cited fact holds is caught',
   assert(drawnIssues(S, [{ marked: 'Juniper had | chicken | .', facts: [f] }]).length > 0)
 })
 
+// A month, a weekday, a number word, digits, a whole date, a food, a medicine, and a name with a bar in it.
+const NAMES = ['Juniper', 'May', 'June', 'April', 'March', 'Sunday', 'Seven', 'Luna 2', 'Dec 21', 'Chicken', 'Apoquel', 'A|B']
+function named(name: string): Sheet {
+  const p = new Pet(name).meals(60, 0).signs('vomit', [20, 9]).sign('itch', 9, 'Left ear').meal(7, 'A', { rating: 'refused' }).dose(12).weigh(40, 4.4).weigh(8, 4.4)
+  const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
+  assert(r.ok)
+  return r.sheet
+}
+
+Deno.test('whatever a pet is called, every fact can be said of it (CUL-3513)', () => {
+  for (const name of NAMES) {
+    const s = named(name)
+    const shown = name === 'A|B' ? 'your pet' : name
+    assertEquals(s.petName, shown)
+    assert(textOf(s.facts.find((f) => f.id === 'not_eaten')!).endsWith('to 21'), 'the fact no longer ends on a day, so the test is vacuous')
+    const owed = s.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`)
+    for (const f of s.facts) for (const say of [`{pet} had {${f.id}}.`, `The record shows {${f.id}}, and {pet} was here.`, `{pet}'s record also lists {${f.id}}.`]) {
+      const r = checkDraft(s, { summary: owed, more: [say], notes: [], chapters: [] })
+      assert(r.ok, `${name}: ${say} ${JSON.stringify(r)}`)
+      assert(r.lines.some((l) => l.text.toLowerCase().includes(shown.toLowerCase())), name)
+    }
+  }
+})
+
+Deno.test('a pet’s name vouches for nothing: what no cited fact holds is refused under every name (CUL-3513)', () => {
+  for (const name of NAMES) {
+    const s = named(name)
+    const f = s.facts.find((x) => x.id === 'not_eaten')!
+    assertEquals(drawnIssues(s, [{ marked: ` |  had | ${textOf(f)} | .`, facts: [f] }]), [], name)
+    for (const bad of ['7 meals', 'seven meals', '2 meals', '1 meal on 21 May', '1 meal on May 21', '1 meal on Dec 21', '1 meal on Jun 3', '1 meal on Sunday', 'chicken', 'Apoquel', '1 meal at 09:30']) {
+      assert(drawnIssues(s, [{ marked: ` |  had | ${bad} | .`, facts: [f] }]).length > 0, `${name}: ${bad}`)
+    }
+  }
+})
+
+Deno.test('a name that reads as a date or a number never stands straight against a fact, and is refused nowhere else (CUL-3513)', () => {
+  const say = (name: string, line: string): string[] => {
+    const s = named(name)
+    assertEquals(s.petName, name)
+    const r = checkDraft(s, { summary: s.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`), more: [line], notes: [], chapters: [] })
+    return r.ok ? [] : r.reasons
+  }
+  const touching = ['{pet} {vomit_total}.', '{pet}{vomit_total}.', 'The record shows {not_eaten} {pet} had.', 'The record shows {vomit_total} {pet} had.', '{vomit_total}{pet}.']
+  // Digits at the front are where a list of days would run on: "Oct 22 and 12" (adversarial pass 1).
+  const digits = ['12:30 Bug', '4:20am', '50:50 Joe', '2.Pac', '8, the cat', '3) Rex', '3 or Rex', '2 and Blue', '2025 Bug', '7 Up', '21 Savage']
+  const dated = ['May', 'June', 'April', 'March', 'Dec 21', 'Sunday', 'Seven', 'Luna 2', ...digits]
+  for (const name of dated) for (const line of touching) {
+    const why = say(name, line)
+    assert(why.length === 1 && /stands straight against a fact/.test(why[0]), `${name}: ${line} ${JSON.stringify(why)}`)
+    assert(!why[0].includes(name), 'the reason quotes the name')
+  }
+  for (const name of ['Juniper', 'Chicken', 'Apoquel']) for (const line of touching) assertEquals(say(name, line), [], `${name}: ${line}`)
+  for (const name of [...dated, 'Juniper', 'Chicken', 'Apoquel']) {
+    for (const line of ['The record shows {vomit_recent} and {pet} had {not_eaten}.', 'The record shows {not_eaten}, {pet} had {vomit_total}.', "{pet}'s record shows {vomit_total}, and {pet} had {itch_total}.", '{pet}, {vomit_total}.']) assertEquals(say(name, line), [], `${name}: ${line}`)
+  }
+})
+
 Deno.test('every allowed word is one the vet report lead’s checker lets through, alone and beside every other', () => {
   const all = [...FRAME, ...CHAPTER_FRAME, ...(['male', 'female', 'unknown'] as const).flatMap(pronounsFor)]
   for (const a of all) for (const b of all) assertEquals(leadIssues(`${a} ${b}`), [], `${a} ${b}`)
