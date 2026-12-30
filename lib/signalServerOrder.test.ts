@@ -12,7 +12,7 @@ jest.mock('./supabase', () => {
 
 import { cancelPendingSignalRegens, lastAnsweredSignal, readSignalCacheOrLast, type CachedFinding } from './signal';
 import { raises, readEntries } from './signalEntry';
-import { incidentAskLevel, safetyAskLevel, warningUrgency } from './signalCopy';
+import { safetyLeadOrder, warningUrgency } from './signalCopy';
 
 const MIN = 60_000;
 const T0 = Date.parse('2026-12-30T12:00:00Z');
@@ -44,7 +44,8 @@ const f = (n: number, finding: object): CachedFinding => ({ rank: 0, text: `buil
 const KINDS = [
   (n: number) => f(n, { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'standard', episodeCount: 3 + n }),
   (n: number) => f(n, { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'today', count: 3 + n }),
-  (n: number) => f(n, { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: [n % 2 ? 'blood' : 'foreign_material'], flaggedIncidentCount: 1, tier: n % 3 ? 'call_today' : 'call_now' }),
+  (n: number) => f(n, { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: [n % 2 ? 'blood' : 'foreign_material'], flaggedIncidentCount: 1 + (n % 2), mostRecentFlaggedIso: new Date(T0 - 180 * MIN).toISOString(),
+    ...(n % 4 ? { tier: n % 3 ? 'call_today' : 'call_now', tierReadIso: new Date(T0 - (n % 5 ? 23.9 : 120) * 60 * MIN).toISOString() } : {}) }),
   (n: number) => f(n, { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: n, lastGoodMealIso: new Date(T0 - (n % 2 ? 2 : 30) * 60 * MIN).toISOString() }),
   (n: number) => f(n, { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', direction: 'flat' }),
 ];
@@ -64,11 +65,12 @@ const ask = () => {
 };
 const inHand = () => lastAnsweredSignal('P');
 const flagsOf = (c: CachedFinding) => (c.finding.type === 'incident_red_flag' && Array.isArray(c.finding.flags) ? c.finding.flags : []);
-const level = (c: CachedFinding) => 10 * warningUrgency(c.finding, clock) - (c.finding.type === 'incident_red_flag' ? incidentAskLevel(c.finding) : safetyAskLevel(c.finding, clock));
-/** Every warning of `owed` is on the phone: as soon an ask, and every flag it names. */
+/** Where a card stands among warnings, now and once a call's first day is over. */
+const places = (c: CachedFinding) => [clock, clock + 25 * 60 * MIN].map((now) => 100 * warningUrgency(c.finding, now) + safetyLeadOrder(c.finding, now));
+/** Every warning of `owed` is on the phone: as soon an ask now and a day on, and every flag it names. */
 const missing = (owed: CachedFinding[], shown: CachedFinding[]) => owed.filter(raises).filter((w) => {
   const same = shown.filter((x) => raises(x) && x.finding.type === w.finding.type);
-  return !same.some((x) => level(x) <= level(w)) || flagsOf(w).some((flag) => !same.some((x) => flagsOf(x).includes(flag)));
+  return places(w).some((place, i) => !same.some((x) => places(x)[i] <= place)) || flagsOf(w).some((flag) => !same.some((x) => flagsOf(x).includes(flag)));
 });
 
 /** `fresh`: the pet has no saved Signal yet when the first reads are asked. */
@@ -116,8 +118,12 @@ async function run(seed: number, world: World): Promise<string[]> {
    *  since the last whole one. */
   let owed: CachedFinding[] = [];
   /** An older warning a damaged row does not answer for: only a photo's card can have lost its claim. */
-  const owe = (older: CachedFinding[], damaged: CachedFinding[]) => owed.push(...older.filter((w) =>
-    raises(w) && (w.finding.type === 'incident_red_flag' || !damaged.some((x) => raises(x) && x.finding.type === w.finding.type))));
+  const owe = (older: CachedFinding[], damaged: CachedFinding[]) => {
+    owed.push(...older.filter((w) => raises(w) && (w.finding.type === 'incident_red_flag' || !damaged.some((x) => raises(x) && x.finding.type === w.finding.type))));
+    // Of two older builds that said the same warning, the later one's word stands.
+    const start = (w: CachedFinding) => { const b = saved.find((x) => w.text === `build ${x.n}`)!; return b.start + b.micros / 1000; };
+    owed = owed.filter((w) => w.finding.type === 'incident_red_flag' || !owed.some((x) => x.finding.type === w.finding.type && start(x) > start(w)));
+  };
   const told = (seen: Seen) => {
     if (latest && seen.at <= latest.at) {
       // An older build after a damaged one: what the damaged one lost may be its warning.
@@ -145,10 +151,15 @@ async function run(seed: number, world: World): Promise<string[]> {
     // No warning the server is known to hold is missing, ever. The one gap: until the phone is sure, a row
     // dated ahead can lead with a milder form of the same card, on a phone that cannot tell it is ahead.
     // That form was never drawn, so nothing later is said to have taken it down.
-    const milder = unsure && !settled && world.ahead ? missing(owed, shown).filter((w) => shown.some((x) => x.finding.type === w.finding.type)) : [];
+    const milder = unsure && !settled && world.ahead ? missing(owed, shown).filter((w) => w.finding.type !== 'incident_red_flag' && shown.some((x) => x.finding.type === w.finding.type)) : [];
     owed = owed.filter((w) => !milder.includes(w));
     const lost = missing(owed, shown);
     if (lost.length > 0) say(`lost ${lost.map((w) => `${w.finding.type} of ${w.text}`).join()}`);
+    // Where the starts order the builds, a count or a meal time is never an older one than the phone was told.
+    const startOf = (text: string) => saved.find((b) => text === `build ${b.n}`)!;
+    const older = owed.filter((w) => w.finding.type !== 'incident_red_flag' && shown.some((x) => x.finding.type === w.finding.type && raises(x)
+      && (startOf(x.text).start - startOf(w.text).start || startOf(x.text).micros - startOf(w.text).micros) < 0));
+    if (!world.ahead && !world.ties && !world.phoneOff && older.length > 0) say(`an older card than ${older.map((w) => `${w.finding.type} of ${w.text}`).join()}`);
     // And it is that row exactly, once the server has answered. The loud ways to differ: a calm row stamped
     // earlier never takes a warning down, which only a row dated ahead can lead to; and a new pet's
     // first warning can stand over the calm build after it until the next read.

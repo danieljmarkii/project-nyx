@@ -55,33 +55,24 @@ const reassures = ({ finding }: CachedFinding): boolean =>
 
 const flagsOf = (f: IncidentRedFlagFinding): readonly string[] => (Array.isArray(f.flags) ? f.flags : []);
 
-/** When a photo's call was said. One with no read time is never dated (`lib/signalCopy.ts`), so it
- *  counts as said now. */
-const saidAt = (f: IncidentRedFlagFinding): number => {
-  const ms = Date.parse(f.tierReadIso ?? '');
-  return Number.isFinite(ms) ? ms : Infinity;
+/** An instant a photo's card says, or `unsaid` when it says none. */
+const at = (iso: unknown, unsaid: number): number => {
+  const ms = typeof iso === 'string' ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? ms : unsaid;
 };
 
-/** True when showing `a` instead of `b` loses nothing: it asks as soon and, for a photo, names every
- *  flag and was said no earlier. A call now goes over to a dated line after its first day, so an older
- *  one never stands in for a newer card. */
-function covers(a: SignalFinding, b: SignalFinding, nowMs: number): boolean {
-  if (askOf(a, nowMs) > askOf(b, nowMs)) return false;
-  if (a.type !== 'incident_red_flag' || b.type !== 'incident_red_flag') return true;
-  return flagsOf(b).every((flag) => flagsOf(a).includes(flag)) && (incidentAskLevel(b) === 0 || saidAt(a) >= saidAt(b));
-}
-
-/** How far `row` is known to be the newer of the two: `newer`, whole; `damaged`, but with a part it
- *  lost; `either`, not at all. */
-export type Standing = 'newer' | 'damaged' | 'either';
-
-/** Whether a row's own card stands for `theirs`, held by both. The newer card does. In a damaged row
- *  only a photo's card can have lost part of what it says: any other with a lost tier already asks at
- *  its loudest (`lib/signalEntry.ts`). */
-function stands(ours: CachedFinding, theirs: CachedFinding, standing: Standing, nowMs: number): boolean {
-  if (!raises(ours)) return false;
-  if (standing === 'newer' || (standing === 'damaged' && ours.finding.type !== 'incident_red_flag')) return true;
-  return covers(ours.finding, theirs.finding, nowMs);
+/** True when a photo's card says all that another does: every flag, as many photos, the same call and
+ *  as late a one. A call now goes over to a dated line after its first day and a call today never does,
+ *  so neither stands in for the other, and an older call now never stands in for a newer one. A card with no read time is never dated (`lib/signalCopy.ts`), so it
+ *  counts as said now. */
+function saysAllOf(a: IncidentRedFlagFinding, b: IncidentRedFlagFinding): boolean {
+  return flagsOf(b).every((flag) => flagsOf(a).includes(flag))
+    && incidentAskLevel(a) === incidentAskLevel(b)
+    && at(a.tierReadIso, Infinity) >= at(b.tierReadIso, Infinity)
+    && at(a.laterCallTodayIso, -Infinity) >= at(b.laterCallTodayIso, -Infinity)
+    && at(a.callTodaySaidIso, -Infinity) >= at(b.callTodaySaidIso, -Infinity)
+    && at(a.mostRecentFlaggedIso, -Infinity) >= at(b.mostRecentFlaggedIso, -Infinity)
+    && (a.flaggedIncidentCount ?? 0) >= (b.flaggedIncidentCount ?? 0);
 }
 
 /** Warnings first, the most urgent ask leading, in the engine's order inside each. */
@@ -92,21 +83,36 @@ function place({ finding }: CachedFinding, nowMs: number): number {
 
 /**
  * `row` with the warnings of the other beside it, where either may be what the server holds or `row`
- * lost a part (CUL-3471). Each is drawn exactly as its own row said it: no card is worded from two.
- * A card both hold is drawn once when one of the two says all of it, and as two cards when neither
- * does (`sharedFoldIdentities`). `row` itself when nothing is added.
+ * lost a part (CUL-3471). Each is drawn exactly as its own build said it: no card is worded from two.
  *
- * `own` is `row` as the server sent it: a card put beside it before is an older one, and is not taken
- * for its answer.
+ * A warning both hold is the newer one: `row`'s own when `rowIsLater`, else the one whose build started
+ * later. With no order between them (`rowIsLater` false), it is the one that asks for more, and a row
+ * dated ahead of the clock never wins a tie. A photo's card is about its own photo, and in a damaged row
+ * may have lost what it saw, so there both are drawn unless one says all of the other
+ * (`sharedFoldIdentities`). `row` itself when nothing is added.
  */
-export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, standing: Standing, own: SignalCacheRow = row, nowMs = Date.now()): SignalCacheRow {
-  const sent = new Set(own.findings.filter(raises).map((f) => findingIdentity(f.finding)));
+export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, rowIsLater = true, nowMs = Date.now()): SignalCacheRow {
+  const built = (c: CachedFinding) => (c.builtAt === undefined ? row.generatedAt : c.builtAt);
+  /** Whether `a` stands for `b`, one warning held twice. */
+  const standsFor = (a: CachedFinding, b: CachedFinding): boolean => {
+    if (!raises(a) || !raises(b)) return raises(a);
+    if (a.finding.type === 'incident_red_flag' && b.finding.type === 'incident_red_flag') return saysAllOf(a.finding, b.finding);
+    const sooner = askOf(b.finding, nowMs) - askOf(a.finding, nowMs);
+    const [aAhead, bAhead] = [startsAhead(built(a), nowMs), startsAhead(built(b), nowMs)];
+    if (rowIsLater) {
+      if (a.builtAt === undefined) return true;
+      const order = aAhead || bAhead ? 0 : compareStarts(built(a), built(b));
+      if (order !== 0) return order > 0;
+    }
+    return sooner > 0 || (sooner === 0 && (!aAhead || bAhead));
+  };
   let findings = row.findings;
   for (const theirs of readEntries(other.findings, nowMs).findings.filter(raises)) {
-    const key = findingIdentity(theirs.finding);
+    const added = theirs.builtAt === undefined ? { ...theirs, builtAt: other.generatedAt } : theirs;
+    const key = findingIdentity(added.finding);
     const same = (f: CachedFinding) => findingIdentity(f.finding) === key;
-    if (findings.some((f) => same(f) && stands(f, theirs, sent.has(key) ? standing : 'either', nowMs))) continue;
-    findings = [...findings.filter((f) => !same(f) || (raises(f) && !covers(theirs.finding, f.finding, nowMs))), theirs];
+    if (findings.some((f) => same(f) && standsFor(f, added))) continue;
+    findings = [...findings.filter((f) => !same(f) || !standsFor(added, f)), added];
   }
   if (findings === row.findings) return row;
   return {

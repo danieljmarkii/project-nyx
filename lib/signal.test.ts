@@ -293,7 +293,14 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
     ])('never %s', async (_what, earlier, later) => {
       const [was, is] = [entry(earlier, 'earlier'), entry(later, 'later')];
       await (laterFirst ? together(built(2, [is]), built(1, [was])) : together(built(1, [was]), built(2, [is])));
-      expect(held()).toEqual([is]); // before the server has answered, too
+      // Before the server has answered, too: the newer card is up, and any beside it is another photo's,
+      // each word for word as one build said it.
+      const cards = held().map(({ text, finding }) => ({ rank: 0, text, finding }));
+      expect(cards[0]).toEqual(is);
+      expect(cards.slice(1)).toEqual((later as { type: string }).type === 'incident_red_flag' ? [was] : []);
+      asks[2](built(2, [is]));
+      await flush();
+      expect(held()).toEqual([is]);
     });
   });
 
@@ -457,6 +464,16 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
       await slow(built(1, [other]));
       expect(asks).toHaveLength(5);
     });
+  });
+
+  it('the build in hand read again, with an older card beside it, is known for the same: the older count never comes back', async () => {
+    const chronic = (episodeCount: number) => entry({ type: 'symptom_chronicity', symptomType: 'vomit', tier: 'firm', episodeCount }, `${episodeCount}`);
+    const slow = [ask(), ask(), ask(), ask()];
+    await slow[0](built(1, [safetyFinding(), chronic(3)]));
+    await slow[1](built(2, [chronic(6)]));
+    await slow[2](built(2, [chronic(6)]));
+    await slow[3](built(1, [safetyFinding(), chronic(3)]));
+    expect(held().map((f) => f.text)).toEqual(['placeholder', '6']);
   });
 
   // A start seen not to order puts none of the reads still out in order either: the form that asks sooner

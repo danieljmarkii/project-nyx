@@ -762,6 +762,9 @@ export interface CachedFinding {
   rank: number;
   text: string;
   finding: SignalFinding;
+  /** The start of the build that said it, on a warning put beside another build's row on this phone
+   *  (`withWarningsBeside`). Absent on a row's own cards. */
+  builtAt?: string | null;
 }
 
 // ── Coverage diagnostics (B-053) ──────────────────────────────────────────────
@@ -894,7 +897,8 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalInHand>();
-/** The kept row as the server sent it, before any warning was put beside it. */
+/** The kept row as the server sent it, before any warning was put beside it: how the same build is known
+ *  when it is read again. */
 const sentRows = new Map<string, SignalCacheRow>();
 /** How many reads had been asked when what is kept last changed, when the server last said "no row",
  *  and when a start was last seen not to order. A read with a higher number was asked
@@ -946,7 +950,8 @@ const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => J
  *   · reads in flight together prove nothing by their order. The later start leads, as in the save, and
  *     when the earlier row held a warning the server is asked which it holds (`askAgain`). Until it
  *     answers, a warning only the earlier row held stays beside it. A warning both hold is the later
- *     row's: its count and its meal times are the newer ones.
+ *     row's: its count and its meal times are the newer ones. A photo's card is about its own photo, so
+ *     there both stay unless one says all of the other.
  *
  * The question is there because a start does not always order. The server replaces a row dated over five
  * minutes ahead of its clock with an earlier one, and a phone with a wrong clock cannot see that. Where
@@ -987,12 +992,11 @@ function keepRow(petId: string, row: SignalCacheRow | null, asked: number): bool
   // was gone, whenever that was asked for.
   const gone = row.generatedAt !== null && row.generatedAt === goneBuild.get(petId);
   const lastWord = askedAfter(emptyAt) && askedAfter(openAt) && !gone;
-  let next = kept && row.findingsUnreadable ? withWarningsBeside(row, kept, 'damaged') : row;
+  let next = kept && row.findingsUnreadable ? withWarningsBeside(row, kept) : row;
   if (held && kept && sameBuild(next, kept)) {
     keep(petId, { row: next, lastWord: lastWord || held.lastWord });
     return true;
   }
-  const sent = sentRows.get(petId) ?? kept ?? row;
   if (!held || !kept) {
     sentRows.set(petId, row);
     landedAt.set(petId, readsAsked);
@@ -1015,8 +1019,9 @@ function keepRow(petId: string, row: SignalCacheRow | null, asked: number): bool
     keep(petId, { row: next, lastWord });
     return true;
   }
+  // The build in hand, read once more by a read already out: it says nothing new.
+  if (sameBuild(row, sentRows.get(petId) ?? null)) return true;
 
-  let leads: SignalCacheRow;
   if (order !== 0 && !startsAhead(row.generatedAt) && !startsAhead(kept.generatedAt) && askedAfter(unsureAt)) {
     const [later, earlier] = order > 0 ? [row, kept] : [kept, row];
     if (!holdsWarning(earlier)) {
@@ -1027,16 +1032,15 @@ function keepRow(petId: string, row: SignalCacheRow | null, asked: number): bool
       }
       return true;
     }
-    leads = later === row ? row : sent;
-    next = withWarningsBeside(later, earlier, leads.findingsUnreadable ? 'damaged' : 'newer', leads);
+    next = withWarningsBeside(later, earlier);
+    if (later === row) sentRows.set(petId, row);
   } else {
     const louder = rowAsk(kept) - rowAsk(row);
     const keptLeads = louder < 0 || (louder === 0 && order < 0);
-    leads = keptLeads ? sent : row;
-    next = keptLeads ? withWarningsBeside(kept, row, 'either') : withWarningsBeside(row, kept, 'either');
+    next = keptLeads ? withWarningsBeside(kept, row, false) : withWarningsBeside(row, kept, false);
+    if (!keptLeads) sentRows.set(petId, row);
     unsureAt.set(petId, readsAsked);
   }
-  sentRows.set(petId, leads);
   openAt.set(petId, readsAsked);
   landedAt.set(petId, readsAsked);
   keep(petId, { row: next, lastWord: false });
