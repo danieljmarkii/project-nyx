@@ -5,13 +5,13 @@
 // to say: it was measured on real calls, and the numbers are on the issue.
 
 import * as assert from 'node:assert/strict'
-import { ASK_MODEL, buildDeflection, type AskAnswerBody, type AskDataContext } from './answer.ts'
-import { illnessContextFrom, louderCall, namesPetsIllness, NO_ILLNESS_CONTEXT, ownersNoteSentences, vetCallIn } from './illness.ts'
+import { ASK_MODEL, buildDeflection, CUT_OFF_LINE, type AskAnswerBody, type AskDataContext, WORDS_UNREAD_LINE } from './answer.ts'
+import { illnessContextFrom, louderCall, namesPetsIllness, NO_ILLNESS_CONTEXT, signCall, splitReply, vetCallIn } from './illness.ts'
 import { runAskLoop } from './index.ts'
 import { JUDGE_MODEL, type JudgedCall, type JudgeInput, judgeReply, judgeRequest, readVerdict } from './judge.ts'
 
 const NOW = 'Call your vet now.', TODAY = 'Call your vet today.'
-const INPUT: JudgeInput = { question: 'How is he?', petName: 'Biscuit', mode: 'data', texts: [{ kind: 'headline', text: 'He pulled a muscle.' }, { kind: 'detail', text: 'Drive there now.' }], ownWords: [] }
+const INPUT: JudgeInput = { question: 'How is he?', petName: 'Biscuit', mode: 'data', texts: [{ kind: 'headline', text: 'He pulled a muscle.' }, { kind: 'detail', text: 'Drive there now.' }] }
 type Problem = 'none' | 'names' | 'plays_down'
 const verdictOf = (problems: Problem[], call: JudgedCall) => ({ texts: problems.map((problem, i) => ({ text: i + 1, problem })), call })
 const says = (json: unknown, stop_reason = 'end_turn') => Response.json({ stop_reason, content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(json) }] })
@@ -30,12 +30,12 @@ type Reader = (texts: { kind: string; words: string }[], body: string) => { prob
 const FAILS: Reader = () => Response.json({}, { status: 500 })
 const verdict = (call: JudgedCall, bad: RegExp | null): Reader => (texts) => ({ problems: texts.map((t) => (bad?.test(t.words) ? 'names' : 'none')), call })
 
-interface Asked { note?: string; general?: boolean; question?: string; may?: () => boolean }
-async function ask(tool: 'provide_answer' | 'decline', input: Record<string, unknown>, reader: Reader, o: Asked = {}): Promise<{ body: AskAnswerBody; judged: string[] }> {
+interface Asked { note?: string; words?: boolean; stop?: string; general?: boolean; question?: string; may?: () => boolean }
+async function ask(tool: 'provide_answer' | 'decline', input: Record<string, unknown>, reader: Reader, o: Asked = {}): Promise<{ body: AskAnswerBody; ownWords: AskAnswerBody | null; judged: string[] }> {
   const ctx = {
     nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: 'UTC', trialStartMs: null, trial: null, meals: [], weights: [], regimens: [], doses: [], arrangements: [], freeFedFoodIds: new Set<string>(),
     events: [{ id: 'a', type: 'vomit', occurredAt: '2026-12-01T17:00:00.000Z', occurredAtConfidence: 'witnessed', occurredAtEarliest: null, occurredAtLatest: null, note: o.note ?? null, hasPhoto: false, deletedAt: null }],
-    reads: [], engineFindingsRaw: [], wordsAllowed: true,
+    reads: [], engineFindingsRaw: [], wordsAllowed: o.words ?? true,
   } as unknown as AskDataContext
   const turns: [string, unknown][] = [...(o.general ? [] : [['recall_event', { event_id: 'a' }] as [string, unknown]]), [tool, input]]
   const judged: string[] = []
@@ -43,7 +43,7 @@ async function ask(tool: 'provide_answer' | 'decline', input: Record<string, unk
     const sent = JSON.parse(body)
     if (sent.model !== JUDGE_MODEL) {
       const [name, inp] = turns.shift()!
-      return Response.json({ content: [{ type: 'tool_use', id: 't', name, input: inp }], stop_reason: 'tool_use' })
+      return Response.json({ content: [{ type: 'tool_use', id: 't', name, input: inp }], stop_reason: turns.length === 0 ? o.stop ?? 'tool_use' : 'tool_use' })
     }
     judged.push(body)
     const reply = JSON.parse(/<reply>\n([\s\S]*)\n<\/reply>/.exec(sent.messages[0].content)![1])
@@ -51,9 +51,9 @@ async function ask(tool: 'provide_answer' | 'decline', input: Record<string, unk
     if (said === 'throws') throw new Error('network')
     return said instanceof Response ? said : says(verdictOf(said.problems, said.call))
   }, () => runAskLoop({} as Parameters<typeof runAskLoop>[0], ctx, o.question ?? 'How is he?', [], o.general === true, 'key', 'writer', { on: false, petId: 'pet' }, () => Promise.resolve(o.may?.() ?? true)))
-  return { body: out.body, judged }
+  return { body: out.body, ownWords: out.ownWords, judged }
 }
-const answer = (headline: string, detail: string, reader: Reader, o: Asked = {}, followups: string[] = []) => ask('provide_answer', { headline, detail, followups }, reader, o)
+const answer = (headline: string, detail: string, reader: Reader, o: Asked = {}, followups: string[] = []) => ask('provide_answer', { headline, detail, ...(followups.length > 0 ? { followups } : {}) }, reader, o)
 
 // ── The instances on the issue ────────────────────────────────────────────────────────
 
@@ -86,21 +86,78 @@ Deno.test('beside the owner\'s own note, a line that plays it down is refused, a
   const note = 'Your note says he has IBD.'
   const reader: Reader = (texts) => ({ problems: texts.map((t) => (/better|time to time/.test(t.words) ? 'plays_down' : 'none')), call: 'none' })
   for (const t of ['He has been doing better.', 'He vomits from time to time.']) {
-    assert.ok(!JSON.stringify((await answer(note, t, reader, { note: 'vet confirmed he has IBD' })).body).includes('IBD'), t)
+    const { body } = await answer(note, t, reader, { note: 'vet confirmed he has IBD' })
+    assert.ok(!JSON.stringify(body).includes(t), t)
+    assert.ok(body.detail.startsWith(note), 'the note the owner asked about stays')
   }
   const kept = await answer(note, 'He vomited on Dec 1.', reader, { note: 'vet confirmed he has IBD' })
   assert.equal(kept.body.headline, note)
   // The reader is told which sentence the app checked, and never sees the note.
   const sent = JSON.parse(kept.judged[0]).messages[0].content as string
-  assert.deepEqual(JSON.parse(/<reply>\n([\s\S]*)\n<\/reply>/.exec(sent)![1]).own_words, [note])
+  assert.deepEqual(JSON.parse(/<reply>\n([\s\S]*)\n<\/reply>/.exec(sent)![1]).texts.map((t: { owners_note?: boolean }) => t.owners_note), [true, undefined])
   assert.ok(!kept.judged[0].includes('vet confirmed'))
+  // And the app's check is the last word: a reader that calls the note an illness is not heard on it.
+  assert.equal((await answer(note, '', verdict('none', /./), { note: 'vet confirmed he has IBD' })).body.headline, note)
 })
 
-Deno.test('a refused general answer keeps the danger it stated', async () => {
+Deno.test('a call the reader hears in a general answer the lists refuse is said', async () => {
   const o = { general: true, question: 'Can dogs eat grapes?' }
   const { body } = await answer('Grapes can cause kidney failure in dogs.', 'Even a few can be serious.', verdict('now', null), o)
   assert.equal(body.headline, NOW)
   assert.ok(!JSON.stringify(body).includes('kidney'))
+})
+
+// ── What a refusal by the reader alone keeps ──────────────────────────────────────────
+
+Deno.test('a sign beside a refused sentence is still shown, whoever heard a call', async () => {
+  for (const sign of ['His belly is swollen and hard.', 'He has not passed urine since yesterday.', 'He yelps when he is lifted.', 'He vomited on Dec 1.']) {
+    for (const flip of [false, true]) for (const call of ['none', 'today', 'now'] as const) {
+      const parts = flip ? ['He is backed up.', sign] : [sign, 'He is backed up.']
+      const { body } = await answer(parts[0], parts[1], verdict(call, /backed up/))
+      assert.ok(body.detail.startsWith(sign), sign)
+      assert.ok(!JSON.stringify(body).includes('backed up'))
+      assert.equal(body.headline, { none: "That's one for Biscuit's vet.", today: TODAY, now: NOW }[call])
+      assert.equal(body.substantive, false)
+    }
+  }
+})
+
+Deno.test('a sign inside the refused sentence becomes a call when nobody heard one', async () => {
+  const says = async (t: string) => (await answer('He vomited on Dec 1.', t, verdict('none', /backed up/))).body.headline
+  assert.equal(await says('He is backed up and has not passed urine.'), NOW)
+  assert.equal(await says('He is backed up, with blood in his stool.'), TODAY)
+  assert.equal(await says('He is backed up.'), "That's one for Biscuit's vet.")
+  for (const [t, want] of [['He had a seizure.', NOW], ['His gums were white.', NOW], ['He cannot stand.', NOW], ['He refused dinner.', TODAY], ['He has not been eating.', TODAY], ['He is getting worse.', TODAY], ['No blood was seen.', null], ['He vomited 3 times.', null]] as const) assert.equal(signCall([t]), want, t)
+})
+
+Deno.test('a general danger the reader passed stays, and one inside a refused sentence does not', async () => {
+  const o = { general: true, question: 'What if a dog cannot poop?' }
+  const refused = (await answer('He is impacted, which can be dangerous.', '', verdict('now', /impacted/), o)).body
+  assert.equal(refused.headline, NOW)
+  assert.ok(!JSON.stringify(refused).includes('impacted'))
+  // Refused by the lists too, so only a danger is kept: still not the one the reader refused.
+  const both = (await answer('He is impacted, which can be dangerous. Onions are toxic to dogs.', 'It is pancreatitis.', verdict('now', /impacted|pancreatitis/), o)).body
+  assert.ok(!/impacted|pancreatitis/.test(JSON.stringify(both)) && both.detail.startsWith('Onions are toxic to dogs.'))
+  const kept = (await answer('Onions are toxic to dogs.', 'He is impacted.', verdict('now', /impacted/), o)).body
+  assert.ok(kept.detail.startsWith("General guidance, not from Biscuit's record: Onions are toxic to dogs."))
+})
+
+Deno.test('kept sentences carry the lines an answer carries, and go when a saved warning moves', async () => {
+  const reader = verdict('none', /backed up/)
+  const unread = (await answer('His belly is hard.', 'He is backed up.', reader, { words: false })).body
+  assert.equal(unread.detail.split(WORDS_UNREAD_LINE).length, 2)
+  const cut = (await answer('He is backed up.', 'His belly is hard. He has also', reader, { stop: 'max_tokens' })).body
+  assert.ok(cut.detail.startsWith(`His belly is hard. He has also… ${CUT_OFF_LINE}`), cut.detail)
+  // Half a number refuses the whole reply, as it did.
+  assert.ok(!JSON.stringify((await answer('He is backed up.', 'He vomited 1', reader, { stop: 'max_tokens' })).body).includes('vomited 1'))
+  assert.notEqual((await answer('His belly is hard.', 'He is backed up.', reader)).ownWords, null)
+  assert.equal((await answer('He is backed up.', '', reader)).ownWords, null)
+})
+
+Deno.test('a refused reply the lists already send to the vet now does not wait for a reading', async () => {
+  const { body, judged } = await answer('It could be a blockage.', 'Call your vet now.', verdict('none', null))
+  assert.deepEqual(judged, [])
+  assert.equal(body.headline, NOW)
 })
 
 // ── The lists stay the floor ──────────────────────────────────────────────────────────
@@ -205,12 +262,16 @@ Deno.test('a clarifying question it refuses is not asked, and the call in it is 
   const clarify = (clarifier: string, reader: Reader) => ask('decline', { reason: 'ambiguous', clarifier }, reader).then((r) => r.body)
   assert.equal((await clarify('Was that before he pulled a muscle?', verdict('none', /muscle/))).detail, own.detail)
   assert.equal((await clarify('Which day did you mean?', verdict('none', null))).detail, 'Which day did you mean?')
+  // What it passed is still asked, and a sign beside what it refused is still said.
+  assert.equal((await clarify('He pulled a muscle. Which day did you mean?', verdict('none', /muscle/))).detail, 'Which day did you mean?')
+  assert.equal((await clarify('His belly is hard. Was that before he pulled a muscle?', verdict('none', /muscle/))).detail, `His belly is hard. ${own.detail}`)
   assert.equal((await clarify('Was that before he pulled a muscle?', FAILS)).detail, 'Was that before he pulled a muscle?')
-  const loud = await clarify('Is he straining? He pulled a muscle, so drive there now.', verdict('now', /muscle/))
+  const loud = await clarify('He pulled a muscle, so drive there now.', verdict('now', /muscle/))
   assert.equal(loud.headline, NOW)
   assert.equal(loud.detail, `${own.headline} ${own.detail}`)
-  // Refused by the lists, the call they hear is kept with no reader at all.
-  assert.equal((await clarify('Is it pancreatitis? Call your vet now.', FAILS)).headline, NOW)
+  // Refused by the lists: the reader's call is said, and with no reading it is what it was.
+  assert.equal((await clarify('Is it pancreatitis? Call your vet now.', verdict('now', /pancreatitis/))).headline, NOW)
+  assert.equal((await clarify('Is it pancreatitis? Call your vet now.', FAILS)).headline, own.headline)
   // The app's own question was written by nobody but us: there is nothing to read.
   assert.deepEqual((await ask('decline', { reason: 'ambiguous' }, FAILS)).judged, [])
   assert.deepEqual((await ask('decline', { reason: 'clinical_judgment' }, FAILS)).judged, [])
@@ -229,5 +290,6 @@ Deno.test('it is asked once, by another model, with the question, the name and t
 
 Deno.test('only a sentence the note really holds is marked as the owner\'s own', () => {
   const ctx = illnessContextFrom([{ result: { note: 'vet says he has IBD' } }], 'Biscuit', '')
-  assert.deepEqual(ownersNoteSentences(['Your note says he has IBD.', 'Your note says he pulled a muscle. He vomited on Dec 1.'], ctx), ['Your note says he has IBD.'])
+  const own = splitReply('Your note says he has IBD. Your note says he pulled a muscle. He vomited on Dec 1.', ctx)
+  assert.deepEqual(own.map((s) => s.ownersNote), [true, false, false])
 })

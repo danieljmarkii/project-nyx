@@ -125,7 +125,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { dangerIn, illnessContextFrom, louderCall, ownersNoteSentences, vetCallIn } from './illness.ts'
+import { CALL_NOW, dangerIn, illnessContextFrom, joined, louderCall, NO_ILLNESS_CONTEXT, signCall, splitReply, vetCallIn } from './illness.ts'
 import { judgeReply, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
@@ -321,7 +321,7 @@ export async function runAskLoop(
     return v ? body : { ...rest, visit: buildVisitBlock(visitResults, [], petName) }
   }
   // The model's words reach the owner in an answer (never beside a visit, whose text is all code's) and
-  // in a clarifying question it wrote (`asksInItsWords`), not in the app's own one.
+  // in a clarifying question it wrote or a refused reply's kept sentences (`asksInItsWords`), not in the app's own one.
   const done = (body: AskAnswerBody, asksInItsWords = false): LoopResult => ({
     body: withVisit(body),
     ownWords: asksInItsWords || (body.substantive && visitResults.length === 0) ? withVisit(inOurWords('llm_unavailable')) : null,
@@ -434,14 +434,19 @@ export async function runAskLoop(
         // Cut off before it said why, or on a number: a failed reply, not a question the record can't answer.
         const failed = cutOff && (typeof terminal.input?.reason !== 'string' || stoppedOnNumber(terminal.input))
         const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
-        // CUL-3558: the second reader reads the model's question too. One it refuses is not asked, and a
-        // refused one keeps the vet call it made, as a refused answer does.
-        const read = why === 'ambiguous' && left
-          ? await judge({ question, petName, mode: 'general', texts: [{ kind: 'clarifying_question', text: left }], ownWords: [] })
-          : null
-        const clarifier = read?.illness[0] ? null : marked
+        // CUL-3558: the second reader reads the model's question too. The sentences it refuses go, the rest
+        // stay (with the app's own question when none is left), and the call it heard is said. With no
+        // reading this is what it was before.
+        const itsWords = why === 'ambiguous' && left ? splitReply(left, NO_ILLNESS_CONTEXT) : []
+        const read = await judge({ question, petName, mode: captured.length === 0 ? 'general' : 'data', texts: itsWords.map((s) => ({ kind: 'clarifying_question' as const, ...s })) })
+        const listsPass = screenedClarifier(marked) !== null
+        const refused = listsPass && read ? itsWords.filter((_, i) => read.illness[i]).map((s) => s.text) : []
+        const kept = itsWords.map((s) => s.text).filter((t) => !refused.includes(t))
+        const clarifier = refused.length === 0 ? marked
+          : kept.length === 0 ? null
+          : joined(kept.some((t) => t.endsWith('?')) ? kept : [...kept, buildDeflection('ambiguous', petName).detail])
         const asksAgain = buildDeflection(why, petName, clarifier)
-        const call = why === 'ambiguous' && left && screenedClarifier(clarifier) === null ? louderCall(vetCallIn([left]), read?.call ?? 'none') : null
+        const call = read && (!listsPass || refused.length > 0) ? louderCall(null, read.call) ?? signCall(refused) : null
         const declined = call ? { ...asksAgain, headline: call, detail: `${asksAgain.headline} ${asksAgain.detail}` } : asksAgain
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const itsQuestion = declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
@@ -454,7 +459,8 @@ export async function runAskLoop(
         return done(withWarningsInHand(said, [...captured, ...unheard], ctx, !wordsAllowed && !inItsWords), itsQuestion)
       }
       // provide_answer — validate → maybe template fallback.
-      return done(await finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, judge))
+      const { body, keepsItsWords } = await finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, judge)
+      return done(body, keepsItsWords)
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -558,7 +564,7 @@ async function finalizeAnswer(
   // The reply hit the model's output limit, so its end is missing.
   cutOff: boolean,
   judge: (input: JudgeInput) => Promise<JudgeVerdict | null>,
-): Promise<AskAnswerBody> {
+): Promise<{ body: AskAnswerBody; keepsItsWords: boolean }> {
   const petName = ctx.petName
   const input = terminal.input ?? {}
   const headline = typeof input.headline === 'string' ? input.headline.trim() : ''
@@ -576,7 +582,7 @@ async function finalizeAnswer(
   // An ungrounded answer is only permitted when general mode is on (§7.5); otherwise it is
   // the general deflection (the flag-off redirect, §7.4 #3) — never an unsourced opinion.
   if (isGeneral && !generalEnabled) {
-    return withWarningsInHand(buildDeflection('general', petName), opened, ctx, ctx.wordsAllowed !== true)
+    return { body: withWarningsInHand(buildDeflection('general', petName), opened, ctx, ctx.wordsAllowed !== true), keepsItsWords: false }
   }
 
   const mode: 'data' | 'general' = isGeneral ? 'general' : 'data'
@@ -620,18 +626,24 @@ async function finalizeAnswer(
     illness,
   })
   // CUL-3558: what the reply means, read by a second model whatever the lists said, since a refused reply
-  // can still hold a call they cannot read. Beside a visit no word of the model's is shown, so none is read.
-  const parts = ([['headline', headlineOut], ['detail', detailOut]] as const).filter(([, text]) => text !== '')
-  const read = visitResults.length > 0 ? null : await judge({
+  // can still hold a call they cannot read. Beside a visit no word of the model's is shown, so none is read,
+  // and a refused reply already sent to the vet now has nothing to gain from the wait.
+  const heard = vetCallIn([headlineOut, detailOut])
+  const settled = !listed.ok && heard === CALL_NOW && !isGeneral
+  const sentences = [
+    ...splitReply(headlineOut, illness).map((s) => ({ kind: 'headline' as const, ...s })),
+    ...splitReply(detailOut, illness).map((s) => ({ kind: 'detail' as const, ...s })),
+  ]
+  const read = visitResults.length > 0 || settled ? null : await judge({
     question,
     petName,
     mode,
-    texts: [...parts.map(([kind, text]) => ({ kind, text })), ...followups.map((text) => ({ kind: 'suggested_question' as const, text }))],
-    ownWords: ownersNoteSentences([headlineOut, detailOut], illness),
+    texts: [...sentences, ...followups.map((text) => ({ kind: 'suggested_question' as const, text }))],
   })
-  if (read) followups = followups.filter((_, i) => !read.illness[parts.length + i])
+  if (read) followups = followups.filter((_, i) => !read.illness[sentences.length + i])
   // The lists' refusal stands whatever the reader said, and their reason leads unless only it refused.
-  const verdict: ValidateResult = listed.ok && read?.illness.slice(0, parts.length).includes(true) ? { ok: false, reason: 'diagnosis' } : listed
+  const readerRefuses = read?.illness.slice(0, sentences.length).includes(true) === true
+  const verdict: ValidateResult = listed.ok && readerRefuses ? { ok: false, reason: 'diagnosis' } : listed
   const halfNumber = cutOff && stoppedOnNumber(input)
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
   // Once a visit was read the prose may only point at it: no run of a line's words (headline,
@@ -652,12 +664,31 @@ async function finalizeAnswer(
     // call it made, in the app's words, and a stated danger ("lilies are toxic to cats") stays.
     const named = !verdict.ok && verdict.reason === 'diagnosis'
     const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : named ? 'clinical_judgment' : 'unsupported', petName)
-    const call = louderCall(vetCallIn([headlineOut, detailOut]), read?.call ?? 'none')
-    const danger = named && isGeneral ? dangerIn([headlineOut, detailOut]).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
+    // CUL-3558: refused by the second reader alone, the sentences it passed stay (judge.ts says why). A
+    // number cut in half refuses the whole reply, as before.
+    const passed = sentences.filter((_, i) => !read?.illness[i]).map((s) => s.text)
+    const kept = listed.ok && readerRefuses && !halfNumber ? passed : []
+    const call = louderCall(heard, read?.call ?? 'none') ?? (listed.ok && readerRefuses ? signCall(sentences.filter((_, i) => read?.illness[i]).map((s) => s.text)) : null)
+    const danger = named && isGeneral ? dangerIn(passed).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
     const said = call || danger.length > 0
       ? { ...refusal, headline: call ?? danger[0], detail: [...(call ? danger : danger.slice(1)), refusal.headline, refusal.detail].join(' ') }
       : refusal
-    return withWarningsInHand(said, opened, ctx, wordsUnread)
+    if (kept.length === 0) return { body: withWarningsInHand(said, opened, ctx, wordsUnread), keepsItsWords: false }
+    const ours = buildDeflection(isGeneral ? 'general' : 'clinical_judgment', petName)
+    const last = kept[kept.length - 1]
+    const shown = cutOff && !/[.?…]$/.test(last) ? [...kept.slice(0, -1), `${last}…`] : kept
+    const withKept = {
+      ...ours,
+      headline: call ?? ours.headline,
+      detail: [
+        `${isGeneral ? `General guidance, not from ${petName}'s record: ` : ''}${joined(shown)}`,
+        cutOff ? CUT_OFF_LINE : '',
+        call ? ours.headline : '',
+        ours.detail,
+        wordsUnread ? WORDS_UNREAD_LINE : '',
+      ].filter(Boolean).join(' '),
+    }
+    return { body: withWarningsInHand(withKept, opened, ctx, false), keepsItsWords: true }
   }
 
   // After the gate, so the screens read the whole reply (CUL-3511).
@@ -705,7 +736,7 @@ async function finalizeAnswer(
     // The model's words are dropped whole: headline, detail, chips and any provenance or component
     // built from what it featured. Only code-drawn text stands beside a visit (pass 2, B1).
     const visit = buildVisitBlock(visitResults, Array.isArray(input.visit_line_ids) ? input.visit_line_ids : [], petName)
-    return {
+    return { keepsItsWords: false, body: {
       outcome,
       substantive: isSubstantiveOutcome(outcome),
       headline: visitHeadline(visitResults, (visit?.quotes.length ?? 0) > 0, petName),
@@ -720,9 +751,9 @@ async function finalizeAnswer(
       conversationCredited: false,
       generalMode: false,
       visit,
-    }
+    } }
   }
-  return {
+  return { keepsItsWords: false, body: {
     outcome,
     substantive: isSubstantiveOutcome(outcome),
     headline: headlineOut || detailOut,
@@ -734,7 +765,7 @@ async function finalizeAnswer(
     followups,
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
     generalMode: general,
-  }
+  } }
 }
 
 /** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032).
