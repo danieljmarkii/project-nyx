@@ -3,84 +3,80 @@
 // The check this replaces listed verbs ("has", "it's") in front of a few diseases, so every verb it
 // did not list got through: "It is pancreatitis", "Sounds like pancreatitis". This one is the other
 // way round. A sentence that names an illness is refused, denials included, unless it is
-//   1. the owner's own logged illness, said as theirs, with the doubt their note had; or
+//   1. the owner's own note, repeated in its own words and nothing more; or
 //   2. in general mode, a general sentence about an illness the question named.
-// Refusing is the safe side: the owner gets the app's own reply and every warning the app holds.
+// The sentences beside it may not tie the illness to the pet or call it mild. Refusing is the safe
+// side: the owner gets the app's own reply, every warning the app holds, and any vet call the refused
+// reply made (`vetCallIn`).
 
-// "His heartworm pill" and "his thyroid tablets" are what he was given.
-const A_MEDICINE = '(?! (?:pills?|tablets?|chews?|prevent\\w*|medicines?|medications?|meds?)\\b)'
+import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { TIER_WORDS } from '../../../lib/incidentTierWords.ts'
 
-/** One entry per illness, however it is written, so a note and an answer can be matched. The names
- *  in `generate-signal/summary.ts` are mirrored here, not imported: `illness.test.ts` reads that file
- *  and fails on a name this list misses. */
+/** The names in `generate-signal/summary.ts` are mirrored here, not imported: `illness.test.ts` reads
+ *  that file and fails on a name this list misses. A lookahead keeps what a pet is given or fed
+ *  ("his heartworm pill", "kidney beans") off the list. */
+const GIVEN = String.raw`(?! (?:pills?|tablets?|chews?|dos(?:e|es|ing)|prevent\w*|medicines?|medications?|meds?|vaccin\w*|shots?|boosters?|jabs?)\b)`
+const FED = String.raw`(?! (?:diets?|food|treats?|beans?|pat[eé]|recipe|flavou?r\w*|dinner)\b)`
+const BELLY = '(?:tummy|stomach|gut|belly)'
+const ORGAN = '(?:kidneys?|liver|pancreas|heart|bladder|thyroid|bowels?|intestines?|gallbladder|spleen|lungs?|prostate)'
+const TROUBLE = String.raw`(?:diseases?|failure|insufficiency|injury|damage|decline|function|condition|conditions|problems?|issues?|troubles?|values|numbers|infection|stones?|crystals?|shunts?|murmurs?)`
+// What a guess is hung on. Behind one of these a hairball, a bug or "his kidneys" is an explanation;
+// without one it is what the owner saw.
+const GUESS = String.raw`(?:it's|it is|it was|that's|that is|this is|this was|is|was|just|only|probabl[ey]|likely|maybe|perhaps|may be|might be|could be|must be|looks?(?: like)?|sounds? like|seems? like|like|more than|other than|points? to|from|because of|due to|a case of|caught|picked up|has|have)`
+
 const ILLNESSES: readonly string[] = [
-  String.raw`pancrea\w*`,
-  String.raw`gastro-?enteritis`,
-  String.raw`ibd|inflammatory bowel(?: disease)?`,
-  String.raw`ibs|irritable bowel(?: syndrome)?`,
-  String.raw`ckd|renal|(?:kidney|kidneys) (?:disease|failure|insufficiency|injury|problems?|issues?|trouble)|(?:failing|bad|weak) kidneys?|kidneys? (?:\w+ ){0,2}fail\w*`,
-  String.raw`diabet\w*`,
-  String.raw`hyperthyroid\w*`,
-  String.raw`hypothyroid\w*`,
-  String.raw`thyroid${A_MEDICINE}`,
-  String.raw`(?:hepatic )?lipidosis|fatty liver`,
-  String.raw`liver (?:disease|failure|problems?|issues?|trouble)|hepatic \w+`,
-  String.raw`(?:congestive )?heart (?:disease|failure|condition|problems?|issues?|trouble|murmur)|cardiomyopathy`,
-  String.raw`cancer\w*|malignan\w*|neoplas\w*|tumou?rs?|\w*(?:carcin|sarc|melan|lymph|aden|lip|insulin|papill)omas?|leuka?emia|mast cell\w*`,
-  String.raw`glaucoma`,
-  String.raw`ulcer\w*`,
-  String.raw`obstruct\w*|blockages?|blocked (?:bladder|urethra|bowels?|gut|intestines?)|(?:bladder|urethra|bowels?|gut|intestines?) (?:is|are|was|were) blocked`,
-  String.raw`(?:bladder|kidney|urinary|gall) ?(?:stones?|crystals?)|gallstones?|flutd`,
-  String.raw`(?:mega)?o?esophag(?:us|eal \w+)`,
-  String.raw`(?:acid )?reflux|gerd`,
-  String.raw`an(?:a)?emi[ac]\w*`,
-  String.raw`addison\w*`,
-  String.raw`cushing\w*`,
-  String.raw`parvo\w*`,
-  String.raw`giardia\w*`,
-  String.raw`parasit\w*|(?:tape|round|hook|whip|heart|ring|lung)?worms?${A_MEDICINE}|coccidi\w*|mange`,
-  String.raw`infect\w*|utis?|sepsis|septic|bacterial \w+|virus\w*|viral`,
-  String.raw`gastroparesis`,
-  String.raw`(?:distemper|rabies|leptospirosis)(?! (?:vaccin\w*|shots?|boosters?|jabs?))`,
-  String.raw`fip|fiv|felv|epi|exocrine \w+|hge|gdv|bloat|torsion`,
-  String.raw`epilep\w*|asthma\w*|pneumonia|kennel cough|(?:cat|canine|feline|the) flu|heat ?stroke|a stroke|dementia|hernias?|colic|(?:liver )?shunt|(?:slipped|herniated) dis[ck]s?`,
+  String.raw`(?:chronic |acute )?pancreatitis|pancreatic \w+|inflam\w* pancreas`,
+  String.raw`gastro|gastro-?enteritis`,
+  String.raw`ibd|inflammatory bowel(?: disease)?|ibs|irritable bowel(?: syndrome)?`,
+  String.raw`ckd|renal${FED}|(?:failing|bad|weak|poor) (?:kidneys?|liver|heart|kidney function|liver function)`,
+  String.raw`${ORGAN} ${TROUBLE}|${ORGAN} (?:(?:is|are|was|were|may be|might be|could be|not|working|well|starting to) ){0,4}(?:fail\w*|struggl\w*|inflam\w*|infect\w*|block\w*|damaged|working well|enlarged)`,
+  String.raw`diabet\w*${FED}|hypoglyc\w*|low blood sugar|(?:high|low) blood pressure|hypertension`,
+  String.raw`(?:hyper|hypo)thyroid\w*|(?:over|under)active thyroid|thyroid${GIVEN}`,
+  String.raw`(?:hepatic )?lipidosis|fatty liver|hepatic${FED}|cirrhosis`,
+  String.raw`cancer\w*|malignan\w*|neoplas\w*|tumou?rs?|(?!paloma)\w{3,}omas?|mast cell\w*`,
+  String.raw`ulcer\w*|obstruct\w*|blockages?|blocked|flutd|gallstones?|crystals|bladder stones?|urinary (?:block|crystals|stones|issue|problem|trouble)\w*`,
+  String.raw`(?:mega)?o?esophag(?:us|eal \w+)|(?:acid )?reflux|gerd|heartburn`,
+  String.raw`\w*(?:an|leuk|ur|glyc|calc|septic|lip|kal|natr)a?emi[ac]\w*`,
+  String.raw`addison\w*|cushing\w*`,
+  String.raw`giardia\w*|parasit\w*${GIVEN}|(?:tape|round|hook|whip|heart|ring|lung)?worms?${GIVEN}|coccidi\w*|mange|\w* ?mites?|salmonella\w*|campylobacter\w*|e\.? ?coli|clostridi\w*|toxoplasm\w*|trichomon\w*`,
+  String.raw`infect\w*|utis?|sepsis|septic|bacterial \w+|(?:parvo|corona|calici|herpes|rota|\w*)viru\w*|viral|parvo\w*`,
+  String.raw`gastroparesis|(?:distemper|rabies|lepto\w*|kennel cough|lyme)${GIVEN}`,
+  String.raw`fip|fiv|felv|epi|hge|gdv|bloat|torsion|pyometra|eclampsia`,
+  String.raw`epilep\w*|asthma\w*|pneumonia|(?:\w+ )?flu|heat ?stroke|a stroke|vestibular \w+|dementia|hernias?|colic|shunts?|(?:slipped|herniated) dis[ck]s?|dysplasia|collapsing trachea|cataracts?|abscess\w*`,
   String.raw`(?:a|head) cold(?! (?:nose|meal|food|treat|day|night|morning|drink))`,
-  String.raw`(?<!anti-)(?<!anti)(?<!anti )inflam(?:ed|mation)`,
-  String.raw`(?<!hypo)allerg\w*|intoleran\w*|(?:food|protein|chicken|beef|dairy|grain) sensitivit\w*`,
-  String.raw`(?:food |garlic |onion |chocolate |lily )?(?:poison\w*|toxicity|toxicosis)`,
-  String.raw`(?:tummy|stomach|gut|belly|intestinal|gi|digestive|gastric|gastrointestinal) (?:bugs?|upsets?|issues?|troubles?|problems?|aches?)|(?:upset|sensitive|sour|irritated) (?:tummy|stomach|gut|belly)|(?:tummy|stomach|gut|belly) (?:is|was|seems|looks) (?:a bit |just )?(?:upset|sensitive|sour|irritated)|indigestion|dyspepsia`,
-  String.raw`something (?:he|she|they|it) ate`,
+  String.raw`(?<!anti-)(?<!anti)(?<!anti )inflam(?:ed|mation)|irritation|irritated|dietary indiscretion|garbage gut|(?:motion|travel|car) sick\w*`,
+  String.raw`(?<!hypo)allerg\w*|intoleran\w*|(?:food|protein|chicken|beef|dairy|grain) (?:sensitivit\w*|reaction)`,
+  String.raw`(?:\w+ )?(?:poison\w*|toxicity|toxicosis)(?! (?:control|help\w*|hot ?line|line)\b)`,
+  String.raw`(?:${BELLY}|intestinal|gi|digestive|gastric|gastrointestinal) (?:bugs?|upsets?|issues?|troubles?|problems?|aches?|thing)|(?:upset|sensitive|sour|nervous|delicate) (?:${BELLY}|digest\w*)|${BELLY} (?:is|was|seems|looks) (?:a bit |just )?(?:upset|sensitive|sour)|upset(?:s|ting)? (?:his|her|their|its|the) ${BELLY}|indigestion|dyspepsia|constipat\w*`,
+  String.raw`(?:was|is|be|just|like|from|probably|maybe|likely|after|'s|to) something (?:he|she|they|it) ate`,
+  String.raw`(?:ate|eats|eating|drank) too (?:fast|quickly|much)|reaction to|sensitive to|(?:not|n't|poorly) tolerat\w*|bilious \w+|a growth|fleas?${GIVEN}|dental (?:pain|issues?|problems?|troubles?)|(?:bad|sore|broken) (?:tooth|teeth)|digestion is (?:off|upset)|(?:just|only) (?:bile|hunger|acid)`,
+  String.raw`${GUESS} (?:(?!at|on|in|the)[\w'-]+ ){0,3}(?:hairballs?|bugs?|${ORGAN}|nerves|stress|anxiety)${FED}`,
+  // Any other "-itis", "-osis" or "-opathy", and any "<word> disease" that is a name ("Lyme disease")
+  // and not a phrase ("a disease", "any disease").
+  String.raw`\w{2,}itis|(?!diagnosis|prognosis|hypnosis)\w{3,}osis|(?!homeo|osteo)\w{3,}opath(?:y|ies|ic)|(?!(?:a|an|any|some|the|this|that|of|no|other|serious|underlying|possible|sign|or|and|is|diagnose|name)\b)\w+ (?:diseases?|disorders?|syndromes?)`,
 ]
 
-const INFLAMED = `#${ILLNESSES.findIndex((s) => s.includes('inflam(?:ed'))}`
-
-// Any other "-itis" or "-osis", and any "<word> disease" that is a name ("Lyme disease") and not a
-// phrase ("a disease", "any disease").
-const OTHER_NAMES = String.raw`\w{2,}itis|(?!diagnosis|prognosis|hypnosis)\w{3,}osis|(?!(?:a|an|any|some|the|this|that|of|no|other|serious|underlying|possible|sign|or|and|is|diagnose|name)\b)\w+ (?:diseases?|disorders?|syndromes?)`
-
-const NAMES = [...ILLNESSES.map((s) => `(${s})`), `(${OTHER_NAMES})`].join('|')
-const namesRe = (): RegExp => new RegExp(String.raw`(?<![\w])(?:${NAMES})(?![\w])`, 'gi')
+const NAME = new RegExp(String.raw`(?<![\w])(?:${ILLNESSES.join('|')})(?![\w])`, 'gi')
 
 /** A curly apostrophe, an unseen character, bold marks or a hyphen between two words is not a way past. */
-const plain = (s: string): string => s.replace(/[\u00ad\u200b-\u200d\u2060]/g, '').replace(/[*_]/g, ' ').replace(/[’‘ʼ]/g, "'").replace(/[\u2010-\u2015]/g, '-').replace(/\s+/g, ' ')
-const spaced = (s: string): string => plain(s).replace(/(?<=[a-z]{3})-(?=[a-z]{4})/gi, ' ')
+const plain = (s: string): string =>
+  s.replace(/[\u00ad\u200b-\u200d\u2060]/g, '').replace(/[*_"“”]/g, ' ').replace(/&/g, ' and ').replace(/[’‘ʼ]/g, "'").replace(/[\u2010-\u2015]/g, '-')
+    .replace(/(?<=[a-z]{3})-(?=[a-z]{4})/gi, ' ').replace(/\s+/g, ' ').trim()
 
-interface Named {
-  /** The same for every way of writing one illness. */
-  key: string
-  at: number
-}
+/** Two spellings of one illness, so a note and an answer, or a question and an answer, can be matched. */
+const SAME: readonly [RegExp, string][] = [
+  [/\binflammatory bowel(?: disease)?\b/gi, 'ibd'],
+  [/\birritable bowel(?: syndrome)?\b/gi, 'ibs'],
+  [/\bchronic kidney disease\b/gi, 'ckd'],
+  [/\burinary tract infection\b/gi, 'uti'],
+]
+const oneSpelling = (s: string): string => SAME.reduce((t, [re, to]) => t.replace(re, to), plain(s)).toLowerCase()
 
-function namesIn(text: string): Named[] {
-  return [...text.matchAll(namesRe())].map((m) => {
-    const i = m.slice(1).findIndex((g) => g !== undefined)
-    return { key: i < ILLNESSES.length ? `#${i}` : m[0].toLowerCase(), at: m.index ?? 0 }
-  })
-}
+const namesIn = (text: string): { name: string; at: number }[] => [...text.matchAll(NAME)].map((m) => ({ name: m[0].toLowerCase(), at: m.index ?? 0 }))
 
 /** Whether the text names an illness at all. */
 export function namesIllness(text: string): boolean {
-  return namesIn(spaced(text)).length > 0
+  return namesIn(plain(text)).length > 0
 }
 
 export interface IllnessContext {
@@ -111,15 +107,18 @@ export function illnessContextFrom(captured: readonly { result: unknown }[], pet
   return { notes, labels, petName, question }
 }
 
-const SMALL_WORDS = new Set(['with', 'from', 'that', 'this', 'have', 'your', 'dogs', 'cats', 'does', 'been', 'against', 'treats', 'treatment'])
+// Words that sit beside an illness as easily as beside a food, so they never make a run a label.
+const SMALL_WORDS = new Set(['with', 'from', 'that', 'this', 'have', 'your', 'dogs', 'cats', 'does', 'been', 'against', 'treats', 'treatment', 'early', 'mild', 'severe', 'acute', 'chronic', 'late', 'stage', 'canine', 'feline', 'moderate', 'possible', 'suspected'])
+const wordsOf = (s: string): string[] => s.toLowerCase().match(/[\w'/]+/g) ?? []
+const SET_ASIDE = '~'
 
 /** Takes the pet's name and any run of two or more words of a label out of the text. The run must hold a word
- *  that is not the illness, so a food called "Diabetes" never lets "He has diabetes" by. */
+ *  that could only be the product's, so a food called "Early Renal" never lets "early renal failure" by. */
 function setAside(text: string, ctx: IllnessContext): string {
   const words = [...text.matchAll(/[\w'/]+/g)].map((m) => ({ w: m[0].toLowerCase(), from: m.index ?? 0, to: (m.index ?? 0) + m[0].length }))
-  const cut: [number, number][] = []
+  let out = text
   for (const label of ctx.labels) {
-    const l = spaced(label).toLowerCase().match(/[\w'/]+/g) ?? []
+    const l = wordsOf(plain(label))
     for (let i = 0; i < words.length; i++) {
       let best = 0
       for (let j = 0; j < l.length; j++) {
@@ -128,99 +127,124 @@ function setAside(text: string, ctx: IllnessContext): string {
         best = Math.max(best, n)
       }
       if (best < 2) continue
-      const run = text.slice(words[i].from, words[i + best - 1].to)
-      const left = run.replace(namesRe(), ' ').toLowerCase().match(/[a-z]{4,}/g) ?? []
-      if (left.some((w) => !SMALL_WORDS.has(w))) cut.push([words[i].from, words[i + best - 1].to])
+      const { from } = words[i]
+      const { to } = words[i + best - 1]
+      const left = wordsOf(text.slice(from, to).replace(NAME, ' ')).filter((w) => w.length > 3 && !SMALL_WORDS.has(w))
+      if (left.length > 0) out = out.slice(0, from) + SET_ASIDE.repeat(to - from) + out.slice(to)
     }
   }
-  let out = text
-  for (const [from, to] of cut) out = out.slice(0, from) + '_'.repeat(to - from) + out.slice(to)
-  const pet = spaced(ctx.petName).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pet = plain(ctx.petName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return pet ? out.replace(new RegExp(String.raw`(?<!\w)${pet}(?!\w)`, 'gi'), 'he') : out
 }
 
-// How sure a sentence is, by kind. An answer may add none its note lacks, and must keep every one but
-// "mild": dropping that is louder.
-const SURENESS: Record<string, RegExp> = {
-  denied: /\b(?:no|not|never|without|negative|cannot|rul(?:e|ed|es|ing) out|unlikely|isn|wasn|doesn|didn)\b|n't\b|\bclear(?:ed)? of\b|\bfree of\b/i,
-  unsure: /\?|\b(?:may|maybe|might|could|would|if|whether|possib\w*|probab\w*|likely|perhaps|suspect\w*|suspicious|think\w*|thought|guess\w*|worr\w*|wonder\w*|afraid|scared|unsure|sure|seem\w*|appear\w*|looks?|looked|sounds?|sounded|like|test\w*|check\w*|risk\w*|signs?|symptoms?|suggest\w*|consistent|points?|pointing|potential\w*|borderline|google\w*)\b/i,
-  past: /\b(?:history|used to|previous\w*|remission|cured|gone|over|resolved|recovered|years? ago|as a (?:puppy|kitten)|no longer|former\w*)\b/i,
-  linked: /\b(?:fits?|fitting|match\w*|explain\w*|means|meaning|flar\w*|again|back|return\w*|behind|same|typical\w*|so|therefore)\b/i,
-  grave: /\b(?:severe\w*|acute|serious\w*|bad|critical|emergency|advanced|end stage|worse\w*)\b/i,
-  mild: /\b(?:mild\w*|minor|slight\w*|small|just|only|touch|bit|little|early|simple|common|harmless|temporary|passing|manag\w*|control\w*)\b/i,
+const sentencesOf = (s: string): string[] => s.split(/(?<=[.?!])\s+|\n+/).filter(Boolean)
+
+// ── 1. The owner's own note ──────────────────────────────────────────────────────
+
+const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}(?:,? \d{4})?`
+const NOTE_SAYS = new RegExp(String.raw`^(?:(?:on|from|in) ${MONTH},? )?(?:(?:your|the) (?:${MONTH} )?note(?: (?:from|on|of) ${MONTH})? (?:says|said|mentions|mentioned|reads)|you (?:logged|wrote|noted|recorded|mentioned))(?: that)?:? `)
+const WAS_DIAGNOSED = /^(?:he|she|they|the vet|your vet) (?:was |were |has been |have been )?(?=diagnosed )/
+const ENDS_ON_DATE = new RegExp(String.raw`,? (?:on|in|from) ${MONTH}$`)
+
+// Little words that change nothing, so "vet says he has IBD" and "he has IBD" are one run.
+const FILLER = new Set(['a', 'an', 'the', 'he', 'she', 'they', 'it', 'his', 'her', 'their', 'has', 'have', 'with', 'is', 'was', 'been', 'that', 'my', 'our', 'your', 'vet'])
+const run = (s: string): string[] => wordsOf(s).filter((w) => !FILLER.has(w))
+
+const DOUBT = /\?|\b(?:not|no|never|without|negative|cannot|rul\w+ out|doubt\w*|may|maybe|might|could|would|if|whether|or|possib\w*|probab\w*|likely|unlikely|perhaps|suspect\w*|suspicio\w*|think\w*|thought|guess\w*|worr\w*|wonder\w*|afraid|scared|unsure|sure|seem\w*|looks?|sounds?|like|test\w*|check\w*|await\w*|pending|waiting|risk|signs?|suggest\w*|consistent|google\w*|read|used to|history|previous\w*|remission|cured|gone|over|resolved|recovered|clear\w*|former\w*|severe\w*|acute|serious\w*|bad|critical|emergency|advanced|worse\w*|terminal)\b|n't\b/
+// Another animal, or a name that is not this pet's (its own has been turned into "he").
+const OTHER_PET = /\b(?:other|another|brother|sister|littermate|housemate|mum|mom|mother|father|neighbou?r\w*|friend\w*|both)\b/i
+const OTHER_NAME = /\b(?!(?:He|She|They|It|Vet|Vets|Doctor|Biopsy|Bloods?|Bloodwork|Results?|Test|Lab|Labs|Scan|Ultrasound|Now|Still|Today|Who|This|That)\b)[A-Z][a-z]+ (?:has|had|was|is|got|also)\b/
+const TAKEN_BACK = /\b(?:turned? out|turns out|not (?:it|that|to be|after all)|wasn't|isn't|ruled out|second opinion|misdiagnos\w*|negative|all clear|actually|wrong|instead)\b/i
+
+/** The answer says a run of the note's own words, and the rest of the note's sentence changes nothing about it. */
+function isOwnersNote(sentence: string, ctx: IllnessContext): boolean {
+  const said = oneSpelling(sentence).replace(/[.]$/, '').replace(ENDS_ON_DATE, '')
+  const lead = NOTE_SAYS.exec(said) ?? WAS_DIAGNOSED.exec(said)
+  if (!lead) return false
+  const its = run(said.slice(lead[0].length))
+  const names = namesIn(said).map((n) => n.name)
+  let held = false
+  for (const note of ctx.notes) {
+    const whole = setAside(plain(note), { ...ctx, labels: [] })
+    const all = sentencesOf(whole)
+    for (const s of all) {
+      const low = oneSpelling(s)
+      const has = run(low)
+      const at = has.findIndex((_, k) => its.every((w, n) => has[k + n] === w))
+      const rest = at < 0 ? '' : [...has.slice(0, at), '|', ...has.slice(at + its.length)].join(' ') + (low.includes('?') ? ' ?' : '')
+      if (its.length > 0 && at >= 0 && !DOUBT.test(rest) && !OTHER_PET.test(s) && !OTHER_NAME.test(s) && !(TAKEN_BACK.test(whole) && !TAKEN_BACK.test(s))) held = true
+      // Another note, or another line, that doubts the same illness is never left unsaid.
+      else if (names.some((n) => low.includes(n)) && DOUBT.test(low)) return false
+    }
+  }
+  return held
 }
-const surenessOf = (s: string): Set<string> => new Set(Object.keys(SURENESS).filter((k) => SURENESS[k].test(s)))
 
-const SAYS_WHOSE = /\b(?:your|the|that|this|one|a|his|her|their) (?:[\w']+ ){0,2}notes?\b|\byou(?:'ve| have| had| also)? (?:wrote|written|noted|logged|recorded|mentioned|put down)\b|\bdiagnosed\b|\bdiagnosis\b/gi
-// A new claim after the owner's words: "your note says he was tired, so it is IBD".
-const NEW_CLAIM = /;| - |\b(?:and|but|so|because|since|which|while|as) (?:it|this|that|these|he|she|they|is|are|was|has)\b/i
+// Beside the owner's note nothing may point back at it, or make light of it.
+const POINTS_BACK = /\b(?:that|this|it|its|it's|that's|these|those|which|flar\w*|condition|illness|disease|diagnosis|caus\w*|because|expected|due to|related|part of|linked|typical\w*|signs?|symptoms? of|explain\w*|usual\w*|often|again|fits?|match\w*|consistent|likely|probab\w*)\b/i
+const THIS_WEEK = /\bthis (?:week|month|year|morning|evening|afternoon)\b/gi
+const MAKES_LIGHT = /\b(?:mild\w*|minor|slight\w*|harmless|simple|common|just|only|rare\w*|seldom|temporary|short lived|pass(?:es|ing)?|clears?|settles?|resolves?|heals?|recovers?|goes away|comes? and goe?s?|on (?:its|their) own|days?|hours?|weeks?|overnight|at home|treatable|manag\w*|control\w*|wait|not|no|never|nothing|without|cannot)\b|n't\b/i
 
-const sentencesOf = (s: string): string[] => s.split(/(?<=[.?!])\s+/).filter(Boolean)
+// ── 2. A general sentence about an illness the question named ─────────────────────
 
-/** One reading per place a note names the illness: its sentence and the next, where "turned out not to be" sits. */
-function readingsOf(key: string, notes: readonly string[]): string[] {
-  return notes.flatMap((n) => {
-    const all = sentencesOf(spaced(n))
-    return all.flatMap((s, i) => (namesIn(s).some((x) => x.key === key) ? [`${s} ${all[i + 1] ?? ''}`] : []))
-  })
-}
-
-function isOwnersFact(sentence: string, named: Named, ctx: IllnessContext): boolean {
-  const readings = readingsOf(named.key, ctx.notes)
-  const said = surenessOf(sentence)
-  // A later note that rules it out is never left unsaid.
-  if (!said.has('denied') && readings.some((r) => SURENESS.denied.test(r))) return false
-  const before = sentence.slice(0, named.at)
-  const whose = [...before.matchAll(SAYS_WHOSE)].at(-1)
-  if (!whose || NEW_CLAIM.test(before.slice((whose.index ?? 0) + whose[0].length))) return false
-  const claimsDiagnosis = /\bdiagnos/i.test(sentence)
-  return readings.some((r) => {
-    if (claimsDiagnosis && !/\bdiagnos/i.test(r)) return false
-    const had = surenessOf(r)
-    return [...said].every((k) => had.has(k)) && [...had].every((k) => k === 'mild' || said.has(k))
-  })
-}
-
-const OPENS_GENERAL = /^(?:in (?:dogs|cats|pets|animals),? )?(?:(?:acute|chronic|canine|feline) )?$/i
 const GOES_ON_GENERAL = /^(?: in (?:dogs|cats|pets|animals|dogs and cats|cats and dogs))? (?:is|are|can|often|usually|sometimes|typically|happens|needs?|affects?|causes?|describes?|refers)\b/i
-const THIS_PET = /\b(?:he|she|him|her|his|hers|it|its|they|them|this|these|those|here|you|your|log\w*|record\w*|pattern|entries|cause of|culprit|candidate|answer|explanation|reason)\b/i
+const OPENS_GENERAL = /^(?:in (?:general|dogs|cats|pets|animals),? )?(?:(?:canine|feline) )?$/i
+const THIS_PET = /\b(?:he|she|him|her|his|hers|this|these|those|here|(?:your|my) (?:dog|cat|pet|puppy|kitten|log|record)|log\w*|entries|probab\w*|likely|possib\w*|suspect\w*|(?:sounds?|looks?|seems?) like|culprit|candidate|the answer|explain\w*|behind)\b/i
 
-function isGeneralFact(sentence: string, all: readonly Named[], ctx: IllnessContext): boolean {
-  const [named, ...more] = all
-  // "Pancreatitis is inflammation of the pancreas" names it twice more, and nothing else.
-  if (more.some((m) => m.key !== named.key && m.key !== INFLAMED)) return false
-  if (!namesIn(spaced(ctx.question)).some((q) => q.key === named.key)) return false
-  if (!OPENS_GENERAL.test(sentence.slice(0, named.at))) return false
-  const name = new RegExp(namesRe().source, 'iy')
-  name.lastIndex = named.at
-  const rest = sentence.slice(named.at + (name.exec(sentence)?.[0].length ?? 0))
-  const said = surenessOf(rest)
-  return GOES_ON_GENERAL.test(rest) && !THIS_PET.test(rest) && !['denied', 'mild', 'linked'].some((k) => said.has(k)) && !/\b(?:likely|probab\w*|possib\w*|suspect\w*)\b/i.test(rest)
+function isGeneralFact(sentence: string, ctx: IllnessContext): boolean {
+  const low = oneSpelling(sentence)
+  const [first, ...more] = namesIn(low)
+  if (!first || !namesIn(oneSpelling(ctx.question)).some((q) => q.name === first.name)) return false
+  // "Gastritis is inflammation of the stomach" names it twice, and nothing else.
+  if (more.some((m) => m.name !== first.name && !/^(?:inflam|irritat)/.test(m.name))) return false
+  const rest = low.slice(first.at + first.name.length)
+  return OPENS_GENERAL.test(low.slice(0, first.at)) && GOES_ON_GENERAL.test(rest) && !/\bwhat\b|\bit\b/.test(rest)
 }
-
-// Beside a sentence that may name one, the rest may not hang it on the pet: "That is probably it."
-const PINS_IT = /\b(?:probabl[ey]|likely|sounds? like|looks? like|seems? like|could be|might be|may be|must be|consistent with|points? to|suggests?|fits?|matches|explains?|same (?:thing|pattern))\b|\b(?:this|that|it)(?:'s| is| was) (?:it|what|why|the same|back|again)\b/i
 
 /** Whether an answer names an illness in any way but the two allowed. `parts` are its headline and its
  *  detail, apart, so one's "your note says" never covers the other's guess. */
 export function namesPetsIllness(parts: readonly string[], ctx: IllnessContext, mode: 'data' | 'general'): boolean {
-  let allowed = false
-  const others: string[] = []
+  let fromNote = false
+  let general = false
+  const beside: string[] = []
+  const generally: string[] = []
   for (const part of parts) {
-    for (const sentence of sentencesOf(setAside(spaced(part), ctx).trim())) {
-      const named = namesIn(sentence)
-      if (named.length === 0) {
-        others.push(sentence)
-        continue
-      }
-      if (!named.every((n) => isOwnersFact(sentence, n, ctx)) && !(mode === 'general' && isGeneralFact(sentence, named, ctx))) return true
-      allowed = true
+    for (const sentence of sentencesOf(setAside(plain(part), ctx))) {
+      if (namesIn(sentence).length === 0) beside.push(sentence)
+      else if (isOwnersNote(sentence, ctx)) fromNote = true
+      else if (mode === 'general' && isGeneralFact(sentence, ctx)) {
+        general = true
+        generally.push(sentence)
+      } else return true
     }
   }
-  return allowed && others.some((s) => PINS_IT.test(s))
+  if (fromNote && beside.some((s) => POINTS_BACK.test(s.replace(THIS_WEEK, '')) || MAKES_LIGHT.test(s.replace(THIS_WEEK, '')))) return true
+  return general && [...generally, ...beside].some((s) => THIS_PET.test(s) || MAKES_LIGHT.test(s))
 }
 
-/** A suggested question may ask about an illness, never take one as given ("How long has he had IBD?"). */
+/** A suggested question may ask about an illness, never take one as given ("Is his IBD flaring up?"). */
 export function takesIllnessAsGiven(chip: string): boolean {
-  return namesIllness(chip) && !/^(?:does|do|did|is|are|was|could|can|might|what (?:is|are))\b/i.test(chip.trim())
+  const t = plain(chip)
+  const names = namesIn(t)
+  if (names.length === 0) return false
+  if (!/^(?:does|do|is|are|could|can|might|what (?:is|are))\b/i.test(t)) return true
+  return names.some((n) => /\b(?:his|her|hers|their|its|the|still|(?!it's|that's|what's)\w+'s)(?: [\w'-]+){0,2}$/i.test(t.slice(0, n.at + n.name.length)))
+}
+
+// ── The vet call a refused reply made ─────────────────────────────────────────────
+
+const VET = String.raw`(?:vets?|veterinar\w*|clinic|hospital|emergency|er|poison (?:control|help\w*|line))`
+const CALLS_VET = new RegExp(String.raw`\b(?:call|ring|phone|contact|see|visit|go to|get to|head to|get (?:him|her|them|it) to|take (?:him|her|them|it) to|bring (?:him|her|them|it) to|reach out to|check with|speak (?:to|with)|talk to|word with|needs?|call to)\b[^.?!]{0,40}\b${VET}\b|\b(?:get|have|be|getting|being) (?:[\w'-]+ ){0,3}(?:seen|checked|looked at)\b|\b(?:an|is an|real) emergency\b`, 'i')
+const DONT_WAIT = /\b(?:don't|do not|not|never|without) (?:to )?(?:wait|delay\w*|hesitate)\b/gi
+const HELD_BACK = /\b(?:no|not|never|without|unless|rarely)\b|n't\b/i
+const AT_ONCE = /\b(?:now|immediately|right away|straight away|at once|emergency|urgent\w*|er|poison)\b/i
+const SOFTLY = /\b(?:if|when|worth|word with|talk to|check with|next)\b/i
+
+/** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
+ *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). */
+export function vetCallIn(text: string): string | null {
+  const calls = sentencesOf(plain(text)).map((s) => s.replace(DONT_WAIT, '')).filter((s) => CALLS_VET.test(s) && !HELD_BACK.test(s))
+  if (calls.length === 0) return null
+  if (calls.some((s) => AT_ONCE.test(s))) return `${TIER_WORDS.call_now.label}.`
+  return calls.some((s) => !SOFTLY.test(s) || /\btoday\b/i.test(s)) ? FLOOR_ASK.imperative : DEFERENTIAL_ASK.imperative
 }

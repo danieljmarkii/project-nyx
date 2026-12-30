@@ -124,7 +124,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { illnessContextFrom } from './illness.ts'
+import { illnessContextFrom, vetCallIn } from './illness.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
@@ -619,7 +619,10 @@ function finalizeAnswer(
     // included (§7.2 — safety leads, never dropped; the A4 adversarial #6 fix).
     // A reply that was cut off was a failed one, so the owner is told to try again, not that the
     // record can't answer it.
-    return withWarningsInHand(buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : 'unsupported', petName), opened, ctx, wordsUnread)
+    const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : 'unsupported', petName)
+    // CUL-3510: the illness goes and the reply's own vet call stays, in the app's words.
+    const call = !verdict.ok && verdict.reason === 'diagnosis' ? vetCallIn(combined) : null
+    return withWarningsInHand(call ? { ...refusal, headline: call, detail: `${refusal.headline} ${refusal.detail}` } : refusal, opened, ctx, wordsUnread)
   }
 
   // After the gate, so the screens read the whole reply (CUL-3511).
