@@ -6362,6 +6362,13 @@ Deno.test('CUL-3478: a raised loss past a year old is on the flag and the change
   const p = readAs(renderReport(on))
   assert.ok(p.includes(`highest before it in the last ${f.windowDays} days`), 'the page says how far back it looked')
   assert.ok(!p.includes('in the last 365 days'), 'never the plain window over a reading older than it')
+  // Adversarial pass 1: a high confirmed by the entry it replaced. The flag and the change line agree.
+  idSeq = 0
+  const min = [w('z', 4.9, '2025-05-20'), w('a', 5.1, '2025-06-01'), { ...w('b', 5.0, '2025-06-01'), occurredAt: new Date(Date.parse(at('2025-06-01')) + 36_000).toISOString() }, w('c', 4.7, '2025-08-01'), w('d', 4.7, '2025-08-08')]
+  const both = assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: min, weightHistory: min, engineFlags: EN8 }))
+  const flag = both.safetyFlags.find((x) => x.kind === 'weight_loss')
+  assert.ok(flag && flag.kind === 'weight_loss')
+  assert.deepEqual([both.weight.change?.highBefore?.kg, both.weight.change?.windowDays], [flag.highBefore.kg, flag.windowDays])
   // Lane off: the app raised nothing, so the change line keeps its year and names no older weight.
   const off = build()
   assert.deepEqual([off.weight.change?.latest.kg, off.weight.change?.windowDays], [3.85, 365])

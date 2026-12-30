@@ -5288,10 +5288,15 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // WG-1), at the window's end, over the lane's whole read when the shell passed it (its window
   // is 12 months, wider than the lookback) and through the SAME retry collapse: a double-tap
   // pair that differs by a correction must never confirm itself as a level.
-  const storyReadings = input.weightHistory
+  // With the lane on it gets the flag's own list instead, replaced entries and all (the story
+  // collapses them itself): a list already collapsed can lose the raise the flag stands on
+  // (CUL-3478, adversarial pass 1).
+  const weightLaneOn = isEngineKeyOn(input.engineFlags, 'engines_v3_en8')
+  const storyReadings = input.weightHistory && weightLaneOn
+    ? input.weightHistory.filter((r) => !isEstimate(r) && !droppedEventIds.has(r.eventId))
+    : input.weightHistory
     ? dedupeWeighIns(input.weightHistory.filter((r) => !isEstimate(r)), droppedEventIds)
     : allReadings
-  const weightLaneOn = isEngineKeyOn(input.engineFlags, 'engines_v3_en8')
   const weightChange = weightChangeOf(storyReadings, scope.detectionNowIso, input.pet.dateOfBirth, tz, weightLaneOn)
   const weight = buildWeightSection(latestOverall, windowReadings, weightChange, tz)
   weight.notCounted = dedupeWeighIns(input.weightChecks.filter(isEstimate), droppedEventIds)

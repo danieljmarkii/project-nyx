@@ -817,24 +817,70 @@ describe('a loss the app raised outlives the window (CUL-3478, ruled A 2026-12-2
     expect(weighInsRead({ ...input, keepRaised: false })).toEqual({ count: 3, windowDays: 365 });
   });
 
-  it('property: once raised, the row stays word for word until a new weigh-in, whatever the record', () => {
+  // Adversarial pass 1's records, each with the day and the answer it lost.
+  const vet = { source: 'clinic' as const };
+  it('a held vet weight never hides a home loss the window alone would raise, then or a year on', () => {
+    const b1 = [on(0, 10.05, vet), on(100, 9.3, vet), on(380, 10.0), on(392, 9.38)];
+    for (const day of [393, 700, 900]) expect([day, asOf(day, b1).row?.high.kg]).toEqual([day, 10.0]);
+    const firm = [on(0, 20.1, vet), on(200, 18, vet), on(380, 20), on(392, 18.9)];
+    expect(asOf(393, firm).row).not.toBeNull();
+    expect(asOf(366, [on(0, 5.05, vet), on(200, 5), on(210, 5), on(300, 4.4)]).row?.tier).toBe('firm');
+    const standDowns = [at(408)];
+    expect(asOf(533, [on(167, 5), on(404, 5.5), on(488, 4.6), on(496, 4.72)], { standDowns }).row?.tier).toBe('firm');
+  });
+
+  it('a higher weight typed in after the loss was raised is held too', () => {
+    const late = { createdAt: at(335) };
+    const b2 = [on(0, 5.2, late), on(5, 5.2, late), on(300, 4.4), on(310, 4.4), on(330, 4.1), on(332, 4.1)];
+    for (const day of [336, 371, 900]) expect([day, asOf(day, b2).row]).toEqual([day, expect.objectContaining({ tier: 'firm', high: expect.objectContaining({ kg: 5.2 }) })]);
+  });
+
+  it('a high that rests on the entry it replaced keeps it past a year', () => {
+    const minute: WeightReading[] = [on(0, 5.1), { ...on(0, 5.0), occurredAt: new Date(D0 + 36_000).toISOString() }];
+    for (const [kg, tier] of [[4.7, 'soft'], [4.45, 'firm']] as const) {
+      const b3 = [...minute, on(100, kg), on(107, kg)];
+      for (const day of [364, 366, 900]) expect([day, asOf(day, b3).row?.tier]).toEqual([day, tier]);
+    }
+  });
+
+  it('a loss raised when an old weight left the window is held like any other', () => {
+    const b4 = [on(0, 20.1, vet), on(200, 20), on(300, 18.95)];
+    expect(asOf(364, b4).row).toBeNull();
+    for (const day of [366, 566, 1500]) expect([day, asOf(day, b4).row?.high.kg]).toEqual([day, 20]);
+  });
+
+  it('beside a loss still open, one low reading is never called the only one so far', () => {
+    const s = asOf(520, [...raised, on(200, 4.39), on(210, 4.39), on(515, 4.12)]);
+    expect(s.unconfirmed?.loneLow ?? false).toBe(false);
+  });
+
+  it('property: never quieter than the window alone, nor than it was, until a new weigh-in', () => {
     let x = 7;
     const rand = () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+    const loud = (s: ReturnType<typeof asOf>) => (s.row === null ? 0 : s.row.tier === 'firm' ? 2 : 1);
     let held = 0;
-    for (let n = 0; n < 400; n++) {
+    for (let n = 0; n < 1500; n++) {
       let day = 0;
-      const record = Array.from({ length: 2 + Math.floor(rand() * 9) }, () => {
-        day += 1 + Math.floor(rand() * 200);
-        return on(day, Math.round((3.5 + rand() * 1.2) * 100) / 100, { source: rand() < 0.3 ? 'clinic' : 'home_scale' });
+      const record = Array.from({ length: 2 + Math.floor(rand() * 8) }, () => {
+        day += rand() < 0.1 ? 0 : 1 + Math.floor(rand() * 180);
+        const r = on(day, Math.round((4.2 + rand() * 0.9) * 100) / 100, { source: rand() < 0.35 ? 'clinic' : 'home_scale' });
+        const second = Math.floor(rand() * 50);
+        return { ...r, occurredAt: new Date(Date.parse(r.occurredAt) + second * 1000).toISOString(),
+          createdAt: rand() < 0.15 ? at(day + Math.floor(rand() * 400)) : new Date(Date.parse(r.occurredAt) + 60_000 + n).toISOString() };
       });
-      const before = asOf(day, record).row;
-      if (before === null) continue;
-      held++;
-      for (const later of [200, 365, 366, 900]) expect(asOf(day + later, record).row).toEqual(before);
-      const ids = record.slice().reverse();
-      expect(asOf(day + 900, ids).row).toEqual(before);
+      const typedBy = Math.max(...record.map((r) => Math.ceil((Date.parse(r.createdAt) - D0) / 86_400_000)));
+      const standDowns = rand() < 0.2 ? [at(Math.floor(rand() * day))] : [];
+      let was = 0;
+      for (const d of [typedBy + 1, typedBy + 90, typedBy + 200, typedBy + 300, typedBy + 366, typedBy + 1200]) {
+        const now = loud(asOf(d, record, { standDowns }));
+        const alone = loud(asOf(d, record, { standDowns, keepRaised: false }));
+        expect([n, d, now >= alone, now >= was]).toEqual([n, d, true, true]);
+        if (now > alone) held++;
+        was = now;
+      }
+      expect(asOf(typedBy + 400, [...record].reverse(), { standDowns }).row).toEqual(asOf(typedBy + 400, record, { standDowns }).row);
     }
-    expect(held).toBeGreaterThan(100);
+    expect(held).toBeGreaterThan(500);
   });
 
   it('a long record is still quick', () => {

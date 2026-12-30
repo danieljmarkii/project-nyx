@@ -494,12 +494,55 @@ function louder(a: WeightRow | null, b: WeightRow | null): WeightRow | null {
 
 /**
  * CUL-2565: how many weigh-ins the story counts (clinic and home scale) and over how many days, so
- * a report can say what the weight check read. `weightStory` reads the same list, so the two
- * cannot disagree.
+ * a report can say what the weight check read. It is the told story's own list, so the two cannot
+ * disagree.
  */
 export function weighInsRead(input: WeightStoryInput): { count: number; windowDays: number } {
-  const { inWindow, windowDays } = storyReadings(input)
-  return { count: countedOf(inWindow).length, windowDays }
+  const { count, story } = told(input)
+  return { count, windowDays: story.windowDays }
+}
+
+export function weightStory(input: WeightStoryInput): WeightStory {
+  return told(input).story
+}
+
+interface Told {
+  story: WeightStory
+  count: number
+}
+
+/**
+ * The story over the window, and over each raised loss still open (CUL-3478): the loudest is told.
+ * Every one is asked, because a longer read can also hide a loss: one held clinic weight takes the
+ * highest place from a home weight just under it, and the pair the window alone would raise is
+ * then never compared (adversarial pass 1).
+ */
+function told(input: WeightStoryInput): Told {
+  const { nowMs } = input
+  const windowStart = nowMs - WEIGHT_RULES.windowDays * MS_PER_DAY
+  const all = input.readings
+    .map((r) => ({ r, ms: Date.parse(r.occurredAt) }))
+    .filter(({ r, ms }) => isFiniteKg(r.kg) && Number.isFinite(ms) && ms <= nowMs + WEIGHT_RULES.futureSlackMs)
+    // Canonical order, so the answer never depends on the order the read chose: the value and the
+    // source decide only between entries nothing else tells apart.
+    .sort((a, b) => compareWeighIns(a.r, b.r) || a.r.kg - b.r.kg || a.r.source.localeCompare(b.r.source))
+  // With nothing older than the window there is nothing it could have forgotten.
+  const open = input.keepRaised !== false && all.some(({ ms }) => ms <= windowStart) ? openLosses(input, countedOf(all)) : []
+  const starts = [...new Set([...open.map((o) => Math.min(o.fromMs, windowStart)), windowStart])].sort((a, b) => a - b)
+  // Widest first, and a tie stays with it: the row the owner was shown.
+  return starts
+    .map((start) => tellOver(input, all.filter(({ ms }) => ms > start), start, open.length > 0))
+    .reduce((a, b) => (tellsLouder(b.story, a.story) ? b : a))
+}
+
+function tellsLouder(b: WeightStory, a: WeightStory): boolean {
+  if (a.row !== null || b.row !== null) return beats(b.row, a.row)
+  return b.unconfirmed !== undefined && a.unconfirmed === undefined
+}
+
+/** Whether `b` is the louder row, and not merely as loud. */
+function beats(b: WeightRow | null, a: WeightRow | null): boolean {
+  return b !== null && louder(a, b) === b
 }
 
 interface Dated {
@@ -515,25 +558,6 @@ function countedOf(readings: readonly Dated[]): Indexed[] {
   return weighInsWithReplaced(
     readings.map(({ r }) => r).filter((r): r is Indexed['r'] => r.source === 'clinic' || r.source === 'home_scale'),
   ).map((w) => index(w.counts, w.replaced))
-}
-
-/** The readings the story reads, oldest first: the window's, and a raised loss's while it is open. */
-function storyReadings(input: WeightStoryInput): { inWindow: Dated[]; windowDays: number } {
-  const { nowMs } = input
-  const windowStart = nowMs - WEIGHT_RULES.windowDays * MS_PER_DAY
-  const all = input.readings
-    .map((r) => ({ r, ms: Date.parse(r.occurredAt) }))
-    .filter(({ r, ms }) => isFiniteKg(r.kg) && Number.isFinite(ms) && ms <= nowMs + WEIGHT_RULES.futureSlackMs)
-    // Canonical order, so the answer never depends on the order the read chose: the value and the
-    // source decide only between entries nothing else tells apart.
-    .sort((a, b) => compareWeighIns(a.r, b.r) || a.r.kg - b.r.kg || a.r.source.localeCompare(b.r.source))
-  // With nothing older than the window there is nothing it could have forgotten.
-  const open = input.keepRaised !== false && all.some(({ ms }) => ms <= windowStart) ? openLoss(input, countedOf(all)) : null
-  const start = open === null ? windowStart : Math.min(windowStart, open.fromMs)
-  return {
-    inWindow: all.filter(({ ms }) => ms > start),
-    windowDays: Math.max(WEIGHT_RULES.windowDays, Math.ceil((nowMs - start) / MS_PER_DAY)),
-  }
 }
 
 interface Decision {
@@ -673,74 +697,109 @@ interface OpenLoss {
   raisedAtMs: number
   /** When the lower end was weighed. Only a weight after it can regain the loss. */
   lowMs: number
-  /** The highest weight any row of this loss was raised from. */
+  /** The highest weight a row of this loss was raised from. */
   highKg: number
 }
 
+/** Just before a weigh-in, the entries it replaced included: they can be what confirms it. */
+const justBefore = (x: Indexed): number => Math.min(x.ms, ...x.replaced.map((y) => y.ms)) - 1
+
 /**
- * The raised loss still open at `nowMs`, or null (PM, 2026-12-29, CUL-3478: a loss the app raised
- * keeps its high until a weigh-in regains it or the owner stands it down, a year old or not).
+ * The raised losses still open at `nowMs` (PM, 2026-12-29, CUL-3478: a loss the app raised keeps
+ * its high until a weigh-in regains it or the owner stands it down, a year old or not).
  *
- * Nothing stores what was raised. It is worked out: the rule is run again at each moment a weigh-in
- * was TYPED IN, on what was in the record and in the window then. The passing of time only ever
- * takes readings out of the window, so it raises nothing by itself and those moments are enough.
- * Going by the day a weight was typed in keeps an old weight entered today, already past the
- * window, out of it: no one was ever warned about that one.
+ * Nothing stores what was raised. It is worked out: the rule is run again at each moment its answer
+ * could change, on what was in the record then. Those are when a weigh-in was TYPED IN, and when
+ * one leaves the window, which can raise a loss it was hiding. Going by the day a weight was typed
+ * in means an old weight entered today, already past the window, never opens a loss: no one was
+ * warned about it. (Dated inside a loss already open, it is read with the rest of that loss.)
  *
  * Where the record cannot say, this errs loud: it also counts a loss from before the lane was on
  * for the account, and one that only the record as corrected since would have raised.
  *
- * It ends when:
- *   • a confirmed level after the low is back at the high. Never one home reading: a kitchen
+ * A loss ends when:
+ *   • a confirmed level after its low is back at its high. Never one home reading: a kitchen
  *     scale's one high number must not take a warning's high away;
  *   • a stand-down, or a plan's start or end, comes after it was raised (`anchorBoundary`).
  * A regain and a second fall is a new loss, measured from the regained weight, however old that is.
+ *
+ * Each is held by itself, since one can hide another. A new one opens only when the window raises
+ * a louder row than every loss already open, so a record rarely has more than two.
  */
-function openLoss(input: WeightStoryInput, all: readonly Indexed[]): OpenLoss | null {
+function openLosses(input: WeightStoryInput, all: readonly Indexed[]): OpenLoss[] {
   const { nowMs } = input
+  const windowMs = WEIGHT_RULES.windowDays * MS_PER_DAY
   const known = all.map((x) => {
     // A copy or a correction typed later does not move when the weigh-in first reached the record.
     const typed = [x, ...x.replaced].map((y) => Date.parse(y.r.createdAt ?? y.r.occurredAt)).filter(Number.isFinite)
     return { x, atMs: Math.min(nowMs, Math.max(x.ms, typed.length > 0 ? Math.min(...typed) : x.ms)) }
   })
-  let open: OpenLoss | null = null
-  for (const t of [...new Set([...known.map((k) => k.atMs), nowMs])].sort((a, b) => a - b)) {
+  const moments = new Set([nowMs])
+  for (const { x, atMs } of known) {
+    moments.add(atMs)
+    if (x.ms + windowMs < nowMs) moments.add(x.ms + windowMs)
+  }
+
+  let open: OpenLoss[] = []
+  for (const t of [...moments].sort((a, b) => a - b)) {
     const at = { ...input, nowMs: t }
-    const plainStart = t - WEIGHT_RULES.windowDays * MS_PER_DAY
-    const after = (ms: number) => known.filter((k) => k.atMs <= t && k.x.ms > ms).map((k) => k.x)
-    let seen = after(open === null ? plainStart : Math.min(plainStart, open.fromMs))
-
-    if (open !== null) {
-      const { lowMs, highKg, raisedAtMs }: OpenLoss = open
-      if (anchorBoundary(at, seen).floor >= raisedAtMs) {
-        open = null
-        seen = after(plainStart)
-      } else {
-        const since = seen.filter((x) => x.ms > lowMs)
-        const regained = levels(since, false).highs.find((h) => h.kg + EPS >= highKg)
-        if (regained) {
-          open = null
-          seen = after(Math.min(plainStart, since[Math.max(0, regained.end - 1)].ms - 1))
-        }
-      }
+    const plainStart = t - windowMs
+    const record = known.filter((k) => k.atMs <= t).map((k) => k.x)
+    const after = (ms: number) => record.filter((x) => x.ms > ms)
+    const raisedOver = (seen: readonly Indexed[]): { row: WeightRow; highKg: number } | null => {
+      if (seen.length < 2) return null
+      const last = point(seen[seen.length - 1], false)
+      const { row, raisedHighKg } = decide(at, seen, { latest: last, highBefore: last })
+      return row === null ? null : { row, highKg: raisedHighKg }
     }
+    const opened = (seen: readonly Indexed[], r: { row: WeightRow; highKg: number }): OpenLoss => (
+      { fromMs: justBefore(seen[0]), raisedAtMs: t, lowMs: Date.parse(r.row.low.occurredAt), highKg: r.highKg }
+    )
 
-    if (seen.length < 2) continue
-    const last = point(seen[seen.length - 1], false)
-    const { row, raisedHighKg } = decide(at, seen, { latest: last, highBefore: last })
-    if (row === null) continue
-    const held: OpenLoss = open ?? { fromMs: seen[0].ms - 1, raisedAtMs: t, lowMs: Date.parse(row.low.occurredAt), highKg: 0 }
-    open = { ...held, highKg: Math.max(held.highKg, raisedHighKg) }
+    let loudest: WeightRow | null = null
+    const still: OpenLoss[] = []
+    const hold = (o: OpenLoss, row: WeightRow | null) => {
+      if (!still.some((s) => s.fromMs === o.fromMs)) still.push(o)
+      loudest = row === null ? loudest : louder(loudest, row)
+    }
+    for (const o of open) {
+      // Over its own readings alone: an older one typed in since is the window's to raise, below.
+      const seen = after(o.fromMs)
+      if (anchorBoundary(at, seen).floor >= o.raisedAtMs) continue
+      const since = seen.filter((x) => x.ms > o.lowMs)
+      const regained = levels(since, false).highs.find((h) => h.kg + EPS >= o.highKg)
+      if (regained) {
+        const again = after(justBefore(since[Math.max(0, regained.end - 1)]))
+        const r = raisedOver(again)
+        if (r !== null) hold(opened(again, r), r.row)
+        continue
+      }
+      const r = raisedOver(seen)
+      hold(r === null ? o : { ...o, highKg: Math.max(o.highKg, r.highKg) }, r?.row ?? null)
+    }
+    const plain = after(plainStart)
+    const r = raisedOver(plain)
+    if (r !== null && beats(r.row, loudest)) hold(opened(plain, r), r.row)
+    open = still
   }
   return open
 }
 
-export function weightStory(input: WeightStoryInput): WeightStory {
-  const { inWindow, windowDays } = storyReadings(input)
-
+/** The story over `inWindow` alone, the readings after `start`. `held`: a raised loss is open. */
+function tellOver(input: WeightStoryInput, inWindow: readonly Dated[], start: number, held: boolean): Told {
+  const windowDays = Math.max(WEIGHT_RULES.windowDays, Math.ceil((input.nowMs - start) / MS_PER_DAY))
   const notCounted = inWindow.filter(({ r }) => r.source === 'estimate').map(({ r }) => r)
   const counted = countedOf(inWindow)
+  return { story: storyOver(input, counted, notCounted, windowDays, held), count: counted.length }
+}
 
+function storyOver(
+  input: WeightStoryInput,
+  counted: readonly Indexed[],
+  notCounted: WeightReading[],
+  windowDays: number,
+  held: boolean,
+): WeightStory {
   if (counted.length === 0) return { state: 'none', latest: null, highBefore: null, row: null, notCounted, windowDays }
 
   // The sentence's "one reading" flag, on EITHER end (§5.2): a clinic reading stands alone; a
@@ -811,7 +870,7 @@ export function weightStory(input: WeightStoryInput): WeightStory {
             row: null,
             unconfirmed: {
               says: { latest, highBefore: point(high, shbSupported) },
-              loneLow: counted.slice(0, -1).every((x) => x.r.kg >= nearHigh),
+              loneLow: !held && counted.slice(0, -1).every((x) => x.r.kg >= nearHigh),
             },
             notCounted,
             windowDays,
