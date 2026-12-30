@@ -49,7 +49,7 @@ function bookedProps(over: Partial<BookedFaceProps> = {}): BookedFaceProps {
     eyebrow: 'Thursday · 10:30 am',
     spoken: 'Booked, Thursday, 10:30 am',
     subtitle: 'Riverside · Dr. Chen · recheck',
-    worthRaising: { rows: [], signalUnavailable: false, intakeUnavailable: false },
+    worthRaising: { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false },
     recordState: 'ready',
     onRetryRecord: jest.fn(),
     questions: [],

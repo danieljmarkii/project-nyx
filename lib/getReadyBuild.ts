@@ -118,6 +118,9 @@ export async function buildForAppointment(
           otherPetNames: pets.filter((p) => p.id !== pet.id).map((p) => p.name),
           signalsV2: true,
           nowMs,
+          // CUL-3545: without this a trial that could not be read resolves as "no trial", and a
+          // cat's refusal left the page with nothing said. Null below is "could not be read".
+          rethrowUnreadable: true,
         }).catch(() => null)
       : Promise.resolve(null),
     // For the appointment's pet (C-9).
@@ -135,7 +138,7 @@ export async function buildForAppointment(
   ]);
 
   if (loadIdRef.current !== myId) {
-    return { rows: [], signalUnavailable: false, intakeUnavailable: false };
+    return { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
   }
 
   // TS-8: the screen's model over the SAME input this page already read, for the same pet.
@@ -165,6 +168,15 @@ export async function buildForAppointment(
     ? await loadMaskingRecord({ petId: subjectId, today, engineFlags: signalRow.engineFlags })
     : null;
   const counts = trialInput?.trialResponse ?? null;
+  // CUL-3545: the refusal lines come from the trial's feedings, foods, doses and bowls, which
+  // degrade together to no facts (`loadTrialPredicateFacts`), and the input then holds no
+  // exposures; the decline's ask comes from the trial's own eating check. Missing either, the
+  // row reads as a trial with nothing wrong, so nothing on this page may treat it as eating.
+  const trialPartlyRead =
+    trialInput !== null && trialInput.trial !== null && (trialInput.exposures == null || trialInput.intakeDeclineUnknown === true);
+  const trialUnread = trialInput === null || trialPartlyRead;
+  // An ended trial has no row here (D3), so its unread facts leave no gap in this list to name.
+  const trialUnavailable = trialInput === null || (trialPartlyRead && trialInput.trial?.status === 'active');
   const running = trialScreenModel && trialScreenModel.kind === 'trial' ? trialScreenModel : null;
   const vomitMasking = maskingFor(maskRecord, 'vomit', symptomWord('vomit'), today);
   // The pet's own read is the one that covers every pet, so ITS silence is the unknown:
@@ -185,7 +197,7 @@ export async function buildForAppointment(
   // while the Signal's own falling pair was withheld (the adversarial pass, CUL-1972 #6).
   // The fall only: a rise or the trial-so-far count stays, as on Home.
   const trialScreen =
-    maskedScreen && maskedScreen.kind === 'trial' && (intakeUnavailable || intakeDecline.length > 0) && vomitLineMayReassure(counts)
+    maskedScreen && maskedScreen.kind === 'trial' && (intakeUnavailable || trialUnread || intakeDecline.length > 0) && vomitLineMayReassure(counts)
       ? { ...maskedScreen, vomiting: null }
       : maskedScreen;
   // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
@@ -218,7 +230,7 @@ export async function buildForAppointment(
     (findings ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
     new Map<string, string>();
   if (loadIdRef.current !== myId) {
-    return { rows: [], signalUnavailable: false, intakeUnavailable: false };
+    return { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
   }
 
   const raised = buildWorthRaising({
@@ -237,8 +249,9 @@ export async function buildForAppointment(
     // pair printed beside "has eaten less than usual today".
     // And a check that did not answer withholds too (CUL-1972): unknown is not eating.
     // And a saved set that lost an entry: what it lost may have been the not eating card (CUL-3471).
+    // And a trial read without its facts: the refusal is what could not be read (CUL-3545).
     withholdFallingVomit:
-      signalRow?.unreadable === true ||
+      signalRow?.unreadable === true || trialUnread ||
       (trialInput ? isAnimalNotEating(trialInput) : true) || intakeDecline.length > 0 || intakeUnavailable,
     trialStrip: trialInput ? resolveTrialStrip(trialInput) : null,
     trialScreen,
@@ -263,7 +276,9 @@ export async function buildForAppointment(
   // A saved set read only in part (CUL-3471) keeps the rows it could read and is still said to be
   // unread, so an empty list never passes for a quiet record.
   const signalUnavailable = raised.signalUnavailable || signalRow?.unreadable === true;
-  return { ...raised, signalUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+  const trialId = trialInput?.trial?.id;
+  const rows = trialId ? raised.rows.map((r) => (r.source === 'trial' ? { ...r, trialId } : r)) : raised.rows;
+  return { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
 }
 
 /**

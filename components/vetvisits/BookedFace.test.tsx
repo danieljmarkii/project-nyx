@@ -19,9 +19,9 @@ const RAISED: WorthRaising = {
     { id: 'trial', text: 'Day 49 of 56 on Royal Canin Selected Protein.', detail: null, sourceLabel: 'from the trial' },
   ] as WorthRaising['rows'],
   signalUnavailable: false,
-  intakeUnavailable: false,
+  intakeUnavailable: false, trialUnavailable: false,
 };
-const QUIET: WorthRaising = { rows: [], signalUnavailable: false, intakeUnavailable: false };
+const QUIET: WorthRaising = { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
 const Q = [
   { id: 'q1', text: 'Is the trial worth continuing?', source: 'owner' as const, source_ref: null, asked_at: null },
   { id: 'q2', text: 'Which ear was it last time?', source: 'owner' as const, source_ref: null, asked_at: null },
@@ -154,9 +154,21 @@ describe('BookedFace: the record has not answered (C-12)', () => {
   });
 
   it('a Signal or an eating check that did not answer is named in the list', () => {
-    render(<BookedFace {...props({ worthRaising: { rows: [], signalUnavailable: true, intakeUnavailable: true } })} />);
+    render(<BookedFace {...props({ worthRaising: { rows: [], signalUnavailable: true, intakeUnavailable: true, trialUnavailable: false } })} />);
     expect(screen.getByText(/Signal couldn’t be read on this device/)).toBeTruthy();
     expect(screen.getByText(/couldn’t check how Nyx has been eating/)).toBeTruthy();
+  });
+
+  // CUL-3545: the trial's gap has its own line, and nothing beside it calls the page complete.
+  it.each([
+    ['no trial row', [], /couldn’t check for a diet trial. If Nyx is on one/],
+    ['today’s row alone', [{}], /diet trial couldn’t be read in full on this device, so this list may be missing/],
+    ['a carried row', [{ fromBefore: true }, {}], /line from it marked “read earlier” may be out of date/],
+  ])('a trial that could not be read, over %s', (_name, given, line) => {
+    const rows = given.map((over, i) => ({ id: `trial-${i}`, text: 'Rabbit trial', detail: null, source: 'trial', sourceLabel: 'from the trial', ...over })) as WorthRaising['rows'];
+    render(<BookedFace {...props({ worthRaising: { rows, signalUnavailable: true, intakeUnavailable: false, trialUnavailable: true } })} />);
+    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.queryByText(/is complete/)).toBeNull();
   });
 
   // CUL-3471: read in part, a current row is never called an earlier one, whatever is carried beside it.
@@ -166,7 +178,7 @@ describe('BookedFace: the record has not answered (C-12)', () => {
     ['a carried row alone', [{ fromBefore: true }], /were read earlier/],
   ])('a Signal that could not be read, over %s', (_name, given, line) => {
     const rows = given.map((over, i) => ({ id: `signal-${i}`, text: `${SAFETY} ${i}`, detail: null, source: 'signal', sourceLabel: 'from the Signal', ...over })) as WorthRaising['rows'];
-    render(<BookedFace {...props({ worthRaising: { rows, signalUnavailable: true, intakeUnavailable: false } })} />);
+    render(<BookedFace {...props({ worthRaising: { rows, signalUnavailable: true, intakeUnavailable: false, trialUnavailable: false } })} />);
     expect(screen.getByText(line)).toBeTruthy();
     if (!given.every((r) => 'fromBefore' in r)) expect(screen.queryByText(/isn’t in this list|read earlier/)).toBeNull();
   });

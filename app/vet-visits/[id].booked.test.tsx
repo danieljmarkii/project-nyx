@@ -141,11 +141,16 @@ jest.mock('../../lib/careAnswers', () => {
 });
 
 // The builder's leaf reads. The trial input and the pet's own eating check are set per test.
+// Null is a pet on no trial, which the real loader answers with a trial-less input, never null;
+// 'unreadable' is its rejection (CUL-3545).
 const mockTrialInput: { current: unknown } = { current: null };
 const mockPetDeclines: { current: unknown[] | null } = { current: [] };
 jest.mock('../../lib/dietTrialFacts', () => ({
   readTrialScreenTrialId: jest.fn(async () => null),
-  loadDietTrialFacts: jest.fn(async () => mockTrialInput.current),
+  loadDietTrialFacts: jest.fn(async () => {
+    if (mockTrialInput.current === 'unreadable') throw new Error('database is locked');
+    return mockTrialInput.current ?? { trial: null, nowMs: Date.now(), petName: 'Nyx', species: 'cat', petObjectPronoun: 'her', otherPetNames: [] };
+  }),
   loadTrialPredicateFacts: jest.fn(async () => null),
   readIntakeDecline: jest.fn(async () => mockPetDeclines.current),
   // The rule, never stubbed (C-34).
@@ -381,6 +386,13 @@ describe('CUL-2825: on the day, the Today face still carries what the record rai
     await openToday();
     expect(screen.queryByTestId('today-section-raised')).toBeNull();
     expect(screen.queryByText(/nothing to raise/i)).toBeNull();
+  });
+
+  // CUL-3545: the trial's read is the only one that failed, so its line is the whole card.
+  it('a trial that could not be read draws the card with its gap, never the quiet record', async () => {
+    mockTrialInput.current = 'unreadable';
+    await openToday();
+    expect(within(screen.getByTestId('today-section-raised')).getByText(/couldn’t check for a diet trial. If Nyx is on one/)).toBeTruthy();
   });
 
   it('a Signal that has not answered says so on the Today face too (C-12)', async () => {

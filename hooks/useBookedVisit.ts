@@ -56,7 +56,7 @@ import { allFromBefore, atTheClock, carryUnanswered } from '../lib/worthRaisingC
 export const RETRY_AFTER_FAILURE_MS = 60_000;
 
 /** The record has nothing to raise and every check answered: the builder's own quiet value. */
-const NOTHING_RAISED: WorthRaising = { rows: [], signalUnavailable: false, intakeUnavailable: false };
+const NOTHING_RAISED: WorthRaising = { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
 
 export interface BookedReminder {
   /** `loading` until the switch and the permission have both been read on this phone. */

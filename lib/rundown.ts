@@ -625,13 +625,17 @@ export interface RaisedForText {
     text: string;
     detail: string | null;
     sourceLabel: string;
-    /** `'signal'` for a row the Signal's own saved set gave. */
+    /** `'signal'` for a row the Signal's own saved set gave, `'trial'` for the trial's. */
     source?: string;
+    /** The row was read earlier and kept past a read that failed (`WorthRaisingRow.fromBefore`). */
+    fromBefore?: boolean;
     /** The trial row's recheck questions (`WorthRaisingRow.recheck`), printed under it. */
     recheck?: TrialRecheck;
   }>;
   signalUnavailable: boolean;
   intakeUnavailable: boolean;
+  /** The page hands its whole `WorthRaising` over, where this is required (CUL-3545). */
+  trialUnavailable?: boolean;
   /** The rows had not answered (still building, or the build threw) when the text was made. */
   unread?: boolean;
 }
@@ -686,7 +690,7 @@ export function rundownToPlainText(
   // finding, the trial's line and a course with no end have no tile below, so the copy
   // carried into the room left out the very rows the page led with. A read that did not
   // answer is said here too: the person holding this text never saw the page's gap line.
-  if (raised && (raised.rows.length > 0 || raised.signalUnavailable || raised.intakeUnavailable || raised.unread)) {
+  if (raised && (raised.rows.length > 0 || raised.signalUnavailable || raised.intakeUnavailable || raised.trialUnavailable || raised.unread)) {
     lines.push('Worth raising');
     for (const row of raised.rows) {
       lines.push(`• ${row.text} (${row.sourceLabel})`);
@@ -705,6 +709,16 @@ export function rundownToPlainText(
     }
     if (raised.intakeUnavailable) {
       lines.push(`How ${rundown.petName} has been eating couldn’t be checked when this was copied. Tell the vet what you’ve seen at the bowl.`);
+    }
+    if (raised.trialUnavailable) {
+      const trial = raised.rows.filter((r) => r.source === 'trial');
+      lines.push(
+        trial.some((r) => r.fromBefore)
+          ? `${rundown.petName}’s diet trial couldn’t be read in full when this was copied. The line from it marked “read earlier” may be out of date, and this list may be missing something it has flagged since.`
+          : trial.length > 0
+            ? `${rundown.petName}’s diet trial couldn’t be read in full when this was copied, so this list may be missing something it has flagged. Tell the vet if ${rundown.petName} has been leaving the trial food.`
+            : `This device couldn’t check for a diet trial when this was copied. If ${rundown.petName} is on one, anything it has flagged isn’t in this list, so tell the vet if ${rundown.petName} has been leaving the trial food.`,
+      );
     }
     lines.push('');
   }
