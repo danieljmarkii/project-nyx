@@ -658,14 +658,15 @@ describe('the banner about another pet follows it too', () => {
     expect(result.current).toBeNull();
   });
 
-  // CUL-3465: asked before the calm row another screen reads, and answered after it.
-  describe('an earlier stamped warning that lands when no one is waiting for it', () => {
+  // CUL-3465: asked before the calm row another screen reads, and answered after it. The later start
+  // wins (CUL-3501), so the warning is the newer build here.
+  describe('a warning that lands when no one is waiting for it', () => {
     async function asked() {
       let answer: (r: Reply) => void = () => {};
       server[PET_B.id] = () => new Promise((r) => { answer = r; });
       const view = await mount(useCrossPetSafetyBanner);
       const lands = async () => { await act(async () => answer({ data: WARNED, error: null })); await settle(); };
-      await anotherScreenReads(PET_B.id, built(0, []));
+      await anotherScreenReads(PET_B.id, built(2, []));
       return { ...view, lands };
     }
 

@@ -112,13 +112,15 @@ describe('is this row the server’s last word?', () => {
     expect(held()?.lastWord).toBe(true);
   });
 
-  it('and so it does over a slow row, deleted too, that landed meanwhile', async () => {
+  // CUL-3501: the server's builds are ordered by their start, so the later one stands, unconfirmed.
+  it('but not over a later slow row that landed meanwhile, until the next read says so', async () => {
     const slow = ask();
     await read(none);
     const since = ask();
     await slow(built(1, [steady]));
-    expect((await since(built(2))).row?.generatedAt).toBe(iso(-2));
-    expect(held()?.lastWord).toBe(true);
+    expect(await since(built(2))).toMatchObject({ row: { generatedAt: iso(-1) }, lastWord: false });
+    await read(built(2));
+    expect(held()).toMatchObject({ row: { generatedAt: iso(-2) }, lastWord: true });
   });
 
   it('every change of the answer is told, and no repeat is', async () => {
