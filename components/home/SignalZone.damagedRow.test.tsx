@@ -179,6 +179,15 @@ describe('Home', () => {
     expect(unread()).toBeNull();
   });
 
+  it('a photo whose call is lost says call today beside the unread line, and never now (PM ruling A, CUL-3537)', async () => {
+    const photo = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'stool', flags: ['blood'], flaggedIncidentCount: 1, mostRecentFlaggedIso: ago(4), tierIso: ago(4), tierReadIso: ago(4), windowDays: 14 };
+    saved['pet-1'] = [entry({ ...photo, tier: 'someday' })];
+    await open(<SignalZone />);
+    expect(screen.getByText(/call your vet today/i)).toBeTruthy();
+    expect(unread()).toBeTruthy();
+    expect(screen.queryByText(/call your vet now/i)).toBeNull();
+  });
+
   it('Try again rebuilds the saved set', async () => {
     saved['pet-1'] = [null];
     await open(<SignalZone />);
@@ -216,9 +225,14 @@ describe('the banner about another pet', () => {
     expect(screen.getByLabelText(/^Mochi has /)).toBeTruthy();
   });
 
-  it('a damaged entry alone puts no words in it', async () => {
-    saved['pet-2'] = [null];
+  // CUL-3537 (PM ruling A). It said nothing here before.
+  it.each([...LOST, ['a list that is not one', undefined] as [string, unknown]])('%s alone says it could not be read, and goes when a whole row lands', async (name, damaged) => {
+    saved['pet-2'] = name.startsWith('a list') ? 'damaged' : [damaged];
     await open(<CrossPetSafetyBanner />);
+    expect(screen.getByLabelText("Couldn't read everything in Mochi's Signal")).toBeTruthy();
+    expect(screen.queryByText(/STORED|undefined|NaN|vet/)).toBeNull();
+    saved['pet-2'] = [];
+    await again();
     expect(screen.toJSON()).toBeNull();
   });
 });

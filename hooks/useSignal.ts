@@ -19,7 +19,7 @@ import {
   type SignalCacheRow,
   type SignalInHand,
 } from '../lib/signal';
-import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
+import { bannerCopy, bannerUnreadCopy, selectCrossPetSafetyFinding, validateBannerPhrasing, type BannerCopy } from '../lib/signalCopy';
 import { raises } from '../lib/signalEntry';
 import { QUIET_STRETCH_MS } from '../lib/signalWatching';
 import { onMinute } from './useIncidentFloorFacts';
@@ -338,7 +338,9 @@ export interface CrossPetBanner {
   photoPath: string | null;
   /** Full sentence — the accessibility label. */
   text: string;
-  /** Sentence minus the leading pet name — rendered after the bold name (mock A3). */
+  /** What comes before the pet name, on the line about a Signal that lost something (CUL-3537). */
+  lead?: string;
+  /** What comes after the bold pet name (mock A3). */
   rest: string;
 }
 
@@ -359,6 +361,9 @@ function sameBanner(a: CrossPetBanner | null, b: CrossPetBanner | null): boolean
 // read that is slow, fails, or lands between the server's delete and its next insert says nothing
 // about a warning this phone has already read. When one comes down is `keepAnswer`'s rule alone
 // (`lib/signal.ts`), so this banner, Home and Record never disagree about a pet.
+//
+// A pet whose shared row lost something that may have been a warning says so, when no pet has a
+// warning that can be worded (CUL-3537). A pet with no row, or whose read is out or failed, does not.
 //
 // And on the minute (CUL-3505): a cat's 24 hours without a good meal can run out while Home sits
 // open, which changes both the words and which pet leads. That redraw reads only the rows in hand,
@@ -400,31 +405,20 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
 
       const draw = () => {
         try {
-          const candidates = others.map((pet) => ({ pet, findings: lastAnsweredSignal(pet.id)?.row?.findings ?? [] }));
+          const held = others.map((pet) => ({ pet, row: lastAnsweredSignal(pet.id)?.row ?? null }));
           // PR-30c (CUL-1739): one clock for the pick and the words, so a call now past its
           // first day is ranked and dated by the same instant.
           const nowMs = Date.now();
-          const selected = selectCrossPetSafetyFinding(candidates, nowMs);
-          if (!selected) {
-            show(null);
-            return;
-          }
-          const copy = bannerCopy(selected.finding, selected.pet.name, nowMs);
+          const selected = selectCrossPetSafetyFinding(held.map(({ pet, row }) => ({ pet, findings: row?.findings ?? [] })), nowMs);
           // Defense-in-depth (§4): suppress on any guardrail drift — fail safe to
           // silence, never a bad escalation, never a reassurance. The screen reads the
           // TEMPLATE (`screened`), never the owner's words: a food called "Healthy
           // Weight" or a dog called Trigger once silenced a real safety finding here.
-          if (!validateBannerPhrasing(copy.screened)) {
-            show(null);
-            return;
-          }
-          show({
-            petId: selected.pet.id,
-            petName: selected.pet.name,
-            photoPath: selected.pet.photo_path,
-            text: copy.text,
-            rest: copy.rest,
-          });
+          const said = (pet: (typeof others)[number], { screened, ...words }: BannerCopy): CrossPetBanner | null =>
+            validateBannerPhrasing(screened) ? { petId: pet.id, petName: pet.name, photoPath: pet.photo_path, ...words } : null;
+          const warning = selected && said(selected.pet, bannerCopy(selected.finding, selected.pet.name, nowMs));
+          const lost = held.find(({ row }) => row?.findingsUnreadable === true)?.pet;
+          show(warning ?? (lost ? said(lost, bannerUnreadCopy(lost.name)) : null));
         } catch (e) {
           // Runs inside the shared row's callback, so a throw here would reach whichever screen
           // read it. No banner rather than a broken one (silence never reassures).

@@ -41,7 +41,8 @@ export function CrossPetSafetyBanner() {
         {/* The pet name renders bold (mock A3); the rest is the calm sentence.
             The span keeps its bare fontWeight: ThemedText maps it to Geist-SemiBold,
             and only the family is injected — size and colour still cascade from the
-            sentence above it. text === petName + rest by construction. */}
+            sentence above it. text === lead + petName + rest by construction. */}
+        {banner.lead}
         <ThemedText style={styles.petName}>{banner.petName}</ThemedText>
         {banner.rest}
       </ThemedText>

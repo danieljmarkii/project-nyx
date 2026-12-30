@@ -3,6 +3,7 @@ jest.mock('./supabase', () => ({ supabase: {} }));
 
 import type { CachedFinding } from './signal';
 import { readEntries, readEntry } from './signalEntry';
+import { visibleFindings } from './signalVisible';
 
 const NOW = Date.parse('2026-12-30T12:00:00Z');
 const at = (finding: unknown, over: object = {}) => ({ rank: 0, text: 'x', finding, ...over });
@@ -84,7 +85,12 @@ it.each([['symptom_burden', 'today'], ['symptom_chronicity', 'firm'], ['symptom_
 
 it('a photo whose call cannot be read keeps its shipped ask and is said to be unread; one with no call is whole', () => {
   const flag = { type: 'incident_red_flag', priorityClass: 'safety', ...SAFETY.incident_red_flag };
-  expect(read(at({ ...flag, tier: 7 }))).toMatchObject({ entry: { finding: { type: 'incident_red_flag' } }, unreadable: true });
+  // CUL-3537: the call comes off, so a page that reads the entry again still draws it (Record dropped it).
+  for (const over of [{ tier: 7 }, { tier: 'someday' }, { tier: 'someday', flags: 7 }]) {
+    const { entry, unreadable } = read(at({ ...flag, ...over }));
+    expect([unreadable, (entry?.finding as { tier?: unknown }).tier]).toEqual([true, undefined]);
+    expect(read(entry)).toEqual({ entry, unreadable: false });
+  }
   expect(read(at(flag)).unreadable).toBe(false);
 });
 
@@ -101,6 +107,22 @@ describe('a list', () => {
     const [w, f, s] = [at(refusal), at(fall), at(flat)] as CachedFinding[];
     expect(readEntries([f, s], NOW)).toEqual({ findings: [f, s], unreadable: false });
     for (const raw of [[null, f, w, s], [f, w, s, null]]) expect(readEntries(raw, NOW)).toEqual({ findings: [w, s], unreadable: true });
+  });
+  // CUL-3537. `null` ranks are lost ones; each list is as stored.
+  it.each([
+    ['a rise stored ahead of the only warning goes under it', [['rise', null], ['warning', 1]], ['warning', 'rise']],
+    ['so does a calm card', [['calm', null], ['warning', 1]], ['warning', 'calm']],
+    ['straight after the last warning, not to the end', [['rise', null], ['warning', 1], ['warning', 2], ['calm', 3]], ['warning', 'warning', 'rise', 'calm']],
+    ['one already under the warnings stays where it is', [['warning', 0], ['calm', 1], ['rise', null], ['calm', 3]], ['warning', 'calm', 'rise', 'calm']],
+    ['two keep their order', [['rise', null], ['calm', null], ['warning', 5]], ['warning', 'rise', 'calm']],
+    ['a warning with no rank still leads, and the rise is under it', [['rise', null], ['calm', 1], ['warning', null]], ['warning', 'rise', 'calm']],
+    ['with no warning nothing moves', [['rise', null], ['calm', 1]], ['rise', 'calm']],
+  ] as [string, [string, number | null][], string[]][])('a lost place: %s', (_name, stored, drawn) => {
+    const cards: Record<string, object> = { rise: { ...rise, priorityClass: 'insight' }, calm: flat, warning: refusal };
+    const { findings } = readEntries(stored.map(([kind, rank]) => at(cards[kind], { rank })), NOW);
+    const kindOf = (f: CachedFinding) => (f.finding.priorityClass === 'safety' ? 'warning' : f.finding.type === 'reflection' ? 'calm' : 'rise');
+    expect(visibleFindings(findings, false, NOW).map(kindOf)).toEqual(drawn);
+    expect(readEntries(findings, NOW).findings).toEqual(findings);
   });
   it('read twice says the same', () => {
     const once = readEntries([at({ ...refusal, priorityClass: undefined }), at(flat)], NOW);

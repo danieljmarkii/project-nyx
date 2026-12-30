@@ -36,6 +36,7 @@ import {
   coverageCopy,
   selectCrossPetSafetyFinding,
   bannerCopy,
+  bannerUnreadCopy,
   validateBannerPhrasing,
   dotLaneModel,
   postprandialPos,
@@ -2096,6 +2097,18 @@ describe('bannerCopy', () => {
     expect(blank.screened).toBe('Pixel turned down a meal they usually finish — worth a look.');
     const named = bannerCopy(intakeDecline({ trigger: 'refused_normal_food', refusedFoodLabel: 'tuna pâté' }), 'Juniper');
     expect(named.screened).toBe('Pixel turned down the food, which they usually finish — worth a look.');
+  });
+});
+
+describe('bannerUnreadCopy (PM ruling A, CUL-3537)', () => {
+  it('says the loss, in the ruled words, and passes the screen whatever the pet is called', () => {
+    expect(bannerUnreadCopy('Mochi').text).toBe("Couldn't read everything in Mochi's Signal");
+    for (const name of ['Mochi', 'Trigger', 'Lucky Fine']) {
+      const c = bannerUnreadCopy(name);
+      expect(c.text).toBe(`${c.lead}${name}${c.rest}`);
+      expect(c.screened).not.toContain(name);
+      expect(validateBannerPhrasing(c.screened)).toBe(true);
+    }
   });
 });
 

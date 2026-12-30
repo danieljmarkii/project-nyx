@@ -15,7 +15,8 @@ import {
   type TrialPredicateFacts,
 } from './dietTrialFacts';
 import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine } from './dietTrialCard';
-import { readSignalCache } from './signal';
+import { lastAnsweredSignal, readSignalCache, type SignalCacheRow } from './signal';
+import { withWarningsBeside } from './signalKept';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
 import { symptomWord, withIntakeSentencesAt } from './signalCopy';
@@ -71,6 +72,16 @@ function answeredWithin<T>(read: Promise<T | null>, ms: number): Promise<T | nul
 }
 
 /**
+ * A reply that lost something, with the warnings of the row every screen shares beside it (CUL-3537):
+ * what it lost may be one Home is still showing. Beside, never instead: each warning the reply holds
+ * stays. One that could be read in full is used as it is, so no older row ever stands in for it.
+ */
+function withSharedWarnings(fresh: SignalCacheRow, petId: string, nowMs: number): SignalCacheRow {
+  const shared = fresh.findingsUnreadable ? lastAnsweredSignal(petId)?.row : null;
+  return shared ? withWarningsBeside(fresh, shared, false, nowMs) : fresh;
+}
+
+/**
  * Worth raising, for this appointment's pet.
  *
  * The Signal cache is read here and its FAILURE is kept distinct from its emptiness
@@ -108,6 +119,7 @@ export async function buildForAppointment(
         // `row.findings` is already `[]` when the engine ran and found nothing, so the
         // genuinely-quiet record still renders mock B1b. The row's `generated_at` rides with
         // them: it is half the trial anchor (CUL-1364).
+        .then((fresh) => (fresh ? withSharedWarnings(fresh, subjectId, nowMs) : null))
         .then((row) => (row ? { findings: row.findings, unreadable: row.findingsUnreadable === true, generatedAt: row.generatedAt, engineFlags: row.engineFlags ?? null } : null))
         // A throw is the other unreadable case (offline, or a failed request).
         .catch(() => null),
@@ -309,8 +321,13 @@ export async function buildForAppointment(
   const earlier = trialInput !== null && shownWarningIsEarlier(trialInput);
   const marked = (r: WorthRaisingRow) =>
     ({ fromBefore: true as const, sourceLabel: `${r.sourceLabel}${READ_EARLIER}` });
+  // CUL-3537: a warning put beside a damaged reply is another build's, so its row says it was read
+  // earlier. Not an eating one while the phone's own check holds a decline: that one is current.
+  const fromShared = new Set((signalRow?.findings ?? []).flatMap((c) =>
+    c.builtAt !== undefined && !(c.finding.type === 'intake_decline' && intakeDecline.length > 0) ? [c.finding] : []));
+  const signalMarked = raised.rows.map((r) => (r.finding && fromShared.has(r.finding) ? { ...r, ...marked(r) } : r));
   const rows = trialId
-    ? raised.rows.map((r) =>
+    ? signalMarked.map((r) =>
         heldDecline.length > 0 && r.source === 'intake' ? { ...r, ...marked(r) } :
         r.source === 'trial'
           ? {
@@ -319,7 +336,7 @@ export async function buildForAppointment(
             }
           : r,
       )
-    : raised.rows;
+    : signalMarked;
   return { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
 }
 
