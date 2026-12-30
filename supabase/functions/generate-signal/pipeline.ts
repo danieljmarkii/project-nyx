@@ -131,8 +131,9 @@ import {
   isWatched,
   latchOf,
   priorCareCarry,
+  followedSigns,
   readPriorMarkers,
-  unreadFlagMarkers,
+  unmarkedPairReturns,
   storedInstant,
   type CareRecord,
   type CareStateStep,
@@ -969,6 +970,8 @@ export function runSignalPipeline(
   const careFacts = args.careContextFacts
   const en9On = isEngineKeyOn(engineFlags, 'engines_v3_en9')
   const recencyDaysFor = (sign: SymptomType) => chronicityFloorsFor(sign, rows.pet.species as Species, config.chronicity).ongoingRecencyDays
+  // Whether the row before ran under the key (its own stamp), so its skipped step looked for no return.
+  const priorUnderKey = Array.isArray(priorSignal?.engineFlags) && priorSignal.engineFlags.includes('engines_v3_en9')
   const careStepRuns = !readIncomplete && careFacts !== null && en9On
   const stepped =
     careStepRuns
@@ -988,6 +991,7 @@ export function runSignalPipeline(
         priorFindings: priorSignal?.findings ?? null,
         priorGeneratedAtMs: priorMs(priorSignal),
         priorReadFailed: args.priorReadFailed,
+        priorUnderKey,
         wasChronicAt: chronicAsOf(input, config),
         // CUL-2898: a chronicity card whose sign is rising on its own stats keeps its ask past a booking.
         risingOnSign: (sign) => foldedWorsening(input, config, sign),
@@ -1007,11 +1011,17 @@ export function runSignalPipeline(
   const keepsCareMemory = !careStepRuns && (en9On || !engineFlags.readOk)
   const priorMarkers = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
   const priorLatches = priorMarkers && !engineFlags.readOk
-    ? unreadFlagMarkers(priorMarkers, priorSignal?.findings ?? null, priorMs(priorSignal), stepped.map((r) => r.finding), {
-      symptoms: symptomEvents,
-      episodeGapHours: config.symptomEpisodeGapHours,
-      recencyDaysFor,
-    }, nowMs, timezone)
+    ? unmarkedPairReturns({
+      markers: priorMarkers,
+      prior: priorSignal?.findings ?? null,
+      priorGeneratedAtMs: priorMs(priorSignal),
+      priorUnderKey,
+      only: followedSigns(priorSignal?.findings ?? null),
+      findings: stepped.map((r) => r.finding),
+      record: { symptoms: symptomEvents, episodeGapHours: config.symptomEpisodeGapHours, recencyDaysFor },
+      nowMs,
+      tz: timezone,
+    })
     : priorMarkers
   const withLatch = (f: Finding): Finding => {
     const sign = priorLatches ? concernSignOf(f) : null
@@ -1041,10 +1051,18 @@ export function runSignalPipeline(
     const vouchesUnread = (sign: SymptomType) => heldEitherWay.has(sign) && !pairMayHaveTurned(sign)
     for (const sign of [...priorCarry.keys()]) if (!vouchesUnread(sign as SymptomType)) priorCarry.delete(sign)
   }
+  // CUL-3569: a sign the prior row followed and this one cannot vouch for keeps that much, as a null
+  // carry (`followedSigns`), so a return a LATER failed flag read is first to see is still marked. Once
+  // written it is handed on by every skipped run; nothing but a failed flag read starts one.
+  const followed = keepsCareMemory ? followedSigns(priorSignal?.findings ?? null, engineFlags.readOk) : null
+  const withUnvouched = (f: Finding): Finding => {
+    const sign = followed ? concernSignOf(f) : null
+    return sign !== null && followed?.has(sign) ? ({ ...f, careCarry: null } as unknown as Finding) : f
+  }
   const withCarry = (f: Finding): Finding => {
     const sign = priorCarry ? concernSignOf(f) : null
     const c = sign === null ? undefined : priorCarry?.get(sign)
-    return c ? ({ ...f, careCarry: c } as unknown as Finding) : f
+    return c ? ({ ...f, careCarry: c } as unknown as Finding) : withUnvouched(f)
   }
   // CUL-2834 (ruling A): each safety card's `askSinceIso`, stamped LAST, on the card as this row
   // will show it: after the tier hold, the care state, the latch and the carry (adversarial pass 1,
@@ -1052,7 +1070,7 @@ export function runSignalPipeline(
   // only (lib/vetContactLine.ts); nothing here or downstream computes a sentence, count, ask or
   // rank from it.
   const priorRowFindings = priorSignal?.findings ?? null
-  const stamped = stampAskSince((priorLatches && priorLatches.size > 0) || (priorCarry && priorCarry.size > 0)
+  const stamped = stampAskSince((priorLatches && priorLatches.size > 0) || (priorCarry && priorCarry.size > 0) || (followed && followed.size > 0)
     ? stepped.map((r) => ({ ...r, finding: withCarry(withLatch(r.finding)) }))
     : stepped, priorRowFindings, nowMs)
   // CUL-989: and no safety card the previous Signal showed disappears on an incomplete read.
@@ -1062,7 +1080,7 @@ export function runSignalPipeline(
   const carried: CachedFinding[] = readIncomplete
     ? stampAskSince(carryPriorSafety(priorSafety, stamped.map((r) => r.finding), petName, carriedInstead).map((c) => ({
       ...c,
-      finding: withLatch(c.finding),
+      finding: withUnvouched(withLatch(c.finding)),
     })), priorRowFindings, nowMs)
     : []
   // CUL-3463: a carried weight warning stands alone. "One reading so far" beside it would read as
