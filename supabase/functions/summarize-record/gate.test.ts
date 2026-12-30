@@ -144,3 +144,12 @@ Deno.test('the limits are the setting’s: raised, lowered, off, and as producti
   }
   assertEquals([await day({ daily: 5 }, 9), await day({ daily: 1 }, 9), await day({ daily: 0 }, 9), await day({ daily: 2.5 }, 9), await day({ monthly: 2 }, 9), await day({ monthly: 0 }, 9)], [5, 1, 0, 2, 2, 0])
 })
+
+Deno.test('an ask in just after midnight UTC still costs this one its place here, as it did before CUL-3580', async () => {
+  const db = new Db()
+  db.rows = [['01', 3], ['02', 6], ['05', 1]].map(([d, count]) => ({ user_id: UID, function: KEY, scope_id: PET, day: `2026-12-${d}`, count: count as number }))
+  db.day = '2026-12-05'
+  // This is the month's eighth ask of nine. Read with the 6th's row in, the 5th counts twice.
+  db.answer = (rows) => ({ data: [{ day: '2026-12-06', count: 1 }, ...rows], error: null })
+  assertEquals(await db.ask({ daily: 3, monthly: 9 }), 'cap_reached')
+})
