@@ -19,7 +19,7 @@ import { getDeviceTimezone } from './profile';
 import type { RecordChapter } from './recordChapters';
 import { spanDatesText } from './recordCounts';
 import { recordDay } from './recordDates';
-import { contextOf, isMeal, lastMealOwed, matching, MAX_AGE_MS, MIN_DAYS, MIN_ENTRIES, takesDown, type RecordContext, type Src } from './recordSummaryEntries';
+import { contextOf, isMeal, type Last, lastMealOwed, lastStands, matching, MAX_AGE_MS, MIN_DAYS, MIN_ENTRIES, takesDown, type RecordContext, type Src } from './recordSummaryEntries';
 import type { SummaryEntry } from './recordSummaryReads';
 import type { RecordView } from './recordViews';
 import { supabase } from './supabase';
@@ -33,6 +33,7 @@ export interface Seg {
   t: string;
   n?: number;
   src?: Src;
+  last?: Last;
 }
 export interface AiChapter {
   from: string;
@@ -73,6 +74,10 @@ function srcOf(v: unknown): Src | null {
   if (!isDay(v.from) || !isDay(v.to)) return null;
   const span = { from: v.from, to: v.to };
   if (v.what === 'sign') return isText(v.type) ? { what: 'sign', type: v.type, ...span } : null;
+  if (v.what === 'notes') {
+    const except = listOf(v.except, (x) => (isText(x) ? x : null));
+    return except !== null && (v.of === 'symptom' || v.of === 'ordinary') ? { what: 'notes', of: v.of, except, ...span } : null;
+  }
   if (v.what !== 'meals' && v.what !== 'food' && v.what !== 'doses') return null;
   if (typeof v.kind !== 'string' || !KINDS[v.what].includes(v.kind)) return null;
   if (v.what === 'food' && !isText(v.food)) return null;
@@ -96,6 +101,12 @@ function listOf<T>(v: unknown, one: (x: unknown) => T | null): T[] | null {
 
 function segOf(v: unknown): Seg | null {
   if (!isObject(v) || !isText(v.t)) return null;
+  // A count whose selector older builds don't know comes in its own field (`check.ts` Seg).
+  if (v.later !== undefined) return isObject(v.later) && v.later.n !== undefined && v.src === undefined && v.n === undefined ? segOf({ t: v.t, n: v.later.n, src: v.later.src }) : null;
+  if (v.last !== undefined) {
+    const of = isObject(v.last) ? srcOf(v.last.src) : null;
+    return of !== null && isObject(v.last) && isDay(v.last.day) && v.src === undefined && v.n === undefined ? { t: v.t, last: { src: of, day: v.last.day } } : null;
+  }
   if (v.src === undefined) return v.n === undefined ? { t: v.t } : null;
   const src = srcOf(v.src);
   if (src === null || (v.n !== undefined && !Number.isInteger(v.n))) return null;
@@ -202,6 +213,8 @@ export function sourceLabel(src: Src, found: readonly SummaryEntry[], today: str
       const filter = { kind: 'type', type: src.type as HistoryTypeKey } as const;
       return say(filterNoun(filter, 1), filterNoun(filter, 2));
     }
+    case 'notes':
+      return src.of === 'symptom' ? say('note on a symptom', 'notes on symptoms') : say('note on a meal, dose, stool or weigh-in', 'notes on meals, doses, stools or weigh-ins');
     case 'meals':
       return src.kind === 'treat' ? say('treat', 'treats')
         : src.kind === 'refused' ? say('meal refused', 'meals refused')
@@ -295,6 +308,7 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
   let holds = true;
   const line = (segs: readonly Seg[]): DrawnSeg[] =>
     segs.map((seg): DrawnSeg => {
+      if (seg.last !== undefined && !lastStands(seg.last, entries, { asOfMs, nowMs: at.nowMs, tz: at.tz })) holds = false;
       if (seg.src === undefined) return { t: seg.t };
       const found = matching(seg.src, then, at.tz);
       if (seg.src.what === 'entry' ? found.length !== 1 || !stillSays(seg, found[0]) : seg.n === undefined || found.length !== seg.n) holds = false;

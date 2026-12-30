@@ -724,6 +724,27 @@ Deno.test('an answer that gives the last meal’s date goes when a meal follows 
   assertEquals([s.sent.length, s.rpcs], [0, 0])
 })
 
+Deno.test('CUL-3604, 3: an answer that prints when the last meal or dose was goes with the next one, and not with another', async () => {
+  const gaps = () => { const p = usual(); p.entries = p.entries.filter((e) => !e.meal || e.ms < NOW - 40 * HOUR && Math.floor(e.ms / DAY_MS) % 5 !== 0 || e.ms > NOW - 30 * HOUR && e.ms < NOW - 25 * HOUR); return p.dose(5).dose(1).dose(9, 'Other').dose(2, 'Other') }
+  const at = async (more: string, add: (p: Pet) => Pet, ms = HOUR) => {
+    const s = scene(gaps())
+    s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [more], notes: [], chapters: [] }
+    assertEquals((await ask(s, 'write')).body.ok, true)
+    const said = JSON.stringify((await ask(s, 'read')).body.answer)
+    assert(said.includes('the last on Dec 20'), said)
+    const e = add(new Pet()).entries[0]
+    s.tables.events.push({ ...rowOf(e, PET, UID), id: 'new', occurred_at: new Date(NOW + ms).toISOString() })
+    s.now = NOW + ms + 60_000
+    return (await ask(s, 'read')).body
+  }
+  const meals = 'The record also lists {meals}.', dose = 'The record also lists {medicine_1}.'
+  const gone = { ok: false, reason: 'out_of_date' }
+  assertEquals([await at(meals, (p) => p.meal(0)), await at(dose, (p) => p.dose(0))], [gone, gone])
+  // One with no medicine on record may be this one.
+  assertEquals(await at(dose, (p) => { p.dose(0); p.entries[0].dose!.drug = null; return p }), gone)
+  for (const [line, add] of [[meals, (p: Pet) => p.dose(0)], [meals, (p: Pet) => p.meal(0, 'x', { treat: true })], [dose, (p: Pet) => p.meal(0)], [dose, (p: Pet) => p.dose(0, 'Other')]] as const) assertEquals((await at(line, add)).ok, true)
+})
+
 Deno.test('under a weight warning the last meal is owed too, and under one about eating nothing is (CUL-3475)', async () => {
   const draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
   const weight = await mealsStop({ findings: [WEIGHT], draft })

@@ -19,7 +19,7 @@
 //   openers    "Worth telling your vet about is" and "You wrote" stand only whole, only first, and
 //              the second only before the owner's own notes. The first never shares a sentence with
 //              a `plain` fact: a last meal, from an owner who rarely logs one (CUL-3457).
-//   required   refused meals and every sign of the last two weeks are in the FIRST part, not under "Read the
+//   required   refused meals and every sign of the last four weeks are in the FIRST part, not under "Read the
 //              rest" (rule 4, and rule 2's other face: an omission can comfort too).
 //   length     bounds on every list.
 //   drawn      the finished text goes through the lead's checker against the facts it cites, so a
@@ -33,14 +33,15 @@
 //
 // CODE SAYS WHAT NO SUMMARY MAY LEAVE OUT (`Sheet.told`, CUL-3585): a dose not given, an entry under
 // Other, blood in a note or marked on a photo. They are lines of the first part, what a note or a photo showed first, in the app's own words. No
-// model writes them, is told of them or judges them, so none is asked to remember them, and a draft
+// model writes them, is told of them or judges them, and how many notes the words left out (`notesTold`), so none is asked to remember them, and a draft
 // that is refused is never refused for them. The cause line counts what they name.
 //
 // CODE ADDS THE CAUSE LINE. Wherever a food, medicine or trial stands in one block with a sign,
 // the fixed sentence is appended here. The model is not asked for it and can't leave it out.
 
 import { BANNED, buildTermIndex, extractDates, extractNumbers, extractTerms, extractTimes, pyRe, verifyBakeoff } from '../generate-report/aiLead/verifyCore.ts'
-import { type Fact, type FactClass, type Part, type Sheet, type Src, textOf } from './facts.ts'
+import type { Last } from '../../../lib/recordSummaryEntries.ts'
+import { type Fact, type FactClass, notesTold, type Part, type Sheet, type Src, textOf } from './facts.ts'
 import { CHAPTER_FRAME, FRAME, OPENERS, pronounsFor } from './words.ts'
 
 export const ANSWER_VERSION = 'record-1'
@@ -48,7 +49,17 @@ export const ANSWER_VERSION = 'record-1'
 export const LIMITS = { summary: 5, more: 6, notes: 4, wordsPerSentence: 30, slotsPerSentence: 4, chapterName: 48 } as const
 
 /** A run of text; `fact` and `src` on one the owner can tap, `n` when it is a count. */
-export interface Seg { t: string; fact?: string; n?: number; src?: Src }
+export interface Seg {
+  t: string; fact?: string; n?: number; src?: Src
+  /** A count whose selector phones from before CUL-3600 don't know. They refuse a whole answer over one in `src`,
+   *  and pass this field by: the words are whole there, and only the way to the entries is missing. */
+  later?: { n: number; src: Src }
+  last?: Last
+}
+
+/** A fact's run, as it is sent. */
+const segOf = (p: Part, fact: string): Seg => (p.src?.what === 'notes' ? { t: p.t, fact, later: { n: p.n!, src: p.src } }
+  : { t: p.t, ...(p.src ? { fact, src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}), ...(p.last ? { last: p.last } : {}) })
 export interface Answer {
   version: string
   summary: Seg[][]
@@ -187,7 +198,7 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
       marked += BAR
     } else {
       const f = byId.get(m[1])!
-      for (const p of f.parts) segs.push({ t: p.t, ...(p.src ? { fact: m[1], src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })
+      for (const p of f.parts) segs.push(segOf(p, m[1]))
       marked += barred(f)
     }
     at = m.index + m[0].length
@@ -280,13 +291,16 @@ export function checkDraft(sheet: Sheet, draft: unknown): Checked {
     const said = (sheet.warned || hasSign(sofar)) && causeLine(sofar) === line
     return part.length > 0 && line !== null && (sheet.warned || hasSign(all)) && !said ? [...out, [{ t: line }]] : out
   }
+  // One quoted on the chart alone is not in the summary an owner reads.
+  const quoted = new Set([...summary, ...more].flatMap((s) => s.facts).flatMap((f) => (f.quote ? [f.quote.event_id] : [])))
+  const told = [...notesTold(sheet, quoted), ...sheet.told]
   const answer: Answer = {
     version: ANSWER_VERSION,
-    summary: block(summary, [], sheet.told),
-    more: block(more, [...summary.flatMap((s) => s.facts), ...sheet.told]),
+    summary: block(summary, [], told),
+    more: block(more, [...summary.flatMap((s) => s.facts), ...told]),
     chapters, notes,
   }
-  const cited = [...new Set([...summary, ...more, ...noteLines].flatMap((s) => s.facts).concat(chapterFacts, sheet.told))]
+  const cited = [...new Set([...summary, ...more, ...noteLines].flatMap((s) => s.facts).concat(chapterFacts, told))]
   return {
     ok: true,
     answer,
@@ -300,7 +314,7 @@ export function checkDraft(sheet: Sheet, draft: unknown): Checked {
 const CAUSE_LINES = new Set(Object.values(CAUSE_LINE))
 
 /** A line the app says itself. */
-const toldLine = (f: Fact): Seg[] => [...f.parts.map((p): Seg => ({ t: p.t, ...(p.src ? { fact: f.id, src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })), { t: '.' }]
+const toldLine = (f: Fact): Seg[] => [...f.parts.map((p) => segOf(p, f.id)), { t: '.' }]
 
 /** Every line of an answer an owner would read, in order. The second look is given them without the app's
  *  own (`Sheet.told`), which are not sent. */

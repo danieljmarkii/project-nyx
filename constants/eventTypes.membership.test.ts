@@ -669,8 +669,8 @@ const WALK: WalkRow[] = [
     list: 'SIGN_DOMAINS (supabase/functions/summarize-record/facts.ts)',
     governs: 'which signs\' facts a live safety warning takes away from the summary under it (Q-1 A). Takes away only, never a count. A sign with no row here means no summary at all',
     read: () => scan('supabase/functions/summarize-record/facts.ts', 'const SIGN_DOMAINS', '\n}'),
-    cough: { now: true, decision: 'YES — a cough warning takes coughs and sneezes: they are one view, so a sentence on either stands beside the other.' },
-    sneeze: { now: true, decision: 'YES — the same view.' },
+    cough: { now: true, decision: 'YES — a cough warning takes coughs. Sneezes under it are still said, short of a count that falls (`COMFORTS`, CUL-3604): no warning reads them, so nothing else would.' },
+    sneeze: { now: true, decision: 'YES — a sneeze warning (none fires today) would take sneezes, and leave coughs said the same way.' },
     check_in: { now: false, decision: 'NO — no warning is about a look.' },
   },
 ];

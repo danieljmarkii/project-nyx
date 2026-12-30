@@ -4,6 +4,7 @@
 import { assert, assertEquals, assertNotEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { buildSheet, contextOf, domainsOf, type Fact, matching, newerSign, owesMore, type Part, type Sheet, textOf, type Warning } from './facts.ts'
 import type { Entry } from './facts.ts'
+import { markedOn } from './sources.ts'
 import { dayKeyFromIndex, localDayIndex } from '../../../lib/utils.ts'
 import { at, cases, NOW, Pet, randomPet, TZ, WARNINGS } from './pets.testutil.ts'
 import { petNameOf, quotable } from './words.ts'
@@ -912,7 +913,7 @@ Deno.test('CUL-3585, 4: a warning that speaks of a second sign holds it back too
   assert(!build(p, [cat]).facts.some((f) => /vomit/.test(textOf(f))))
   assert(build(p, [WARNINGS.eating]).facts.some((f) => /vomit/.test(textOf(f))), 'the case is vacuous')
   const long = build(p, [{ type: 'symptom_chronicity', symptomType: 'cough', state: '', text: 'x', also: ['cough', 'vomit'] }])
-  assertEquals(long.facts.filter((f) => f.classes.includes('sign')).map((f) => f.id), ['itch_total', 'itch_recent'])
+  assertEquals(long.facts.filter((f) => f.classes.includes('sign')).map((f) => f.id), ['itch_total', 'itch_recent'], 'under a cough card that names vomiting')
   assertEquals(domainsOf([{ ...cat, also: ['limp'] }]), null)
 })
 
@@ -938,4 +939,48 @@ Deno.test('CUL-3585, 8: on the day of a visit the one before it is not "the last
   assert(say(today, 'vomit_visit').includes('in the 52 days since the visit on Oct 31'), say(today, 'vomit_visit'))
   assert(say(today, 'meals').includes('since the visit on Oct 31'))
   assert(!today.facts.some((f) => /last visit/.test(textOf(f))))
+})
+
+Deno.test('CUL-3600, 7: a note that is wholly "no blood", or a blood sugar, is no blood line, and a real mention beside either still is', () => {
+  const line = (note: string, type = 'vomit') => told(new Pet().meals(50, 0).sign(type, 3, note))
+  for (const note of ['no blood this time', 'No blood', 'No blood today.', 'Yellow foam, no blood', 'no visible blood in stool', 'No  blood seen, just clear liquid', 'without blood', 'Blood glucose 250', 'blood sugar 90', 'Blood-glucose curve']) assertEquals(line(note), [], note)
+  for (const note of ['No blood at first, now there is', 'no blood this time, but last night yes', 'No blood yesterday', 'no blood this time, blood last time', 'Blood glucose 250, blood in stool', 'No, blood this time', 'No foam just blood', 'no blood?', 'no blood until noon', 'no more blood', 'no blood this time \u{1FA78}', 'not sure if no blood', 'No blood clots but bloody', 'no blood loss stopped']) assertEquals(line(note), ['Your notes mention blood (last on Dec 18)'], note)
+  assertEquals(line('no blood, but black'), ['Your notes mention blood (last on Dec 18) and something black or tarry (last on Dec 18)'])
+})
+
+Deno.test('CUL-3600, 2: on a photo, "no blood" is let go only where the field says none and the words do not turn', () => {
+  const row = { colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null }
+  const blood = (description: string, over: object = {}) => markedOn({ ...row, description, ...over })?.blood ?? false
+  assertEquals(['No blood visible.', 'Yellow liquid with foam. No visible blood.'].map((d) => blood(d)), [false, false])
+  assertEquals(['No blood at first, now there is', 'no blood, then a streak', 'No blood until this morning'].map((d) => blood(d)), [true, true, true])
+  assertEquals(blood('No blood', { blood_present: 'unsure' }), true)
+})
+
+Deno.test('CUL-3604, 1: every sign inside the last four weeks, or the meals line’s own days, is owed', () => {
+  const owed = (p: Pet) => owedIds(build(p)).sort()
+  assertEquals(owed(new Pet().meals(60, 0).signs('vomit', [17, 15]).signs('diarrhea', [16, 15]).sign('lethargy', 17)), ['diarrhea_total', 'lethargy_total', 'vomit_total'])
+  assertEquals([owed(new Pet().meals(60, 0).sign('vomit', 27)), owed(new Pet().meals(60, 0).sign('vomit', 28))], [['vomit_total'], []])
+  // "Meals logged since the last visit" speaks for 40 days here, so a sign 35 days ago is owed too.
+  assertEquals(owed(new Pet().meals(60, 0).sign('vomit', 35).exam('2026-11-11')), ['vomit_visit'])
+  assertEquals(owed(new Pet().meals(60, 0).sign('vomit', 20).exam('2026-12-16')), ['vomit_total'])
+})
+
+const COUGH: Warning = { type: 'symptom_chronicity', symptomType: 'cough', state: '', text: 'x' }
+const sneezed = (p: Pet) => build(p, [COUGH]).facts.filter((f) => /sneeze/.test(textOf(f)))
+Deno.test('CUL-3604, 2: under a cough warning new sneezes are said, and no count of them falls', () => {
+  const p = new Pet().meals(60, 0).signs('cough', [30, 20, 9]).signs('sneeze', [4, 4, 3, 3, 2, 1, 1, 0])
+  const s = build(p, [COUGH])
+  assert(!s.facts.some((f) => /cough/.test(textOf(f))))
+  assertEquals(sneezed(p).map((f) => [f.id, f.required ?? false, textOf(f)]), [
+    ['sneeze_total', false, '8 sneezes on 5 days since Oct 22 (3 possible repeats within a minute)'],
+    ['sneeze_recent', true, '8 sneezes on 5 days from Dec 8 to 21 (entries on all 14 days, 3 possible repeats within a minute), with 4 since Dec 19, and none in the 14 days before (entries on all 14 days)'],
+  ])
+  // Twelve down to two: how many in all, and the last days' if there are two.
+  const fell = new Pet().meals(60, 0).signs('cough', [9]).signs('sneeze', [40, 38, 36, 34, 32, 30, 28, 26, 24, 22, 20, 18, 9, 5]).exam('2026-12-05')
+  assertEquals(sneezed(fell).map((f) => [f.id, f.required, textOf(f)]), [['sneeze_total', true, '14 sneezes on 14 days since Oct 22']])
+  assert(build(fell).facts.some((f) => f.id === 'sneeze_visit') && build(fell).facts.some((f) => f.id === 'sneeze_recent'), 'the case is vacuous')
+  assertEquals([...domainsOf([COUGH])!], [['sign:cough', 'own'], ['sign:sneeze', 'other']])
+  // A cough card and one about sneezes: both are held.
+  assertEquals(domainsOf([COUGH, { ...COUGH, symptomType: 'sneeze' }])!.get('sign:cough'), 'own')
+  assertEquals(domainsOf([COUGH, { ...COUGH, symptomType: 'sneeze' }])!.get('sign:sneeze'), 'own')
 })

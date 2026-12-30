@@ -32,7 +32,13 @@ export type Src =
   | ({ what: 'meals'; kind: 'meal' | 'treat' | 'refused' | 'unfinished' | 'unrated' | 'treat_left' | 'bowl_left' } & Span)
   | ({ what: 'food'; food: string; kind: 'logged' | 'refused' | 'unfinished' } & Span)
   | ({ what: 'doses'; drug: string; kind: 'logged' | 'short' | 'unmarked' } & Span)
+  | ({ what: 'notes'; of: NoteOf; /** The entries whose note the words quote. */ except: readonly string[] } & Span)
   | { what: 'entry'; id: string };
+
+/** What a note is on: a symptom, or an entry that is not one (a meal, a dose, a weigh-in, a formed stool). */
+export type NoteOf = 'symptom' | 'ordinary';
+/** A printed "the last on", and what it is the last of: a meal, or one medicine's dose. */
+export interface Last { src: Src; day: string }
 
 /** What a record needs before there is a summary to write, or to offer. */
 export const MIN_DAYS = 14;
@@ -65,9 +71,9 @@ export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== n
 
 /** What an owner's note can say of blood, or of what looks like it (CUL-3585). */
 export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
-// "Bloodwork" and "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
+// "Bloodwork", "blood pressure" and "blood glucose" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
 const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
-  ['blood', /bl+(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
+  ['blood', /bl+(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure|glucose|sugars?\b)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
   ['red', /\b(?:red(?:d?ish|ness|dened)?|pink(?:ish)?|maroon|burgundy|crimson|scarlet|rust(?:y|[\s-]colou?red)?|raspberry|wine[\s-]colou?red)\b/i],
   ['black', /\b(?:black(?:ish|ened)?|tar(?:ry|[\s-]?like)?)\b/i],
   ['grounds', /\bcoff?ee?[\s-]*(?:grounds?|colou?red)\b|\bground\s+coff?ee?\b/i],
@@ -83,8 +89,18 @@ const ONLY_A_COLOURED_THING: readonly RegExp[] = [
   new RegExp(`^(?:(?:her|his|their|the|both|left|right|front|back|inner|inside) )*(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?)(?: (?:is|are|was|were|looks?|looked|a|bit|little|very|really|still|quite|itchy|sore|swollen|hot))* ${COLOUR}\\.?$`, 'i'),
 ];
 
+const PLAIN = '(?:a|and|bile|clear|foam|foamy|food|formed|froth|frothy|hairball|in|it|just|liquid|loose|mucus|normal|poop|runny|slimy|soft|some|stool|the|undigested|vomit|white|with|yellow)';
+/** A note that is wholly "No blood this time", with nothing beside it but the plainest words (CUL-3600). The
+ *  WHOLE note, as with a color: "No blood at first, now there is" holds a word more, and is said. */
+const ONLY_NO_BLOOD = new RegExp(`^(?:${PLAIN}[ ,.;]+)*(?:no|without)(?: (?:visible|obvious|fresh|any|signs? of))* (?:blood|bleeding)(?: (?:this time|this morning|today|tonight|at all|seen|visible))*(?:[ ,.;]+${PLAIN})*[ .]*$`, 'i');
+
 /** Read off the raw note, whatever kind of entry holds it. */
 export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
+  return ONLY_NO_BLOOD.test((e.note ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')) ? [] : bloodNamed(e);
+}
+
+/** Every blood word in it, "no blood" included: what is typed on a photo is let go by the field beside it alone. */
+export function bloodNamed(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
   const note = (e.note ?? '').normalize('NFKC');
   // As typed ("bLOOD"), and with words run together pulled apart ("RedStreaks", "red_streaks").
   const read = [note, note.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replace(/_/g, ' ')];
@@ -97,6 +113,13 @@ export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
 /** The kinds of entry that can be ordinary. Any other is a sign, a weigh-in, one under Other, or a kind
  *  this build does not know. */
 const CAN_BE_ORDINARY = new Set(['meal', 'medication', 'stool_normal']);
+
+/** What this entry's note is on, or null with none to count (CUL-3600). What it says is never asked: a list of
+ *  the words that matter always misses one. An entry under Other is counted as itself. */
+export function noteOf(e: Pick<Entry, 'type' | 'note'>): NoteOf | null {
+  if ((e.note ?? '').trim() === '' || e.type === 'other') return null;
+  return CAN_BE_ORDINARY.has(e.type) || e.type === 'weight_check' ? 'ordinary' : 'symptom';
+}
 
 /** An entry an answer written before it would hide. Only a meal, a dose or a formed stool with nothing
  *  wrong on it, and no dose in doubt, leaves the words standing, so a kind added later takes them down until somebody says
@@ -192,6 +215,7 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
     if (day < src.from || day > src.to) return false;
     switch (src.what) {
       case 'sign': return e.type === src.type;
+      case 'notes': return noteOf(e) === src.of && !src.except.includes(e.id);
       case 'food':
         if (!e.meal?.foods.some((f) => f.key === src.food)) return false;
         return src.kind === 'logged' ? true : isLeft(e) && (src.kind === 'refused') === (e.meal.rating === 'refused');
@@ -209,4 +233,14 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
         return !e.meal.treat && (e.meal.rating === null || !RATED.has(e.meal.rating));
     }
   });
+}
+
+/** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a dose
+ *  since whose medicine is not known here counts as this one's: it may be. */
+export function lastStands(last: Last, entries: readonly Entry[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
+  if (last.src.what === 'entry') return false;
+  const past = entries.filter((e) => e.ms <= at.nowMs);
+  const days = matching({ ...last.src, to: '9999-12-31' }, past, at.tz).map((e) => dayIn(e, at.tz).key);
+  if (days.length === 0 || days.some((d) => d > last.day) || !days.includes(last.day)) return false;
+  return last.src.what !== 'doses' || !past.some((e) => e.dose && e.dose.drug === null && e.ms > at.asOfMs && dayIn(e, at.tz).key > last.day);
 }
