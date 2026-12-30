@@ -83,7 +83,9 @@ type Verdict = 'ok' | 'cap_reached' | 'cap_unknown'
 export async function recordUsage(user: SupabaseClient, petId: string, caps: Caps): Promise<Verdict> {
   try {
     const raw = countsOf(await user.rpc('record_ai_usage', { p_function: USAGE_KEY, p_scope_id: petId }))
-    const counts = raw && await withMonthSpent(user, USAGE_KEY, petId, raw, caps)
+    // `true` keeps the reading this cap shipped with (CUL-3564): an ask landing just after midnight
+    // UTC can cost this one its place. CUL-3580 fixed that for the other limits and left this as it was.
+    const counts = raw && await withMonthSpent(user, USAGE_KEY, petId, raw, caps, true)
     if (!counts) return 'cap_unknown'
     return counts.dayCount > caps.daily || counts.monthCount > caps.monthly ? 'cap_reached' : 'ok'
   } catch {

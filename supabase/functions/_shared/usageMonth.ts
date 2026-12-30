@@ -14,7 +14,8 @@
 // through (an unknowable count is no reason to withhold care), and the summaries refuse.
 //
 // Raise a monthly limit with its daily one: a past day counts at the limit in force NOW, so a
-// daily raised alone charges the month for asks the old limit refused.
+// daily raised alone charges the month for asks the old limit refused. A daily lowered in the middle
+// of a month does the reverse, and that month lets through more than its number.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
@@ -40,8 +41,11 @@ export function countsOf(result: Result): UsageCounts | null {
 /**
  * The month's asks that the daily limit let through: each day counts for no more than the limit.
  *
- * THE MONTH IS THE NEWEST ROW'S. The increment has just written that row, so its day is the one the
- * database counted on; this function's clock can name another month around midnight UTC.
+ * THE DAY AND THE MONTH ARE THE ROWS', never this function's clock, which can name another around
+ * midnight UTC. The increment has just written its row, so that is the newest, unless another ask
+ * landed on the next day before the rows were read. The rows say when: the month's total counts
+ * this ask's day, so days before the newest that reach that total by themselves hold this ask, and
+ * the newest came after it. `newestIsToday` skips that check (summarize-record/gate.ts says why).
  *
  * TODAY COUNTS AT `counted.dayCount`, this ask's own place in the day, not at its row: asks that
  * landed since are in the row, and each of several at once would otherwise lose the month's last slot.
@@ -50,7 +54,7 @@ export function countsOf(result: Result): UsageCounts | null {
  * total are not the whole month, and a short month would read as room to spend. An ask landing in the
  * next month between the two reads falls short the same way, and is unreadable once.
  */
-export function monthSpent(result: Result, counted: UsageCounts, daily: number): number | null {
+export function monthSpent(result: Result, counted: UsageCounts, daily: number, newestIsToday = false): number | null {
   if (!result || result.error || !Array.isArray(result.data) || result.data.length === 0) return null
   const rows = result.data as ({ day?: unknown; count?: unknown } | null)[]
   const days: { day: string; count: number }[] = []
@@ -58,9 +62,13 @@ export function monthSpent(result: Result, counted: UsageCounts, daily: number):
     if (!r || typeof r.day !== 'string' || !DAY.test(r.day) || !isCount(r.count)) return null
     days.push({ day: r.day, count: r.count })
   }
-  const today = days.reduce((a, d) => (d.day > a ? d.day : a), '')
-  const inMonth = days.filter((d) => d.day.slice(0, 7) === today.slice(0, 7))
-  if (inMonth.reduce((n, d) => n + d.count, 0) < counted.monthCount) return null
+  days.sort((a, b) => (a.day < b.day ? 1 : -1))
+  const sum = (ds: { count: number }[]) => ds.reduce((n, d) => n + d.count, 0)
+  const monthOf = (day: string) => days.filter((d) => d.day.slice(0, 7) === day.slice(0, 7))
+  while (!newestIsToday && days.length > 1 && sum(monthOf(days[0].day).slice(1)) >= counted.monthCount) days.shift()
+  const today = days[0].day
+  const inMonth = monthOf(today)
+  if (sum(inMonth) < counted.monthCount) return null
   // A limit of 2.5 lets two through.
   return inMonth.reduce((n, d) => n + Math.min(d.day === today ? counted.dayCount : d.count, Math.floor(daily)), 0)
 }
@@ -82,13 +90,14 @@ export async function withMonthSpent(
   scopeId: string,
   counts: UsageCounts,
   caps: { daily: number; monthly: number },
+  newestIsToday = false,
 ): Promise<UsageCounts | null> {
   if (counts.dayCount > caps.daily || counts.monthCount <= caps.monthly) return counts
   try {
     const rows = await user.from('ai_usage').select('day, count')
       .eq('function', functionKey).eq('scope_id', scopeId)
       .order('day', { ascending: false }).limit(MONTH_ROWS)
-    const spent = monthSpent(rows, counts, caps.daily)
+    const spent = monthSpent(rows, counts, caps.daily, newestIsToday)
     return spent === null ? null : { dayCount: counts.dayCount, monthCount: spent }
   } catch {
     return null

@@ -139,6 +139,38 @@ for (const limit of LIMITS) {
     }
   }))
 
+  Deno.test(`${key} · an ask that lands on the next day before the rows are read costs this one nothing`, async () => {
+    for (const left of [1, 0]) {
+      const db = new UsageDb(key, scope)
+      // All but `left` of the month is spent before this ask, and one busy day was refused `daily` more.
+      const before = caps.monthly - left
+      const full = Math.floor((before - 1) / caps.daily)
+      db.rows = Array.from({ length: full }, (_, i) => past(`2026-12-${pad(i + 1)}`, caps.daily * (i === 0 ? 2 : 1)))
+      db.day = '2026-12-27'
+      db.rows.push(past(db.day, before - full * caps.daily))
+      const today = before - full * caps.daily
+      if (today >= caps.daily) { db.rows.push(past('2026-12-26', 1)); db.rows.find((r) => r.day === db.day)!.count-- }
+      for (const landed of [[{ day: '2026-12-28', count: 1 }], [{ day: '2026-12-29', count: 2 }, { day: '2026-12-28', count: caps.daily + 3 }]]) {
+        const at = structuredClone(db.rows)
+        db.answer = (rows) => ({ data: [...landed, ...rows].slice(0, 31), error: null })
+        assertEquals(await limit.ask(db.client(), caps), left ? 'ok' : says('monthly'), `${left} left, ${JSON.stringify(landed)}`)
+        db.rows = at
+      }
+    }
+  })
+
+  Deno.test(`${key} · several asks at once share out what is left of the month, and no more`, async () => {
+    const db = new UsageDb(key, scope)
+    const full = Math.floor((caps.monthly - 1) / caps.daily)
+    db.rows = Array.from({ length: full }, (_, i) => past(`2026-12-${pad(i + 1)}`, caps.daily * (i === 0 ? 2 : 1)))
+    db.day = '2026-12-28'
+    const left = caps.monthly - full * caps.daily
+    // Every count lands before any row is read. One place is taken from the month first.
+    db.rows.push(past('2026-12-27', 1))
+    const got = await Promise.all(Array.from({ length: caps.daily }, () => limit.ask(db.client(), caps)))
+    assertEquals(got.filter((x) => x === 'ok').length, left - 1, JSON.stringify(got))
+  })
+
   Deno.test(`${key} · no row is read within the month’s raw total, nor past the day’s limit`, async () => {
     const db = new UsageDb(key, scope)
     db.day = '2026-12-05'
@@ -152,6 +184,14 @@ for (const limit of LIMITS) {
 Deno.test('the month counts each day at the limit it is asked under, and only its own month', () => {
   const rows = [{ day: '2026-12-02', count: 10 }, { day: '2026-12-01', count: 1 }, { day: '2026-11-30', count: 50 }]
   assertEquals([3, 1, 20, 2.5].map((daily) => monthSpent({ data: rows, error: null }, { dayCount: 10, monthCount: 11 }, daily)), [4, 2, 11, 3])
+})
+
+Deno.test('a day that came after this ask is set aside, unless the caller takes the newest as its own', () => {
+  // The review's case (CUL-3580): the third ask on the 21st, with one on the 22nd in before the read.
+  const rows = [{ day: '2026-12-22', count: 1 }, { day: '2026-12-21', count: 3 }, { day: '2026-12-20', count: 5 }, ...Array.from({ length: 19 }, (_, i) => ({ day: `2026-12-${pad(19 - i)}`, count: i === 0 ? 20 : 10 }))]
+  const counted = { dayCount: 3, monthCount: 208 }
+  assertEquals(monthSpent({ data: rows, error: null }, counted, 10), 198)
+  assertEquals(monthSpent({ data: rows, error: null }, counted, 10, true), 201)
 })
 
 Deno.test('a count is a whole number, or it is unreadable', () => {
