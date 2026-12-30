@@ -116,3 +116,14 @@ export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, s
       .map((f, rank) => ({ ...f, rank })),
   };
 }
+
+/** Of several photo cards about one sign, the one that asks soonest now: a live call before one gone
+ *  over to its dated line, a call now before a call today. Null when they are not all photo cards. */
+export function soonestPhotoCard(cards: readonly CachedFinding[], nowMs: number): CachedFinding | null {
+  if (cards.length === 0 || cards.some((c) => c.finding.type !== 'incident_red_flag')) return null;
+  return [...cards].sort((a, b) =>
+    warningUrgency(a.finding, nowMs) - warningUrgency(b.finding, nowMs)
+    || safetyLeadOrder(a.finding, nowMs) - safetyLeadOrder(b.finding, nowMs)
+    || askOf(a.finding, nowMs) - askOf(b.finding, nowMs)
+    || a.rank - b.rank)[0];
+}

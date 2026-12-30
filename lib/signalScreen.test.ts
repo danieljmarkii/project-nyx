@@ -1944,6 +1944,28 @@ describe('CUL-1213 — the Signal screen opens the finding the card named', () =
     expect(out.model.finding).toEqual(decline);
   });
 
+  // PM ruling A, 2026-12-30 (CUL-3501, ask 2170): beside a row read in part, two photo cards of one sign
+  // can stand, and a tap on a live call must never be answered "not in the picture any more".
+  describe('two photo cards of one sign: the one that asks soonest opens', () => {
+    const NOW = Date.parse('2026-12-30T12:00:00Z');
+    const photo = (flag: string, tier: string | undefined, hoursAgo: number) => {
+      const said = new Date(NOW - hoursAgo * 3_600_000).toISOString();
+      return { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: [flag], flaggedIncidentCount: 1, mostRecentFlaggedIso: said, ...(tier ? { tier, tierIso: said, tierReadIso: said } : {}) } as unknown as CachedFinding['finding'];
+    };
+    it.each([
+      ['a call now, over a call today', photo('blood', 'call_now', 2), photo('foreign_material', 'call_today', 1)],
+      ['a call today, over a call now from days ago', photo('foreign_material', 'call_today', 1), photo('blood', 'call_now', 120)],
+      ['a call today, over a photo with no call', photo('blood', 'call_today', 2), photo('foreign_material', undefined, 1)],
+    ])('%s, wherever it is ranked', async (_name, soonest, other) => {
+      for (const order of [[soonest, other], [other, soonest]]) {
+        mockReadSignalCache.mockResolvedValue({ findings: order.map((f, rank) => ({ ...cachedOf(f, 'A read.'), rank })) });
+        const out = await loadSignalScreen('pet-1', foldIdentity(soonest), NOW);
+        expect(out.status).toBe('ready');
+        if (out.status === 'ready') expect(out.model.finding).toEqual(soonest);
+      }
+    });
+  });
+
   it('two findings answering to one key: the screen refuses to pick', async () => {
     // A payload missing the field the key needs: both correlations without their symptom.
     const a = { ...vomit, symptomType: undefined } as unknown as CachedFinding['finding'];
