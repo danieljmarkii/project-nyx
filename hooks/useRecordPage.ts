@@ -53,6 +53,7 @@ import {
   NO_RECORD_ROWS,
   keepPhotoAnswer,
   readPhotoAnswer,
+  readLooksOpen,
   readRecordPage,
   readRecordRows,
   samePhotoReads,
@@ -101,6 +102,8 @@ export interface RecordPage {
   /** Growing the list failed at this end. */
   growFailed: 'older' | 'newer' | null;
   refreshing: boolean;
+  /** The calm looks may be drawn (`readLooksOpen`). */
+  looksOpen: boolean;
   /** The last re-read failed, so what is on screen may be missing something. */
   behind: boolean;
   /** Rows whose photo is being read right now. */
@@ -242,13 +245,31 @@ export function useRecordPage(pet: Pet): RecordPage {
     [petId, change, viewOver, lookAtPhotos],
   );
 
+  // ── Whether the pet is eating (CUL-3608) ──
+  // Asked with every read of the record and kept apart from it: it lands even when that read
+  // fails or a tap overtakes it, so a refusal always takes the calm looks down. The newest ask
+  // wins. The page is keyed by the pet, so no other pet's answer has this state to land in.
+  const [looksOpen, setLooksOpen] = useState(false);
+  const eatingAsked = useRef(0);
+  const eatingKnown = useRef(0);
+  const askEating = useCallback(async (): Promise<void> => {
+    const ticket = ++eatingAsked.current;
+    const open = await readLooksOpen(whose.current);
+    if (!alive.current || ticket < eatingKnown.current) return;
+    eatingKnown.current = ticket;
+    setLooksOpen(open);
+  }, []);
+
   /** Read the record again. The stretch stays, unless the list never opened. */
   const reload = useCallback(async (): Promise<boolean> => {
     const id = ++seq.current;
     owed.current = true;
     const today = toLocalDayKey(new Date());
+    const eating = askEating();
     try {
       const data = await readRecordPage(petId, today);
+      // Known before the first draw, so a pet that eats never sees its calm looks held.
+      await eating;
       if (!live(id)) return true;
       for (;;) {
         const was = current.current;
@@ -301,7 +322,7 @@ export function useRecordPage(pet: Pet): RecordPage {
       }
       return false;
     }
-  }, [petId, change, openAt, viewOver, lookAtPhotos]);
+  }, [petId, change, openAt, viewOver, lookAtPhotos, askEating]);
   reloadRef.current = reload;
 
   useEffect(() => {
@@ -541,6 +562,7 @@ export function useRecordPage(pet: Pet): RecordPage {
     listFailed,
     growFailed,
     refreshing,
+    looksOpen,
     behind: failed && page !== null,
     working,
     pickView,

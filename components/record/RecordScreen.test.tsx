@@ -1367,6 +1367,128 @@ describe('a read that fails, and a record with nothing in it', () => {
     expect(text('record-only-before')).toMatch(/Mochi's record starts with the first log.*Vet visit/);
   });
 
+  // CUL-3608: Record never draws a run of calm looks for a pet that is not eating.
+  describe('a pet that is not eating', () => {
+    const calmLook = (n: number, pet: string) => {
+      const day = shiftDay(TODAY, -n);
+      event(`calm-${pet}-${n}`, 'check_in', at(day, 9).toISOString(), pet);
+      run(`INSERT INTO looks (id, event_id, pet_id, outcome, words, local_day, created_at) VALUES (?, ?, ?, 'nothing_unusual', '[]', ?, ?)`, `cl-${pet}-${n}`, `calm-${pet}-${n}`, pet, day, at(day, 9).toISOString());
+    };
+    const refuse = (n: number, pet: string) => meal(`no-${pet}-${n}`, at(shiftDay(TODAY, -n), 7).toISOString(), 'refused', 'food-meal', pet);
+    const spoken = () => screen.getByTestId('record-chart').props.accessibilityValue.text as string;
+    beforeEach(() => {
+      for (let n = 0; n < 6; n++) [NYX.id, MOCHI.id].forEach((pet) => calmLook(n, pet));
+      meal('mochi-ate', at(shiftDay(TODAY, -8), 7).toISOString(), 'all', 'food-meal', MOCHI.id);
+    });
+
+    it('Noticed holds the calm row, says why under Noticed alone, and keeps the worries and each dated look', async () => {
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      await open();
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      await pick('noticed');
+      expect(text('record-chart-held')).toMatch(/^While Nyx’s eating needs attention, her quiet-day counts aren’t shown/);
+      expect(screen.queryByTestId('record-chart-words-hollow')).toBeNull();
+      expect(spoken()).not.toMatch(/unusual/i);
+      expect(text('record-chart')).toMatch(/Hiding/);
+      expect(screen.getByTestId(`record-look-calm-${NYX.id}-0`)).toBeTruthy();
+    });
+
+    it('a refusal logged while the page is open takes the row down, and a pet that eats never sees the sentence', async () => {
+      await open();
+      await pick('noticed');
+      expect(screen.getAllByTestId('record-chart-words-hollow').length).toBeGreaterThan(0);
+      expect(spoken()).toMatch(/Nothing unusual/);
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      await settle();
+      expect(screen.queryByTestId('record-chart-words-hollow')).toBeNull();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
+    });
+
+    // The answer is its own read: an older "eating" never outlives a refusal because something
+    // else could not be read, or because a tap overtook the re-read.
+    it.each([
+      ['the weigh-ins fail', 'weight_checks', false],
+      ['the medicines fail', 'medication_items_cache', false],
+      ['the entries fail', 'look_outcome', false],
+      ['the entries fail under a tap', 'look_outcome', true],
+      ['the bowls fail, so nobody can say it eats', 'intake_rating', false],
+    ])('the row comes down though %s', async (_what, table, tap) => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
+      await open();
+      if (!tap) {
+        await pick('noticed');
+        expect(spoken()).toMatch(/Nothing unusual/);
+      }
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      mockFail = (sql) => sql.includes(table);
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      if (tap) fireEvent.press(screen.getByTestId('record-view-noticed'));
+      await settle();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
+      expect(screen.queryByTestId('record-chart-words-hollow')).toBeNull();
+      expect(spoken()).not.toMatch(/unusual/i);
+      jest.restoreAllMocks();
+    });
+
+    /** The eating check's own read of the bowls, and nothing the record reads. */
+    const isEatingRead = (sql: string) => sql.includes('m.event_id, m.food_item_id, m.intake_rating');
+    const holdEating = (): (() => void) => {
+      let letGo = (): void => {};
+      mockHold = { when: isEatingRead, gate: new Promise((r) => { letGo = r; }) };
+      return letGo;
+    };
+
+    it('nothing is drawn until the first answer, so a pet that eats never sees its looks held', async () => {
+      const letGo = holdEating();
+      await open();
+      expect(screen.queryByTestId('record-chart')).toBeNull();
+      await act(async () => letGo());
+      await settle();
+      await pick('noticed');
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      expect(spoken()).toMatch(/Nothing unusual/);
+    });
+
+    it('an older answer that comes back last never puts the row up again', async () => {
+      await open();
+      await pick('noticed');
+      const letGo = holdEating();
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      await settle();
+      mockHold = null;
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      await settle();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
+      // What the older ask reads when it is let go says the pet eats.
+      run("DELETE FROM meals WHERE intake_rating = 'refused'");
+      await act(async () => letGo());
+      await settle();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
+    });
+
+    it('one pet’s answer is never the other’s, either way round', async () => {
+      [0, 1, 2].forEach((n) => refuse(n, MOCHI.id));
+      usePetStore.setState({ activePet: NYX, pets: [NYX, MOCHI] });
+      await open();
+      await pick('noticed');
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      act(() => usePetStore.setState({ activePet: MOCHI }));
+      await settle();
+      await pick('noticed');
+      expect(text('record-chart-held')).toMatch(/^While Mochi’s eating/);
+      expect(spoken()).not.toMatch(/unusual/i);
+      act(() => usePetStore.setState({ activePet: NYX }));
+      await settle();
+      await pick('noticed');
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      expect(spoken()).toMatch(/Nothing unusual/);
+    });
+  });
+
   it('a look and nothing else: All says so, and Noticed holds it', async () => {
     event('ml', 'check_in', at('2027-01-05', 20).toISOString(), MOCHI.id);
     run(`INSERT INTO looks (id, event_id, pet_id, outcome, words, local_day, created_at) VALUES ('mll', 'ml', ?, 'observed', '["hiding"]', '2027-01-05', '2027-01-05T20:00:00Z')`, MOCHI.id);

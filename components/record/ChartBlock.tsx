@@ -14,7 +14,8 @@ import { notesOn } from '../../lib/recordSummary';
 import type { RecordPageData } from '../../lib/recordPageReads';
 import type { RecordChartInput } from '../../lib/recordChart';
 import type { LookPetContext } from '../../lib/lookDisplay';
-import type { RecordView } from '../../lib/recordViews';
+import { noticedWithheldLine } from '../../lib/lookPatterns';
+import { actsAs, type RecordView } from '../../lib/recordViews';
 import { captionOf } from '../../lib/recordWeeks';
 import { useRecordSummaryStore } from '../../store/recordSummaryStore';
 import { ThemedText } from '../ui/ThemedText';
@@ -36,6 +37,9 @@ interface Props {
   data: RecordPageData;
   view: RecordView;
   lookPet: LookPetContext;
+  petName: string;
+  /** The calm looks may be drawn (`readLooksOpen`). */
+  looksOpen: boolean;
   /** The page's column. */
   width: number;
   /** A drag, a tap or a swipe came to rest on a day. */
@@ -52,7 +56,7 @@ interface Props {
   ref?: Ref<ChartBlockHandle>;
 }
 
-export function ChartBlock({ data, view, lookPet, width, onSettle, held: marker, onDates, threaded, ref }: Props) {
+export function ChartBlock({ data, view, lookPet, petName, looksOpen, width, onSettle, held: marker, onDates, threaded, ref }: Props) {
   const { facts, weeks, views, chapterInput, weighIns, looks, medicineNames, today } = data;
   const chapters = useNamedChapters(data.petId, data.chapters);
   const written = useWrittenByAi(data.petId);
@@ -68,8 +72,8 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, held: marker,
   const chart = useRef<RecordChartHandle>(null);
   const [markerX] = useState(() => new Animated.Value(0));
   const input = useMemo<RecordChartInput>(
-    () => ({ facts, weeks, chapters, views, view, visitDays: chapterInput.examDays, weighIns, looks, lookPet, medicineNames, today, pins: notes.map((n) => n.week) }),
-    [facts, weeks, chapters, views, view, chapterInput, weighIns, looks, lookPet, medicineNames, today, notes],
+    () => ({ facts, weeks, chapters, views, view, visitDays: chapterInput.examDays, weighIns, looks, looksOpen, lookPet, medicineNames, today, pins: notes.map((n) => n.week) }),
+    [facts, weeks, chapters, views, view, chapterInput, weighIns, looks, looksOpen, lookPet, medicineNames, today, notes],
   );
 
   // A date range holds the marker as the record does.
@@ -112,6 +116,8 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, held: marker,
   const aside = chapters.some((c) => c.aside !== undefined) && view.found === undefined;
   const held = day < first ? first : day > last ? last : day;
   const caption = captionOf({ facts, weeks, chapters, view, views, day: held, today });
+  // Said whenever Noticed holds its calm words, whether or not there were any to hold.
+  const heldLine = !looksOpen && actsAs(view) === 'noticed' ? noticedWithheldLine(petName, lookPet.sex ?? 'unknown') : null;
   const title = caption?.title ?? (onDates === null ? null : GO_TO_A_DATE);
   const words = (
     <>
@@ -145,7 +151,7 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, held: marker,
             {words}
           </TouchableOpacity>
         )}
-        <RecordChart ref={chart} initialDay={initialDay} input={input} width={width - theme.space2 * 2} onDay={show} onSettle={settle} markerX={markerX} />
+        <RecordChart ref={chart} initialDay={initialDay} input={input} width={width - theme.space2 * 2} onDay={show} onSettle={settle} markerX={markerX} note={heldLine} />
       </View>
       {threaded ? <ChartThread markerX={markerX} chartX={theme.space2} spineX={RECORD_SPINE_X} /> : null}
       {note !== null && written !== null ? <ChartNote petId={data.petId} note={note} asOfDay={written.asOfDay} today={today} over={threaded} onClose={() => setNoted(null)} /> : null}

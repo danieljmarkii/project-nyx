@@ -32,6 +32,9 @@ import { windowTrialOf } from './historyWindows';
 import { readHistoryCourses, readLookRows, readRecordFacts, readRecordStartDay, readWholeDays, type HistoryRow, type RecordFacts } from './historyQueries';
 import { loadLookDays } from './looks';
 import type { LookDayRow } from './lookDayCounts';
+import { notEatingFact } from './dietTrialCard';
+import { loadDietTrialFacts, type DietTrialFactsPet } from './dietTrialFacts';
+import { loadLookWithheldFacts, lookWithheld } from './lookWithheld';
 import { drugDisplayName } from './medications';
 import { examDaysOf, recordChaptersOf, type ChapterInput, type ChapterTrial, type RecordChapter } from './recordChapters';
 import { dayKeysOf, type RecordSection } from './recordList';
@@ -39,6 +42,7 @@ import { actsAs, recordViewsOf, type RecordView } from './recordViews';
 import { recordWeeksOf, type RecordWeek } from './recordWeeks';
 import { carryRosesAcrossFailedLook } from './readState';
 import type { SpineAnalysisRow } from './spineNode';
+import { withKnownTrialWarnings } from './trialWarningMemory';
 import { trialTargetProtein } from './trialProtein';
 import { proteinTrialLabel } from './trialProteinPicker';
 import { readCallsForHistory, type HistoryCallRow } from './vetCallReads';
@@ -152,6 +156,28 @@ async function readWeighInsUnread(petId: string): Promise<string[]> {
 }
 
 const earliest = (...days: (string | null)[]): string => days.filter((d): d is string => d !== null).sort()[0];
+
+/**
+ * Whether the looks that say all is well may be drawn: the predicate Home and Patterns read
+ * (`lookWithheld`), over the trial register they read (`notEatingFact`), so the three agree on
+ * one record. True only when every part answered and none says the pet is not eating. It never
+ * rejects: a part that could not be read holds the words, and the record is still drawn. Not part
+ * of the record's own read, so a failed one never leaves an older "eating" up (CUL-3608).
+ */
+export async function readLooksOpen(pet: DietTrialFactsPet): Promise<boolean> {
+  try {
+    const trialNotEating = await loadDietTrialFacts({ pet, rethrowUnreadable: true })
+      .then((input) => notEatingFact(withKnownTrialWarnings(pet.id, input)))
+      .catch((e: unknown) => {
+        console.warn('[record] trial eating read failed:', e);
+        return null;
+      });
+    return !lookWithheld(pet, await loadLookWithheldFacts(pet, trialNotEating));
+  } catch (e) {
+    console.warn('[record] eating read failed:', e);
+    return false;
+  }
+}
 
 /** Everything the page draws but the rows, for one pet on one local day. */
 export async function readRecordPage(petId: string, today: string): Promise<RecordPageData> {

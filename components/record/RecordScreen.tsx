@@ -289,7 +289,7 @@ function Page({ pet, onePage }: { pet: Pet; onePage: boolean }) {
           <ViewShelf data={data} view={view} width={width} onPick={onPick} />
         </>
       )}
-      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} held={markerDay} onDates={found || asking ? null : openDates} threaded={!onePage} />
+      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} petName={petName} looksOpen={page.looksOpen} width={width} onSettle={onSettle} held={markerDay} onDates={found || asking ? null : openDates} threaded={!onePage} />
       {onePage ? null : behind}
     </>
   );

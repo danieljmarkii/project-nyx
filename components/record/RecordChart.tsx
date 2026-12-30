@@ -86,6 +86,8 @@ interface Props {
   /** Written with the marker's place across the chart, for the page's thread to the list. The
    *  chart hands it to the native side, so it can drive a transform or an opacity only. */
   markerX?: Animated.Value;
+  /** Said under the chart: what this view holds back, and why. */
+  note?: string | null;
   ref?: Ref<RecordChartHandle>;
 }
 
@@ -95,7 +97,7 @@ export const RecordChart = memo(function RecordChart(props: Props) {
   return layout === null ? null : <Chart {...props} layout={layout} />;
 });
 
-function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Props & { layout: RecordChartLayout }) {
+function Chart({ input, layout, initialDay, onDay, onSettle, markerX, note = null, ref }: Props & { layout: RecordChartLayout }) {
   const reducedMotion = useReducedMotion();
   const [spokenDay, setSpokenDay] = useState(() => dayAtOffset(layout, clampOffset(layout, offsetOf(layout, initialDay ?? input.today))));
 
@@ -353,11 +355,12 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
           <Animated.View style={[styles.knob, { top: PLOT_TOP + layout.plotH - 2, transform: [{ scale: values.grip }] }]} />
         </Animated.View>
       </View>
-      {layout.also !== null && (
+      {(layout.also !== null || note !== null) && (
         <View>
           {/* The marker's line carries on under these words, to the page's thread below them. */}
           <Animated.View pointerEvents="none" style={[styles.tail, { transform: [{ translateX: across.marker }] }]} testID="record-chart-tail" />
-          <ThemedText style={styles.also} testID="record-chart-also">{layout.also}</ThemedText>
+          {layout.also !== null && <ThemedText style={styles.also} testID="record-chart-also">{layout.also}</ThemedText>}
+          {note !== null && <ThemedText style={styles.also} testID="record-chart-held">{note}</ThemedText>}
         </View>
       )}
     </View>

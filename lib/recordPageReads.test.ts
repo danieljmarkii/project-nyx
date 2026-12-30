@@ -9,14 +9,17 @@ jest.mock('./sync', () => ({ syncPendingFeedingArrangements: jest.fn(), syncPend
 const { DatabaseSync } = require('node:sqlite');
 let mockRaw: InstanceType<typeof DatabaseSync>;
 const mockSql: string[] = [];
+let mockFail: ((sql: string) => boolean) | null = null;
 jest.mock('expo-sqlite', () => ({
   openDatabaseSync: () => ({
     getAllAsync: async (sql: string, params: unknown[] = []) => {
       mockSql.push(sql);
+      if (mockFail?.(sql)) throw new Error('disk I/O error');
       return mockRaw.prepare(sql).all(...(params as never[]));
     },
     getFirstAsync: async (sql: string, params: unknown[] = []) => {
       mockSql.push(sql);
+      if (mockFail?.(sql)) throw new Error('disk I/O error');
       return mockRaw.prepare(sql).get(...(params as never[])) ?? null;
     },
     runAsync: async (sql: string, params: unknown[] = []) => mockRaw.prepare(sql).run(...(params as never[])),
@@ -31,13 +34,14 @@ import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { chapterBreaksOf } from './recordChapters';
 import { chunkEndOf, dayKeysOf, recordSectionsOf } from './recordList';
-import { NO_KNOWN_READS, NO_RECORD_ROWS, keepPhotoAnswer, readRecordPage, readRecordRows, withPhotoReads, type KnownReads, type RecordPageData, type RecordRows } from './recordPageReads';
+import { NO_KNOWN_READS, NO_RECORD_ROWS, keepPhotoAnswer, readLooksOpen, readRecordPage, readRecordRows, withPhotoReads, type KnownReads, type RecordPageData, type RecordRows } from './recordPageReads';
 import type { SpineAnalysisRow } from './spineNode';
 import type { RecordView } from './recordViews';
 
 const PET = 'pet-1';
 const TODAY = '2027-01-20';
 const DAYS = 730;
+const NYX = { id: PET, name: 'Nyx', species: 'cat' as const };
 
 const run = (sql: string, ...params: (string | number | null)[]) => mockRaw.prepare(sql).run(...(params as never[]));
 function event(id: string, type: string, when: Date, pet = PET): void {
@@ -62,7 +66,10 @@ beforeEach(async () => {
   run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type, primary_protein) VALUES ('f1', 'Brand', 'Rabbit', 'wet_food', 'meal', 'rabbit')`);
   mockSql.length = 0;
 });
-afterEach(() => mockRaw.close());
+afterEach(() => {
+  mockFail = null;
+  mockRaw.close();
+});
 
 function firstScreen(data: RecordPageData, view: RecordView) {
   const all = recordSectionsOf({ facts: data.facts, view, breaks: chapterBreaksOf(data.chapters, view), itemDays: new Set(data.items.keys()), today: TODAY });
@@ -106,7 +113,7 @@ describe('the first screen of a two year record', () => {
     seedTwoYears();
     const open = async () => {
       const from = performance.now();
-      const data = await readRecordPage(PET, TODAY);
+      const [data] = await Promise.all([readRecordPage(PET, TODAY), readLooksOpen(NYX)]);
       await readRecordRows(PET, data.views[0], firstScreen(data, data.views[0]), NO_RECORD_ROWS);
       return performance.now() - from;
     };
@@ -214,5 +221,35 @@ describe('what is known of the photos (CUL-3439)', () => {
     expect([...drawn.answered]).toEqual(['here']);
     expect(withPhotoReads(NO_RECORD_ROWS, k).analysis.size).toBe(0);
     expect(says(k, 'elsewhere')).toBe('worth_a_call');
+  });
+});
+
+describe('whether the calm looks may be drawn (CUL-3608)', () => {
+  const HOUR = 3_600_000;
+  const bowl = (id: string, hoursAgo: number, rating: string, pet = PET) => {
+    event(id, 'meal', new Date(Date.now() - hoursAgo * HOUR), pet);
+    run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating) VALUES (?, ?, ?, 'f1', ?)`, `m-${id}`, id, pet, rating);
+  };
+
+  it('a pet that eats: they may', async () => {
+    [4, 16, 28, 40].forEach((h) => bowl(`b${h}`, h, 'all'));
+    expect(await readLooksOpen(NYX)).toBe(true);
+  });
+
+  it('refused bowls hold them, and another pet’s refusals do not', async () => {
+    [4, 16, 28, 40].forEach((h) => bowl(`b${h}`, h, 'all'));
+    [2, 14, 26].forEach((h) => bowl(`t${h}`, h, 'refused', 'pet-2'));
+    expect(await readLooksOpen(NYX)).toBe(true);
+    [1, 13, 25].forEach((h) => bowl(`r${h}`, h, 'refused'));
+    expect(await readLooksOpen(NYX)).toBe(false);
+  });
+
+  it('a trial that cannot be read holds them, and says so without failing', async () => {
+    bowl('b', 4, 'all');
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockFail = (sql) => /FROM diet_trials/.test(sql) && /LIMIT 1/.test(sql);
+    expect(await readLooksOpen(NYX)).toBe(false);
+    mockFail = null;
+    expect(await readLooksOpen(NYX)).toBe(true);
   });
 });
