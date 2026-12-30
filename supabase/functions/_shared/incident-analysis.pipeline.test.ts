@@ -58,6 +58,9 @@ interface World {
   // The least call tier the record earns (ContextualRun.minTier, EN-4's floor).
   minTier?: FloorTier
   dayCount: number
+  // CUL-3580: the month's raw total (absent = dayCount), and the `ai_usage` rows behind it.
+  monthCount?: number
+  usageRows?: Row[] | 'error'
   // What the model returns (or throws) for this run.
   vision: () => TestAnalysis | null
   // The nth read of event_ai_analysis fails (1-based).
@@ -285,6 +288,12 @@ class FakeQuery {
       const mine = rows.filter((r) => Object.entries(this.filters).every(([k, v]) => r[k] === v))
       return { data: mine.map((r) => ({ granted: r.granted, decided_at: r.decided_at })), error: null }
     }
+    if (this.table === 'ai_usage') {
+      if (this.who !== 'user') throw new Error('ai_usage is read as the caller, never the service role')
+      if (w.usageRows === 'error') return { data: null, error: { message: 'ai_usage read failed' } }
+      const mine = (w.usageRows ?? []).filter((r) => Object.entries(this.filters).every(([k, v]) => r[k] === v))
+      return { data: mine.map((r) => ({ day: r.day, count: r.count })), error: null }
+    }
     if (this.table !== 'event_ai_analysis') throw new Error(`unexpected table ${this.table}`)
 
     if (this.mode === 'select') {
@@ -336,7 +345,7 @@ function fakeClient(w: World, who: 'user' | 'admin'): SupabaseClient {
     from: (table: string) => new FakeQuery(w, table, who),
     rpc: () => {
       w.rpcCalls++
-      return Promise.resolve({ data: { day_count: w.dayCount, month_count: w.dayCount }, error: null })
+      return Promise.resolve({ data: { day_count: w.dayCount, month_count: w.monthCount ?? w.dayCount }, error: null })
     },
     storage: {
       from: () => ({
@@ -691,6 +700,36 @@ Deno.test('pipeline CUL-532 — a failed run over a stored red flag leaves the c
   assertEquals(w.writes.map((x) => x.mode), ['update'])
   assertEquals(Object.keys(w.writes[0].values), ['error'])
   assertStrictEquals(w.row?.status, 'completed')
+})
+
+// ── CUL-3580: an ask the day's limit refused does not use up the month ────────────────
+
+const usageDays = (days: number, count: number): Row[] => Array.from({ length: days }, (_, i) => ({
+  function: 'analyze_test', scope_id: '00000000-0000-0000-0000-000000000000', day: `2026-09-${String(26 - i).padStart(2, '0')}`, count: i === 0 ? 1 : count,
+}))
+
+Deno.test('pipeline CUL-3580 — after ten days of twenty asks, blood that shows only in the photo is still flagged', async () => {
+  // 201 asked, 101 let through: the month has room.
+  const w = makeWorld({ dayCount: 1, monthCount: 201, usageRows: usageDays(11, 20), vision: () => BLOODY })
+  await run(w)
+  assertStrictEquals(w.visionCalls, 1)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+})
+
+Deno.test('pipeline CUL-3580 — a month really spent skips the photo, and the record’s own flag is still written', async () => {
+  const w = makeWorld({ dayCount: 1, monthCount: 201, usageRows: usageDays(21, 10), contextFlags: ['ctx_flag'], vision: () => CLEAN })
+  await run(w)
+  assertStrictEquals(w.visionCalls, 0)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+})
+
+Deno.test('pipeline CUL-3580 — a month whose rows cannot be read lets the photo through', async () => {
+  for (const usageRows of ['error' as const, [], usageDays(5, 10)]) {
+    const w = makeWorld({ dayCount: 1, monthCount: 201, usageRows, vision: () => BLOODY })
+    await run(w)
+    assertStrictEquals(w.visionCalls, 1)
+    assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  }
 })
 
 // ── CUL-1203: a row filed under another pet is never read or written ─────────────────

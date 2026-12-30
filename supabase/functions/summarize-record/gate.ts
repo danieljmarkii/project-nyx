@@ -10,13 +10,14 @@
 //      it as the function's job). A missing pet and another account's are the same answer.
 //   4. The cap, last, because `record_ai_usage` INCREMENTS: a caller refused by 1 to 3 spends
 //      nothing. An ask the DAILY limit refuses is counted on its day and not in the month
-//      (`monthSpent`, CUL-3564). Every ask the day allowed counts, a refused draft included.
+//      (`_shared/usageMonth.ts`, CUL-3564). Every ask the day allowed counts, a refused draft included.
 //      It fails closed: a summary is not care, so an unknowable count is no reason to spend.
 //
 // FREE (Principle 7): one cap for everyone, and no tier, entitlement or Premium input here.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { resolveAllowlistFlag } from '../_shared/flags.ts'
+import { countsOf, withMonthSpent } from '../_shared/usageMonth.ts'
 import type { Sex } from './words.ts'
 
 export const RECORD_AI_FLAG = 'record_ai'
@@ -73,68 +74,18 @@ export async function readOwnership(admin: SupabaseClient, uid: string, petId: u
   }
 }
 
-type Result = { data: unknown; error: unknown } | null
 type Verdict = 'ok' | 'cap_reached' | 'cap_unknown'
-
-const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
-const DAY = /^\d{4}-\d{2}-\d{2}$/
-/** The most rows one pet can have in one month: one per UTC day (031's primary key). */
-const MONTH_ROWS = 31
-
-/** The day's and the month's raw counts, as the increment answered them. */
-function countsOf(result: Result): { day: number; month: number } | null {
-  if (!result || result.error) return null
-  const row = (Array.isArray(result.data) ? result.data[0] : result.data) as { day_count?: unknown; month_count?: unknown } | null
-  return row && isCount(row.day_count) && isCount(row.month_count) ? { day: row.day_count, month: row.month_count } : null
-}
-
-/**
- * The month's asks that the daily limit let through: each day counts for no more than the limit.
- *
- * THE MONTH IS THE NEWEST ROW'S. The increment has just written that row, so its day is the one the
- * database counted on; this function's clock can name another month around midnight UTC.
- *
- * TODAY COUNTS AT `counted.day`, this ask's own place in the day, not at its row: asks that landed
- * since are in the row, and each of several at once would otherwise lose the month's last slot.
- *
- * `counted.month` IS THE COMPLETENESS CHECK: rows that add up to less than the counter's own total are
- * not the whole month, and a short month would read as room to spend. An ask landing in the next
- * month between the two reads falls short the same way, and refuses this one once.
- */
-export function monthSpent(result: Result, counted: { day: number; month: number }, daily: number): number | null {
-  if (!result || result.error || !Array.isArray(result.data) || result.data.length === 0) return null
-  const rows = result.data as ({ day?: unknown; count?: unknown } | null)[]
-  const days: { day: string; count: number }[] = []
-  for (const r of rows) {
-    if (!r || typeof r.day !== 'string' || !DAY.test(r.day) || !isCount(r.count)) return null
-    days.push({ day: r.day, count: r.count })
-  }
-  const today = days.reduce((a, d) => (d.day > a ? d.day : a), '')
-  const inMonth = days.filter((d) => d.day.slice(0, 7) === today.slice(0, 7))
-  if (inMonth.reduce((n, d) => n + d.count, 0) < counted.month) return null
-  // A limit of 2.5 lets two through.
-  return inMonth.reduce((n, d) => n + Math.min(d.day === today ? counted.day : d.count, Math.floor(daily)), 0)
-}
 
 /**
  * Through the caller's own client, never the service role: the RPC reads the uid from the token
- * (B-252), and `ai_usage_read_own` (031) gives the read that uid's rows alone. The rows are read
- * AFTER the increment, so today's ask is in the sum.
+ * (B-252), and `ai_usage_read_own` (031) gives the read that uid's rows alone.
  */
 export async function recordUsage(user: SupabaseClient, petId: string, caps: Caps): Promise<Verdict> {
   try {
-    const counts = countsOf(await user.rpc('record_ai_usage', { p_function: USAGE_KEY, p_scope_id: petId }))
+    const raw = countsOf(await user.rpc('record_ai_usage', { p_function: USAGE_KEY, p_scope_id: petId }))
+    const counts = raw && await withMonthSpent(user, USAGE_KEY, petId, raw, caps)
     if (!counts) return 'cap_unknown'
-    if (counts.day > caps.daily) return 'cap_reached'
-    // The days can only take from the raw total, so within the limit it already answers, and a
-    // read that fails cannot refuse an ask it had no say in.
-    if (counts.month <= caps.monthly) return 'ok'
-    const rows = await user.from('ai_usage').select('day, count')
-      .eq('function', USAGE_KEY).eq('scope_id', petId)
-      .order('day', { ascending: false }).limit(MONTH_ROWS)
-    const spent = monthSpent(rows, counts, caps.daily)
-    if (spent === null) return 'cap_unknown'
-    return spent > caps.monthly ? 'cap_reached' : 'ok'
+    return counts.dayCount > caps.daily || counts.monthCount > caps.monthly ? 'cap_reached' : 'ok'
   } catch {
     return 'cap_unknown'
   }

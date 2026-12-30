@@ -37,6 +37,7 @@
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkedDownload, medicationLabelShape } from '../_shared/storageKey.ts'
 import { readAiBoundaryConsent } from '../_shared/aiConsent.ts'
+import { ACCOUNT_SCOPE, withMonthSpent } from '../_shared/usageMonth.ts'
 import { encodeBase64 } from 'https://deno.land/std@0.224.0/encoding/base64.ts'
 // Abort the Claude vision call after a bounded timeout (CUL-258) — an unbounded
 // fetch lets a hung upstream hold the function open to Supabase's ceiling.
@@ -412,9 +413,12 @@ async function readGateConfig(
 }
 
 // Increment + read the caller's usage counters (§4.3). Null on RPC error →
-// treated as under-cap (fail-open). uid derived inside the RPC (B-252).
-async function recordUsage(
+// treated as under-cap (fail-open), and so is a month whose rows cannot be read. The month
+// counts only the asks the day let through (_shared/usageMonth.ts, CUL-3580). uid derived
+// inside the RPC (B-252).
+export async function recordUsage(
   client: SupabaseClient,
+  caps: FunctionCaps,
 ): Promise<{ dayCount: number; monthCount: number } | null> {
   const { data, error } = await client.rpc('record_ai_usage', { p_function: FUNCTION_KEY, p_scope_id: null })
   if (error) {
@@ -423,7 +427,9 @@ async function recordUsage(
   }
   const row = (Array.isArray(data) ? data[0] : data) as { day_count?: number; month_count?: number } | null
   if (!row || typeof row.day_count !== 'number' || typeof row.month_count !== 'number') return null
-  return { dayCount: row.day_count, monthCount: row.month_count }
+  const counts = await withMonthSpent(client, FUNCTION_KEY, ACCOUNT_SCOPE, { dayCount: row.day_count, monthCount: row.month_count }, caps)
+  if (!counts) console.warn(`ai_usage(${FUNCTION_KEY}) could not be read — proceeding under cap`)
+  return counts
 }
 
 function capReachedResponse(cap: 'daily' | 'monthly'): Response {
@@ -495,7 +501,7 @@ const handler = async (req: Request): Promise<Response> => {
     //     rendered as a calm state rather than an error. No DB write on either.
     const { flagEnabled, caps } = await readGateConfig(userClient)
     if (!flagEnabled) return featureDisabledResponse()
-    const counts = await recordUsage(userClient)
+    const counts = await recordUsage(userClient, caps)
     const gate = resolveGateState(flagEnabled, counts, caps)
     if (!gate.allow && gate.reason === 'cap_reached') return capReachedResponse(gate.cap)
 

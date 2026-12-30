@@ -166,9 +166,10 @@ Deno.test('gate · consent needs both scopes, granted === true, the summary one 
 })
 
 Deno.test('gate · the cap is post-increment, tunable, and 0 turns it off', () => {
-  assertEquals(capDecision({ data: [{ day_count: 5, month_count: 20 }], error: null }, VISIT_SUMMARY_CAPS), 'ok')
-  assertEquals(capDecision({ data: [{ day_count: 6, month_count: 6 }], error: null }, VISIT_SUMMARY_CAPS), 'cap_reached')
+  assertEquals(capDecision({ dayCount: 5, monthCount: 20 }, VISIT_SUMMARY_CAPS), 'ok')
+  assertEquals(capDecision({ dayCount: 6, monthCount: 6 }, VISIT_SUMMARY_CAPS), 'cap_reached')
   assertEquals(resolveCaps({ visit_summary: { daily: 0 } }), { daily: 0, monthly: 20 })
-  assertEquals(capDecision({ data: { day_count: 1, month_count: 1 }, error: null }, resolveCaps({ visit_summary: { daily: 0 } })), 'cap_reached')
+  assertEquals(capDecision({ dayCount: 1, monthCount: 1 }, resolveCaps({ visit_summary: { daily: 0 } })), 'cap_reached')
+  assertEquals(capDecision(null, VISIT_SUMMARY_CAPS), 'cap_unknown')
   assertEquals(resolveCaps({ visit_summary: { daily: -1, monthly: 'x' } }), VISIT_SUMMARY_CAPS)
 })

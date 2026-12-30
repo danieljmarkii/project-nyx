@@ -20,6 +20,7 @@
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { checkedDownload, foodPhotoShape, isStorageKey } from '../_shared/storageKey.ts'
 import { readAiBoundaryConsent } from '../_shared/aiConsent.ts'
+import { ACCOUNT_SCOPE, withMonthSpent } from '../_shared/usageMonth.ts'
 // B-351 Phase A PR 2 — the shared protein-keying module (lib/protein.ts) is the
 // single source of truth for how a protein name is keyed everywhere. Imported by
 // relative path across the function directory, exactly like generate-signal's
@@ -522,12 +523,14 @@ async function readGateConfig(
   }
 }
 
-// Increment + read this caller's usage counters (§4.3). Returns null on RPC error
-// — the caller treats null as "under cap" (fail-open: the cap is a generous abuse
-// backstop, not a billing gate). The uid is derived INSIDE the SECURITY DEFINER
-// RPC from auth.uid(), never a body value (B-252).
-async function recordUsage(
+// Increment + read this caller's usage counters (§4.3). The month counts only the asks the
+// day let through (_shared/usageMonth.ts, CUL-3580). Returns null on RPC error, or when the
+// month's rows cannot be read — the caller treats null as "under cap" (fail-open: the cap is
+// a generous abuse backstop, not a billing gate). The uid is derived INSIDE the SECURITY
+// DEFINER RPC from auth.uid(), never a body value (B-252).
+export async function recordUsage(
   client: SupabaseClient,
+  caps: FunctionCaps,
 ): Promise<{ dayCount: number; monthCount: number } | null> {
   const { data, error } = await client.rpc('record_ai_usage', { p_function: FUNCTION_KEY, p_scope_id: null })
   if (error) {
@@ -536,7 +539,9 @@ async function recordUsage(
   }
   const row = (Array.isArray(data) ? data[0] : data) as { day_count?: number; month_count?: number } | null
   if (!row || typeof row.day_count !== 'number' || typeof row.month_count !== 'number') return null
-  return { dayCount: row.day_count, monthCount: row.month_count }
+  const counts = await withMonthSpent(client, FUNCTION_KEY, ACCOUNT_SCOPE, { dayCount: row.day_count, monthCount: row.month_count }, caps)
+  if (!counts) console.warn(`ai_usage(${FUNCTION_KEY}) could not be read — proceeding under cap`)
+  return counts
 }
 
 function capReachedResponse(cap: 'daily' | 'monthly'): Response {
@@ -645,7 +650,7 @@ const handler = async (req: Request): Promise<Response> => {
   if (!flagEnabled) return featureDisabledResponse()
   // Increment-then-check. Cap reached: typed 200, extraction status untouched —
   // the record is never gated, only the model call (§5.1 step 3).
-  const counts = await recordUsage(userClient)
+  const counts = await recordUsage(userClient, caps)
   const gate = resolveGateState(flagEnabled, counts, caps)
   if (!gate.allow && gate.reason === 'cap_reached') return capReachedResponse(gate.cap)
 
