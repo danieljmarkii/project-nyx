@@ -1061,7 +1061,7 @@ Deno.test('CUL-3519: the relay leads with the card the owner reads first, and ke
   const watched = safetyCard('symptom_chronicity', 'Your vet knows.', { tier: 'firm', careState: { state: 'with_vet' } })
   const vomitedAfter = unfed(20, { trigger: 'refused_then_vomited', text: 'Luna vomited soon after turning down a meal.' })
   const insight = { type: 'postprandial_timing', priorityClass: 'insight', payload: { text: 'noted' } }
-  const raw = [{ type: 'stood_down', priorityClass: 'insight', payload: { text: 'stood down' } }, insight, watched, burdenSoon, vomitedAfter]
+  const raw = [{ type: 'stood_down', priorityClass: 'insight', payload: { text: 'No vomiting logged for Luna in 14 days — this card has stood down.' } }, insight, watched, burdenSoon, vomitedAfter]
   const types = (nowMs: number) => relayAt(raw, nowMs).findings.map((f) => f.type)
   assert.deepEqual(types(NOW), ['symptom_burden', 'intake_decline', 'symptom_chronicity', 'postprandial_timing'])
   assert.deepEqual(types(NOW + 5 * HOURS), ['intake_decline', 'symptom_burden', 'symptom_chronicity', 'postprandial_timing'])
