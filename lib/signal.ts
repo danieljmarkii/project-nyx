@@ -23,6 +23,8 @@ import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushIn
 import { currentSignOutEpoch } from './signOutEpoch';
 import { raises, readEntries } from './signalEntry';
 import { compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside } from './signalKept';
+import { findingIdentity } from './findingIdentity';
+import { NO_GOOD_MEAL_HOURS } from './warningClock';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
 // The jsonb column ai_signals.findings is the contract. These types mirror the
@@ -1073,31 +1075,39 @@ function askAgain(petId: string): void {
  * the pet a rebuild that will not run until the next open, so the saved row may lack what this phone
  * just logged. Taken whole it could take a warning down, or put a calm line up, with nothing on its way
  * to correct it. So its warnings go beside the row in hand, a warning both hold keeps the form that asks
- * for more, and the result is not the server's last word. The next ordinary read takes the server's row
- * whole. With nothing to add, nothing changes.
+ * for more, and the result is not the server's last word. With nothing to add, nothing changes.
+ *
+ * It is not an answer, so it marks nothing `keepRow` orders reads by: the next ordinary read, one
+ * already out included, is taken exactly as if this one had never been made.
  */
-function addWarnings(petId: string, row: SignalCacheRow | null): void {
+function addWarnings(petId: string, row: SignalCacheRow | null, asked: number): void {
   if (row === null) return;
   const kept = lastAnsweredRows.get(petId)?.row ?? null;
   if (kept === null) {
-    if (!holdsWarning(row)) return;
-    sentRows.set(petId, row);
-    landedAt.set(petId, readsAsked);
-    openAt.set(petId, readsAsked);
-    keep(petId, { row, lastWord: false });
+    if (holdsWarning(row)) keep(petId, { row, lastWord: false });
     return;
   }
+  // An ordinary read landed since this was asked, with a later build: that is the newer answer.
+  if (asked <= (landedAt.get(petId) ?? 0) && compareStarts(kept.generatedAt, row.generatedAt) > 0) return;
   // A card said word for word already is not news, whichever build says it.
   const said = new Set(kept.findings.map((f) => JSON.stringify(f.finding)));
-  const fresh = row.findings.filter((f) => !said.has(JSON.stringify(f.finding)));
-  const beside = withWarningsBeside(kept, { ...row, findings: fresh }, false);
+  const fresh = row.findings.filter((f) => !said.has(JSON.stringify(f.finding)) && !kept.findings.some((k) => callsBefore(k, f, kept)));
+  // What could not be read may be a warning, so no calm line stays beside that mark either.
   const lost = row.findingsUnreadable === true && kept.findingsUnreadable !== true;
-  if (beside === kept && !lost) return;
-  // Record stops drawing a row at its expiry, and what was added is as fresh as the build it came from.
-  const expiresAt = Date.parse(kept.expiresAt) > Date.parse(row.expiresAt) ? kept.expiresAt : row.expiresAt;
-  landedAt.set(petId, readsAsked);
-  openAt.set(petId, readsAsked);
-  keep(petId, { row: { ...beside, expiresAt, ...(lost ? { findingsUnreadable: true as const } : {}) }, lastWord: false });
+  const base: SignalCacheRow = lost ? { ...kept, signalText: null, coverage: [], findings: signalThatCounts({ row: kept, lastWord: false })?.findings ?? [], findingsUnreadable: true } : kept;
+  const next = withWarningsBeside(base, { ...row, findings: fresh }, false);
+  if (next !== kept) keep(petId, { row: next, lastWord: false });
+}
+
+/** True when the clock will turn the held card into a call before `fresh`, the same warning, becomes
+ *  one: a cat's day without a good meal, counted from an earlier meal. Not when `fresh` already asks for
+ *  more. */
+function callsBefore(held: CachedFinding, fresh: CachedFinding, row: SignalCacheRow): boolean {
+  if (held.finding.type !== 'intake_decline' || findingIdentity(held.finding) !== findingIdentity(fresh.finding)) return false;
+  const turns = Date.parse(held.finding.lastGoodMealIso ?? '') + NO_GOOD_MEAL_HOURS * 3_600_000;
+  const ask = (f: CachedFinding, ms: number) => rowAsk({ ...row, findingsUnreadable: undefined, findings: [f] }, ms);
+  const now = Date.now();
+  return Number.isFinite(turns) && ask(fresh, now) >= ask(held, now) && ask(fresh, turns) > ask(held, turns);
 }
 
 function keep(petId: string, next: SignalInHand): void {
@@ -1262,7 +1272,9 @@ export function regenerateSignal(
   petId: string,
   reason: SignalRegenReason = 'refresh',
 ): Promise<{ error: string | null }> {
-  return serializeRegen(petId, reason, (r) => runRegen(petId, r));
+  // Taken when asked for, not when it runs: a run can wait behind another past a sign-out.
+  const epoch = currentSignOutEpoch();
+  return serializeRegen(petId, reason, (r) => runRegen(petId, r, epoch));
 }
 
 // ── One regen at a time, per pet (CUL-642) ────────────────────────────────────
@@ -1275,8 +1287,8 @@ export function regenerateSignal(
 // settled last it re-cached the stale finding with a fresh 24h TTL. Since CUL-3500 the
 // save is one step and a build that started earlier never replaces a later one
 // (`save_ai_signal`), so the server holds that order itself. This still keeps one phone
-// from racing itself: two at once would cost a build that is dropped and answered as an
-// error (409), which settles nothing. The re-arm alone closes only the sub-case where the
+// from racing itself: two at once can cost a dropped build and a second one in its
+// place, and at worst an error (409), which settles nothing. The re-arm alone closes only the sub-case where the
 // reversal beats its own log's timer, which is the example the issue happens to
 // name — not the general case. (code-reviewer, CUL-642; reproduced with a slow
 // first invoke and a fast second.)
@@ -1384,8 +1396,7 @@ function readAfterFailedRegen(petId: string, epoch: number): void {
   });
 }
 
-async function runRegen(petId: string, reason: SignalRegenReason): Promise<{ error: string | null }> {
-  const epoch = currentSignOutEpoch();
+async function runRegen(petId: string, reason: SignalRegenReason, epoch: number): Promise<{ error: string | null }> {
   try {
     // CUL-2846: the rebuild this phone owes, captured BEFORE the flush, so everything it names
     // was written before this build was asked for. Only that token is settled on success; a

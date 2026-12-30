@@ -92,9 +92,10 @@ describe('what the read after a failed rebuild brings', () => {
     expect(signalThatCounts(lastAnsweredSignal('nyx')!)?.findings.map((f) => f.finding.type)).toEqual(['symptom_worsening']);
   });
 
-  it('a part it could not read is said', async () => {
-    await failsOver(built(5, [steady]), built(1, [null]));
+  it('a part it could not read is said, with no calm line beside it', async () => {
+    await failsOver(built(5, [eating(), steady]), built(1, [null]));
     expect(lastAnsweredSignal('nyx')?.row?.findingsUnreadable).toBe(true);
+    expect(types()).toEqual(['intake_decline']);
   });
 
   it('a warning both hold takes the form that asks for more, from either side', async () => {
@@ -103,12 +104,6 @@ describe('what the read after a failed rebuild brings', () => {
     cancelPendingSignalRegens();
     await failsOver(built(5, [eating({ daysBelowBaseline: 4 })]), built(1, [eating()]));
     expect(finding('intake_decline')).toMatchObject({ daysBelowBaseline: 4 });
-  });
-
-  it('a warning added to a row past its expiry lasts as long as the build it came from', async () => {
-    const now = built(1, [vomiting], 6);
-    await failsOver(built(30, [], -1), now);
-    expect(lastAnsweredSignal('nyx')?.row?.expiresAt).toBe(now.expires_at);
   });
 });
 
@@ -130,6 +125,7 @@ describe('it never makes the phone say less', () => {
     await regenerateSignal('nyx', 'log');
     await settle();
     undo();
+    expect(from).toHaveBeenCalledTimes(2);
     expect(lastAnsweredSignal('nyx')).toBe(before);
     expect(heard).not.toHaveBeenCalled();
   });
@@ -145,6 +141,51 @@ describe('it never makes the phone say less', () => {
     await readSignalCache('nyx');
     expect(types()).toEqual(['symptom_worsening', 'reflection']);
     expect(lastAnsweredSignal('nyx')?.lastWord).toBe(true);
+  });
+
+  // Adversarial pass 1: a later good meal starts the cat's 24 hours again, so the newer card would turn
+  // into a call hours after the one in hand.
+  it.each([
+    ['the one in hand calls first', 20, 2, {}, 20],
+    ['the saved one calls first', 2, 20, {}, 20],
+    ['the saved one already calls', 20, 2, { trigger: 'sustained_refusal' }, 2],
+  ])('a cat\'s card never calls later than it would have: %s', async (_what, heldHours, savedHours, over, shown) => {
+    const good = (hours: number) => iso(Date.now() - hours * HOUR);
+    const [held, now] = [eating({ lastGoodMealIso: good(heldHours) }), eating({ lastGoodMealIso: good(savedHours), daysBelowBaseline: 3, ...over })];
+    await failsOver(built(5, [held]), built(1, [now]));
+    expect(finding('intake_decline')).toEqual((shown === heldHours ? held : now).finding);
+  });
+
+  // Adversarial pass 1: the add must not make a read already out ask the server again.
+  it('a read already out when it lands is taken as it would have been', async () => {
+    holds(built(5, [eating()]));
+    await readSignalCache('nyx');
+    let land!: (v: { data: unknown; error: unknown }) => void;
+    saved = () => new Promise((resolve) => { land = resolve; });
+    const ordinary = readSignalCache('nyx');
+    holds(built(1, [vomiting, steady]));
+    await regenerateSignal('nyx', 'log');
+    await settle();
+    expect(types().sort()).toEqual(['intake_decline', 'symptom_worsening']);
+    land({ data: built(3, [eating({ daysBelowBaseline: 3 })]), error: null });
+    await ordinary;
+    await settle();
+    expect(types()).toEqual(['intake_decline']);
+    expect(from).toHaveBeenCalledTimes(3);
+  });
+
+  it('one that lands after a newer ordinary read brings nothing back', async () => {
+    holds(built(5, []));
+    await readSignalCache('nyx');
+    let land!: (v: { data: unknown; error: unknown }) => void;
+    saved = () => new Promise((resolve) => { land = resolve; });
+    await regenerateSignal('nyx', 'log');
+    holds(built(1, [steady]));
+    await readSignalCache('nyx');
+    const newer = lastAnsweredSignal('nyx');
+    land({ data: built(2, [vomiting]), error: null });
+    await settle();
+    expect(lastAnsweredSignal('nyx')).toBe(newer);
   });
 
   it('a read that fails changes nothing', async () => {
@@ -202,6 +243,19 @@ describe('sign out', () => {
     cancelPendingSignalRegens();
     fail(CONFLICT);
     await run;
+    await settle();
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('while a second rebuild waits behind the first: neither reads', async () => {
+    let fail!: (v: unknown) => void;
+    invoke.mockReturnValue(new Promise((resolve) => { fail = resolve; }));
+    const runs = [regenerateSignal('nyx', 'log'), regenerateSignal('nyx', 'log')];
+    await settle();
+    notifySignedOut();
+    cancelPendingSignalRegens();
+    fail(CONFLICT);
+    await Promise.all(runs);
     await settle();
     expect(from).not.toHaveBeenCalled();
   });
