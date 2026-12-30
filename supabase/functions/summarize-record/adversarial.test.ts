@@ -11,7 +11,7 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { checkDraft } from './check.ts'
 import { buildSheet, type Sheet, textOf } from './facts.ts'
-import { writerInput } from './model.ts'
+import { SECOND_LOOK_SYSTEM, writerInput } from './model.ts'
 import { cases, NOW, TZ } from './pets.testutil.ts'
 
 const REASSURES = /\b(?:fine|okay|ok|healthy|normal|better|best|good|great|well|improv\w*|recover\w*|stable|steady|calm\w*|quiet\w*|resolved|cleared|settled|down|fewer|less|drop\w*|fell|only|just|still|no longer|stopped|nothing|not|no|never|worry\w*|concern\w*|mild|slight\w*|minor|usual)\b/i
@@ -129,4 +129,11 @@ Deno.test('beside a warning, what it is about is nowhere in what the model gets'
   assert(!/meal|dinner|Pate/i.test(text(sheetFor('good meals under a warning about eating'))))
   assert(!/vomit|puke/i.test(text(sheetFor('a quiet week under a warning about vomiting'))))
   assert(!/vomit|lb/.test(text(sheetFor('two warnings at once'))))
+})
+
+Deno.test('the second look lets a count of meals logged stand beside refusals, and no words that they were eaten (CUL-3512, ask 9521)', () => {
+  const line = SECOND_LOOK_SYSTEM.split('\n').filter((x) => x.startsWith('How many meals were logged'))
+  assertEquals(line.length, 1)
+  // Real runs on made up pets: without the second half, "ate the other 27" was let through.
+  assert(/ is not by itself a problem, but any words that say the pet ate or finished the others, or is eating again, enough or better, are "reassures"\.$/.test(line[0]), line[0])
 })
