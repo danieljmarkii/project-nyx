@@ -20,7 +20,7 @@ export interface Entry {
   note: string | null;
   /** Every food in it: one, or each food of a mixed bowl. */
   meal?: { foods: readonly { key: string; name: string | null }[]; treat: boolean; rating: string | null; freeFed: boolean };
-  dose?: { drugKey: string; drug: string | null; adherence: string | null };
+  dose?: { drugKey: string; drug: string | null; adherence: string | null; /** The library items it is of: one medicine can have two names, and so two keys. */ items?: readonly string[] };
   kg?: number;
   /** Marked or typed on what a photo showed. The server's alone: this phone keeps no copy of those. */
   marked?: { blood: boolean; colour: boolean; foreign: boolean };
@@ -71,9 +71,9 @@ export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== n
 
 /** What an owner's note can say of blood, or of what looks like it (CUL-3585). */
 export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
-// "Bloodwork", "blood pressure" and "blood glucose" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
+// "Bloodwork", "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
 const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
-  ['blood', /bl+(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure|glucose|sugars?\b)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
+  ['blood', /bl+(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
   ['red', /\b(?:red(?:d?ish|ness|dened)?|pink(?:ish)?|maroon|burgundy|crimson|scarlet|rust(?:y|[\s-]colou?red)?|raspberry|wine[\s-]colou?red)\b/i],
   ['black', /\b(?:black(?:ish|ened)?|tar(?:ry|[\s-]?like)?)\b/i],
   ['grounds', /\bcoff?ee?[\s-]*(?:grounds?|colou?red)\b|\bground\s+coff?ee?\b/i],
@@ -89,14 +89,17 @@ const ONLY_A_COLOURED_THING: readonly RegExp[] = [
   new RegExp(`^(?:(?:her|his|their|the|both|left|right|front|back|inner|inside) )*(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?)(?: (?:is|are|was|were|looks?|looked|a|bit|little|very|really|still|quite|itchy|sore|swollen|hot))* ${COLOUR}\\.?$`, 'i'),
 ];
 
-const PLAIN = '(?:a|and|bile|clear|foam|foamy|food|formed|froth|frothy|hairball|in|it|just|liquid|loose|mucus|normal|poop|runny|slimy|soft|some|stool|the|undigested|vomit|white|with|yellow)';
-/** A note that is wholly "No blood this time", with nothing beside it but the plainest words (CUL-3600). The
- *  WHOLE note, as with a color: "No blood at first, now there is" holds a word more, and is said. */
-const ONLY_NO_BLOOD = new RegExp(`^(?:${PLAIN}[ ,.;]+)*(?:no|without)(?: (?:visible|obvious|fresh|any|signs? of))* (?:blood|bleeding)(?: (?:this time|this morning|today|tonight|at all|seen|visible))*(?:[ ,.;]+${PLAIN})*[ .]*$`, 'i');
+/** A note that is wholly "No blood this time", beside no more than what else it looked like (CUL-3600). The WHOLE
+ *  note and one line of it, as with a color: "No blood at first, now there is" and "No blood in vomit, some in
+ *  stool" hold a word more, and are said. A second place is one of those words. */
+const ONLY_NO_BLOOD = /^(?:(?:and|bile|clear|foam|foamy|formed|froth|frothy|liquid|loose|mucus|runny|slimy|soft|white|yellow)(?:, ?|\. ?| ))*(?:no|without)(?: (?:visible|obvious|any|signs? of))* (?:blood|bleeding)(?: seen| visible)?(?: in (?:it|(?:the |her |his |their )?(?:vomit|stool|poop)))?(?: (?:this time|this morning|today|tonight|at all))?(?:(?:, ?|\. ?| )(?:and|bile|clear|foam|foamy|formed|froth|frothy|liquid|loose|mucus|runny|slimy|soft|white|yellow))*\.?$/i;
+/** A reading off a meter, where the note opens with it. Anywhere else "blood, glucose 250" is two things. */
+const BLOOD_SUGAR = /^blood[ -](?:glucose|sugar)\b/i;
 
 /** Read off the raw note, whatever kind of entry holds it. */
 export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
-  return ONLY_NO_BLOOD.test((e.note ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')) ? [] : bloodNamed(e);
+  const note = (e.note ?? '').normalize('NFKC').trim().replace(/[ \t]+/g, ' ');
+  return ONLY_NO_BLOOD.test(note) ? [] : bloodNamed({ type: e.type, note: note.replace(BLOOD_SUGAR, '') });
 }
 
 /** Every blood word in it, "no blood" included: what is typed on a photo is let go by the field beside it alone. */
@@ -235,12 +238,19 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
   });
 }
 
-/** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a dose
- *  since whose medicine is not known here counts as this one's: it may be. */
-export function lastStands(last: Last, entries: readonly Entry[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
+/** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a later
+ *  dose counts as this medicine's when it shares its library item under another name, and when it is new since
+ *  the answer and no medicine on record then: this phone may not have been sent what it is. */
+export function lastStands(last: Last, entries: readonly (Entry & { touchedMs?: number })[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
   if (last.src.what === 'entry') return false;
   const past = entries.filter((e) => e.ms <= at.nowMs);
-  const days = matching({ ...last.src, to: '9999-12-31' }, past, at.tz).map((e) => dayIn(e, at.tz).key);
-  if (days.length === 0 || days.some((d) => d > last.day) || !days.includes(last.day)) return false;
-  return last.src.what !== 'doses' || !past.some((e) => e.dose && e.dose.drug === null && e.ms > at.asOfMs && dayIn(e, at.tz).key > last.day);
+  const own = matching({ ...last.src, to: '9999-12-31' }, past, at.tz);
+  const days = own.map((e) => dayIn(e, at.tz).key);
+  if (days.some((d) => d > last.day) || !days.includes(last.day)) return false;
+  if (last.src.what !== 'doses') return true;
+  const isNew = (e: Entry & { touchedMs?: number }) => e.ms > at.asOfMs || (e.touchedMs ?? 0) > at.asOfMs;
+  const items = new Set(own.flatMap((e) => e.dose!.items ?? []));
+  const known = new Set(past.filter((e) => e.dose && e.dose.drug !== null && !isNew(e)).map((e) => e.dose!.drugKey));
+  return !past.some((e) => e.dose && dayIn(e, at.tz).key > last.day &&
+    ((e.dose.items ?? []).some((i) => items.has(i)) || (isNew(e) && !known.has(e.dose.drugKey))));
 }

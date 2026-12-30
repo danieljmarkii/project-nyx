@@ -83,7 +83,7 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
     const course = a?.medication_id ? courses.get(a.medication_id) : undefined
     const item = first(a?.medication_items)
     const drug = course?.drug_name ?? (item?.created_by_user_id === who.uid ? item.generic_name : null) ?? null
-    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null }
+    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null, items: [a?.medication_item_id, course?.medication_item_id].filter((i) => typeof i === 'string') }
   } else if (r.event_type === 'weight_check') {
     const kg = Number(mine(r.weight_checks)?.weight_kg)
     if (Number.isFinite(kg) && kg > 0) e.kg = kg
@@ -97,11 +97,10 @@ const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'bla
 /** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
  *  The words are the photo read's own until the owner edits them. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
-  // "No blood seen" is let go only where the blood field beside it says none too.
+  // "No blood seen" is let go only where the blood field beside it says none too, and not where what follows it
+  // turns: "No blood at first, now there is" (CUL-3600).
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
-  // And not where the same words turn: "No blood at first, now there is" (CUL-3600).
-  const turns = /\b(?:first|initially|earlier|before|until|now|then|later|after(?:wards)?|but|yesterday|next)\b/i
-  const said = (note: string | null) => (none && !turns.test(note ?? '') ? note?.replace(/\b(?:no|without)(?: (?:visible|obvious|fresh|sign of|signs of|any))* (?:blood|bleeding)\b/gi, ' ') ?? null : note)
+  const said = (note: string | null) => (none ? note?.replace(/\b(?:no|without)(?: (?:visible|obvious|fresh|sign of|signs of|any))* (?:blood|bleeding)\b(?![^.!?\n]*\b(?:first|initially|earlier|before|until|now|then|later|afterwards|but|yesterday)\b|[^.!?\n]*[.!?\n]\s*(?:now|then|later|but)\b)/gi, ' ') ?? null : note)
   const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodNamed({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.

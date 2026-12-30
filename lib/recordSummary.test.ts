@@ -129,6 +129,8 @@ describe('an answer that would now hide something is not drawn', () => {
     ['an entry under Other since', (x) => x.sign('other', 0, 'Seizure'), false],
     ['a formed stool since', (x) => x.sign('stool_normal', 0), true],
     ['a formed stool with a note of blood since', (x) => x.sign('stool_normal', 0, 'Some blood'), false],
+    ['blood and a glucose reading on two lines, since', (x) => x.sign('stool_normal', 0, 'Vomited blood\nGlucose 250'), false],
+    ['none in one place and some in another, since', (x) => x.sign('stool_normal', 0, 'No blood in vomit, some in stool'), false],
     ['a kind of entry this build does not know, since', (x) => x.sign('limp', 0), false],
     ['a weigh-in since', (x) => x.weigh(0, 4), false],
   ])('%s', (_name, more, stands) => {
@@ -374,7 +376,7 @@ describe('notes the words left out (CUL-3600)', () => {
     const opened = segs.filter((s) => / notes?$/.test(s.t));
     expect(opened.map((s) => [s.t, s.opens])).toEqual([
       ['2 notes', { ids: idsOf(p, 'Collapsed', 'odd'), label: '2 notes on symptoms, Nov 11 to Dec 21' }],
-      ['1 note', { ids: idsOf(p, 'strained'), label: '1 note on a meal, dose, stool or weigh-in, Nov 11 to Dec 21' }],
+      ['1 note', { ids: idsOf(p, 'strained'), label: '1 note on a meal, treat, dose, weigh-in or stool, Nov 11 to Dec 21' }],
     ]);
   });
 
@@ -433,6 +435,28 @@ describe('"the last on" is still the last (CUL-3604)', () => {
     expect(a.summary.map(textOf).join()).toContain('the last on Dec 20');
     expect(draw(a, phone(pet), { nowMs: later, eatingWarned: true })).not.toBeNull();
     expect(draw(a, add(pet, more), { nowMs: later, eatingWarned: true }) !== null).toBe(stands);
+  });
+  it.each<[string, Partial<SummaryEntry>, boolean]>([
+    ['the same medicine under another name', { dose: { drugKey: 'generic', drug: 'Generic', adherence: 'given', items: ['i1'] } }, false],
+    ['a medicine nobody had logged before', dose('new', 'New'), false],
+    ['one with no name, logged since and dated before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW + 1000 }, false],
+    ['one with no name, on record before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW - 3_600_000 }, true],
+    ['one dated ahead of now', { ...dose('motozol', 'Motozol'), ms: later + 1000, touchedMs: later + 1000 }, true],
+  ])('%s', (_name, more, stands) => {
+    const pet = p();
+    pet.entries.forEach((e) => { if (e.dose?.drug === 'Motozol') e.dose.items = ['i1']; });
+    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12/);
+    // The day alone, with no count beside it to take the words down first.
+    const day: Answer = { ...a, summary: a.summary.map((l) => l.filter((s) => s.last)).filter((l) => l.length > 0) };
+    expect(day.summary).toHaveLength(1);
+    expect(draw(day, add(pet, more), { nowMs: later, eatingWarned: true }) !== null).toBe(stands);
+  });
+  it('goes when that last one is deleted', () => {
+    const pet = p();
+    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12/);
+    const day: Answer = { ...a, summary: a.summary.map((l) => l.filter((s) => s.last)).filter((l) => l.length > 0) };
+    expect(draw(day, phone(pet), { eatingWarned: true })).not.toBeNull();
+    expect(draw(day, phone(pet).filter((e) => !(e.dose?.drug === 'Motozol' && e.ms > at(2))), { eatingWarned: true })).toBeNull();
   });
   it('one later the same day leaves the day true', () => {
     const pet = p();

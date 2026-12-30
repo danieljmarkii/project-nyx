@@ -943,8 +943,8 @@ Deno.test('CUL-3585, 8: on the day of a visit the one before it is not "the last
 
 Deno.test('CUL-3600, 7: a note that is wholly "no blood", or a blood sugar, is no blood line, and a real mention beside either still is', () => {
   const line = (note: string, type = 'vomit') => told(new Pet().meals(50, 0).sign(type, 3, note))
-  for (const note of ['no blood this time', 'No blood', 'No blood today.', 'Yellow foam, no blood', 'no visible blood in stool', 'No  blood seen, just clear liquid', 'without blood', 'Blood glucose 250', 'blood sugar 90', 'Blood-glucose curve']) assertEquals(line(note), [], note)
-  for (const note of ['No blood at first, now there is', 'no blood this time, but last night yes', 'No blood yesterday', 'no blood this time, blood last time', 'Blood glucose 250, blood in stool', 'No, blood this time', 'No foam just blood', 'no blood?', 'no blood until noon', 'no more blood', 'no blood this time \u{1FA78}', 'not sure if no blood', 'No blood clots but bloody', 'no blood loss stopped']) assertEquals(line(note), ['Your notes mention blood (last on Dec 18)'], note)
+  for (const note of ['no blood this time', 'No blood', 'No blood today.', 'Yellow foam, no blood', 'no visible blood in stool', 'No  blood seen, clear liquid', 'without blood', 'Blood glucose 250', 'blood sugar 90', 'Blood-glucose curve']) assertEquals(line(note), [], note)
+  for (const note of ['No blood at first, now there is', 'no blood this time, but last night yes', 'No blood yesterday', 'no blood this time, blood last time', 'Blood glucose 250, blood in stool', 'No, blood this time', 'No foam just blood', 'no blood?', 'Vomited blood\nGlucose 250', 'Threw up blood - glucose 250', 'vomited blood glucose 250', 'stool had blood  sugar 90', 'blood\nsugar 90', 'No blood in vomit, some in stool', 'No blood in the vomit, just in the stool', 'No blood in vomit. Some in poop', 'No blood in vomit. In stool', 'Vomit no\nBlood in stool', 'No\nblood', 'No fresh blood in stool', 'no blood until noon', 'no more blood', 'no blood this time \u{1FA78}', 'not sure if no blood', 'No blood clots but bloody', 'no blood loss stopped']) assertEquals(line(note), ['Your notes mention blood (last on Dec 18)'], note)
   assertEquals(line('no blood, but black'), ['Your notes mention blood (last on Dec 18) and something black or tarry (last on Dec 18)'])
 })
 
@@ -952,7 +952,9 @@ Deno.test('CUL-3600, 2: on a photo, "no blood" is let go only where the field sa
   const row = { colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null }
   const blood = (description: string, over: object = {}) => markedOn({ ...row, description, ...over })?.blood ?? false
   assertEquals(['No blood visible.', 'Yellow liquid with foam. No visible blood.'].map((d) => blood(d)), [false, false])
-  assertEquals(['No blood at first, now there is', 'no blood, then a streak', 'No blood until this morning'].map((d) => blood(d)), [true, true, true])
+  assertEquals(['No blood at first, now there is', 'no blood, then a streak', 'No blood until this morning', 'No blood. Later there was', 'Streaks of blood - glucose 250'].map((d) => blood(d)), [true, true, true, true, true])
+  // How a photo's read is worded: nothing after "no blood" turns it.
+  assertEquals(['Yellow foam with some food, but no visible blood.', 'Undigested kibble, likely eaten shortly before. No blood.', 'No blood visible. Food appears eaten recently, now partly digested.'].map((d) => blood(d)), [false, false, false])
   assertEquals(blood('No blood', { blood_present: 'unsure' }), true)
 })
 
@@ -983,4 +985,12 @@ Deno.test('CUL-3604, 2: under a cough warning new sneezes are said, and no count
   // A cough card and one about sneezes: both are held.
   assertEquals(domainsOf([COUGH, { ...COUGH, symptomType: 'sneeze' }])!.get('sign:cough'), 'own')
   assertEquals(domainsOf([COUGH, { ...COUGH, symptomType: 'sneeze' }])!.get('sign:sneeze'), 'own')
+})
+
+Deno.test('CUL-3604, 3: a last dose is not dated where the same medicine has a later one under another name', () => {
+  const p = new Pet().meals(60, 0).dose(9, 'Cerenia').dose(3, 'Cerenia').dose(1, 'maropitant citrate')
+  const line = () => build(p).facts.filter((f) => /^medicine_\d$/.test(f.id)).map(textOf).find((t) => t.includes('Dec 12'))!
+  assert(line().endsWith('since then, the last on Dec 18'), line())
+  for (const e of p.entries) if (e.dose) e.dose.items = ['item-1']
+  assert(line().endsWith('since then'), line())
 })

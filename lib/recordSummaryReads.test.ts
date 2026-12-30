@@ -60,7 +60,7 @@ beforeAll(async () => {
     try { mockRaw.exec(sql); } catch { /* another schema constant's table */ }
   });
   for (const [id, f] of Object.entries(FOODS)) run('INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES (?, ?, ?, \'other\', ?)', id, f.brand ?? '', f.product_name, f.food_type);
-  run(`INSERT INTO medications (id, pet_id, drug_name, started_at) VALUES ('c1', ?, ' Motozol ', '2026-12-01')`, PET);
+  run(`INSERT INTO medications (id, pet_id, medication_item_id, drug_name, started_at) VALUES ('c1', ?, 'i9', ' Motozol ', '2026-12-01')`, PET);
   run(`INSERT INTO medication_items_cache (id, generic_name) VALUES ('i1', 'Famotidine')`);
   run(`INSERT INTO feeding_arrangements (id, pet_id, food_item_id, method, active_from, active_until, created_at, ended_at) VALUES ('b1', ?, 'f1', 'free_choice', '2026-12-10', '2026-12-12', ?, ?)`, PET, T(10, 0), T(12, 23));
   meal('plain', T(1), 'f1', 'refused');
@@ -107,7 +107,7 @@ it('a meal this phone can’t show to be one says so, whichever part has not com
 
 it('every entry reads the same on both sides, but for a food’s name, which only the phone reads', async () => {
   const spans = parseFreeFedIntakeSpans([{ foodItemId: 'f1', activeFrom: '2026-12-10', activeUntil: '2026-12-12', createdAt: T(10, 0), endedAt: T(12, 23) }]);
-  const courses = new Map([['c1', { id: 'c1', medication_item_id: null, drug_name: ' Motozol ' }]]);
+  const courses = new Map([['c1', { id: 'c1', medication_item_id: 'i9', drug_name: ' Motozol ' }]]);
   const bare = (e: Entry) => ({ id: e.id, type: e.type, ms: e.ms, note: e.note, kg: e.kg, dose: e.dose, meal: e.meal && { ...e.meal, foods: e.meal.foods.map((f) => f.key) } });
   const theirs = server.map((r) => bare(entryOf(r, { petId: PET, uid: UID }, courses, spans)!));
   const ours = (await readSummaryEntries(PET)).map(bare);
@@ -117,7 +117,7 @@ it('every entry reads the same on both sides, but for a food’s name, which onl
   expect(ours.find((e) => e.id === 'bowl')?.meal?.freeFed).toBe(true);
   expect(ours.find((e) => e.id === 'mix')?.meal).toMatchObject({ treat: false, foods: ['f1', 't1'] });
   expect(ours.find((e) => e.id === 'treatmix')?.meal?.treat).toBe(true);
-  expect(ours.find((e) => e.id === 'course')?.dose?.drugKey).toBe('motozol');
+  expect(ours.find((e) => e.id === 'course')?.dose).toMatchObject({ drugKey: 'motozol', items: ['i9'] });
 });
 
 describe('the visits and trials (CUL-3504)', () => {

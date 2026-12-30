@@ -32,8 +32,8 @@
 //              sentence (CUL-3585).
 //
 // CODE SAYS WHAT NO SUMMARY MAY LEAVE OUT (`Sheet.told`, CUL-3585): a dose not given, an entry under
-// Other, blood in a note or marked on a photo. They are lines of the first part, what a note or a photo showed first, in the app's own words. No
-// model writes them, is told of them or judges them, and how many notes the words left out (`notesTold`), so none is asked to remember them, and a draft
+// Other, blood in a note or marked on a photo, and how many notes the words left out (`notesTold`). They are lines of the first part, what a note or a photo showed first, in the app's own words. No
+// model writes them, is told of them or judges them, so none is asked to remember them, and a draft
 // that is refused is never refused for them. The cause line counts what they name.
 //
 // CODE ADDS THE CAUSE LINE. Wherever a food, medicine or trial stands in one block with a sign,

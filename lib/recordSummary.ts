@@ -214,7 +214,7 @@ export function sourceLabel(src: Src, found: readonly SummaryEntry[], today: str
       return say(filterNoun(filter, 1), filterNoun(filter, 2));
     }
     case 'notes':
-      return src.of === 'symptom' ? say('note on a symptom', 'notes on symptoms') : say('note on a meal, dose, stool or weigh-in', 'notes on meals, doses, stools or weigh-ins');
+      return src.of === 'symptom' ? say('note on a symptom', 'notes on symptoms') : say('note on a meal, treat, dose, weigh-in or stool', 'notes on meals, treats, doses, weigh-ins or stools');
     case 'meals':
       return src.kind === 'treat' ? say('treat', 'treats')
         : src.kind === 'refused' ? say('meal refused', 'meals refused')
