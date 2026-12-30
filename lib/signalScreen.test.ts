@@ -16,13 +16,14 @@ jest.mock('./supabase', () => ({ supabase: { from: (...a: unknown[]) => mockFrom
 
 const mockReadSignalCache = jest.fn();
 let mockFromLast = false;
+let mockLastWord = true;
 jest.mock('./signal', () => {
   const actual = jest.requireActual('./signal');
   return {
     ...actual,
     readSignalCache: (...a: unknown[]) => mockReadSignalCache(...a),
     // The fallback's own behaviour is `lib/signal.test.ts`'s; here a read is a live answer.
-    readSignalCacheOrLast: async (...a: unknown[]) => ({ row: await mockReadSignalCache(...a), fromLast: mockFromLast }),
+    readSignalCacheOrLast: async (...a: unknown[]) => ({ row: await mockReadSignalCache(...a), lastWord: mockLastWord && !mockFromLast, fromLast: mockFromLast }),
   };
 });
 
@@ -1215,6 +1216,20 @@ describe('loadSignalScreen', () => {
       expect(out.status === 'ready' && out.asOfLine).toMatch(/^Couldn't refresh just now\. Last updated /);
     } finally {
       mockFromLast = false;
+    }
+  });
+
+  it('the server has no row: a finding from the kept one says how old it is too (CUL-3528)', async () => {
+    const written = new Date(Date.now() - 3 * 60 * 60_000).toISOString();
+    mockReadSignalCache.mockResolvedValue({ findings: [cachedOf(chronicity())], generatedAt: written });
+    mockGetAllAsync.mockResolvedValue([]);
+    mockLastWord = false;
+    try {
+      const out = await loadSignalScreen('pet-1', 'symptom_chronicity:vomit');
+      expect(out.status === 'ready' && out.asOfLine).toBe(asOfLineOf(written, Date.now()));
+      await expect(loadSignalScreen('someone-elses-pet', 'symptom_chronicity:vomit')).rejects.toBeTruthy();
+    } finally {
+      mockLastWord = true;
     }
   });
 

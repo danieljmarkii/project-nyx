@@ -37,7 +37,7 @@
 // word in the map would redeploy Ask for nothing.
 
 import { signalScreenHref } from './signalRoute';
-import { readSignalCacheOrLast } from './signal';
+import { readSignalCacheOrLast, signalThatCounts } from './signal';
 import { foldIdentity } from './signalFold';
 import { signalChartSymptomOf } from './signalWindows';
 import type { TierDisplay } from './incidentTierWords';
@@ -113,7 +113,7 @@ export async function readPatternMembership(
   const nowMs = input.nowMs ?? Date.now();
   let row;
   try {
-    ({ row } = await readSignalCacheOrLast(input.petId));
+    row = signalThatCounts(await readSignalCacheOrLast(input.petId));
   } catch (e) {
     console.warn('[incident-pattern] signal cache read failed:', e);
     return null;

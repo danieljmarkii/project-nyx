@@ -6,9 +6,10 @@ jest.mock('./db', () => ({ getDb: () => ({ getAllAsync: jest.fn() }) }));
 jest.mock('./supabase', () => ({ supabase: { from: jest.fn() } }));
 
 const mockReadSignalCache = jest.fn();
+let mockLastWord = true;
 jest.mock('./signal', () => {
   const actual = jest.requireActual('./signal');
-  return { ...actual, readSignalCacheOrLast: async (...a: unknown[]) => ({ row: await mockReadSignalCache(...a), fromLast: false }) };
+  return { ...actual, readSignalCacheOrLast: async (...a: unknown[]) => ({ row: await mockReadSignalCache(...a), lastWord: mockLastWord, fromLast: false }) };
 });
 
 import {
@@ -84,7 +85,10 @@ function ready(eps: SignalScreenEpisodes | null, noun: string | null = 'vomiting
   return { status: 'ready', petName: 'Nyx', asOfLine: null, model: { noun, episodes: eps } as unknown as SignalScreenModel };
 }
 
-beforeEach(() => mockReadSignalCache.mockReset());
+beforeEach(() => {
+  mockReadSignalCache.mockReset();
+  mockLastWord = true;
+});
 
 describe('the words', () => {
   it('names the record\'s pet and the screen\'s noun, and restates nothing of Home\'s ask', () => {
@@ -134,6 +138,15 @@ describe('readPatternMembership: the record asks the screen the gallery is drawn
       });
     }
     expect(load).toHaveBeenCalledWith('pet-1', identity, 0);
+  });
+
+  it('from a row that is not the server\'s last word, only its warnings are asked (CUL-3528)', async () => {
+    const warned = { rank: 1, text: 'w', finding: { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' } } as unknown as CachedFinding;
+    mockReadSignalCache.mockResolvedValue({ findings: [vomitReflection(0), warned] });
+    mockLastWord = false;
+    const load = jest.fn().mockResolvedValue(ready(episodes()));
+    expect((await ask('ev-tile', load))?.identity).toBe(foldIdentity(warned.finding));
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it('a record outside the drawn episodes is not part of it', async () => {

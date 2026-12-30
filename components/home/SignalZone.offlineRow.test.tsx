@@ -105,6 +105,22 @@ it.each([
   expect(screen.queryByText(/not a diagnosis/i)).toBeNull();
 });
 
+it('and when Home had drawn a weight warning, and the server lost the calm row read since (CUL-3528)', async () => {
+  const weight = { rank: 0, text: 'placeholder', finding: { type: 'weight_loss', priorityClass: 'safety' } };
+  reply = async () => ({ data: { ...row([weight]), generated_at: ago(2) }, error: null });
+  (supabase.functions.invoke as jest.Mock).mockReset().mockImplementation(async () => ({ data: null, error: { message: 'down' } }));
+  render(<SignalZone />);
+  expect(await screen.findByText(SIGNAL_DOOR_LABEL)).toBeTruthy();
+  reply = async () => ({ data: row([stoodDown]), error: null });
+  // Asked for with Home's own read, and answered first.
+  const other = readSignalCache('pet-1');
+  reply = async () => ({ data: null, error: null });
+  act(() => useSyncStore.getState().bumpSignalTick());
+  await act(async () => { await other; await new Promise((r) => setTimeout(r, 20)); });
+  expect(screen.getByText(SIGNAL_DOOR_LABEL)).toBeTruthy();
+  expect(screen.queryByText(/not a diagnosis/i)).toBeNull();
+});
+
 it('control: online, the same row draws its line and no door', async () => {
   reply = async () => ({ data: row([stoodDown]), error: null });
   render(<SignalZone />);

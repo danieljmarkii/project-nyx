@@ -25,7 +25,7 @@ jest.mock('./db', () => ({
 jest.mock('./supabase', () => ({ supabase: {} }));
 jest.mock('./sync', () => ({ syncPendingEvents: jest.fn(), syncPendingMeals: jest.fn() }));
 
-const mockReads: Record<string, { row: unknown; fromLast: boolean } | 'throws'> = {};
+const mockReads: Record<string, { row: unknown; lastWord: boolean; fromLast: boolean } | 'throws'> = {};
 jest.mock('./signal', () => ({
   ...jest.requireActual('./signal'),
   readSignalCacheOrLast: jest.fn(async (petId: string) => {
@@ -74,21 +74,21 @@ function logEvent(petId: string, updatedAt: string) {
 
 describe('petHasOpenWarning', () => {
   it('a current cache with no safety card, and nothing logged since, is the one sure no', async () => {
-    mockReads['pet-a'] = { row: row(['insight']), fromLast: false };
+    mockReads['pet-a'] = { row: row(['insight']), lastWord: true, fromLast: false };
     logEvent('pet-a', '2026-11-14 16:50:00'); // SQLite's own spelling, before the cache's margin
     expect(await petHasOpenWarning('pet-a', NOW)).toBe(false);
   });
 
   it('a safety card is open', async () => {
-    mockReads['pet-a'] = { row: row(['safety']), fromLast: false };
+    mockReads['pet-a'] = { row: row(['safety']), lastWord: true, fromLast: false };
     expect(await petHasOpenWarning('pet-a', NOW)).toBe(true);
   });
 
   it.each([
-    ['no row', { row: null, fromLast: false }],
-    ['the last answered row, not a fresh read', { row: row([]), fromLast: true }],
-    ['a row past its TTL', { row: { ...row([]), expiresAt: '2026-11-14T17:59:00.000Z' }, fromLast: false }],
-    ['a row with no readable generation time', { row: row([], 'not a time'), fromLast: false }],
+    ['no row', { row: null, lastWord: true, fromLast: false }],
+    ['the last answered row, not a fresh read', { row: row([]), lastWord: false, fromLast: true }],
+    ['a row past its TTL', { row: { ...row([]), expiresAt: '2026-11-14T17:59:00.000Z' }, lastWord: true, fromLast: false }],
+    ['a row with no readable generation time', { row: row([], 'not a time'), lastWord: true, fromLast: false }],
   ])('%s is open (B2)', async (_label, read) => {
     mockReads['pet-a'] = read;
     expect(await petHasOpenWarning('pet-a', NOW)).toBe(true);
@@ -100,25 +100,25 @@ describe('petHasOpenWarning', () => {
   });
 
   it('a rebuild in flight is open (B2)', async () => {
-    mockReads['pet-a'] = { row: row([]), fromLast: false };
+    mockReads['pet-a'] = { row: row([]), lastWord: true, fromLast: false };
     useSyncStore.setState({ signalAcknowledging: { 'pet-a': true } });
     expect(await petHasOpenWarning('pet-a', NOW)).toBe(true);
   });
 
   it('a meal logged after the cache was written is open, whichever spelling the instant has (B2, C-40)', async () => {
-    mockReads['pet-a'] = { row: row([]), fromLast: false };
+    mockReads['pet-a'] = { row: row([]), lastWord: true, fromLast: false };
     logEvent('pet-a', '2026-11-14T17:30:00.000Z');
     expect(await petHasOpenWarning('pet-a', NOW)).toBe(true);
   });
 
   it('another pet’s later meal does not open this one', async () => {
-    mockReads['pet-a'] = { row: row([]), fromLast: false };
+    mockReads['pet-a'] = { row: row([]), lastWord: true, fromLast: false };
     logEvent('pet-b', '2026-11-14T17:30:00.000Z');
     expect(await petHasOpenWarning('pet-a', NOW)).toBe(false);
   });
 
   it('a record read that fails is open', async () => {
-    mockReads['pet-a'] = { row: row([]), fromLast: false };
+    mockReads['pet-a'] = { row: row([]), lastWord: true, fromLast: false };
     mockDbFails = true;
     expect(await petHasOpenWarning('pet-a', NOW)).toBe(true);
   });
@@ -126,7 +126,7 @@ describe('petHasOpenWarning', () => {
 
 describe('pass 2: the cache can be current and still not have read the record', () => {
   beforeEach(() => {
-    mockReads['pet-a'] = { row: row([]), fromLast: false };
+    mockReads['pet-a'] = { row: row([]), lastWord: true, fromLast: false };
   });
 
   it('a row on this phone the server has not seen (unsent or refused) is open', async () => {
@@ -170,8 +170,8 @@ describe('pass 2: the cache can be current and still not have read the record', 
 
 describe('contactHasOpenWarning (B3: every pet the contact was about)', () => {
   it('is open when the Also about pet has a live card, though the record’s pet is quiet', async () => {
-    mockReads['pet-a'] = { row: row([]), fromLast: false };
-    mockReads['pet-b'] = { row: row(['safety']), fromLast: false };
+    mockReads['pet-a'] = { row: row([]), lastWord: true, fromLast: false };
+    mockReads['pet-b'] = { row: row(['safety']), lastWord: true, fromLast: false };
     expect(await contactHasOpenWarning(['pet-a'], NOW)).toBe(false);
     expect(await contactHasOpenWarning(['pet-a', 'pet-b'], NOW)).toBe(true);
   });
@@ -191,7 +191,7 @@ describe('petHasOpenWarning: a rebuild owed needs no clock (CUL-2846)', () => {
   const NOW_20 = Date.parse('2026-11-20T17:05:00.000Z');
 
   it('slow clock, killed app: the debt keeps the check from showing', async () => {
-    mockReads['pet-a'] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, fromLast: false };
+    mockReads['pet-a'] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, lastWord: true, fromLast: false };
     logEvent('pet-a', SLOW_STAMP); // landed (synced) — the event row carries synced = 1
     mockDb.prepare(`UPDATE events SET synced = 1`).run();
     // The time check alone misses it: this is the bug, measured.
@@ -201,14 +201,14 @@ describe('petHasOpenWarning: a rebuild owed needs no clock (CUL-2846)', () => {
   });
 
   it('once the rebuild that read it settles the debt, a quiet cache answers no again', async () => {
-    mockReads['pet-a'] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, fromLast: false };
+    mockReads['pet-a'] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, lastWord: true, fromLast: false };
     await markSignalUnseen('pet-a');
     await clearSignalUnseen('pet-a', (await readSignalUnseenToken('pet-a')) as string);
     expect(await petHasOpenWarning('pet-a', NOW_20)).toBe(false);
   });
 
   it('a failed read of the debt is open', async () => {
-    mockReads['pet-a'] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, fromLast: false };
+    mockReads['pet-a'] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, lastWord: true, fromLast: false };
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       mockDbFails = true;
@@ -220,7 +220,7 @@ describe('petHasOpenWarning: a rebuild owed needs no clock (CUL-2846)', () => {
 
   it('every pet the contact was about: one owed pet is enough', async () => {
     for (const p of ['pet-a', 'pet-b']) {
-      mockReads[p] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, fromLast: false };
+      mockReads[p] = { row: { ...row(['insight'], built), expiresAt: '2026-11-21T17:00:00.000Z' }, lastWord: true, fromLast: false };
     }
     await markSignalUnseen('pet-b');
     expect(await contactHasOpenWarning(['pet-a', 'pet-b'], NOW_20)).toBe(true);

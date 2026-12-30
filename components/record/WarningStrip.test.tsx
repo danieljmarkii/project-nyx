@@ -330,6 +330,36 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip: false, summary: false });
   });
 
+  it('a calm Signal the server then has no row for: a newer warning may be unread, so no summary, with a connection or without (CUL-3528)', async () => {
+    signal([]);
+    await open();
+    expect(shows().summary).toBe(true);
+    for (const then of [noRow, offline]) {
+      then();
+      await reopen();
+      expect(shows()).toEqual({ strip: false, summary: false });
+    }
+    signal([]);
+    await reopen();
+    expect(shows().summary).toBe(true);
+  });
+
+  it('no connection alone leaves both as they were last read (the spec’s "No connection")', async () => {
+    signal([cached(chronic)]);
+    await open();
+    offline();
+    await reopen();
+    expect(shows()).toEqual({ strip: true, summary: true });
+  });
+
+  it('and a warning in hand stays, with no summary beside it', async () => {
+    signal([cached(chronic)]);
+    await open();
+    noRow();
+    await reopen();
+    expect(shows()).toEqual({ strip: true, summary: false });
+  });
+
   // An expired row may be hiding a call that has since fallen due (the engine ends one early for
   // a cat not eating); the warning already in hand stays, as on Home.
   it('a Signal that has run out keeps its warning and keeps the summary away', async () => {

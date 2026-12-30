@@ -55,6 +55,7 @@ jest.mock('../lib/db', () => ({
   }),
 }));
 
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../lib/signal', () => ({
   readSignalCache: jest.fn(),
   readSignalCacheOrLast: jest.fn(),
@@ -63,6 +64,7 @@ jest.mock('../lib/signal', () => ({
   readSignalsAndRefresh: jest.fn(),
   landedReadRebuildKey: jest.fn(),
   regenerateForLandedRead: jest.fn(),
+  signalThatCounts: jest.requireActual('../lib/signal').signalThatCounts,
   lastAnsweredSignal: (petId: string) => mockKept.get(petId),
   onSignalAnswered: (heard: () => void) => {
     mockHeard.add(heard);
@@ -72,11 +74,11 @@ jest.mock('../lib/signal', () => ({
 
 // The rows every screen shares, as `lib/signal.ts` keeps them: the banner draws from these, so a
 // refresh here lands its rows in them. The real map's rules run in useSignal.sharedRow.test.ts.
-const mockKept = new Map<string, { findings: CachedFinding[] }>();
+const mockKept = new Map<string, { row: { findings: CachedFinding[] }; lastWord: boolean }>();
 const mockHeard = new Set<() => void>();
 function refreshLands(findingsOf: (petId: string) => CachedFinding[]) {
   mockedRefresh.mockImplementation(async (ids: string[]) => {
-    for (const id of ids) mockKept.set(id, { findings: findingsOf(id) });
+    for (const id of ids) mockKept.set(id, { row: { findings: findingsOf(id) }, lastWord: true });
     mockHeard.forEach((heard) => heard());
     return new Map(ids.map((id) => [id, findingsOf(id)]));
   });
@@ -113,7 +115,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockLocalRowsByPet = {};
   mockKept.clear();
-  mockedReadOrLast.mockImplementation(async (petId: string) => ({ row: await mockedReadCache(petId), fromLast: false }));
+  mockedReadOrLast.mockImplementation(async (petId: string) => ({ row: await mockedReadCache(petId), lastWord: true, fromLast: false }));
   mockedIsStale.mockReturnValue(false);
   mockedRegenerate.mockResolvedValue({ error: null });
   mockedRebuildKey.mockResolvedValue(null);
@@ -360,7 +362,7 @@ describe('useSignal — `answered` (CUL-784, C-12)', () => {
 
   it('a server with no row keeps the last one on screen AND still asks for a rebuild (CUL-3333)', async () => {
     const row = { signalText: null, isBuilding: false, findings: [finding], coverage: [], generatedAt: '2026-09-03T12:00:00.000Z', expiresAt: '2999-01-01' };
-    mockedReadOrLast.mockResolvedValue({ row, fromLast: false, serverEmpty: true });
+    mockedReadOrLast.mockResolvedValue({ row, lastWord: false, fromLast: false, serverEmpty: true });
     const { result } = renderHook(() => useSignal());
     await waitFor(() => expect(result.current.findings).toEqual([finding]));
     await waitFor(() => expect(mockedRegenerate).toHaveBeenCalledTimes(1));
@@ -369,7 +371,7 @@ describe('useSignal — `answered` (CUL-784, C-12)', () => {
   it('an answer from the last row asks for no rebuild: there is no server to ask', async () => {
     const row = { signalText: null, isBuilding: false, findings: [finding], coverage: [], generatedAt: '2026-09-03T12:00:00.000Z', expiresAt: '2000-01-01' };
     mockedIsStale.mockReturnValue(true);
-    mockedReadOrLast.mockResolvedValue({ row, fromLast: true });
+    mockedReadOrLast.mockResolvedValue({ row, lastWord: false, fromLast: true });
     const { result } = renderHook(() => useSignal());
     await waitFor(() => expect(result.current.answered).toBe(true));
     expect(result.current.findings).toEqual([finding]);

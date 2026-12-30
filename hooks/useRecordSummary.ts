@@ -6,7 +6,7 @@ import type { RecordChapter } from '../lib/recordChapters';
 import { drawnOf, eatingWarned, enoughToWrite, namedChapters, NO_WRITE_AFTER, ranOut, readSummary, stillVouched, vouchedOf, writeSummary, type Drawn } from '../lib/recordSummary';
 import { agedOut, type RecordContext } from '../lib/recordSummaryEntries';
 import { readSummaryContext, readSummaryEntries } from '../lib/recordSummaryReads';
-import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
+import { lastAnsweredSignal, onSignalAnswered, type SignalInHand } from '../lib/signal';
 import { toLocalDayKey } from '../lib/utils';
 import { useAiConsentStore } from '../store/aiConsentState';
 import { useEventStore } from '../store/eventStore';
@@ -42,21 +42,22 @@ function useNow(): number {
 }
 
 /** The Signal this phone last read for the pet, by when it was built, and what the clock alone has
- *  since made of its warnings: one that has risen to "call today" is another warning. */
+ *  since made of its warnings: one that has risen to "call today" is another warning. Null when that
+ *  Signal is not the server's last word: a summary is judged beside no other (CUL-3528). */
 function useSignalAt(petId: string, nowMs: number): string | null {
-  const row = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)) ?? null;
-  if (row?.generatedAt == null) return null;
-  return signalKeyAt(row, nowMs);
+  return signalKeyAt(useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)), nowMs);
 }
-type SignalRow = NonNullable<ReturnType<typeof lastAnsweredSignal>>;
-const signalKeyAt = (row: SignalRow, ms: number): string =>
-  [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, ms))].join('|');
+const signalKeyAt = (inHand: SignalInHand | undefined, ms: number): string | null => {
+  const row = inHand?.lastWord ? inHand.row : null;
+  if (row?.generatedAt == null) return null;
+  return [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, ms))].join('|');
+};
 const builtMsOf = (signalAt: string): number => Date.parse(signalAt.split('|')[0]);
 
 /** What a re-check is judged by: this moment, the warnings this phone last read, and its own visits
  *  and trials. */
 const judgedBy = (petId: string, tz: string, nowMs: number, context: RecordContext) =>
-  ({ context, nowMs, tz, today: toLocalDayKey(new Date(nowMs)), eatingWarned: eatingWarned(lastAnsweredSignal(petId)?.findings ?? []) });
+  ({ context, nowMs, tz, today: toLocalDayKey(new Date(nowMs)), eatingWarned: eatingWarned(lastAnsweredSignal(petId)?.row?.findings ?? []) });
 
 /**
  * What AI wrote about this pet, or null for the plain page. The one gate the summary, the
@@ -207,8 +208,7 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   }
   // Written while a warning still said less than it says now. The server refuses that too, but by
   // its own clock, which a phone running ahead has already passed.
-  const row = lastAnsweredSignal(petId);
-  if (read.kind === 'answer' && (row == null || signalKeyAt(row, read.asOfMs) !== signalAt)) {
+  if (read.kind === 'answer' && signalKeyAt(lastAnsweredSignal(petId), read.asOfMs) !== signalAt) {
     store.clear();
     return;
   }

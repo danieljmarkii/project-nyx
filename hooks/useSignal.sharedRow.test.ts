@@ -140,7 +140,7 @@ describe('useSignal follows the row every screen shares', () => {
   it('a rise that is not safety class is drawn for a pet Home has not drawn', async () => {
     await anotherScreenReads(PET_A.id, built(1, [rising, steady]));
     const { result } = await mount(useSignal);
-    expect(result.current.findings).toEqual([rising, steady]);
+    expect(result.current.findings).toEqual([rising]);
   });
 
   it('so is a shortening gap, which this build has no type for', async () => {
@@ -204,10 +204,10 @@ describe('useSignal follows the row every screen shares', () => {
     });
 
     it.each([
-      ['a warning', [warning, steady], [warning, steady]],
-      ['a rise that is not safety class', [rising, steady], [rising, steady]],
-      ['a warning stored without its class', [unclassed, steady], [warning, steady]],
-    ])('%s still draws, with its whole row', async (_loud, stored, findings) => {
+      ['a warning', [warning, steady], [warning]],
+      ['a rise that is not safety class', [rising, steady], [rising]],
+      ['a warning stored without its class', [unclassed, steady], [warning]],
+    ])('%s still draws, without the calm lines beside it (CUL-3528)', async (_loud, stored, findings) => {
       await anotherScreenReads(PET_A.id, built(5, stored), fails);
       const { result } = await mount(useSignal);
       expect(result.current).toMatchObject({ findings, findingsUnreadable: false, answered: true, isLoading: false });
@@ -257,7 +257,7 @@ describe('useSignal follows the row every screen shares', () => {
       }],
     ])('and when %s with its read hanging', (_when, sequence) => {
       it.each([
-        ['a warning stored without its class', [], [unclassed, steady], [warning, steady]],
+        ['a warning stored without its class', [], [unclassed, steady], [warning]],
         ['a request to weigh again', [], [stoodDown, recheck], [recheck]],
         ['a calm row, over a held request to weigh again', [recheck], [stoodDown], []],
       ])('%s from another screen shows what it asks', async (_what, first, lands, shown) => {
@@ -371,13 +371,13 @@ describe('useSignal follows the row every screen shares', () => {
     });
 
     it.each([
-      ['a warning', [warning, steady]],
-      ['a rise that is not safety class', [rising, steady]],
-    ])('%s still draws, with its whole row, and stays when the rebuild fails', async (_loud, findings) => {
-      await anotherScreenReads(PET_A.id, built(5, findings), none);
+      ['a warning', warning],
+      ['a rise that is not safety class', rising],
+    ])('%s still draws, without the calm lines beside it (CUL-3528), and stays when the rebuild fails', async (_loud, asks) => {
+      await anotherScreenReads(PET_A.id, built(5, [asks, steady]), none);
       rebuild(failed);
       const { result } = await mount(useSignal);
-      expect(result.current).toMatchObject({ findings, answered: true, isLoading: false });
+      expect(result.current).toMatchObject({ findings: [asks], answered: true, isLoading: false });
     });
 
     it('a request to weigh again shows, without the calm lines beside it', async () => {
@@ -440,6 +440,79 @@ describe('useSignal follows the row every screen shares', () => {
       await act(async () => answer({ data: built(5, [stoodDown]), error: null }));
       await settle();
       expect(result.current.findings).toEqual([]);
+    });
+
+    // CUL-3528: every way round the hold that three reviews of CUL-3490 found.
+    describe('and no order of reads takes a deleted calm row as current', () => {
+      /** Asks a read of this pet from another screen; the return answers it. */
+      const slowRead = (petId: string) => {
+        let answer: (r: Reply) => void = () => {};
+        server[petId] = () => new Promise((r) => { answer = r; });
+        void readSignalCache(petId);
+        return async (row: unknown) => { await act(async () => answer({ data: row, error: null })); await settle(); };
+      };
+      const [old, newer] = [built(5, [stoodDown]), built(3, [stoodDown])];
+
+      it('a slow read brings back another build it has deleted too', async () => {
+        await anotherScreenReads(PET_A.id, old, none);
+        rebuild(failed);
+        const lands = slowRead(PET_A.id);
+        server[PET_A.id] = none;
+        const { result } = await mount(useSignal);
+        await lands(newer);
+        expect(result.current.findings).toEqual([]);
+      });
+
+      it('nor after a switch to another pet and back, with no connection', async () => {
+        await anotherScreenReads(PET_A.id, old, none);
+        rebuild(failed);
+        const lands = slowRead(PET_A.id);
+        server[PET_A.id] = none;
+        const { result } = await mount(useSignal);
+        server[PET_A.id] = fails;
+        for (const activePet of [PET_B, PET_A]) {
+          act(() => usePetStore.setState({ activePet }));
+          await settle();
+        }
+        await lands(old);
+        expect(result.current).toMatchObject({ petId: PET_A.id, findings: [] });
+      });
+
+      it('nor after a focus with no row and then one with no connection', async () => {
+        // Nothing is kept yet, so there is no build to remember as gone.
+        rebuild(failed);
+        const lands = slowRead(PET_A.id);
+        server[PET_A.id] = none;
+        const { result, focus } = await mount(useSignal);
+        await focus(false);
+        server[PET_A.id] = fails;
+        await focus(true);
+        await lands(old);
+        expect(result.current.findings).toEqual([]);
+      });
+
+      it('nor a rebuilt calm row stamped before it hands the deleted one back', async () => {
+        await anotherScreenReads(PET_A.id, built(3, [stoodDown]), none);
+        rebuild(failed, says(built(5, [steady])));
+        const { result } = await mount(useSignal);
+        expect(result.current.findings).toEqual([steady]);
+      });
+
+      const weight = { rank: 0, text: 'placeholder', finding: { type: 'weight_loss', priorityClass: 'safety' } };
+      it.each([
+        ['a weight loss', weight],
+        ['a finding with no title', { rank: 0, text: 'placeholder', finding: { type: 'someday', priorityClass: 'insight' } }],
+        ['a falling pair the card may withhold', falling],
+      ])('nor one another screen read since Home drew %s, with no race at all', async (_what, first) => {
+        server[PET_A.id] = says(built(5, [first]));
+        rebuild(failed);
+        const { result, focus } = await mount(useSignal);
+        expect(result.current.findings).toHaveLength(1);
+        await focus(false);
+        await anotherScreenReads(PET_A.id, newer, none);
+        await focus(true);
+        expect(result.current.findings).toEqual([]);
+      });
     });
 
     it('a pet Home has drawn keeps what it shows', async () => {

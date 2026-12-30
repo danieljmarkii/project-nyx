@@ -18,7 +18,8 @@ import { readSignalUnseenToken } from './signalUnseen';
 // behind the record counts as open (adversarial pass 1, B2: a cat rated None at breakfast and
 // dinner, the call logged a minute later, the rebuild not landed, and the check showed):
 //   • no row, or the read threw and nothing answered before (C-12: unread is not empty);
-//   • the row is the last one this process answered, not a fresh read (`fromLast`);
+//   • the row is not the server's last word (`lastWord`): it has said "no row" since, or this read
+//     could not reach it, so a newer warning may exist that nobody here has read (CUL-3528);
 //   • the row is past its TTL (`isSignalCacheStale`);
 //   • a rebuild for the pet is in flight (`signalAcknowledging`);
 //   • the pet's record moved after the row was generated: an event or a meal written later, so
@@ -75,14 +76,14 @@ async function newestRecordWriteMs(petId: string): Promise<number | null> {
 /** One pet: true unless a current cache answered and holds no safety card. */
 export async function petHasOpenWarning(petId: string, nowMs: number = Date.now()): Promise<boolean> {
   let row: SignalCacheRow | null;
-  let fromLast: boolean;
+  let lastWord: boolean;
   try {
-    ({ row, fromLast } = await readSignalCacheOrLast(petId));
+    ({ row, lastWord } = await readSignalCacheOrLast(petId));
   } catch (e) {
     console.warn('[vetContactMoment] signal read failed:', e);
     return true;
   }
-  if (!row || fromLast || isSignalCacheStale(row, nowMs)) return true;
+  if (!row || !lastWord || isSignalCacheStale(row, nowMs)) return true;
   if (useSyncStore.getState().signalAcknowledging[petId]) return true;
   if (hasLiveWarning(row)) return true;
   const generated = instantMs(row.generatedAt);

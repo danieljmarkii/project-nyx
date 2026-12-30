@@ -178,7 +178,7 @@ describe('readSignalCacheOrLast — the offline open (CUL-1219, GAP-7)', () => {
     installCaches({ P: { data: null, error: null } });
     await readSignalCacheOrLast('P');
     installCaches({ P: { data: null, error: { message: 'offline' } } });
-    expect(await readSignalCacheOrLast('P')).toEqual({ row: null, fromLast: true });
+    expect(await readSignalCacheOrLast('P')).toEqual({ row: null, lastWord: false, fromLast: true });
   });
 
   it('a failed read with nothing ever answered still throws (the screen says it could not open)', async () => {
@@ -228,7 +228,7 @@ describe('two builds that overlapped: a warning the server holds is never lost t
     const reply = asks[asks.length - 1];
     return async (v: { data: unknown; error: null }) => { reply(v); return (await read).row; };
   };
-  const held = () => lastAnsweredSignal('P')?.findings ?? [];
+  const held = () => lastAnsweredSignal('P')?.row?.findings ?? [];
   const other = { rank: 0, text: 'x', finding: { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' } };
 
   beforeEach(() => {
@@ -252,7 +252,7 @@ describe('two builds that overlapped: a warning the server holds is never lost t
     const slow = ask();
     await ask()(built(1, [safetyFinding()]));
     expect((await slow(built(2, [])))?.findings).toHaveLength(1);
-    expect(lastAnsweredSignal('P')?.generatedAt).toBe(at(2));
+    expect(lastAnsweredSignal('P')?.row?.generatedAt).toBe(at(2));
   });
 
   it('asked for while the calm read was still out, it counts too', async () => {
