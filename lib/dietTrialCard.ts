@@ -1123,7 +1123,9 @@ export function keepTrialWarnings<T extends TrialCardInput>(
     out.rangeRefusalSpansEpisodes = earlier.rangeRefusalSpansEpisodes;
     out.recentFinishedFeedings = earlier.recentFinishedFeedings;
     out.recentRatedFeedings = earlier.recentRatedFeedings;
-    kept.push('refusal');
+    // Today's read found one as well (an empty list counts every meal, so it can only find a weaker
+    // one): the sharper words come back, and nothing calls a warning today confirms an old one.
+    if (refusalRank(next) === 0) kept.push('refusal');
   }
   if (kept.length > 0) out.keptWarnings = kept;
   // Over the pause note too, which the loader fills in without having read the ingredients.

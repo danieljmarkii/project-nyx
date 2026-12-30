@@ -224,6 +224,18 @@ describe('a food list with nothing usable on it (CUL-3553)', () => {
     expect(cold.screen.vomiting).not.toContain('before');
   });
 
+  it('a sharper refusal held over a weaker one today’s read found is not called an earlier one', async () => {
+    tuna();
+    const input = (await draw()).input;
+    expect(input.trialDietRefusal).not.toBeNull();
+    const weaker = { ...input, trialDietRefusal: null, unreadParts: ['food_list_missing' as const] };
+    expect(weaker.rangeRefusal).not.toBeNull();
+    const out = withKnownTrialWarnings('pet-1', weaker);
+    expect(out.trialDietRefusal).toEqual(input.trialDietRefusal);
+    expect(out.keptWarnings).toBeUndefined();
+    expect(resolveTrialStrip(out)?.trialResponseLine).toBeNull();
+  });
+
   it('extras alone are no trial food', async () => {
     tuna();
     mockDb.allowed = [{ ...RABBIT, role: 'permitted_treat' }];
