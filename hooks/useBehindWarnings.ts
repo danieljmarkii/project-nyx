@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { PopulationRow } from '../lib/historyDays';
 import { behindLine, readArriving, shortWarningsOf, type ShortWarning } from '../lib/recordBehind';
-import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
+import { lastAnsweredSignal, onSignalAnswered, signalThatCounts } from '../lib/signal';
 
 const NONE: readonly string[] = [];
 
@@ -10,7 +10,9 @@ const NONE: readonly string[] = [];
  * warning strip draws (CUL-3609). None when nothing is short, or before the record has been read.
  */
 export function useBehindWarnings(petId: string | null, population: readonly PopulationRow[] | null): readonly string[] {
-  const row = useSyncExternalStore(onSignalAnswered, () => (petId === null ? null : (lastAnsweredSignal(petId)?.row ?? null)));
+  const inHand = useSyncExternalStore(onSignalAnswered, () => (petId === null ? undefined : lastAnsweredSignal(petId)));
+  // Its warnings count whether or not it is the server's last word: the strip draws them either way.
+  const row = useMemo(() => (inHand === undefined ? null : signalThatCounts(inHand)), [inHand]);
   const short = useMemo(() => (population === null ? [] : shortWarningsOf(row, population, Date.now())), [row, population]);
   const [read, setRead] = useState<{ of: readonly ShortWarning[]; arriving: readonly boolean[] } | null>(null);
   useEffect(() => {

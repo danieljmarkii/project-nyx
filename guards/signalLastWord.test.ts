@@ -28,6 +28,7 @@ const code = (source: string) => blankComments(source).replace(/^import\b[^;]*;/
 /** Reads of the kept row, by file. All of these ask. */
 const READERS: Record<string, number> = {
   'components/record/WarningStrip.tsx': 1,
+  'hooks/useBehindWarnings.ts': 1, // its warnings, which the strip draws from any row
   'hooks/useRecordSummary.ts': 3, // one is `eatingWarned`, a warning, which counts in any row
   'hooks/useSignal.ts': 5, // one is the banner about another pet, which draws warnings alone
   'lib/getReadyBuild.ts': 2, // one is `signalKey`, which draws nothing: it asks whether what is held has moved
