@@ -87,7 +87,7 @@ import {
 // the vomit timing findings AFTER detection, so the engine's output is untouched.
 import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposition.ts'
 import { stampAskSince } from './askSince.ts'
-import { lastSeen, photoCardFrom, photoMemoryOf, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
+import { lastSeen, photoCardFrom, photoMemoryOf, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
 import { isTieredRow, tierDisplayOf, TIER_WORDS } from '../../../lib/incidentTierWords.ts'
@@ -920,11 +920,20 @@ export function runSignalPipeline(
   // its place to the previous one (`carriedInstead`, by card key).
   const carriedInstead = new Map<string, PriorSafetyEntry>()
   const reached: Reached = {
-    photos: { photos: incidentAnalyses, whole: !args.incompletePulls.includes('incidentAnalyses'), input, config },
+    photos: {
+      photos: incidentAnalyses,
+      whole: !args.incompletePulls.includes('incidentAnalyses'),
+      settled: args.incompletePulls.every((name) => OTHER_PULLS.has(name)),
+      input,
+      config,
+    },
     bowlsWhole: !args.incompletePulls.includes('arrangements'),
   }
   const held = decoratedWithOnsets.flatMap((r, i) => {
-    if (!readIncomplete) return [{ rank: r.rank, finding: strippedFindings[i] }]
+    if (!readIncomplete) {
+      const f = strippedFindings[i]
+      return [{ rank: r.rank, finding: f.type === 'incident_red_flag' ? withPhotoReads(f, reached.photos) : f }]
+    }
     const kept = holdPriorAsk({ ...strippedFindings[i], countIsFloor: true } as Finding, priorSafety, reached, nowMs)
     if (!('carry' in kept)) return [{ rank: r.rank, finding: kept.finding }]
     carriedInstead.set(safetyKey(kept.carry.finding), kept.carry)
@@ -1436,13 +1445,19 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     if (!sayable || lostSome) lost(originMs)
     if (!sayable || !recent(originMs)) return
     const isoOf = (at: number) => new Date(at).toISOString()
+    const fromOf = (from: unknown) => isoOf(originOf(from, generatedMs, nowMs))
+    const card = mended as unknown as PhotoCard & { ownCard?: object }
+    const photos = type === 'incident_red_flag'
+      ? photoMemoryOf(card, isoOf(originMs), fromOf, (iso) => recent(Date.parse(iso)))
+      : undefined
+    // What this row dated by itself takes its date now, before the card can go onto a later row.
+    if (photos !== undefined && Array.isArray(card.photoReads)) card.photoReads = photos.reads
+    if (own && typeof own === 'object') card.ownCard = { ...own, from: fromOf(own.from) }
     entries.push({
       rank: typeof rank === 'number' && Number.isFinite(rank) ? rank : i,
-      finding: mended as unknown as Finding,
+      finding: card as unknown as Finding,
       carriedFromIso: isoOf(originMs),
-      ...(type === 'incident_red_flag'
-        ? { photos: photoMemoryOf(mended as unknown as PhotoCard, isoOf(originMs), (from) => isoOf(originOf(from, generatedMs, nowMs)), (iso) => recent(Date.parse(iso))) }
-        : {}),
+      ...(photos === undefined ? {} : { photos }),
     })
   }
   if (!Array.isArray(raw)) lost(originOf(undefined, generatedMs, nowMs))
@@ -1467,9 +1482,13 @@ function unreadEntry(lostFromIso: string, rank: number): CachedEntry {
  */
 function stillSaid(p: PriorSafetyEntry, input: DetectionInput, config: DetectionConfig): PriorSafetyEntry[] {
   if (!p.photos?.expired) return [p]
-  const card = photoCardFrom(p.finding as PhotoCard, [p.photos], { photos: [], whole: false, input, config })
+  const card = photoCardFrom(p.finding as PhotoCard, [p.photos], { photos: [], whole: false, settled: false, input, config })
   return card === null ? [] : [{ ...p, finding: card, carriedFromIso: lastSeen(p.photos) }]
 }
+
+/** The server's own pulls that hold no photo. Any other name (the photos, or entries still on the phone)
+ *  leaves a photo that is not there unexplained. */
+const OTHER_PULLS: ReadonlySet<string> = new Set(['symptoms', 'meals', 'arrangements', 'regimens', 'doseEvents', 'weights'])
 
 /** What this run reached: its photo reads, and whether every free-fed bowl loaded. */
 interface Reached {
@@ -1507,8 +1526,8 @@ function holdPriorAsk(f: Finding, prior: readonly PriorSafetyEntry[], reached: R
   // The carried sentence has no clock, so a call only the phone's reading raised is written on the card.
   const byClock = louder.finding.type === 'intake_decline' && !intakeMeetsCatFloor(louder.finding)
   // This run's own card goes with it: when the earlier one's days end, that card is the warning left.
-  const ownCard = { finding: f, from: new Date(nowMs).toISOString() }
-  return { carry: { ...louder, finding: { ...louder.finding, ...(byClock ? { noGoodMeal24h: true } : {}), ownCard } as unknown as Finding } }
+  // It is dated by its row, as a photo card's own reads are (photoMemory.ts).
+  return { carry: { ...louder, finding: { ...louder.finding, ...(byClock ? { noGoodMeal24h: true } : {}), ownCard: { finding: f } } as unknown as Finding } }
 }
 
 /** A floored card never shows a lower tier than the prior card for the same lane and symptom. */
