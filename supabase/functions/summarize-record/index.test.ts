@@ -123,11 +123,12 @@ function count(s: State, a: { p_function: string; p_scope_id: string }) {
 }
 
 async function ask(s: State, action: string, body: Row = {}): Promise<{ status: number; body: Row }> {
-  const client = {
-    from: (t: string) => new Query(s, t),
-    rpc: (_name: string, a: { p_function: string; p_scope_id: string }) => { s.rpcs++; return Promise.resolve(s.usage ?? count(s, a)) },
+  // The counter and its rows are the caller's own: the service role has no uid to count under.
+  const as = (role: 'user' | 'admin') => ({
+    from: (t: string) => { assertEquals(role, t === 'ai_usage' ? 'user' : 'admin', t); return new Query(s, t) },
+    rpc: (_name: string, a: { p_function: string; p_scope_id: string }) => { assertEquals(role, 'user'); s.rpcs++; return Promise.resolve(s.usage ?? count(s, a)) },
     auth: { getUser: () => Promise.resolve(s.uid ? { data: { user: { id: s.uid } }, error: null } : { data: { user: null }, error: { message: 'no' } }) },
-  } as unknown as SupabaseClient
+  }) as unknown as SupabaseClient
   const fetchImpl = ((_u: string, init?: RequestInit) => {
     const text = String(init?.body)
     const b = JSON.parse(text) as { model: string; messages: { content: string }[] }
@@ -137,7 +138,7 @@ async function ask(s: State, action: string, body: Row = {}): Promise<{ status: 
     if (b.model === WRITER_MODEL) { s.during?.(); out = s.draft } else out = s.look((b.messages[0].content.match(/"line": \d+/g) ?? []).length)
     return Promise.resolve(Response.json({ model: b.model, stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(out) }] }))
   }) as typeof fetch
-  const handler = makeHandler({ clients: () => ({ user: client, admin: client }), fetchImpl, now: () => s.now })
+  const handler = makeHandler({ clients: () => ({ user: as('user'), admin: as('admin') }), fetchImpl, now: () => s.now })
   const res = await handler(new Request('http://localhost/summarize-record', {
     method: 'POST', headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' }, body: JSON.stringify({ action, pet_id: PET, timezone: TZ, unsent_rows: false, ...body }),
   }))
@@ -440,8 +441,8 @@ Deno.test('the cap: over it, unknown, or turned off, nothing is sent', async () 
     ['a fourth ask in a day', {}, [used(today, 3)], 'cap_reached'],
     ['the counter failed', { usage: { data: null, error: { message: 'x' } } }, [], 'cap_unknown'],
     ['the counter answered nothing', { usage: { data: [], error: null } }, [], 'cap_unknown'],
-    ['the rows could not be read', { fail: new Set(['ai_usage']) }, [], 'cap_unknown'],
-    ['the counter counted and no row is there', { usage: { data: [{ day_count: 1, month_count: 1 }], error: null } }, [], 'cap_unknown'],
+    ['the rows could not be read', { fail: new Set(['ai_usage']) }, month(10), 'cap_unknown'],
+    ['the counter counted and no row is there', { usage: { data: [{ day_count: 1, month_count: 201 }], error: null } }, [], 'cap_unknown'],
   ]
   for (const [name, over, rows, reason] of cases) {
     const s = scene(undefined, over)

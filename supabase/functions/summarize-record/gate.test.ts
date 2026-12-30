@@ -123,7 +123,7 @@ Deno.test('a month’s end: the month is the one the database counted on, whatev
   }
 })
 
-Deno.test('an ask that lands in the next month between the count and the read refuses this one, never lets it through', async () => {
+Deno.test('an ask that lands in the next month between the count and the read refuses this one', async () => {
   const db = new Db()
   db.day = '2026-12-31'
   db.rows = [{ user_id: UID, function: 'record_summary', scope_id: PET, day: '2026-12-30', count: 3 }]
@@ -146,13 +146,32 @@ Deno.test('rows that cannot be read refuse, and are never taken as none', async 
       .map((row): [string, (rows: { day: unknown; count: unknown }[]) => unknown] => [`a row of ${JSON.stringify(row)}`, (rows) => ({ data: [...rows, row], error: null })]),
     ['a throw', () => { throw new Error('x') }],
   ]
+  // Ten asks on the 3rd put the raw total over the limit, so only the rows can say there is room.
+  const caps: Caps = { daily: 3, monthly: 5 }
   for (const [name, answer] of bad) {
     const db = new Db()
-    db.rows = [{ user_id: UID, function: 'record_summary', scope_id: PET, day: '2026-12-03', count: 1 }]
+    db.rows = [{ user_id: UID, function: 'record_summary', scope_id: PET, day: '2026-12-03', count: 10 }]
     db.day = '2026-12-05'
-    assertEquals(await db.ask(), 'ok', 'the same month, read well')
+    assertEquals(await db.ask(caps), 'ok', 'the same month, read well')
     db.answer = answer
-    assertEquals(await db.ask(), 'cap_unknown', name)
+    assertEquals(await db.ask(caps), 'cap_unknown', name)
+  }
+})
+
+Deno.test('within the limit on the raw total, no row is read, so none can refuse the ask', async () => {
+  const db = new Db()
+  db.answer = () => ({ data: null, error: { message: 'x' } })
+  assertEquals([await db.ask(), await db.ask(), await db.ask(), db.reads], ['ok', 'ok', 'ok', 0])
+})
+
+Deno.test('several asks at once share out what is left of the month, and no more', async () => {
+  // Every count lands before any row is read. Eight are spent, or eight under a raw total of 26.
+  for (const before of [[3, 3, 2], [10, 14, 2]]) {
+    const db = new Db()
+    db.rows = before.map((count, i) => ({ user_id: UID, function: 'record_summary', scope_id: PET, day: `2026-12-0${i + 1}`, count }))
+    db.day = '2026-12-05'
+    const got = await Promise.all(Array.from({ length: 5 }, () => db.ask({ daily: 3, monthly: 9 })))
+    assertEquals(got.filter((x) => x === 'ok').length, 1, JSON.stringify(got))
   }
 })
 
@@ -178,5 +197,5 @@ Deno.test('the limits are the setting’s: raised, lowered, off, and as producti
 
 Deno.test('the month counts each day at the limit it is asked under, and only its own month', () => {
   const rows = [{ day: '2026-12-02', count: 10 }, { day: '2026-12-01', count: 1 }, { day: '2026-11-30', count: 50 }]
-  assertEquals([3, 1, 20, 2.5].map((daily) => monthSpent({ data: rows, error: null }, 11, daily)), [4, 2, 11, 3])
+  assertEquals([3, 1, 20, 2.5].map((daily) => monthSpent({ data: rows, error: null }, { day: 10, month: 11 }, daily)), [4, 2, 11, 3])
 })

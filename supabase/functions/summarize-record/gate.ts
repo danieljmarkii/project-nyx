@@ -31,7 +31,9 @@ export interface Caps { daily: number; monthly: number }
 // Per pet. A new one is due at most once a day (index.ts), so three leaves room for a draft that
 // was refused and for a row an edit removed. 93 a month is three a day for 31 days (PM,
 // 2026-12-30), so with the month counted as below it never refuses an ask the day allowed.
-// `app_config.ai_caps.record_summary` moves either without a deploy; a daily 0 turns it off for everyone.
+// `app_config.ai_caps.record_summary` moves either without a deploy; a daily 0 turns it off for
+// everyone. Raise the monthly with the daily, to 31 times it: a past day counts at the limit in
+// force now, so a daily raised alone charges the month for asks the old limit refused.
 export const CAPS: Caps = { daily: 3, monthly: 93 }
 
 export interface Config { flagOn: boolean; caps: Caps }
@@ -92,11 +94,14 @@ function countsOf(result: Result): { day: number; month: number } | null {
  * THE MONTH IS THE NEWEST ROW'S. The increment has just written that row, so its day is the one the
  * database counted on; this function's clock can name another month around midnight UTC.
  *
- * `rawMonth` IS THE COMPLETENESS CHECK: rows that add up to less than the counter's own total are
+ * TODAY COUNTS AT `counted.day`, this ask's own place in the day, not at its row: asks that landed
+ * since are in the row, and each of several at once would otherwise lose the month's last slot.
+ *
+ * `counted.month` IS THE COMPLETENESS CHECK: rows that add up to less than the counter's own total are
  * not the whole month, and a short month would read as room to spend. An ask landing in the next
- * month between the two reads looks the same and is refused too: once, and the page asks again.
+ * month between the two reads falls short the same way, and refuses this one once.
  */
-export function monthSpent(result: Result, rawMonth: number, daily: number): number | null {
+export function monthSpent(result: Result, counted: { day: number; month: number }, daily: number): number | null {
   if (!result || result.error || !Array.isArray(result.data) || result.data.length === 0) return null
   const rows = result.data as ({ day?: unknown; count?: unknown } | null)[]
   const days: { day: string; count: number }[] = []
@@ -104,11 +109,11 @@ export function monthSpent(result: Result, rawMonth: number, daily: number): num
     if (!r || typeof r.day !== 'string' || !DAY.test(r.day) || !isCount(r.count)) return null
     days.push({ day: r.day, count: r.count })
   }
-  const month = days.reduce((a, d) => (d.day > a ? d.day : a), '').slice(0, 7)
-  const inMonth = days.filter((d) => d.day.slice(0, 7) === month)
-  if (inMonth.reduce((n, d) => n + d.count, 0) < rawMonth) return null
+  const today = days.reduce((a, d) => (d.day > a ? d.day : a), '')
+  const inMonth = days.filter((d) => d.day.slice(0, 7) === today.slice(0, 7))
+  if (inMonth.reduce((n, d) => n + d.count, 0) < counted.month) return null
   // A limit of 2.5 lets two through.
-  return inMonth.reduce((n, d) => n + Math.min(d.count, Math.floor(daily)), 0)
+  return inMonth.reduce((n, d) => n + Math.min(d.day === today ? counted.day : d.count, Math.floor(daily)), 0)
 }
 
 /**
@@ -121,10 +126,13 @@ export async function recordUsage(user: SupabaseClient, petId: string, caps: Cap
     const counts = countsOf(await user.rpc('record_ai_usage', { p_function: USAGE_KEY, p_scope_id: petId }))
     if (!counts) return 'cap_unknown'
     if (counts.day > caps.daily) return 'cap_reached'
+    // The days can only take from the raw total, so within the limit it already answers, and a
+    // read that fails cannot refuse an ask it had no say in.
+    if (counts.month <= caps.monthly) return 'ok'
     const rows = await user.from('ai_usage').select('day, count')
       .eq('function', USAGE_KEY).eq('scope_id', petId)
       .order('day', { ascending: false }).limit(MONTH_ROWS)
-    const spent = monthSpent(rows, counts.month, caps.daily)
+    const spent = monthSpent(rows, counts, caps.daily)
     if (spent === null) return 'cap_unknown'
     return spent > caps.monthly ? 'cap_reached' : 'ok'
   } catch {
