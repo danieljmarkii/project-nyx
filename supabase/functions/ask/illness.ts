@@ -303,6 +303,13 @@ export function louderCall(fromLists: string | null, judged: 'none' | 'today' | 
   return fromLists ?? (judged === 'today' ? CALL_TODAY : null)
 }
 
+/** A refused reply's headline: its call, or the loudest saved warning when that is at least as loud, so a
+ *  softer call never sits above "Call your vet now". */
+export function loudestCall(call: string, saved: { call: string | null; lead: string } | undefined): string {
+  const its = saved?.call ? `${saved.call}.` : null
+  return saved && (its === CALL_NOW || (its === CALL_TODAY && call !== CALL_NOW)) ? saved.lead : call
+}
+
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
  *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). It
  *  starts loud: a vet, care or a danger mentioned at all is a call today, and any hurry in the reply makes
@@ -319,7 +326,7 @@ export function vetCallIn(parts: readonly string[]): string | null {
   return calls.some((c) => c.hurry || AT_ONCE.test(c.left)) ? CALL_NOW : CALL_TODAY
 }
 
-const SIGN_NOW = /(?:\b(?:not|never|cannot|nothing|no|unable to|stopped|without)|n't) (?:\w+ ){0,3}(?:pee\w*|urin\w*)\b|\b(?:seizures?|collaps\w*|breath\w*|chok(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|passed out|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|use)|hit by)\b/i
+const SIGN_NOW = /(?:\b(?:not|never|cannot|nothing|no|unable to|stopped|without)|n't) (?:\w+ ){0,5}(?:pee\w*|urin\w*)\b|\b(?:strain\w*|retch\w*|bloat\w*|drag\w*|trembl\w*|litter ?(?:box|tray)|seizures?|collaps\w*|breath\w*|chok(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|passed out|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|use)|hit by)\b/i
 
 /** The call for a reply ONLY the second reader refused (judge.ts). The lists would have shown it, with
  *  whatever sign it stated, and no list of signs is whole ("his belly is hard"). So it is always at least a

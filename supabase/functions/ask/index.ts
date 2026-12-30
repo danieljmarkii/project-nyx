@@ -125,7 +125,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { CALL_NOW, dangerIn, illnessContextFrom, louderCall, NO_ILLNESS_CONTEXT, refusedCall, splitReply, vetCallIn } from './illness.ts'
+import { CALL_NOW, dangerIn, illnessContextFrom, loudestCall, louderCall, NO_ILLNESS_CONTEXT, refusedCall, splitReply, vetCallIn } from './illness.ts'
 import { judgeReply, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
@@ -443,7 +443,8 @@ export async function runAskLoop(
         const clarifier = readerOnly ? null : marked
         const asksAgain = buildDeflection(why, petName, clarifier)
         const call = readerOnly || !listsPass ? louderCall(readerOnly && left ? refusedCall([left]) : null, read?.call ?? 'none') : null
-        const declined = call ? { ...asksAgain, headline: call, detail: `${asksAgain.headline} ${asksAgain.detail}` } : asksAgain
+        const first = call && loudestCall(call, photoLineFor([...captured, ...unheard], ctx, true).warnings[0])
+        const declined = first ? { ...asksAgain, headline: first, detail: `${asksAgain.headline} ${asksAgain.detail}` } : asksAgain
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const itsQuestion = declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
         const inItsWords = !wordsAllowed && itsQuestion
@@ -663,17 +664,15 @@ async function finalizeAnswer(
     // CUL-3558: the lists would have shown a reply only the reader refuses, so it never goes without a call.
     const call = louderCall(readerOnly ? refusedCall([headlineOut, detailOut]) : heard, read?.call ?? 'none')
     const danger = named && isGeneral ? dangerIn(passed).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
+    // Every warning on every entry the question opened, since none of the model's words go out.
+    const inHand = photoLineFor(opened, ctx, true)
+    const first = call && read ? loudestCall(call, inHand.warnings[0]) : call
     const said = call || danger.length > 0
-      ? { ...refusal, headline: call ?? danger[0], detail: [...(call ? danger : danger.slice(1)), refusal.headline, refusal.detail].join(' ') }
+      ? { ...refusal, headline: first ?? danger[0], detail: [...(call ? danger : danger.slice(1)), refusal.headline, refusal.detail].join(' ') }
       : refusal
     const refused = withWarningsInHand(said, opened, ctx, wordsUnread)
-    if (!readerOnly) return refused
-    // A photo's own call leads as it would have, unless this one is louder, and a photo's quiet line stays.
-    const lead = photo.warnings[0]?.lead
-    if (!lead) return { ...refused, readLine: refused.readLine ?? photo.line }
-    const leadIsNow = /\bnow\b/i.test(lead)
-    if (call === CALL_NOW && !leadIsNow) return refused
-    return { ...refused, headline: lead, detail: leadIsNow ? refused.detail : `${refused.headline} ${refused.detail}` }
+    // The whole photo line stays where the lists would have shown it: a photo not answered, the read's own reason.
+    return readerOnly && inHand.line ? { ...refused, readLine: wordsUnread ? `${inHand.line} ${WORDS_UNREAD_LINE}` : inHand.line } : refused
   }
 
   // After the gate, so the screens read the whole reply (CUL-3511).

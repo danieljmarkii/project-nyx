@@ -5,7 +5,7 @@
 // to say: it was measured on real calls, and the numbers are on the issue.
 
 import * as assert from 'node:assert/strict'
-import { ASK_MODEL, buildDeflection, type AskAnswerBody, type AskDataContext } from './answer.ts'
+import { ASK_MODEL, buildDeflection, type AskAnswerBody, type AskDataContext, WORDS_UNREAD_LINE } from './answer.ts'
 import { illnessContextFrom, louderCall, namesPetsIllness, NO_ILLNESS_CONTEXT, refusedCall, splitReply, vetCallIn } from './illness.ts'
 import { runAskLoop } from './index.ts'
 import { JUDGE_MODEL, type JudgedCall, type JudgeInput, judgeReply, judgeRequest, readVerdict } from './judge.ts'
@@ -30,12 +30,12 @@ type Reader = (texts: { kind: string; words: string }[], body: string) => { prob
 const FAILS: Reader = () => Response.json({}, { status: 500 })
 const verdict = (call: JudgedCall, bad: RegExp | null): Reader => (texts) => ({ problems: texts.map((t) => (bad?.test(t.words) ? 'names' : 'none')), call })
 
-interface Asked { note?: string; read?: Record<string, unknown>; photo?: boolean; general?: boolean; question?: string; may?: () => boolean }
+interface Asked { note?: string; read?: Record<string, unknown>; photo?: boolean; words?: boolean; general?: boolean; question?: string; may?: () => boolean }
 async function ask(tool: 'provide_answer' | 'decline', input: Record<string, unknown>, reader: Reader, o: Asked = {}): Promise<{ body: AskAnswerBody; judged: string[] }> {
   const ctx = {
     nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: 'UTC', trialStartMs: null, trial: null, meals: [], weights: [], regimens: [], doses: [], arrangements: [], freeFedFoodIds: new Set<string>(),
     events: [{ id: 'a', type: 'vomit', occurredAt: '2026-12-01T17:00:00.000Z', occurredAtConfidence: 'witnessed', occurredAtEarliest: null, occurredAtLatest: null, note: o.note ?? null, hasPhoto: o.photo === true, deletedAt: null }],
-    reads: o.read ? [o.read] : [], engineFindingsRaw: [], wordsAllowed: true,
+    reads: o.read ? [o.read] : [], engineFindingsRaw: [], wordsAllowed: o.words ?? true,
   } as unknown as AskDataContext
   const turns: [string, unknown][] = [...(o.general ? [] : [[o.photo ? 'read_photo' : 'recall_event', { event_id: 'a' }] as [string, unknown]]), [tool, input]]
   const judged: string[] = []
@@ -130,7 +130,7 @@ Deno.test('the loudest of the lists, the reader and an urgent sign is the call',
   assert.equal(await says('Call your vet now.', 'none'), NOW)
   assert.equal(await says('He has not passed urine. Your vet can tell you more.', 'today'), NOW)
   assert.equal(await says("He hasn't peed since Dec 1.", 'today'), NOW)
-  for (const t of ['He had a seizure.', 'His gums were white.', 'He cannot stand.', "He can't pee.", 'He passed out.']) assert.equal(refusedCall([t]), NOW, t)
+  for (const t of ['He had a seizure.', 'His gums were white.', 'He cannot stand.', "He can't pee.", "He hasn't been able to pass any urine.", 'He is straining.', 'He keeps retching.', 'He drags his back legs.', 'Her litter box is dry.', 'He passed out.']) assert.equal(refusedCall([t]), NOW, t)
   for (const t of ['He pulled a muscle.', 'He peed on Dec 1.', 'He vomited 3 times.', 'No need to call your vet.']) assert.equal(refusedCall([t]), TODAY, t)
 })
 
@@ -145,12 +145,33 @@ Deno.test('a photo call still leads a reply the reader refuses, and never sits u
   const louder = (await answer('He vomited that day.', 'He is backed up.', verdict('now', /backed up/), { read: photo('Call your vet today'), photo: true })).body
   assert.equal(louder.headline, NOW)
   assert.match(String(louder.readLine), /blood/)
-  // A photo with nothing flagged keeps its line, which says one photo can't tell how he is.
-  const plain = { ...photo('Keep an eye out'), bloodPresent: 'none', recommendation: 'monitor', readText: null }
-  const shown = (await answer('He vomited that day.', '', bad, { read: plain, photo: true })).body
-  const kept = (await answer('He vomited that day.', 'He is backed up.', bad, { read: plain, photo: true })).body
-  assert.ok(shown.readLine)
-  assert.equal(kept.readLine, shown.readLine)
+  // The read's own reason stays, as it would have been shown.
+  assert.match(String(loud.readLine), /This looks like blood\./)
+  // A call softer than today never leads over it.
+  assert.equal((await answer('He vomited that day.', 'He is backed up.', bad, { read: photo('Worth a call'), photo: true })).body.headline, TODAY)
+})
+
+Deno.test('a photo with nothing flagged keeps its line, and the unread notes line with it', async () => {
+  const plain = { eventId: 'a', incidentType: 'vomit', status: 'completed', bloodPresent: 'none_visible', foreignMaterialPresent: 'no', recommendation: 'monitor', tierWords: 'Keep an eye out', readText: null }
+  for (const words of [true, false]) {
+    const shown = (await answer('He vomited that day.', '', verdict('none', null), { read: plain, photo: true, words })).body
+    const kept = (await answer('He vomited that day.', 'He is backed up.', verdict('none', /backed up/), { read: plain, photo: true, words })).body
+    assert.ok(shown.readLine)
+    assert.equal(kept.readLine, shown.readLine)
+    assert.equal(String(kept.readLine).endsWith(WORDS_UNREAD_LINE), !words)
+  }
+})
+
+Deno.test('a refused clarifying question never puts a softer call above a saved one', async () => {
+  const read = { eventId: 'a', incidentType: 'vomit', status: 'completed', bloodPresent: 'fresh_red', recommendation: 'worth_a_call', tierWords: 'Call your vet now', readText: 'This looks like blood.' }
+  for (const photo of [true, false]) for (const call of ['none', 'today'] as const) {
+    const { body } = await ask('decline', { reason: 'ambiguous', clarifier: 'Was that before he was backed up?' }, verdict(call, /backed up/), { read, photo })
+    assert.match(body.headline, /Call your vet now/)
+    assert.doesNotMatch(JSON.stringify(body), /vet today/)
+  }
+  // Nor does a reply the lists refuse, once the reader has heard a call in it.
+  const listed = (await answer('It is pancreatitis.', '', verdict('today', /./), { read })).body
+  assert.match(listed.headline, /Call your vet now/)
 })
 
 Deno.test('a general danger the reader passed stays, and one inside a refused sentence does not', async () => {
