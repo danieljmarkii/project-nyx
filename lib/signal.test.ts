@@ -422,6 +422,71 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
     expect(kinds()).toEqual(['intake_decline', 'symptom_chronicity']);
   });
 
+  describe('what lands while the phone is not sure', () => {
+    const later = () => built(2, [safetyFinding()]);
+    /** The earlier build held the same warning, so the later row stands alone and is asked about. */
+    const unsure = async () => {
+      const slow = [ask(), ask(), ask()];
+      await slow[0](later());
+      await slow[1](built(1, [safetyFinding()]));
+      expect(asks).toHaveLength(4);
+      return slow[2];
+    };
+
+    it('the same row, asked for before, does not make it sure', async () => {
+      await (await unsure())(later());
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+    });
+
+    it('one that lands before the answer makes that answer doubtful, though it is the row in hand', async () => {
+      await (await unsure())(built(1, [safetyFinding()]));
+      asks[3](later());
+      await flush();
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+      expect(asks).toHaveLength(5);
+      asks[4](later());
+      await flush();
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+      expect(asks).toHaveLength(5);
+    });
+
+    it('after the question failed, one asked for before it asks again', async () => {
+      const slow = await unsure();
+      asks[3]({ data: null, error: { message: 'offline' } } as never);
+      await flush();
+      await slow(built(1, [other]));
+      expect(asks).toHaveLength(5);
+    });
+  });
+
+  // A start seen not to order puts none of the reads still out in order either: the form that asks sooner
+  // is up until the server answers, never the milder one its stamp would pick.
+  describe('one card in two forms, where the starts do not order', () => {
+    const burden = (tier: 'today' | 'soon') => entry({ type: 'symptom_burden', symptomType: 'vomit', tier, count: 4 }, tier);
+    const tier = () => held().map((f) => f.text);
+
+    it.each([['lands last', false], ['lands first', true]])('a row dated ahead, which %s', async (_name, aheadFirst) => {
+      const [now, dated] = [built(1, [burden('today')]), stamped(ahead(0.2), [burden('soon')])];
+      await (aheadFirst ? together(dated, now) : together(now, dated));
+      expect(tier()).toEqual(['today']);
+    });
+
+    it('a third row, after two that started together', async () => {
+      const slow = ask();
+      await together(built(1, [burden('today')]), built(1, [burden('soon')]));
+      await slow(built(2, [burden('soon')]));
+      expect(tier()).toEqual(['today']);
+    });
+
+    it('a slow row, after the server was seen to hold an earlier start', async () => {
+      const slow = ask();
+      await ask()(built(2, []));
+      await ask()(built(1, [burden('today')]));
+      await slow(built(3, [burden('soon')]));
+      expect(tier()).toEqual(['today']);
+    });
+  });
+
   // The save replaces a row dated over five minutes ahead with a build stamped earlier.
   describe('a row dated ahead of the clock does not order the others', () => {
     it.each([['asked for after', false], ['in flight with it', true]])('the warning that replaced a calm one is up, %s', async (_name, inFlight) => {

@@ -97,6 +97,7 @@ describe('withWarningsBeside', () => {
     ['today’s call now, over one from days ago', 'damaged', said('call_now', 2), said('call_now', 120), ['ours']],
     ['today’s call now that lost its flag: an older call never stands in for it', 'damaged', said('call_now', 2, []), said('call_now', 120), ['ours', 'other']],
     ['today’s call today, beside a call now from days ago', 'damaged', said('call_today', 2), said('call_now', 120), ['ours', 'other']],
+    ['a call now with no read time is never dated, so a dated one never stands in for it', 'damaged', said('call_now', 2), { ...said('call_now', 5), tierReadIso: undefined }, ['other']],
     ['two photos that each name a flag the other does not', 'damaged', said('call_now', 2), { ...photo, flags: ['foreign_material'] }, ['ours', 'other']],
   ])('a card both hold: %s', (_name, standing, ours, theirs, whose) => {
     const [mine, other] = [row([entry(ours, 0, 'ours')], { findingsUnreadable: true }), row([entry(theirs, 0, 'other')])];

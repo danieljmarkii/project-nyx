@@ -55,9 +55,10 @@ const reassures = ({ finding }: CachedFinding): boolean =>
 
 const flagsOf = (f: IncidentRedFlagFinding): readonly string[] => (Array.isArray(f.flags) ? f.flags : []);
 
-/** When a photo's call was said. One with no time is never dated, so it counts as said now. */
+/** When a photo's call was said. One with no read time is never dated (`lib/signalCopy.ts`), so it
+ *  counts as said now. */
 const saidAt = (f: IncidentRedFlagFinding): number => {
-  const ms = Date.parse(f.tierReadIso ?? f.tierIso ?? '');
+  const ms = Date.parse(f.tierReadIso ?? '');
   return Number.isFinite(ms) ? ms : Infinity;
 };
 

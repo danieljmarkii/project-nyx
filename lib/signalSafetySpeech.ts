@@ -79,7 +79,8 @@ export function safetyArrivals(
   safety: CachedFinding[],
 ): { arriving: CachedFinding[]; heard: Map<string, number> } {
   // Unique within one saved set (`findingIdentity.engine.test.ts`). Two photo cards can share one beside
-  // a row that could not be read in full (CUL-3501): the louder level is held, or it is said on every read.
+  // a row that could not be read in full, or until the server says which row it holds (CUL-3501): the
+  // louder level is held, or it is said on every read.
   const heard = new Map<string, number>();
   const arriving: CachedFinding[] = [];
   for (const f of safety) {
