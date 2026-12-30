@@ -920,6 +920,8 @@ function reasonOf(r: unknown): ReRaiseReason | null {
 export function readPriorCare(raw: unknown): Map<string, PriorCare> {
   const out = new Map<string, PriorCare>()
   if (!Array.isArray(raw)) return out
+  // A sign with any lane unread has no care fact, whatever its other lane says.
+  const unread = new Set<string>()
   const loud: Record<CareStateValue, number> = { with_vet: 0, recheck_booked: 0, visit_booked: 0, raised: 1, raised_again: 2 }
   for (const e of raw) {
     const f = (e as { finding?: unknown } | null)?.finding as Record<string, unknown> | undefined
@@ -933,7 +935,10 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
       // that the concern stayed in the set through that run, and it holds the lapses from before
       // it. It reads as `raised` (no answer of its own, never quieter); this run rebuilds the state.
       const carry = readCareCarry(f.careCarry)
-      if (!carry) continue
+      if (!carry) {
+        if (f.careCarry !== undefined && f.careCarry !== null) unread.add(f.symptomType)
+        continue
+      }
       const prev = out.get(f.symptomType)
       out.set(f.symptomType, {
         state: prev && loud[prev.state] >= loud.raised ? prev.state : 'raised',
@@ -945,7 +950,14 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
     }
     const state = c.state
     if (state !== 'raised' && state !== 'with_vet' && state !== 'recheck_booked' && state !== 'visit_booked' && state !== 'raised_again') continue
-    const lapsed = Array.isArray(c.lapsed) ? (c.lapsed as unknown[]).filter((x): x is string => typeof x === 'string') : []
+    // CUL-3538: the step always writes the list, so one that cannot be read is not "none lapsed": that
+    // brought a lapsed answer back to quiet the concern. The sign then has no care fact and every
+    // earlier answer lapses.
+    const lapsed = readLapsed(c.lapsed)
+    if (lapsed === null) {
+      unread.add(f.symptomType)
+      continue
+    }
     const prev = out.get(f.symptomType)
     // Loudest wins when two lanes of one sign disagree; the lapsed lists are pooled (louder too).
     if (prev && loud[prev.state] >= loud[state]) {
@@ -959,15 +971,19 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
       lapsed: [...new Set([...(prev?.lapsed ?? []), ...lapsed])],
     })
   }
+  for (const sign of unread) out.delete(sign)
   return out
 }
+
+const isThere = <T>(v: T): v is NonNullable<T> => v !== undefined && v !== null
 
 /**
  * The prior row's re-raise marker per sign (CUL-1545, CUL-1600). Each LANE resolves its own
  * marker first: the care state's `raisedAgainAt`, else a `raised_again` with no marker stands on
  * the row's generation time (`legacyMs`: no earlier than the true re-raise), else the bare
  * `raisedAgainLatch` a run that skipped the step stamped on the card. Then the latest across lanes
- * wins. Resolving per lane matters: a pooled marker read before the fallback let one lane's early
+ * wins. A marker or latch that is there and cannot be read stands on the generation time too
+ * (CUL-3538): forgotten, an answer from before the re-raise could quiet the concern again. Resolving per lane matters: a pooled marker read before the fallback let one lane's early
  * marker outvote another lane's markerless `raised_again` (CUL-1600 residual 3).
  */
 export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: string | undefined): Map<string, ReRaiseMarker> {
@@ -981,9 +997,12 @@ export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: stri
     let lane: ReRaiseMarker | null = null
     if (c && typeof c === 'object') {
       lane = markerOf(c.raisedAgainAt, c.raisedAgainOn, tz, c.reason)
-      if (lane === null && c.state === 'raised_again' && legacyMs !== null) lane = { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: reasonOf(c.reason) }
+      if (lane === null && (c.state === 'raised_again' || isThere(c.raisedAgainAt)) && legacyMs !== null) lane = { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: reasonOf(c.reason) }
     }
-    if (latch && typeof latch === 'object') lane = laterMarker(lane, markerOf(latch.at, latch.on, tz))
+    if (isThere(latch)) {
+      const read = typeof latch === 'object' ? markerOf(latch.at, latch.on, tz) : null
+      lane = laterMarker(lane, read ?? (legacyMs === null ? null : { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: null }))
+    }
     if (lane === null) continue
     const pooled = laterMarker(out.get(f.symptomType) ?? null, lane)
     if (pooled) out.set(f.symptomType, pooled)
@@ -1006,8 +1025,13 @@ export interface CareCarry {
 function readCareCarry(raw: unknown): CareCarry | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
-  if (!Array.isArray(r.lapsed)) return null
-  return { lapsed: r.lapsed.filter((x): x is string => typeof x === 'string'), reason: reasonOf(r.reason) }
+  const lapsed = readLapsed(r.lapsed)
+  return lapsed === null ? null : { lapsed, reason: reasonOf(r.reason) }
+}
+
+/** A stored lapse list, or null when it, or an id in it, cannot be read. */
+function readLapsed(raw: unknown): string[] | null {
+  return Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? [...raw as string[]] : null
 }
 
 /**

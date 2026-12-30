@@ -98,6 +98,7 @@ import {
   buildBuildingText,
   canRenderCarried,
   curateFindings,
+  mendCarried,
   templateCarried,
   templateForFinding,
   type CachedFinding,
@@ -696,6 +697,9 @@ export interface SignalPipelineResult {
   // CUL-989 — over an incomplete read, the previous Signal's safety cards that this run did not
   // reproduce, carried forward verbatim (text and finding as shown). Always [] on a complete read.
   carried: CachedFinding[]
+  // CUL-3538: over an incomplete read, the date of the previous row that held something this run could
+  // not read, so it may have been a warning. Null when nothing was lost, and on a complete read.
+  priorLostFromIso: string | null
   // CUL-989 — over an incomplete read, the summary slot's deterministic disclosure (the owner-
   // visible "says so"), replacing the summary. Null on a complete read.
   incompleteDisclosure: CachedSummary | null
@@ -901,10 +905,10 @@ export function runSignalPipeline(
   // existed; once engines_v3_en11 became one, a failed flag read during an incomplete read dropped
   // 7 of 8 carried safety cards for EVERY account, flag off included. The gate belongs to the one
   // sentence that says a finding went away (the stand-down mint below), and only there.
-  const priorSafety =
+  const { entries: priorSafety, lostFromIso: priorLostFromIso }: PriorSafetyRead =
     readIncomplete && priorSignal
       ? readPriorSafetyEntries(priorSignal.findings, priorSignal.generatedAt, nowMs)
-      : []
+      : { entries: [], lostFromIso: null }
   const held = decoratedWithOnsets.map((r, i) => ({
     rank: r.rank,
     finding: readIncomplete
@@ -1096,8 +1100,9 @@ export function runSignalPipeline(
     standDowns,
     standDownError,
     carried,
+    priorLostFromIso,
     incompleteDisclosure: readIncomplete
-      ? incompleteReadDisclosure(petName, decorated.some((r) => r.finding.priorityClass === 'safety') || carried.length > 0)
+      ? incompleteReadDisclosure(petName, decorated.some((r) => r.finding.priorityClass === 'safety') || carried.length > 0 || priorLostFromIso !== null)
       : null,
   }
 }
@@ -1322,39 +1327,101 @@ export const CARRY_MAX_DAYS = 14
 
 type PriorSafetyEntry = { rank: number; finding: Finding; carriedFromIso: string }
 
-/** The prior row's safety cards that may be held or carried, tolerant of any shape: a malformed
- *  entry, an unlisted lane or one older than CARRY_MAX_DAYS is dropped (which can only withhold). */
-export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, nowMs: number): PriorSafetyEntry[] {
-  if (!Array.isArray(raw)) return []
+/** What the engine writes that is not a warning, held to its own types by the type check. */
+const NOT_WARNINGS: Readonly<Record<Extract<Finding | StoodDownMarker, { priorityClass: 'insight' }>['type'], true>> = {
+  food_symptom_correlation: true,
+  reflection: true,
+  weight_recheck: true,
+  postprandial_timing: true,
+  empty_stomach_timing: true,
+  timing_story: true,
+  trial_response: true,
+  gap_shortening: true,
+  timeofday_clustering: true,
+  stood_down: true,
+}
+
+interface PriorSafetyRead {
+  entries: PriorSafetyEntry[]
+  /** The latest date of an entry that could not be read and may have been a warning, or null. */
+  lostFromIso: string | null
+}
+
+/**
+ * The read that computed a saved card. A carried card says its own date; a computed one takes its
+ * row's. The engine only writes a `carriedFrom` inside the CARRY_MAX_DAYS before its row, so any other
+ * value was not read and the row's date stands in. A row's date that cannot be read, or that this
+ * run's clock has not reached (a fast server clock writes one on a healthy row), is taken as now: the
+ * card is then carried from here for CARRY_MAX_DAYS at most, and never dropped for its date alone.
+ */
+function originOf(carriedFrom: unknown, generatedMs: number, nowMs: number): number {
+  const rowMs = Number.isFinite(generatedMs) ? Math.min(generatedMs, nowMs) : nowMs
+  const ms = typeof carriedFrom === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(carriedFrom) ? Date.parse(carriedFrom) : NaN
+  if (!Number.isFinite(ms) || ms > rowMs) return rowMs
+  return Number.isFinite(generatedMs) && rowMs - ms > CARRY_MAX_DAYS * MS_PER_DAY ? rowMs : ms
+}
+
+/**
+ * The prior row's safety cards that may be held or carried, and whether anything in it was lost.
+ *
+ * CUL-3538: a damaged entry is a possible warning, as it is on the phone (`readEntry`,
+ * lib/signalEntry.ts) and in Ask (`safetyCardsAt`): the TYPE settles the class, and a field that
+ * cannot be read is mended to its louder reading (`mendCarried`). What still cannot be named in the
+ * engine's own words (no type, an unknown one, a sign or a photo's kind it does not know, a list that is
+ * not a list) is never sent out again, since the owner can write this row; it is reported lost. Only a
+ * card the engine writes as an insight, under that class, is passed over. All three readings are held
+ * together by lib/savedEntryReaders.test.ts.
+ */
+export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, nowMs: number): PriorSafetyRead {
   const generatedMs = Date.parse(String(priorGeneratedAt ?? ''))
-  const out: PriorSafetyEntry[] = []
-  raw.forEach((e, i) => {
-    if (!e || typeof e !== 'object') return
-    const { finding, rank } = e as { finding?: unknown; rank?: unknown }
-    if (!finding || typeof finding !== 'object') return
-    const f = finding as { type?: unknown; priorityClass?: unknown; carriedFrom?: unknown }
-    if (typeof f.type !== 'string' || !CARRYABLE.has(f.type) || f.priorityClass !== 'safety') return
-    if (!canRenderCarried(finding)) return
-    // A carried card keeps the date of the read that computed it; a computed one takes the row's.
-    const originMs = typeof f.carriedFrom === 'string' ? Date.parse(f.carriedFrom) : generatedMs
-    if (!Number.isFinite(originMs) || nowMs - originMs > CARRY_MAX_DAYS * MS_PER_DAY || originMs > nowMs) return
-    out.push({
+  const recent = (originMs: number) => nowMs - originMs <= CARRY_MAX_DAYS * MS_PER_DAY
+  const entries: PriorSafetyEntry[] = []
+  let lostMs = -Infinity
+  const lost = (originMs: number) => {
+    if (recent(originMs)) lostMs = Math.max(lostMs, originMs)
+  }
+  if (!Array.isArray(raw)) lost(originOf(undefined, generatedMs, nowMs))
+  else raw.forEach((e: unknown, i) => {
+    const { finding, rank } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown }
+    const f = (finding && typeof finding === 'object' ? finding : {}) as { type?: unknown; priorityClass?: unknown; carriedFrom?: unknown }
+    const type = typeof f.type === 'string' ? f.type : ''
+    if (f.priorityClass === 'insight' && Object.prototype.hasOwnProperty.call(NOT_WARNINGS, type)) return
+    const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
+    if (!CARRYABLE.has(type)) return lost(originMs)
+    const { finding: mended, asksLess } = mendCarried({ ...f, type })
+    const sayable = canRenderCarried(mended)
+    if (!sayable || asksLess) lost(originMs)
+    if (!sayable || !recent(originMs)) return
+    entries.push({
       rank: typeof rank === 'number' && Number.isFinite(rank) ? rank : i,
-      finding: finding as Finding,
+      finding: mended as unknown as Finding,
       carriedFromIso: new Date(originMs).toISOString(),
     })
   })
-  return out.sort((a, b) => a.rank - b.rank)
+  return { entries: entries.sort((a, b) => a.rank - b.rank), lostFromIso: lostMs === -Infinity ? null : new Date(lostMs).toISOString() }
+}
+
+/**
+ * The entry that hands a loss on (CUL-3538). The disclosure does not: no phone reads the row's
+ * `summary`, so over an empty row Home could draw its quiet line where the damaged row before it had
+ * said it could not read everything. An entry with no type is what the phone already reads as unread,
+ * in the words it already has. It is dated like a carried card, so it ends with CARRY_MAX_DAYS however
+ * many incomplete reads hand it on, and a complete read never writes one.
+ */
+function unreadEntry(lostFromIso: string, rank: number): CachedEntry {
+  return { rank, text: '', finding: { priorityClass: 'safety', carriedFrom: lostFromIso } } as unknown as CachedEntry
 }
 
 /** A floored card never shows a lower tier than the prior card for the same lane and symptom. */
 function holdPriorTier(f: Finding, prior: readonly PriorSafetyEntry[]): Finding {
   if (f.type !== 'symptom_chronicity' && f.type !== 'symptom_worsening' && f.type !== 'symptom_burden') return f
   const ranks = f.type === 'symptom_burden' ? BURDEN_TIER_RANK : TIER_RANK
-  const match = prior.find((p) => safetyKey(p.finding) === safetyKey(f))
-  const priorTier = match ? (match.finding as { tier?: unknown }).tier : undefined
-  if (typeof priorTier !== 'string' || !Object.prototype.hasOwnProperty.call(ranks, priorTier)) return f
-  return ranks[priorTier] > ranks[f.tier] ? ({ ...f, tier: priorTier } as Finding) : f
+  // Every entry for the card, not the first: a damaged row can hold it twice, once at a mended tier.
+  return prior.filter((p) => safetyKey(p.finding) === safetyKey(f)).reduce<typeof f>((held, p) => {
+    const { tier } = p.finding as { tier?: unknown }
+    if (typeof tier !== 'string' || !Object.prototype.hasOwnProperty.call(ranks, tier)) return held
+    return ranks[tier] > ranks[held.tier] ? ({ ...held, tier } as typeof f) : held
+  }, f)
 }
 
 /** The safety band (the prefix `rankFindings` put first) in its own order again; the rest stands. */
@@ -1479,6 +1546,7 @@ export function assembleSignal(
       standDownError = err instanceof Error ? err.message : String(err)
     }
   }
+  if (result.priorLostFromIso !== null) entries = [...entries, unreadEntry(result.priorLostFromIso, entries.length)]
   return { signalText, isBuilding: result.isBuilding, findings: entries, coverage: result.coverage, summary, standDownError }
 }
 

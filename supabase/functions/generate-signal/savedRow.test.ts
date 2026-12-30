@@ -1,0 +1,192 @@
+// CUL-3538: a damaged saved warning is a possible warning to a rebuild too.
+// Run with: deno test --allow-read=supabase/functions supabase/functions/generate-signal/savedRow.test.ts
+//
+// Over an incomplete read the previous row sets a floor under this run's safety cards. Its owner can
+// write that row, so each entry is judged by its type and said again in the engine's own words; one
+// that cannot be named leaves an entry the phone reads as unread. Every case below left NOTHING on the
+// row before this issue, except the ones marked `softer`, which came back asking for less than the
+// phone did. The phone and Ask are held to the same table in lib/savedEntryReaders.test.ts.
+
+import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
+import { CARRY_MAX_DAYS, readPriorSafetyEntries, runSignalPipeline, templatePayload, type SignalRows } from './pipeline.ts'
+import { CORRELATION_SYMPTOM_TYPES, SAFETY_TYPE_ORDER } from './detection.ts'
+import { EMPTY_CARE_RECORD } from './careState.ts'
+
+type Row = Record<string, unknown>
+const DAY = 86_400_000
+const NOW_MS = Date.parse('2026-12-30T12:00:00.000Z')
+const GEN = '2026-12-29T12:00:00.000Z'
+const NOW_ISO = new Date(NOW_MS).toISOString()
+
+const chronic: Row = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'firm' }
+const worse: Row = { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' }
+const burden: Row = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'soon' }
+const weight: Row = { type: 'weight_loss', priorityClass: 'safety', tier: 'soft' }
+const intake: Row = { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'dog' }
+const flag: Row = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'] }
+const without = (f: Row, key: string): Row => Object.fromEntries(Object.entries(f).filter(([k]) => k !== key))
+
+const rows = (over: Partial<SignalRows> = {}): SignalRows => ({
+  pet: { name: 'Rex', species: 'dog' }, symptoms: [], meals: [], activeTrials: [], arrangements: [], timezone: 'UTC',
+  regimens: [], doseEvents: [], incidentAnalyses: [], ...over,
+})
+const runOver = (findings: unknown, generatedAt: unknown = GEN, o: { complete?: true; nowMs?: number; rows?: SignalRows } = {}) =>
+  templatePayload(runSignalPipeline({
+    rows: o.rows ?? rows(),
+    incompletePulls: o.complete ? [] : ['symptoms'],
+    prior: { findings, generatedAt: generatedAt as string, engineFlags: { on: [], readOk: true } },
+    priorReadFailed: false,
+    nowMs: o.nowMs ?? NOW_MS,
+    engineFlags: { on: [], readOk: true },
+    careRecord: EMPTY_CARE_RECORD,
+    careContextFacts: null,
+    weightFacts: null,
+  }))
+const SAVED = 'Saved words that must never be sent on.'
+const saved = (finding: unknown) => [{ rank: 0, text: SAVED, finding }]
+const unread = (from = GEN) => ({ rank: 0, text: '', finding: { priorityClass: 'safety', carriedFrom: from } })
+const line = (what: string, ask: string, on = 'December 29') =>
+  `An earlier read of Rex's record, on ${on}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
+
+const CHRONIC = line('vomiting recurring over several weeks', 'worth booking a vet visit')
+const BLOOD = line('a photo of vomiting showing possible blood', 'call your vet today')
+const CALLED = line('a vomit read that called for your vet', 'call your vet today')
+const NOT_EATING = line('eating less than usual', 'call your vet today')
+
+/** `text` null: nothing can be said, so the row carries the unread entry alone. */
+const CASES: { name: string; findings: unknown; text: string | null; alsoUnread?: true }[] = [
+  // Nothing in it can be named.
+  { name: 'the list is null', findings: null, text: null },
+  { name: 'the list is an object', findings: { 0: saved(chronic)[0] }, text: null },
+  { name: 'the list is text', findings: 'zz', text: null },
+  { name: 'the entry is null', findings: [null], text: null },
+  { name: 'the entry is text', findings: ['zz'], text: null },
+  { name: 'the finding is null', findings: saved(null), text: null },
+  { name: 'no type', findings: saved(without(chronic, 'type')), text: null },
+  { name: 'an unknown type', findings: saved({ ...chronic, type: 'zz' }), text: null },
+  { name: 'a type named like an object method', findings: saved({ ...chronic, type: 'toString' }), text: null },
+  { name: 'an unknown type stored as an insight', findings: saved({ ...chronic, type: 'zz', priorityClass: 'insight' }), text: null },
+  { name: 'an insight type stored as a warning', findings: saved({ type: 'reflection', priorityClass: 'safety' }), text: null },
+  { name: 'an insight type with no class', findings: saved({ type: 'reflection' }), text: null },
+  { name: 'no sign', findings: saved(without(chronic, 'symptomType')), text: null },
+  { name: 'an unknown sign', findings: saved({ ...burden, symptomType: 'zz' }), text: null },
+  { name: 'an unknown photo kind', findings: saved({ ...flag, incidentType: 'zz' }), text: null },
+  // The type settles the class.
+  { name: 'no class', findings: saved(without(chronic, 'priorityClass')), text: CHRONIC },
+  { name: 'an odd class', findings: saved({ ...chronic, priorityClass: 7 }), text: CHRONIC },
+  { name: 'stored as an insight', findings: saved({ ...chronic, priorityClass: 'insight' }), text: CHRONIC },
+  // A lost tier asks at its loudest.
+  { name: 'ongoing, no tier (softer)', findings: saved(without(chronic, 'tier')), text: CHRONIC },
+  { name: 'ongoing, a tier it never has', findings: saved({ ...chronic, tier: 'soft' }), text: CHRONIC },
+  { name: 'getting worse, an odd tier', findings: saved({ ...worse, tier: 'constructor' }), text: line('vomiting coming more often', 'worth booking a vet visit') },
+  { name: 'several days, no tier', findings: saved(without(burden, 'tier')), text: line('vomiting on several days close together', 'worth a call to your vet today') },
+  { name: 'weight, an odd tier', findings: saved({ ...weight, tier: 'loud' }), text: line('a drop in weight between two weight readings', 'worth booking a vet visit') },
+  // An intake card whose trigger is lost calls today, for a dog too.
+  { name: 'intake, no trigger (softer)', findings: saved(without(intake, 'trigger')), text: NOT_EATING },
+  { name: 'intake, an unknown trigger (softer)', findings: saved({ ...intake, trigger: 'zz' }), text: NOT_EATING },
+  { name: 'intake, a trigger that is not text', findings: saved({ ...intake, trigger: 3 }), text: NOT_EATING },
+  // A photo read keeps what can be read of it, and its call.
+  { name: 'photo, one odd flag', findings: saved({ ...flag, flags: ['blood', 'zz'] }), text: BLOOD },
+  { name: 'photo, no flags', findings: saved(without(flag, 'flags')), text: CALLED },
+  { name: 'photo, an empty flag list', findings: saved({ ...flag, flags: [] }), text: CALLED },
+  { name: 'photo, no flags, a call now', findings: saved({ ...flag, flags: null, tier: 'call_now' }), text: line('a vomit read that called for your vet', 'call your vet now') },
+  { name: 'photo, a null tier', findings: saved({ ...flag, tier: null }), text: BLOOD },
+  { name: 'photo, an odd tier: it may have said now', findings: saved({ ...flag, tier: 'zz' }), text: BLOOD, alsoUnread: true },
+  { name: 'a record call, no tier', findings: saved({ ...flag, flags: [], callOnly: true }), text: CALLED },
+  // The date.
+  { name: 'carried from a date that cannot be read', findings: saved({ ...chronic, carriedFrom: 'zz' }), text: CHRONIC },
+  { name: 'carried from a number written as text', findings: saved({ ...chronic, carriedFrom: '5' }), text: CHRONIC },
+  { name: 'carried from after its own row', findings: saved({ ...chronic, carriedFrom: '2027-05-01T00:00:00.000Z' }), text: CHRONIC },
+  { name: 'carried from further back than any row carries', findings: saved({ ...chronic, carriedFrom: '2001-01-01T00:00:00.000Z' }), text: CHRONIC },
+]
+
+for (const c of CASES) {
+  Deno.test(`CUL-3538: ${c.name}`, () => {
+    const p = runOver(c.findings)
+    if (c.text === null) return assertEquals(p.findings as unknown[], [unread()])
+    assertStrictEquals(p.findings.length, c.alsoUnread ? 2 : 1)
+    assertStrictEquals(p.findings[0].text, c.text)
+    assertStrictEquals((p.findings[0].finding as Row).priorityClass, 'safety')
+    assertStrictEquals(p.signalText, c.text)
+    if (c.alsoUnread) assertEquals(p.findings[1] as unknown, { ...unread(), rank: 1 })
+  })
+}
+
+Deno.test('CUL-3538: a healthy row leaves no unread entry, and its insights are passed over', () => {
+  for (const f of [chronic, worse, burden, weight, intake, flag, { ...flag, tier: 'call_now' }, { ...flag, flags: [], callOnly: true, tier: 'call_today' }]) {
+    const p = runOver([...saved(f), { rank: 1, text: 'x', finding: { type: 'reflection', priorityClass: 'insight' } }, { rank: 2, text: 'x', finding: { type: 'stood_down', priorityClass: 'insight' } }])
+    assertEquals(p.findings.map((e) => e.finding.type), [f.type])
+    const { priorityClass: _p, ...fields } = f
+    for (const [k, v] of Object.entries(fields)) assertEquals((p.findings[0].finding as Row)[k], v)
+  }
+  assertEquals(runOver([]).findings, [])
+})
+
+Deno.test('CUL-3538: a complete read decides alone, whatever the saved row holds', () => {
+  for (const c of CASES) assertEquals(runOver(c.findings, GEN, { complete: true }).findings, [], c.name)
+})
+
+Deno.test('CUL-3538: one damaged entry never costs the ones beside it', () => {
+  const p = runOver([null, ...saved(flag), ...saved({ ...chronic, symptomType: 'zz' }), ...saved(without(weight, 'priorityClass'))])
+  assertEquals(p.findings.map((e) => (e.finding as Row).type), ['incident_red_flag', 'weight_loss', undefined])
+  assertEquals(p.findings.map((e) => e.rank), [0, 1, 2])
+})
+
+Deno.test('CUL-3538: the row over a loss is never a clean one: unread, disclosed, still building', () => {
+  const p = runOver(null)
+  assertStrictEquals(p.isBuilding, true)
+  assertStrictEquals(p.summary?.hasSafety, true)
+  assertStrictEquals(p.signalText, p.summary?.text)
+})
+
+Deno.test('CUL-3538: a row whose date is unreadable, or ahead of the clock, is carried from now', () => {
+  for (const g of ['infinity', null, 'zz', new Date(NOW_MS + 2_000).toISOString(), '2099-01-01T00:00:00.000Z']) {
+    const p = runOver(saved(chronic), g)
+    assertStrictEquals(p.findings[0]?.text, CHRONIC.replace('December 29', 'December 30'), String(g))
+    assertStrictEquals((p.findings[0].finding as Row).carriedFrom, NOW_ISO)
+    assertEquals(runOver(null, g).findings as unknown[], [unread(NOW_ISO)])
+    // The card's own date, when it can be read, is still the one it says.
+    const own = '2026-12-20T09:00:00.000Z'
+    assertStrictEquals((runOver(saved({ ...chronic, carriedFrom: own }), g).findings[0].finding as Row).carriedFrom, own)
+  }
+})
+
+Deno.test('CUL-3538: a chain of incomplete reads ends a mended card and an unread entry on the same day, and never sooner', () => {
+  for (const first of [saved(without(chronic, 'priorityClass')), [null], saved({ ...flag, tier: 'zz' })]) {
+    let row = runOver(first)
+    const count = row.findings.length
+    const start = Date.parse(GEN)
+    for (let d = 2; d <= CARRY_MAX_DAYS; d++) {
+      row = runOver(row.findings, new Date(start + (d - 1) * DAY).toISOString(), { nowMs: start + d * DAY })
+      assertStrictEquals(row.findings.length, count, `day ${d}`)
+      for (const e of row.findings) assertStrictEquals((e.finding as Row).carriedFrom, GEN)
+    }
+    const after = start + (CARRY_MAX_DAYS + 1) * DAY
+    assertEquals(runOver(row.findings, new Date(after - DAY).toISOString(), { nowMs: after }).findings, [])
+  }
+})
+
+Deno.test('CUL-3538: a lost tier holds this run\'s own card at its loudest, wherever in the row it sits', () => {
+  const symptoms = [6, 5, 3, 1].map((d, i) => ({ id: `v-${i}`, event_type: 'vomit', occurred_at: new Date(NOW_MS - d * DAY).toISOString(), occurred_at_confidence: null, severity: null })) as unknown as SignalRows['symptoms']
+  const tierOver = (prior: unknown) => {
+    const cards = runOver(prior, GEN, { rows: rows({ symptoms }) }).findings.filter((e) => e.finding.type === 'symptom_burden')
+    assertStrictEquals(cards.length, 1)
+    return (cards[0].finding as Row).tier
+  }
+  assertStrictEquals(tierOver([]), 'soon')
+  assertStrictEquals(tierOver(saved(burden)), 'soon')
+  assertStrictEquals(tierOver(saved(without(burden, 'tier'))), 'today')
+  assertStrictEquals(tierOver(saved({ ...without(burden, 'priorityClass'), tier: 'today' })), 'today')
+  assertStrictEquals(tierOver([...saved(burden), { rank: 1, text: 'x', finding: { ...burden, tier: 'zz' } }]), 'today')
+})
+
+Deno.test('CUL-3538: every safety type the engine has is carried when its class is lost', () => {
+  const each: Record<keyof typeof SAFETY_TYPE_ORDER, Row> = {
+    symptom_chronicity: chronic, symptom_worsening: worse, symptom_burden: burden, weight_loss: weight, intake_decline: intake, incident_red_flag: flag,
+  }
+  for (const [type, f] of Object.entries(each)) {
+    assertEquals(readPriorSafetyEntries(saved(without(f, 'priorityClass')), GEN, NOW_MS).entries.map((e) => e.finding.type), [type])
+  }
+  // And every sign the engine reads can be named.
+  for (const symptomType of CORRELATION_SYMPTOM_TYPES) assertStrictEquals(readPriorSafetyEntries(saved({ ...chronic, symptomType }), GEN, NOW_MS).lostFromIso, null, symptomType)
+})
