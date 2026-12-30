@@ -3,7 +3,7 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
-import { cancelPendingSignalRegens, readSignalCache } from '../lib/signal';
+import { cancelPendingSignalRegens, readSignalCache, regenerateSignal } from '../lib/signal';
 import { supabase } from '../lib/supabase';
 import { useCrossPetSafetyBanner, useSignal } from './useSignal';
 
@@ -843,5 +843,56 @@ describe('the banner, over a Signal that lost something', () => {
     await anotherScreenReads(PET_C.id, built(1, [null]));
     const { result } = await mount(useCrossPetSafetyBanner);
     expect(result.current).toBeNull();
+  });
+});
+
+// CUL-3534: a rebuild that saved nothing reads the saved row, and what it adds reaches every screen.
+describe('a rebuild that saved nothing', () => {
+  const conflict = async () => ({ data: null, error: { message: 'A newer Signal was already saved' } });
+  const rebuild = (petId: string) => act(async () => { await regenerateSignal(petId, 'refresh'); });
+  const owed = jest.requireMock('../lib/signalUnseen').readSignalUnseenToken as jest.Mock;
+  beforeEach(() => (supabase.functions.invoke as jest.Mock).mockImplementation(conflict));
+  afterEach(() => owed.mockImplementation(async () => null));
+
+  it('Home, open, shows the new warning with no reopening', async () => {
+    server[PET_A.id] = says(built(5, [steady]));
+    const { result } = await mount(useSignal);
+    server[PET_A.id] = says(WARNED);
+    await rebuild(PET_A.id);
+    await settle();
+    expect(result.current.findings.map((f) => f.finding.type)).toEqual(['intake_decline']);
+  });
+
+  it('so does the banner about another pet', async () => {
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current).toBeNull();
+    server[PET_B.id] = says(WARNED);
+    await rebuild(PET_B.id);
+    await settle();
+    expect(result.current?.petId).toBe(PET_B.id);
+  });
+
+  it.each([
+    ['a warning', WARNED, built(0, [])],
+    ['a calm line', built(5, [steady]), built(0, [])],
+    ['nothing', CALM, built(0, [steady])],
+  ])('Home showing %s reads exactly as it did when the saved row has no new warning', async (_what, held, now) => {
+    server[PET_A.id] = says(held);
+    const { result } = await mount(useSignal);
+    const before = result.current;
+    server[PET_A.id] = says(now);
+    await rebuild(PET_A.id);
+    await settle();
+    expect(result.current).toEqual(before);
+  });
+
+  it('every build answers 409 with a rebuild owed: Home and the banner ask once each, never again', async () => {
+    owed.mockImplementation(async () => 'owed');
+    server[PET_A.id] = says(WARNED);
+    server[PET_B.id] = says(WARNED);
+    await mount(() => { useSignal(); useCrossPetSafetyBanner(); });
+    for (let i = 0; i < 5; i++) await settle();
+    const pets = (supabase.functions.invoke as jest.Mock).mock.calls.map((c) => c[1].body.petId).sort();
+    expect(pets).toEqual([PET_A.id, PET_B.id]);
   });
 });

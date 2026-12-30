@@ -854,7 +854,15 @@ export interface SignalCacheRow {
 // ── Cache read (RLS-scoped to the owner via the caller's session) ─────────────
 // The Edge Function swaps a pet's row in one step (CUL-3500), so there is at most one and "no row"
 // is rare; we still order by freshness and take one defensively.
-export async function readSignalCache(petId: string): Promise<SignalCacheRow | null> {
+export function readSignalCache(petId: string): Promise<SignalCacheRow | null> {
+  return readSavedRow(petId, keepAnswer);
+}
+
+/** One read of the saved row, handed to `take` unless the account signed out meanwhile. */
+async function readSavedRow(
+  petId: string,
+  take: (petId: string, row: SignalCacheRow | null, asked: number) => void,
+): Promise<SignalCacheRow | null> {
   // A read already in flight at sign-out must not write the outgoing account's row back
   // into the kept map after the wipe cleared it (rls-privacy-reviewer, CUL-1219).
   const epoch = keptEpoch;
@@ -868,7 +876,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     .maybeSingle();
   if (error) throw error;
   if (!data) {
-    if (epoch === keptEpoch) keepAnswer(petId, null, asked);
+    if (epoch === keptEpoch) take(petId, null, asked);
     return null;
   }
   const { findings, unreadable } = readEntries(data.findings);
@@ -882,7 +890,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     engineFlags: (data as { engine_flags?: unknown }).engine_flags ?? null,
   };
   if (unreadable) row.findingsUnreadable = true;
-  if (epoch === keptEpoch) keepAnswer(petId, row, asked);
+  if (epoch === keptEpoch) take(petId, row, asked);
   return row;
 }
 
@@ -988,7 +996,7 @@ function keepRow(petId: string, row: SignalCacheRow | null, asked: number): bool
     keep(petId, { row: kept, lastWord: kept === null });
     return true;
   }
-  // Asked before "no row" landed, it may be the very row the server deleted. So is the build it said
+  // Asked before "no row" landed, it may be the very row that is gone. So is the build it said
   // was gone, whenever that was asked for.
   const gone = row.generatedAt !== null && row.generatedAt === goneBuild.get(petId);
   const lastWord = askedAfter(emptyAt) && askedAfter(openAt) && !gone;
@@ -1058,6 +1066,38 @@ function askAgain(petId: string): void {
     if (questions.get(petId) === asked) questions.delete(petId);
     console.warn('[signal] could not settle which Signal is the latest:', e);
   });
+}
+
+/**
+ * What a read made because a rebuild FAILED may change (CUL-3534): it only adds. This phone still owes
+ * the pet a rebuild that will not run until the next open, so the saved row may lack what this phone
+ * just logged. Taken whole it could take a warning down, or put a calm line up, with nothing on its way
+ * to correct it. So its warnings go beside the row in hand, a warning both hold keeps the form that asks
+ * for more, and the result is not the server's last word. The next ordinary read takes the server's row
+ * whole. With nothing to add, nothing changes.
+ */
+function addWarnings(petId: string, row: SignalCacheRow | null): void {
+  if (row === null) return;
+  const kept = lastAnsweredRows.get(petId)?.row ?? null;
+  if (kept === null) {
+    if (!holdsWarning(row)) return;
+    sentRows.set(petId, row);
+    landedAt.set(petId, readsAsked);
+    openAt.set(petId, readsAsked);
+    keep(petId, { row, lastWord: false });
+    return;
+  }
+  // A card said word for word already is not news, whichever build says it.
+  const said = new Set(kept.findings.map((f) => JSON.stringify(f.finding)));
+  const fresh = row.findings.filter((f) => !said.has(JSON.stringify(f.finding)));
+  const beside = withWarningsBeside(kept, { ...row, findings: fresh }, false);
+  const lost = row.findingsUnreadable === true && kept.findingsUnreadable !== true;
+  if (beside === kept && !lost) return;
+  // Record stops drawing a row at its expiry, and what was added is as fresh as the build it came from.
+  const expiresAt = Date.parse(kept.expiresAt) > Date.parse(row.expiresAt) ? kept.expiresAt : row.expiresAt;
+  landedAt.set(petId, readsAsked);
+  openAt.set(petId, readsAsked);
+  keep(petId, { row: { ...beside, expiresAt, ...(lost ? { findingsUnreadable: true as const } : {}) }, lastWord: false });
 }
 
 function keep(petId: string, next: SignalInHand): void {
@@ -1228,18 +1268,20 @@ export function regenerateSignal(
 // ── One regen at a time, per pet (CUL-642) ────────────────────────────────────
 // The debounce collapses rapid triggers, but `clearTimeout` can only cancel a
 // timer that has not FIRED yet. Once it has, a fresh trigger schedules a SECOND,
-// independent regen beside the first — and `generate-signal` writes the cache with
-// a plain delete-then-insert and no version guard, so whichever invocation reaches
-// the server last wins. On the delete path that is the whole defect back again:
-// a removal at t=5.001s (or any History Remove, which is untethered from the card's
-// dwell entirely) leaves a regen already in flight over a record that still holds
-// the removed event, and if that one settles last it re-caches the stale finding
-// with a fresh 24h TTL. The re-arm alone closes only the sub-case where the
+// independent regen beside the first. When this was written `generate-signal` saved with
+// a delete then an insert, so whichever reached the server last won: a removal at
+// t=5.001s (or any History Remove, which is untethered from the card's dwell entirely)
+// left a regen in flight over a record that still held the removed event, and if that one
+// settled last it re-cached the stale finding with a fresh 24h TTL. Since CUL-3500 the
+// save is one step and a build that started earlier never replaces a later one
+// (`save_ai_signal`), so the server holds that order itself. This still keeps one phone
+// from racing itself: two at once would cost a build that is dropped and answered as an
+// error (409), which settles nothing. The re-arm alone closes only the sub-case where the
 // reversal beats its own log's timer, which is the example the issue happens to
 // name — not the general case. (code-reviewer, CUL-642; reproduced with a slow
 // first invoke and a fast second.)
 //
-// So the LAST regen to settle is made the FRESHEST one, by refusing to run two at
+// So the LAST regen to settle is the FRESHEST one, by refusing to run two at
 // once for a pet. Same shape as `serializeQueuePush` (lib/sync.ts, CUL-622) and the
 // same four rules, which are load-bearing there for reasons that hold here too:
 //
@@ -1332,7 +1374,18 @@ export async function readSignalRecordGaps(): Promise<{ unsentRows: boolean; ref
   }
 }
 
+/** A rebuild that saved nothing: the saved row may still be another build's, with a warning this phone
+ *  has not read (CUL-3534). No tick and no rebuild key, so it can start no build, and the rebuild stays
+ *  owed. Not awaited: a read that hangs must not hold the pet's rebuild slot. */
+function readAfterFailedRegen(petId: string, epoch: number): void {
+  if (currentSignOutEpoch() !== epoch) return;
+  readSavedRow(petId, addWarnings).catch((e: unknown) => {
+    console.warn('[signal] could not read the saved Signal after a failed rebuild:', e);
+  });
+}
+
 async function runRegen(petId: string, reason: SignalRegenReason): Promise<{ error: string | null }> {
+  const epoch = currentSignOutEpoch();
   try {
     // CUL-2846: the rebuild this phone owes, captured BEFORE the flush, so everything it names
     // was written before this build was asked for. Only that token is settled on success; a
@@ -1372,9 +1425,12 @@ async function runRegen(petId: string, reason: SignalRegenReason): Promise<{ err
       // re-read it without waiting for a screen re-focus — closes the B-150 window
       // where a non-active pet's RESOLVED finding lingered on the banner.
       useSyncStore.getState().bumpSignalTick();
+    } else {
+      readAfterFailedRegen(petId, epoch);
     }
     return { error: error ? error.message : null };
   } catch (e) {
+    readAfterFailedRegen(petId, epoch);
     return { error: e instanceof Error ? e.message : String(e) };
   }
 }

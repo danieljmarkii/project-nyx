@@ -63,13 +63,11 @@
 // has not FIRED. An Undo at t=5.001s — or any History/detail Remove, which is
 // untethered from the card's dwell entirely — leaves the log's regen already in
 // flight, and the re-arm then schedules a SECOND one beside it rather than replacing
-// it. `generate-signal` writes the cache with a plain delete-then-insert and no
-// version guard, so whichever invocation reaches the server last wins; if that is the
-// stale one, the removal has re-cached the very finding it was meant to clear and
-// renewed its 24h TTL. So the ordering is enforced where it can actually be enforced,
-// in `lib/signal.ts`'s per-pet regen serializer (`serializeRegen`) — the last regen to
-// settle is made the freshest one. This header names only the debounce; that module
-// owns the rest.
+// it. Two things keep the stale one from winning. The server saves one Signal per pet, and
+// a build that started earlier never replaces a later one (`save_ai_signal`, CUL-3500).
+// And `lib/signal.ts`'s per-pet serializer (`serializeRegen`) runs one regen at a time from
+// this phone, so the one after the removal starts last. A rebuild told that nothing of its
+// own was saved stays owed. This header names only the debounce; those own the rest.
 //
 // ORDERING WITHIN ONE REGEN. `regenerateSignal` awaits `syncPendingEvents()` before
 // it invokes the function, so the tombstone push is ATTEMPTED first — which is a
