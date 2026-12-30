@@ -817,7 +817,7 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
             ? DEFERENTIAL_ASK.inline
             : FLOOR_ASK.inline
           : 'worth a word with your vet'
-  return `An earlier read of ${petName}'s record, on ${onsetDay(carriedFromIso)}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
+  return `An earlier read of ${petName}'s record, on ${onsetDay(carriedFromIso)}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.${f.type === 'incident_red_flag' ? laterCallTodayClause(f) : ''}`
 }
 
 const known = (map: object, k: unknown): boolean => typeof k === 'string' && Object.prototype.hasOwnProperty.call(map, k)

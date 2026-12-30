@@ -2,7 +2,7 @@
 //
 // Random pets, through the real pipeline: a whole read writes a row, then three reads of only part of
 // the same record (each with newer entries) write the next ones. The phone's own scale is the judge
-// (`safetyAskLevel`, and a red flag's words by its call and its clock), at the moment of each later
+// (`safetyAskLevel`, and a red flag's place in the banner, `safetyLeadOrder`), at the moment of each later
 // run. Deterministic: the seed is the case number, so a red case can be run alone.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
@@ -10,7 +10,7 @@ import { EMPTY_CARE_RECORD } from '../supabase/functions/generate-signal/careSta
 import { runSignalPipeline, templatePayload, type SignalRows } from '../supabase/functions/generate-signal/pipeline';
 import { findingIdentity } from './findingIdentity';
 import type { SignalFinding } from './signal';
-import { incidentCallNowDated, intakeAllRefusedCallsToday, safetyAskLevel } from './signalCopy';
+import { intakeAllRefusedCallsToday, safetyAskLevel, safetyLeadOrder } from './signalCopy';
 
 type Row = Record<string, unknown>;
 type Entry = { finding: SignalFinding; text: string };
@@ -47,9 +47,11 @@ function record(r: Random, end: number) {
       event_id: `photo-${i}-${at}`, incident_type: vomit ? 'vomit' : 'diarrhea', status: 'completed', contents: null, bile_present: null,
       blood_present: vomit && blood === 'yes' ? 'fresh_red' : 'no', stool_blood_present: vomit ? null : blood, foreign_material_present: r.chance(0.2) ? 'yes' : 'no',
       recommendation: call === 'logged' ? 'monitor' : 'worth_a_call', tier: call, engine_flags: call === null ? [] : ['engines_v3_en3'],
-      updated_at: iso(Math.min(end, at + r.int(30) * HOUR)), call_said_at: null, events: { occurred_at: iso(at) },
+      updated_at: iso(Math.min(end, at + r.int(30) * HOUR)), call_said_at: null as string | null, events: { occurred_at: iso(at) },
     };
   });
+  // Most records carry the row's own stamp (099): said at its event or later, whatever wrote the row since.
+  if (r.chance(0.8)) for (const p of photos) if (p.tier === 'call_now' || p.tier === 'call_today') p.call_said_at = p.updated_at;
   const symptoms: Row[] = r.chance(0.5) ? Array.from({ length: r.int(16) }, (_, i) => ({ id: `s-${i}`, event_type: r.pick(['vomit', 'vomit', 'itch', 'cough']), occurred_at: iso(within(r.pick([7, 50]))), occurred_at_confidence: null, severity: null })) : [];
   const low = r.int(4);
   const meals: Row[] = r.chance(0.7) ? Array.from({ length: 28 }, (_, i) => ({
@@ -72,9 +74,13 @@ function run(species: 'cat' | 'dog', rec: ReturnType<typeof record>, nowMs: numb
   })).findings as unknown as Entry[];
 }
 
-/** How loud the ask is, by the phone: a call now, one a day old said with its date, then the lane's own scale. */
-const loud = (f: SignalFinding, nowMs: number): number =>
-  f.type === 'incident_red_flag' ? (f.tier !== 'call_now' ? 1 : incidentCallNowDated(f, nowMs) ? 2 : 3) : safetyAskLevel(f, nowMs);
+/** How loud the ask is, by the phone: a red flag's place in the banner (a live "now", then a live red
+ *  flag, then a "now" said with its date), and every other lane's own scale. */
+const loud = (f: SignalFinding, nowMs: number): number => (f.type === 'incident_red_flag' ? 1 - safetyLeadOrder(f, nowMs) : safetyAskLevel(f, nowMs));
+/** A "now" said after an earlier card's call today has the last word on it, as a whole read would say. */
+const supersedes = (a: SignalFinding, b: SignalFinding): boolean =>
+  a.type === 'incident_red_flag' && b.type === 'incident_red_flag' && a.tier === 'call_now' &&
+  Date.parse(a.tierReadIso ?? '') >= Math.max(...[b.tierReadIso, b.callTodaySaidIso, b.laterCallTodayIso, b.mostRecentFlaggedIso].map((x) => Date.parse(x ?? '') || 0));
 const warnings = (row: Entry[]) => row.filter((e) => e.finding.priorityClass === 'safety');
 const LANES = ['incident_red_flag', 'intake_decline', 'symptom_burden', 'symptom_worsening', 'symptom_chronicity', 'weight_loss'];
 
@@ -123,6 +129,10 @@ describe('part reads after a whole one', () => {
         }
         const was = loud(e.finding, at);
         if (was > 0) couldDrop[e.finding.type] = (couldDrop[e.finding.type] ?? 0) + 1;
+        // The words too: a "now" past its first day ranks under a live call today, and still may not go.
+        const calledNow = (f: SignalFinding) => f.type === 'incident_red_flag' && f.tier === 'call_now';
+        if (calledNow(e.finding) && !same.some((a) => calledNow(a.finding))) softer.push(`${seed}.${step} ${findingIdentity(e.finding)}: lost its "now": ${e.text}`);
+        if (same.some((a) => supersedes(a.finding, e.finding))) continue;
         if (Math.max(-1, ...same.map((a) => loud(a.finding, at))) < was) softer.push(`${seed}.${step} ${findingIdentity(e.finding)}: ${e.text} => ${same.map((a) => a.text).join(' | ')}`);
       }
       row = next;

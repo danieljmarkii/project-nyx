@@ -27,11 +27,11 @@ const meal = (at: string, rating: string, food = 'usual'): Row => ({
   id: `m-${at}`, occurred_at: at, occurred_at_confidence: null,
   meals: { food_item_id: food, intake_rating: rating, food_items: { primary_protein: 'chicken', proteins: ['chicken'], food_type: 'meal', format: 'wet', brand: 'Acme', product_name: food } },
 })
-interface Given { photos?: Row[]; meals?: Row[]; weights?: Row[]; species?: string; missed?: string[]; prior?: Saved | null; now?: number }
+interface Given { photos?: Row[]; meals?: Row[]; weights?: Row[]; species?: string; missed?: string[]; timezone?: string; prior?: Saved | null; now?: number }
 function run(g: Given): { row: Entry[]; saved: Saved; signalText: string } {
   const nowMs = g.now ?? NOW
   const p = templatePayload(runSignalPipeline({
-    rows: { pet: { name: 'Rex', species: g.species ?? 'cat' }, symptoms: [], meals: g.meals ?? [], activeTrials: [], arrangements: [], timezone: 'UTC', regimens: [], doseEvents: [], incidentAnalyses: g.photos ?? [] } as unknown as SignalRows,
+    rows: { pet: { name: 'Rex', species: g.species ?? 'cat' }, symptoms: [], meals: g.meals ?? [], activeTrials: [], arrangements: [], timezone: g.timezone ?? 'UTC', regimens: [], doseEvents: [], incidentAnalyses: g.photos ?? [] } as unknown as SignalRows,
     incompletePulls: g.missed ?? [],
     prior: g.prior ? { ...g.prior, engineFlags: { on: [], readOk: true } } : null,
     priorReadFailed: false, nowMs, engineFlags: { on: ['engines_v3_en8'], readOk: true }, careRecord: EMPTY_CARE_RECORD, careContextFacts: null,
@@ -117,6 +117,63 @@ Deno.test('CUL-3567 photo: an older "now" does not stand in for a fresher one th
   assertEquals([f.tier, f.tierIso, f.tierReadIso], ['call_now', DEC(29, 8), DEC(29, 8)])
 })
 
+Deno.test('CUL-3567 photo: a call today said after the held "now", on an older event, is still said', () => {
+  const said = (p: Row, at: string): Row => ({ ...p, updated_at: at, call_said_at: at })
+  const now = said(photo(DEC(28), 'call_now'), DEC(28))
+  const today = said(photo(DEC(27), 'call_today'), DEC(30, 10))
+  const words = `The read of Rex's vomit on December 28 says to call your vet now. A later read, on December 30, says to call your vet today. ${NOTE}`
+  assertStrictEquals(only(run({ photos: [now, today] })).text, words)
+  const before = run({ photos: [now], now: THEN })
+  assertStrictEquals(only(run({ photos: [today], missed: PART, prior: before.saved })).text, words)
+})
+
+Deno.test('CUL-3567 photo: a call today the read missed is said under an older "now" it reached', () => {
+  // The phone puts a dated "now" under a live red flag, so the old call alone would ask for less.
+  const old = photo(DEC(18), 'call_now')
+  for (const call of ['call_today', null] as const) {
+    const before = run({ photos: [photo(DEC(29, 8), call, { blood: true })], missed: PART, now: THEN })
+    assertStrictEquals(
+      only(run({ photos: [old], missed: PART, prior: before.saved })).text,
+      `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 29. A read on December 18 says to call your vet now. A later read, on December 29, says to call your vet today. ${NOTE}`,
+    )
+    // Reached and cleared by the owner, it is not said again.
+    const cleared = run({ photos: [old, photo(DEC(29, 8), 'logged')], missed: PART, prior: before.saved })
+    assertStrictEquals(only(cleared).text, `The read of Rex's vomit on December 18 says to call your vet now. ${NOTE}`)
+  }
+})
+
+Deno.test('CUL-3567 photo: a damaged "now" does not give way to an older one', () => {
+  const before = only(run({ photos: [photo(DEC(29, 8), 'call_now', { blood: true })], now: THEN })).finding
+  for (const lost of ['tierIso', 'mostRecentFlaggedIso', 'tierReadIso']) {
+    const r = run({ photos: [photo(DEC(18), 'call_now')], missed: PART, prior: { findings: [{ rank: 0, text: '', finding: { ...before, [lost]: undefined } }], generatedAt: DEC(29) } })
+    const f = only(r).finding
+    // With no said-at the phone never dates it, so it goes on saying "now".
+    assertEquals([lost, f.tier, f.tierReadIso], [lost, 'call_now', lost === 'tierReadIso' ? undefined : before.tierReadIso])
+  }
+})
+
+Deno.test('CUL-3567 photo: blood on a photo the read missed is still named under a newer "now"', () => {
+  const before = run({ photos: [photo(DEC(28), 'call_now', { blood: true })], now: THEN })
+  assertStrictEquals(
+    only(run({ photos: [photo(DEC(30), 'call_now')], missed: PART, prior: before.saved })).text,
+    `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 28. A read on December 30 says to call your vet now. ${NOTE}`,
+  )
+})
+
+Deno.test("CUL-3567 photo: every held day is the owner's own, and the count takes in the photo the read missed", () => {
+  // 03:00 UTC is the evening before in New York.
+  const timezone = 'America/New_York'
+  const said = (p: Row, at: string): Row => ({ ...p, updated_at: at, call_said_at: at })
+  const before = run({ photos: [photo(DEC(28, 3), 'call_now', { blood: true })], timezone, now: THEN })
+  const flagged = only(run({ photos: [photo(DEC(20, 3), null, { blood: true })], missed: PART, timezone, prior: before.saved }))
+  assertStrictEquals(flagged.text, `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 27 — call your vet now. ${NOTE}`)
+  assertStrictEquals(flagged.finding.flaggedIncidentCount, 2)
+  const calls = run({ photos: [photo(DEC(28, 3), 'call_now')], timezone, now: THEN })
+  const called = only(run({ photos: [said(photo(DEC(20, 3), 'call_today'), DEC(30, 3))], missed: PART, timezone, prior: calls.saved }))
+  assertStrictEquals(called.text, `The read of Rex's vomit on December 27 says to call your vet now. A later read, on December 29, says to call your vet today. ${NOTE}`)
+  assertStrictEquals(called.finding.flaggedIncidentCount, 2)
+})
+
 Deno.test('CUL-3567 photo: a stool call is never held on a vomit card', () => {
   const before = run({ photos: [photo(DEC(28), 'call_now', { stool: true })], now: THEN })
   const after = run({ photos: [photo(DEC(20), null, { blood: true })], missed: PART, prior: before.saved })
@@ -131,11 +188,12 @@ Deno.test('CUL-3567 photo: the owner taking the call back lowers it, once every 
   const cleared = [older, photo(DEC(28), 'logged')]
   const text = `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 20 — call your vet today. ${NOTE}`
   assertStrictEquals(only(run({ photos: cleared, missed: ['meals'], prior: before.saved })).text, text)
-  // With photo rows missing, another "now" may be among them, so it stands. The cleared blood does not come back.
-  assertStrictEquals(
-    only(run({ photos: cleared, missed: PART, prior: before.saved })).text,
-    `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 20. A read on December 28 says to call your vet now. ${NOTE}`,
-  )
+  // With photo rows missing, another "now" may be among them, so the ask stands, as an earlier read's: the
+  // December 28 read no longer says it, so no sentence here may put it there today.
+  const carried = "An earlier read of Rex's record, on December 29, showed a photo of vomiting showing possible blood — call your vet now. Part of the record didn't load for this update, so it hasn't been checked again yet."
+  assertStrictEquals(only(run({ photos: cleared, missed: PART, prior: before.saved })).text, carried)
+  // A call today said since then goes with it.
+  assertStrictEquals(only(run({ photos: [...cleared, photo(DEC(30), 'call_today')], missed: PART, prior: before.saved })).text, `${carried} A later read, on December 30, says to call your vet today.`)
   // Not read back at all is not an answer, though every photo row loaded.
   assertStrictEquals(only(run({ photos: [older], missed: ['unsent'], prior: before.saved })).finding.tier, 'call_now')
 })
@@ -160,7 +218,8 @@ Deno.test('CUL-3567 photo: a held card that is then carried lets the call go on 
   const held = run({ photos: [blood(day10)], missed: PART, now: day10, prior: run({ photos: [photo(DEC(28), 'call_now')], now: THEN }).saved })
   const carriedAt = (day: number) => only(run({ missed: PART, now: THEN + day * DAY, prior: held.saved }))
   const said = (what: string, ask: string) => `An earlier read of Rex's record, on January 8, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
-  assertStrictEquals(carriedAt(11).text, said('a photo of vomiting showing possible blood and a vomit read that called for your vet', 'call your vet now'))
+  // The blood photo came after the "now", so it keeps its own dated call.
+  assertStrictEquals(carriedAt(11).text, `${said('a photo of vomiting showing possible blood and a vomit read that called for your vet', 'call your vet now')} A later read, on January 7, says to call your vet today.`)
   assertStrictEquals(carriedAt(15).text, said('a photo of vomiting showing possible blood', 'call your vet today'))
   assertStrictEquals(carriedAt(24).finding.carriedFrom, held.saved.generatedAt)
 })

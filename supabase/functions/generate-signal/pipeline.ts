@@ -90,6 +90,7 @@ import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposi
 import { stampAskSince } from './askSince.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
+import { dayKeyFromIndex, localDayIndex } from '../../../lib/utils.ts'
 import { isTieredRow, tierDisplayOf, TIER_WORDS } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
@@ -922,6 +923,7 @@ export function runSignalPipeline(
     photos: incidentAnalyses,
     photosWhole: !args.incompletePulls.includes('incidentAnalyses'),
     bowlsWhole: !args.incompletePulls.includes('arrangements'),
+    timezone,
   }
   const held = decoratedWithOnsets.flatMap((r, i) => {
     if (!readIncomplete) return [{ rank: r.rank, finding: strippedFindings[i] }]
@@ -1021,8 +1023,7 @@ export function runSignalPipeline(
   const carried: CachedFinding[] = readIncomplete
     ? stampAskSince(carryPriorSafety(priorSafety, stamped.map((r) => r.finding), petName, carriedInstead).map((c) => ({
       ...c,
-      // A card carried in a detected one's place was seen by this read, so it keeps the answer state too.
-      finding: carriedInstead.has(safetyKey(c.finding)) ? withCarry(withLatch(c.finding)) : withLatch(c.finding),
+      finding: withLatch(c.finding),
     })), priorRowFindings, nowMs)
     : []
   // CUL-3463: a carried weight warning stands alone. "One reading so far" beside it would read as
@@ -1479,8 +1480,8 @@ interface HeldCall {
   own: Record<string, unknown>
 }
 
-/** How many earlier calls one card can hold. Each held one is louder than the last, so an engine row
- *  holds one or two; the bound is for a row somebody else wrote. */
+/** How many earlier forms one card can hold. An engine row holds a few; the bound is for a row somebody
+ *  else wrote, whose deeper forms then take the card's own date. */
 const MAX_HELD_CALLS = 8
 
 const photoCall = (f: object): Record<string, unknown> => {
@@ -1511,42 +1512,79 @@ interface Reached {
   photos: readonly IncidentAnalysisInput[]
   photosWhole: boolean
   bowlsWhole: boolean
+  timezone: string | undefined
+}
+
+type Said = { iso: unknown; day?: string }
+const latestOf = (xs: readonly Said[]): Said | undefined =>
+  xs.filter((x) => Number.isFinite(storedInstant(x.iso))).sort((a, b) => storedInstant(b.iso) - storedInstant(a.iso))[0]
+
+/** When a card's own "now" was said. With no said-at the phone never dates it, so it is the latest. */
+const nowSaidMs = (c: PhotoCard): number => (Number.isFinite(storedInstant(c.tierReadIso)) ? storedInstant(c.tierReadIso) : Infinity)
+
+/** The card's own call today: its event and when it was said. A flagged photo with no tier asks for
+ *  the same (`incidentRedFlagAsk`). Null on a card that says now. */
+function callTodayOf(c: PhotoCard): { event: Said; said: unknown } | null {
+  if (c.tier === 'call_now') return null
+  if (c.tier === 'call_today') return { event: { iso: c.tierIso, day: c.tierLocalDay }, said: c.tierReadIso ?? c.tierIso }
+  return { event: { iso: c.mostRecentFlaggedIso, day: c.mostRecentFlaggedLocalDay }, said: c.mostRecentFlaggedIso }
+}
+
+/** The calls today that came after a "now", as its dated clause says them: later by the event, or said
+ *  later on an older one, which is dated by when it was said (`oneRedFlag`, lib/signalKept.ts). */
+function callsTodayAfter(cards: readonly PhotoCard[], eventMs: number, saidMs: number, timezone: string | undefined): Said[] {
+  return cards.flatMap((c) => {
+    const kept: Said = { iso: c.laterCallTodayIso, day: c.laterCallTodayLocalDay }
+    const own = callTodayOf(c)
+    if (own === null) return storedInstant(kept.iso) > Math.min(eventMs, saidMs) ? [kept] : []
+    if (storedInstant(own.event.iso) > eventMs) return [own.event]
+    const ms = storedInstant(own.said)
+    return ms > saidMs ? [{ iso: own.said, day: timezone === undefined ? undefined : dayKeyFromIndex(localDayIndex(ms, timezone)) }] : []
+  })
 }
 
 /**
- * This run's red flag card with an earlier card's "call now" held on it, or null when that call has no
- * readable date and so cannot be said here. The card comes back as it was when the call adds nothing,
- * and when the owner took it back: every photo row loaded, and the read that said it no longer does.
+ * This run's red flag card joined with an earlier one, when either says "call now": the "now" said last
+ * leads, and what the other card asked for comes with it from any read this run did not reach. The card
+ * comes back as it was when the earlier one adds nothing, and when the owner took the call back: every
+ * photo row loaded, and the read that said it no longer does.
+ *
+ * `carry` when the earlier "now" cannot honestly be said on this card: it has no readable date, or its
+ * read was reached and no longer says so while other photo rows are missing. That card is then carried
+ * in this one's place, as an earlier read's, with this run's later call today beside it.
  */
-function holdPhotoCall(f: PhotoCard, prior: PhotoCard, fromIso: string, reached: Reached): PhotoCard | null {
-  if (prior.tier !== 'call_now') return f
+function holdPhotoCall(f: PhotoCard, p: PriorSafetyEntry, ask: { finding: Finding; fromIso: string }, reached: Reached): PhotoCard | { carry: PriorSafetyEntry } {
+  const prior = ask.finding as PhotoCard
+  if (prior.tier !== 'call_now' && f.tier !== 'call_now') return f
   const at = (iso: unknown) => reached.photos.filter((a) => incidentCategory(a.incidentType) === f.incidentType && Date.parse(a.occurredAt) === storedInstant(iso))
-  const calledAgain = at(prior.tierIso)
-  if (reached.photosWhole && calledAgain.length > 0 && calledAgain.every((a) => a.call !== 'call_now')) return f
-  const dated = Number.isFinite(storedInstant(prior.tierIso)) && (prior.flags.length === 0 || Number.isFinite(storedInstant(prior.mostRecentFlaggedIso)))
-  if (!dated) return f.tier === 'call_now' ? f : null
+  const priorSaidMs = nowSaidMs(prior)
+  if (prior.tier === 'call_now') {
+    const again = at(prior.tierIso)
+    const lowered = again.length > 0 && again.every((a) => a.call !== 'call_now')
+    if (lowered && reached.photosWhole) return f
+    const dated = Number.isFinite(storedInstant(prior.tierIso)) && (prior.flags.length === 0 || Number.isFinite(storedInstant(prior.mostRecentFlaggedIso)))
+    if (lowered || !dated) {
+      // This run's own "now" stands when it was said last. An older one the phone would say with its date.
+      if (f.tier === 'call_now' && nowSaidMs(f) >= priorSaidMs) return f
+      const sinceMs = Date.parse(p.carriedFromIso)
+      const later = latestOf([...callsTodayAfter([f], sinceMs, sinceMs, reached.timezone), { iso: prior.laterCallTodayIso, day: prior.laterCallTodayLocalDay }])
+      return { carry: later === undefined ? p : { ...p, finding: { ...p.finding, laterCallTodayIso: later.iso, laterCallTodayLocalDay: later.day } as Finding } }
+    }
+  }
 
-  // The most recently said "now" leads. One with no said-at is never dated by the phone, so it is the latest.
-  const saidMs = (c: PhotoCard) => (Number.isFinite(storedInstant(c.tierReadIso)) ? storedInstant(c.tierReadIso) : Infinity)
-  const lead = f.tier === 'call_now' && saidMs(f) >= saidMs(prior) ? f : prior
-  const latest = <T extends { iso?: unknown }>(xs: readonly T[]): T | undefined =>
-    xs.filter((x) => Number.isFinite(storedInstant(x.iso))).sort((a, b) => storedInstant(b.iso) - storedInstant(a.iso))[0]
-  // A call today after the leading call is its own dated clause, by the event's order, as detection says it.
-  const later = latest([
-    { iso: prior.laterCallTodayIso, day: prior.laterCallTodayLocalDay },
-    { iso: f.laterCallTodayIso, day: f.laterCallTodayLocalDay },
-    ...(f.tier === 'call_today' ? [{ iso: f.tierIso, day: f.tierLocalDay }] : []),
-  ].filter((x) => storedInstant(x.iso) > storedInstant(lead.tierIso)))
-  const todaySaid = latest([prior.callTodaySaidIso, f.callTodaySaidIso, f.tier === 'call_today' ? f.tierReadIso ?? f.tierIso : undefined].map((iso) => ({ iso })))
+  // A photo this run did reach speaks for itself, so blood or a call the owner cleared does not come back.
+  const unreached = (iso: unknown) => at(iso).length === 0
+  const lead = f.tier === 'call_now' && (prior.tier !== 'call_now' || nowSaidMs(f) >= priorSaidMs) ? f : prior
+  const todayOfPrior = callTodayOf(prior)
+  const asking = [f, ...(todayOfPrior === null || unreached(todayOfPrior.event.iso) ? [prior] : [])]
+  const later = latestOf(callsTodayAfter(asking, storedInstant(lead.tierIso), nowSaidMs(lead), reached.timezone))
+  const todaySaid = latestOf(asking.flatMap((c) => [{ iso: c.callTodaySaidIso }, { iso: callTodayOf(c)?.said }]))
 
-  // A flagged photo this run did not reach is still named and still dates the card. One it did reach
-  // speaks for itself, so blood the owner cleared does not come back.
-  const unreachedPhoto = lead === prior && prior.flags.length > 0 && at(prior.mostRecentFlaggedIso).length === 0
   const count = (c: PhotoCard) => (Number.isFinite(c.flaggedIncidentCount) ? c.flaggedIncidentCount : 1)
-  const flagged = [...(unreachedPhoto ? [prior] : []), ...(f.flags.length > 0 ? [f] : [])]
-  const photo = latest(flagged.map((c) => ({ iso: c.mostRecentFlaggedIso, day: c.mostRecentFlaggedLocalDay })))
+  const flagged = [...(prior.flags.length > 0 && unreached(prior.mostRecentFlaggedIso) ? [prior] : []), ...(f.flags.length > 0 ? [f] : [])]
+  const photo = latestOf(flagged.map((c) => ({ iso: c.mostRecentFlaggedIso, day: c.mostRecentFlaggedLocalDay })))
   const flags = flagged.length === 0
-    ? { flags: [], callOnly: true, mostRecentFlaggedIso: lead.tierIso, mostRecentFlaggedLocalDay: lead.tierLocalDay, flaggedIncidentCount: count(f) + (lead === prior && calledAgain.length === 0 ? 1 : 0) }
+    ? { flags: [], callOnly: true, mostRecentFlaggedIso: lead.tierIso, mostRecentFlaggedLocalDay: lead.tierLocalDay, flaggedIncidentCount: count(f) + (lead === prior && unreached(prior.tierIso) ? 1 : 0) }
     : {
       flags: (['blood', 'foreign_material'] as const).filter((k) => flagged.some((c) => c.flags.includes(k))),
       mostRecentFlaggedIso: photo?.iso,
@@ -1558,17 +1596,15 @@ function holdPhotoCall(f: PhotoCard, prior: PhotoCard, fromIso: string, reached:
     tier: 'call_now',
     tierIso: lead.tierIso,
     tierLocalDay: lead.tierLocalDay,
-    tierReadIso: Number.isFinite(saidMs(lead)) ? lead.tierReadIso : undefined,
+    tierReadIso: Number.isFinite(nowSaidMs(lead)) ? lead.tierReadIso : undefined,
     laterCallTodayIso: later?.iso,
     laterCallTodayLocalDay: later?.day,
     callTodaySaidIso: todaySaid?.iso,
   })
   const own = photoCall(f)
   if (PHOTO_CALL_FIELDS.every((k) => JSON.stringify(call[k]) === JSON.stringify(own[k]))) return f
-  return { ...withoutPhotoCall(f), ...call, heldCall: { from: fromIso, own } } as unknown as PhotoCard
+  return { ...withoutPhotoCall(f), ...call, heldCall: { from: ask.fromIso, own } } as unknown as PhotoCard
 }
-
-const WEIGHT_TIER_RANK: Record<string, number> = { soft: 0, firm: 1 }
 
 /**
  * Whether this run's weight or eating card asks for less than the earlier one. Those sentences state
@@ -1582,7 +1618,7 @@ const WEIGHT_TIER_RANK: Record<string, number> = { soft: 0, firm: 1 }
  */
 function asksForLess(f: Finding, p: PriorSafetyEntry, bowlsWhole: boolean, nowMs: number): boolean {
   const prior = p.finding
-  if (f.type === 'weight_loss' && prior.type === 'weight_loss') return WEIGHT_TIER_RANK[prior.tier] > WEIGHT_TIER_RANK[f.tier]
+  if (f.type === 'weight_loss' && prior.type === 'weight_loss') return TIER_RANK[prior.tier] > TIER_RANK[f.tier]
   if (f.type !== 'intake_decline' || prior.type !== 'intake_decline') return false
   return intakeFloorAt(prior, bowlsWhole ? Date.parse(p.carriedFromIso) : nowMs) && !intakeFloorAt(f, nowMs)
 }
@@ -1595,16 +1631,18 @@ function asksForLess(f: Finding, p: PriorSafetyEntry, bowlsWhole: boolean, nowMs
 function holdPriorAsk(f: Finding, prior: readonly PriorSafetyEntry[], reached: Reached, nowMs: number): { finding: Finding } | { carry: PriorSafetyEntry } {
   const same = prior.filter((p) => safetyKey(p.finding) === safetyKey(f))
   if (f.type === 'incident_red_flag') {
+    const asks = same.flatMap((p) => p.asks.map((ask) => ({ p, ask })))
     let card: PhotoCard = f
-    let undated: PriorSafetyEntry | null = null
-    for (const p of same) {
-      for (const ask of p.asks) {
-        const kept = holdPhotoCall(card, ask.finding as PhotoCard, ask.fromIso, reached)
-        if (kept === null) undated ??= p
-        else card = kept
-      }
+    for (const { p, ask } of asks) {
+      const joined = holdPhotoCall(card, p, ask, reached)
+      if (!('carry' in joined)) card = joined
     }
-    return undated !== null && card.tier !== 'call_now' ? { carry: undated } : { finding: card }
+    // Asked again of the finished card: a call it now holds can stand for one that could not be held.
+    for (const { p, ask } of asks) {
+      const joined = holdPhotoCall(card, p, ask, reached)
+      if ('carry' in joined) return joined
+    }
+    return { finding: card }
   }
   const louder = same.find((p) => asksForLess(f, p, reached.bowlsWhole, nowMs))
   if (louder === undefined) return { finding: holdPriorTier(f, prior) }
