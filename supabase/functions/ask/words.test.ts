@@ -372,21 +372,18 @@ Deno.test('CUL-3511 — one model request, and a reply its output limit cut off 
     assert.equal((await run('max_tokens', block, false)).detail, `${text}… ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
     assert.equal((await run('tool_use', block, true)).detail, text)
   }
-  // Adversarial pass 1: "12 times" cut to "1" is a smaller count than the record's.
-  for (const block of [{ name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}He vomited 1` } }, { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}He vomited 1` } }]) {
-    assert.equal((await run('max_tokens', block, true)).detail, `${filler}He vomited… ${CUT_OFF_LINE}`)
+  // Stopped on a number, which may be half of one ("12" cut to "1"): failed, never shown and never edited.
+  const again = buildDeflection('llm_unavailable', 'Biscuit').detail
+  for (const end of ['He vomited 1', 'He finished 0 of 14', 'Since the visit he has vomited on 0 of', 'He vomited six']) {
+    for (const block of [{ name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}${end}` } }, { name: 'provide_answer', input: { detail: 'He ate.', headline: end } }, { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}${end}` } }]) {
+      assert.equal((await run('max_tokens', block, true)).detail, again, end)
+    }
   }
-  const top = await run('max_tokens', { name: 'provide_answer', input: { headline: 'He vomited 1' } }, true)
-  assert.deepEqual([top.headline, top.detail], ['He vomited…', CUT_OFF_LINE])
   // Refused by another screen, or nothing arrived: a failed reply, so the owner is told to try again.
   for (const input of [{ headline: 'Here is his week.', detail: `${filler}He is fine and` }, {}]) {
     assert.equal((await run('max_tokens', { name: 'provide_answer', input }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail)
   }
   // Adversarial pass 2: the screens read the reply as it was written.
-  for (const end of ['Since the visit he has vomited on 0 of 14', 'Since the visit he has vomited on 0 of 1']) {
-    assert.equal((await run('max_tokens', { name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}${end}` } }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail, end)
-    assert.equal((await run('max_tokens', { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}${end}` } }, true)).detail, buildDeflection('ambiguous', 'Biscuit').detail, end)
-  }
   for (const denial of ['There is no note', 'You did not write anything']) {
     assert.equal((await run('max_tokens', { name: 'provide_answer', input: { headline: 'Here is his week.', detail: `He vomited on Dec 28. ${denial}` } }, false)).detail, `He vomited on Dec 28. ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
     assert.equal((await run('max_tokens', { name: 'decline', input: { reason: 'ambiguous', clarifier: `He vomited on Dec 28. ${denial}` } }, false)).detail, `He vomited on Dec 28. ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
@@ -394,8 +391,6 @@ Deno.test('CUL-3511 — one model request, and a reply its output limit cut off 
   // Only the field being written is tidied, whichever it was.
   const chips = await run('max_tokens', { name: 'provide_answer', input: { headline: 'Here is his week.', detail: 'He has not eaten since Dec 28.', followups: ['When'] } }, true)
   assert.equal(chips.detail, `He has not eaten since Dec 28. ${CUT_OFF_LINE}`)
-  const late = await run('max_tokens', { name: 'provide_answer', input: { detail: 'He has not eaten since Dec 28.', headline: 'He vomited 1' } }, true)
-  assert.deepEqual([late.headline, late.detail], ['He vomited…', `He has not eaten since Dec 28. ${CUT_OFF_LINE}`])
   assert.equal((await run('max_tokens', { name: 'decline', input: {} }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail)
   // The app's own question was not cut off.
   assert.equal((await run('max_tokens', { name: 'decline', input: { reason: 'ambiguous' } }, true)).detail, buildDeflection('ambiguous', 'Biscuit').detail)

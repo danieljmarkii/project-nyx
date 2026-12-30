@@ -1482,26 +1482,30 @@ export function trimLongDetail(headline: string, detail: string): string {
 /** Said under a reply the model's output limit cut off: its missing end may have held a warning. */
 export const CUT_OFF_LINE = 'This answer was cut off, so part of it may be missing.'
 
-// A number at the very end may be half of one: "12 times" cut to "1", 4.6 to "4.", "sixteen" to "six". With
-// it goes the first half of its ratio, so no "0 of" is left standing.
-const CUT_NUMBER_RE =
-  /(?:[\s(~$#+-]*\d[\d.,:/-]*(?:\s+(?:out\s+)?of)?)*(?:[\s(~$#+-]*\d[\d.,:/-]*(?:\s+(?:out(?:\s+of)?|of))?|\s+(?:four|six|seven|eight|nine|(?:twen|thir|for|fif|six|seven|eigh|nine)ty))$/i
-
-/** Tidies the end of a field that was being written when the reply was cut off: `text` is what the screens
- *  left of it, `wrote` the field as the model wrote it. If its unfinished end was screened out there is
- *  nothing to tidy. A number at the end goes; every other word stays, since it may be the sign; and "…" marks
- *  the sentence as unfinished. Call it AFTER the screens and screen the result again: a zero or a denial
- *  is known by the very end this changes (CUL-3511, adversarial pass 2). */
-export function closeCutOffText(text: string, wrote: string): string {
-  const end = wrote.trim().split(/(?<=[.?!])\s+/).at(-1) ?? ''
-  if (end === '' || !text.endsWith(end)) return text
-  const t = text.replace(CUT_NUMBER_RE, '').trim()
-  return t === '' || /[.?!]["'”’)]*$/.test(t) ? t : `${t.replace(/[\s,;:]+$/, '')}…`
-}
+// A reply that stops on a number may hold half of it: "12 times" cut to "1", "sixteen" to "six", "0 of" with
+// no whole. Two simple ends, no repeats inside repeats: a list of dates once hung a cleverer pattern.
+const ENDS_ON_NUMBER_RE = /(?:\d[.,:/-]?|\d (?:of|out|out of)|\b(?:four|six|seven|eight|nine|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))$/i
 
 /** The field the model was writing when it stopped: they arrive in the order they were written. */
-export function lastFieldWritten(input: Record<string, unknown> | undefined): string | null {
-  return Object.keys(input ?? {}).at(-1) ?? null
+function lastWritten(input: Record<string, unknown> | undefined): { field: string; text: string } | null {
+  const last = Object.entries(input ?? {}).at(-1)
+  return last && typeof last[1] === 'string' ? { field: last[0], text: last[1].trim() } : null
+}
+
+/** A cut-off reply that stopped on a number is a failed one. The number is never edited out: "finished 0
+ *  of 14" without it says he ate (CUL-3511, the second look). */
+export function stoppedOnNumber(input: Record<string, unknown> | undefined): boolean {
+  const last = lastWritten(input)
+  return last !== null && ['headline', 'detail', 'clarifier'].includes(last.field) && ENDS_ON_NUMBER_RE.test(last.text)
+}
+
+/** Marks a sentence the cut left unfinished with "…". Every word stays, since it may be the sign. Call it
+ *  AFTER the screens, which know a denial by its end; one they took out leaves nothing to mark. */
+export function markUnfinished(field: string, text: string, input: Record<string, unknown> | undefined): string {
+  const last = lastWritten(input)
+  if (last?.field !== field || !/[^.?!"'”’)]$/.test(last.text)) return text
+  const end = last.text.split(/(?<=[.?!])\s+/).at(-1) ?? ''
+  return text.endsWith(end) ? `${text.replace(/[,;:]$/, '')}…` : text
 }
 
 // ── Numeral-subset machinery (D2/§5.4) ────────────────────────────────────────────

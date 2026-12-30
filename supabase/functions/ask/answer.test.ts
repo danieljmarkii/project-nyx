@@ -41,7 +41,8 @@ import {
   strayNumerals,
   validateAnswer,
   trimLongDetail,
-  closeCutOffText,
+  stoppedOnNumber,
+  markUnfinished,
   careNamesFrom,
   screenProvenanceZero,
   planPhotoRead,
@@ -176,19 +177,27 @@ Deno.test('trimLongDetail: cuts nothing it cannot read as an offer (CUL-3511)', 
   assert.equal(trimLongDetail('x'.repeat(700), only), 'I can show more meals.')
 })
 
-Deno.test('closeCutOffText: a number at the cut goes, every word stays (CUL-3511)', () => {
-  for (const [cut, out] of [
-    ['He vomited 1', 'He vomited…'], ['She weighs 4.', 'She weighs…'], ['It was at 10:', 'It was at…'], ['Logged on 12/1', 'Logged on…'], ['He vomited six', 'He vomited…'], ['He vomited twenty', 'He vomited…'],
-    ['He vomited on 0 of 14', 'He vomited on…'], ['He vomited on 0 of', 'He vomited on…'], ['He vomited on 0 out of', 'He vomited on…'], ['He vomited on 0 out of 1', 'He vomited on…'],
-    ['One of them had blood', 'One of them had blood…'], ['He has not eaten,', 'He has not eaten…'], ['Call your vet today.', 'Call your vet today.'], ['Which day?', 'Which day?'], ['1', ''], ['', ''],
-    ['He ate on Dec 3. He vomited 1', 'He ate on Dec 3. He vomited…'],
-  ]) assert.equal(closeCutOffText(cut, cut), out, cut)
+Deno.test('a cut-off reply: one that stops on a number fails, any other keeps every word (CUL-3511)', () => {
+  for (const text of ['He vomited 1', 'She weighs 4.', 'It was at 10:', 'Logged on 12/1', 'He vomited six', 'He ate 0', 'He finished 0 of 14', 'He finished 0 of', 'He finished 0 out of']) {
+    for (const field of ['headline', 'detail', 'clarifier']) assert.equal(stoppedOnNumber({ first: 'x', [field]: text }), true, text)
+    assert.equal(stoppedOnNumber({ detail: text, followups: [] }), false, 'finished before the cut')
+  }
+  for (const [text, out] of [
+    ['He finished 0 of 14 meals and', 'He finished 0 of 14 meals and…'], ['One of them had blood', 'One of them had blood…'], ['He has not eaten,', 'He has not eaten…'], ['Call your vet today.', 'Call your vet today.'], ['Which day?', 'Which day?'], ['', ''],
+  ]) {
+    assert.equal(stoppedOnNumber({ detail: text }), false, text)
+    assert.equal(markUnfinished('detail', text, { headline: 'h', detail: text }), out, text)
+    assert.equal(markUnfinished('detail', text, { detail: text, headline: 'h' }), text, 'another field was last')
+  }
   // The unfinished end was screened out, so what is left was finished.
-  assert.equal(closeCutOffText('He has not eaten since Dec 28.', 'He has not eaten since Dec 28. The note is'), 'He has not eaten since Dec 28.')
-  const slow = `${'1 of '.repeat(1500)}x`
-  const t0 = performance.now()
-  closeCutOffText(slow, slow)
-  assert.ok(performance.now() - t0 < 1000)
+  assert.equal(markUnfinished('detail', 'It was Dec 28.', { detail: 'It was Dec 28. The note is' }), 'It was Dec 28.')
+  // The second look: ten dates took 76 seconds.
+  for (const slow of ['12/16, '.repeat(800) + 'and', '2026-12-05, '.repeat(500) + 'and', '1'.repeat(6000) + 'x', '1 of '.repeat(1200) + 'x', ' '.repeat(6000) + 'x']) {
+    const t0 = performance.now()
+    stoppedOnNumber({ detail: slow })
+    markUnfinished('detail', slow, { detail: slow })
+    assert.ok(performance.now() - t0 < 500, slow.slice(0, 12))
+  }
 })
 
 Deno.test('validateAnswer: rejects an exclamation mark (nyx-voice)', () => {

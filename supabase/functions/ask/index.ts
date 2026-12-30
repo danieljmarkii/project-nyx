@@ -71,8 +71,8 @@ import {
   validateAnswer,
   trimLongDetail,
   CUT_OFF_LINE,
-  closeCutOffText,
-  lastFieldWritten,
+  stoppedOnNumber,
+  markUnfinished,
   careNamesFrom,
   screenProvenanceZero,
   collectNumerals,
@@ -405,12 +405,11 @@ export async function runAskLoop(
         const asked = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
         // CUL-3468: the same cut an answer gets. Nothing left means the app's own question is asked.
         const left = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : (asked?.trim() ?? null)
-        // Screened as written, and again once its end is tidied (buildDeflection).
-        const clarifier = asked !== null && left !== null && cutOff && lastFieldWritten(terminal.input) === 'clarifier' && screenedClarifier(left) !== null
-          ? closeCutOffText(left, asked)
-          : left
-        // Cut off before it said why: a failed reply, not a question the record can't answer.
-        const why = cutOff && typeof terminal.input?.reason !== 'string' ? 'llm_unavailable' : normalizeDeclineReason(reason)
+        // Marked only once it has passed, so the screens read it as it was written.
+        const clarifier = cutOff && left !== null && screenedClarifier(left) !== null ? markUnfinished('clarifier', left, terminal.input) : left
+        // Cut off before it said why, or on a number: a failed reply, not a question the record can't answer.
+        const failed = cutOff && (typeof terminal.input?.reason !== 'string' || stoppedOnNumber(terminal.input))
+        const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
         const declined = buildDeflection(why, petName, clarifier)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
@@ -575,25 +574,24 @@ function finalizeAnswer(
     if (!headlineOut && !detailOut) headlineOut = WORDS_UNREAD_HEADLINE
   }
   const care = careNamesFrom(captured, { ...ctx, question })
-  const judge = () => validateAnswer({ text: `${headlineOut} ${detailOut}`.trim(), allowedNumerals, mode, safety: sawSafetyFinding, care })
-  let verdict = judge()
-  // The reply as written must pass, and so must what the owner reads once its cut-off end is tidied.
-  if (cutOff && verdict.ok) {
-    const last = lastFieldWritten(input)
-    if (last === 'headline') headlineOut = closeCutOffText(headlineOut, headline)
-    if (last === 'detail') detailOut = closeCutOffText(detailOut, detail)
-    verdict = judge()
-  }
   const combined = `${headlineOut} ${detailOut}`.trim()
+  const verdict = validateAnswer({
+    text: combined,
+    allowedNumerals,
+    mode,
+    safety: sawSafetyFinding,
+    care,
+  })
+  const halfNumber = cutOff && stoppedOnNumber(input)
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
   // Once a visit was read the prose may only point at it: no run of a line's words (headline,
   // detail or a chip) and no wellness or absence word (adversarial pass 1, B1).
   // CUL-3032 pass 2, B1: once a visit was read, no model words reach the owner (visitHeadline
   // replaces them below), so the restate and wellness screens no longer gate the answer.
-  if (!verdict.ok && visitResults.length === 0) {
+  if ((!verdict.ok || halfNumber) && visitResults.length === 0) {
     // The reason CODE only: `unverified_number:<n>` carries a number the model wrote, which after a
     // visit read can be a value from the owner's notes (rls-privacy-reviewer, CUL-3032 blocking 1).
-    console.warn(`ask: answer failed validation (${verdict.ok ? 'ok' : verdict.reason.split(':')[0]}) — using deflection fallback`)
+    console.warn(`ask: answer failed validation (${verdict.ok ? 'cut_off' : verdict.reason.split(':')[0]}) — using deflection fallback`)
     // A failed model sentence never reaches the owner (never blank, never unguarded). Route to
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
@@ -604,6 +602,10 @@ function finalizeAnswer(
   }
 
   // After the gate, so the screens read the whole reply (CUL-3511).
+  if (cutOff) {
+    headlineOut = markUnfinished('headline', headlineOut, input)
+    detailOut = markUnfinished('detail', detailOut, input)
+  }
   detailOut = trimLongDetail(headlineOut, detailOut)
 
   // Server-built provenance + component from the FEATURED tool result (never model-authored
