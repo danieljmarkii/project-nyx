@@ -1215,7 +1215,8 @@ export function evidenceText(
     return '';
   }
   if (isWeightFinding(finding)) {
-    return `This compares ${petName}'s latest weigh-in with the highest one before it. It's a read of your logs, not a diagnosis.`;
+    // Never "latest": a warning stands beside a newer weigh-in until the weight is regained (CUL-3547).
+    return `This compares ${petName}'s lower weigh-in with the highest one before it. It's a read of your logs, not a diagnosis.`;
   }
   // I5 (PR-30s): on the two other intake cards the refused-then-vomited facts follow the card's own
   // reason, as a sentence of their own (empty when the cache carries none).

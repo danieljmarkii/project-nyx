@@ -961,7 +961,7 @@ export function keptEntries(snap: ReportSnapshot): KeptEntry[] {
     },
     {
       term: 'Weight',
-      text: 'Weights are the owner’s weigh-ins, at home or at the vet where marked, read as a trend and never as a diagnosis. Body condition is not assessed. A weight flag compares the latest reading with the highest in the year before it, which may come from a different scale.',
+      text: 'Weights are the owner’s weigh-ins, at home or at the vet where marked, read as a trend and never as a diagnosis. Body condition is not assessed. A weight flag compares the last reading that read low with the highest before it, which can be more than a year older and may come from a different scale.',
     },
     {
       term: 'Associations',

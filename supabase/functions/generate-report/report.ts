@@ -1869,6 +1869,9 @@ export type SafetyFlag =
       highBefore: WeightFlagReading
       tier: WeightLossFinding['tier']
       planned: boolean
+      /** A weigh-in newer than `latest`, as of this flag's own date, that did not end the loss
+       *  (CUL-3547). Absent when `latest` is the newest, and on a copy stored before the field. */
+      since?: WeightFlagReading
       /** One reading at the clinic, the other on a home scale: the lane widened its band for it. */
       mixedInstruments: boolean
       windowDays: number
@@ -6195,6 +6198,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       highBefore: { kg: f.highBefore.kg, source: f.highBefore.source, single: !f.highBefore.confirmed, day: f.highBeforeDay },
       tier: f.tier,
       planned: f.planned,
+      ...(f.since ? { since: { kg: f.since.kg, source: f.since.source, single: !f.since.confirmed, day: f.since.day } } : {}),
       mixedInstruments: f.mixedInstruments,
       windowDays: f.windowDays,
     })

@@ -210,7 +210,7 @@ export interface WeightRow {
   high: WeightPoint
   /** The lower end: always a confirmed level. */
   low: WeightPoint
-  /** One end clinic and the other home scale: the band was added to the line (spec §5.3). */
+  /** The two readings it SAYS are from different kinds of scale. */
   mixedInstruments: boolean
   /** A plan was running: the soft line was off (W6). */
   planned: boolean
@@ -352,10 +352,11 @@ function levelAt(counted: readonly Indexed[], t: number, notBefore: number): Ind
   if (before.length === 0) return []
   const last = before[before.length - 1]
   // Weighed on both scales that day, the level is known on both: a vet reading added beside a home
-  // one never puts the two-scale margin on a later loss (Q4 W7).
-  const other = before.filter((x) => x.r.source !== last.r.source)
-  const beside = other.length > 0 && last.ms - other[other.length - 1].ms <= MS_PER_DAY
-  return beside ? [levelOf(before), levelOf(other)] : [levelOf(before)]
+  // one, before it or after, never puts the two-scale margin on a later loss (Q4 W7).
+  const each = (['clinic', 'home_scale'] as const)
+    .map((source) => before.filter((x) => x.r.source === source))
+    .filter((own) => own.length > 0 && last.ms - own[own.length - 1].ms <= MS_PER_DAY)
+  return [levelOf(before), ...each.map(levelOf)]
 }
 
 function levelOf(before: readonly Indexed[]): Indexed {
@@ -615,10 +616,12 @@ function hear(input: WeightStoryInput, record: readonly Indexed[], { juvenile, r
   const low = (as: Low['as'], reading: Indexed, from: number, end: number, vet: boolean, home: boolean) =>
     tested.push({ as, kg: reading.r.kg, reading, from, end, vet, home })
   // The higher of two weigh-ins. The one a regain rests on may itself be a low end.
-  const lowOf = (older: Indexed, newer: Indexed, from: number, end: number, onHome: boolean) => {
+  const lowOf = (older: Indexed, newer: Indexed, from: number, end: number) => {
     const level = older.r.kg <= newer.r.kg ? newer : older
     if (older.ms < regainMs && !(level === newer && newer.ms === regainMs)) return
-    low('level', level, from, end, !onHome && level.r.source === 'clinic', onHome || onHomeScale(level))
+    // One of the two is always a home reading at or under the level, so it stands on that scale. A
+    // vet's reading is its own low on the vet's (`lowsAt`).
+    low('level', level, from, end, false, true)
   }
   const lowsAt = (k: number) => {
     const x = set[k]
@@ -627,16 +630,18 @@ function hear(input: WeightStoryInput, record: readonly Indexed[], { juvenile, r
     // A clinic reading is a confirmed level on its own.
     if (isVet && x.ms >= regainMs) low('level', x, k, k, true, false)
     if (isHome) homeLowsAt(k)
+    // Asked about a home reading, a vet's that agrees confirms it (CUL-3542), as in the other order.
+    else if (homeBefore[k] >= 0) lowOf(set[homeBefore[k]], x, homeBefore[k], k)
     // W2 asks each scale's own latest weigh-in, so a reading on the other never takes its place.
     if (x.ms >= regainMs) low('last', x, k, k, isVet, isHome)
   }
   const homeLowsAt = (k: number) => {
     const x = set[k]
-    if (homeBefore[k] >= 0) lowOf(set[homeBefore[k]], x, homeBefore[k], k, true)
+    if (homeBefore[k] >= 0) lowOf(set[homeBefore[k]], x, homeBefore[k], k)
     // A home reading after a vet one confirms the higher of the two. Every vet reading since the
     // home one before is asked, so one more never takes a confirmation away.
-    for (let v = k - 1; v >= Math.max(0, homeBefore[k]); v--) if (set[v].r.source === 'clinic') lowOf(set[v], x, v, k, false)
-    for (const y of x.replaced) if (!savedTwice(x.r, y.r)) lowOf(y, x, k, k, true)
+    for (let v = k - 1; v >= Math.max(0, homeBefore[k]); v--) if (set[v].r.source === 'clinic') lowOf(set[v], x, v, k)
+    for (const y of x.replaced) if (!savedTwice(x.r, y.r)) lowOf(y, x, k, k)
   }
   if (typeof lows === 'object') {
     for (let k = lastK; k >= 0 && set[k].ms >= lows.sinceMs; k--) lowsAt(k)
@@ -748,13 +753,15 @@ function stillLow(f: Finding, kg: number): boolean {
 /**
  * The weigh-in that answers a finding, or null. The PM's list, and nothing else (2026-12-30):
  *   • a warning: the weight regained, a confirmed level back at its high. One vet reading, or two
- *     home readings with nothing between; never one, a kitchen scale's one high number;
+ *     home readings with nothing between; never a single home reading, nor one relabelled as the
+ *     vet's, since a label may not lower a row (Q4 W7);
  *   • a request: a second weigh-in that shows no loss (`stillLow`), on either scale.
+ * Either is a weigh-in after the low one: the other scale inside the same minute is the same one.
  * A stand-down and a plan's start or end are the other two, and are read off `anchorBoundary`.
  */
 function answerTo(f: Finding, record: readonly Indexed[]): Indexed | null {
   let k = record.length
-  while (k > 0 && record[k - 1].ms > f.low.ms) k--
+  while (k > 0 && record[k - 1].ms - f.low.ms >= SAME_WEIGH_IN_MS) k--
   let back: Indexed | null = null
   for (; k < record.length; k++) {
     const x = record[k]
@@ -762,7 +769,7 @@ function answerTo(f: Finding, record: readonly Indexed[]): Indexed | null {
       if (!stillLow(f, x.r.kg)) return x
     } else if (x.r.kg + EPS < f.highKg) {
       back = null
-    } else if (x.r.source === 'clinic' || back !== null) {
+    } else if (!onHomeScale(x) || back !== null) {
       return back ?? x
     } else {
       back = x
@@ -771,25 +778,20 @@ function answerTo(f: Finding, record: readonly Indexed[]): Indexed | null {
   return null
 }
 
-/**
- * A loss typed in late can already be over, short of its high: a confirmed weight after its low is no
- * longer down. The app never warned, so there is nothing to answer, and it does not open. A loss that
- * ends on a vet's weight takes a vet's to say so (Q4 W7: no home reading softens a vet-to-vet loss).
- */
-function overBefore(f: Finding, record: readonly Indexed[]): boolean {
-  let k = record.length
-  while (k > 0 && record[k - 1].ms > f.low.ms) k--
-  for (; k < record.length; k++) {
-    const x = record[k]
-    if (stillLow(f, x.r.kg)) continue
-    if (x.r.source === 'clinic') return true
-    const prev = record[k - 1]
-    if (f.row?.low.source !== 'clinic' && prev !== undefined && prev.ms > f.low.ms && prev.r.source === 'home_scale' && !stillLow(f, prev.r.kg)) return true
-  }
-  return false
+/** The newest weigh-in that still reads low: the one said, and the one an answer has to follow. */
+function newestLow(f: Finding, record: readonly Indexed[]): Indexed {
+  for (let k = record.length - 1; k >= 0 && record[k].ms > f.low.ms; k--) if (stillLow(f, record[k].r.kg)) return record[k]
+  return f.low
 }
 
 const TIER_RANK = { soft: 1, firm: 2 } as const
+
+/** Whether `a` says all that `b` does and only a later or higher answer ends it, so `b` can go. It
+ *  keeps a history typed newest first from opening one finding for every weight in it. */
+function standsFor(a: Finding, b: Finding): boolean {
+  return a.row !== null && a.fromMs <= b.fromMs && a.highKg >= b.highKg && a.low.ms >= b.low.ms && (a.young || !b.young) &&
+    (b.row === null || TIER_RANK[a.row.tier] >= TIER_RANK[b.row.tier])
+}
 
 /**
  * What the app has said about a loss and nobody has answered, at `nowMs`.
@@ -855,7 +857,7 @@ function openFindings(input: WeightStoryInput, all: readonly Indexed[]): Finding
     // the low of one a later reading only partly made up.
     const lows: Hearing['lows'] = x !== null && x !== latest ? { sinceMs: x.ms } : 'each_scale'
 
-    const still: Finding[] = []
+    let still: Finding[] = []
     for (const f of open) {
       const seen = after(f.fromMs)
       if (anchorBoundary(at, seen).floor >= f.openedAtMs) continue
@@ -876,7 +878,7 @@ function openFindings(input: WeightStoryInput, all: readonly Indexed[]): Finding
         if (heard.low.ms > low.ms) low = heard.low
       }
       const next = { ...f, row, highKg, low }
-      if (latest.ms > low.ms && stillLow(next, latest.r.kg)) next.low = latest
+      next.low = newestLow(next, record)
       still.push(next)
     }
 
@@ -890,9 +892,10 @@ function openFindings(input: WeightStoryInput, all: readonly Indexed[]): Finding
       const next: Finding = {
         fromMs: justBefore(seen[0]), openedAtMs: t, row: heard.row, highKg: heard.high.r.kg, low: heard.low, young: juvenile,
       }
-      if (overBefore(next, record) || answerTo(next, record) !== null) continue
-      if (latest.ms > next.low.ms && stillLow(next, latest.r.kg)) next.low = latest
-      still.push(next)
+      // Typed in late, a loss can already have its answer in the record.
+      if (answerTo(next, record) !== null) continue
+      next.low = newestLow(next, record)
+      still = [...still.filter((f) => !standsFor(next, f)), next]
     }
     open = still
   }
@@ -940,14 +943,15 @@ function told(input: WeightStoryInput): Told {
   // The anchor is a level, never one reading.
   for (const x of anchors) if (top === null || x.r.kg > top.x.r.kg) top = { x, confirmed: true }
   for (const x of set) {
-    if (x.ms >= tell.low.ms) break
+    if (x === tell.low) break
     if (top === null || x.r.kg > top.x.r.kg) top = { x, confirmed: supported(x, set) }
   }
   if (top === null) return { story: base, count: counted.length }
   const says = { latest: point(tell.low, supported(tell.low, range)), highBefore: point(top.x, top.confirmed) }
   if (tell.row !== null) {
     const state = tell.row.tier === 'firm' ? 'drop_firm' : 'drop_confirmed'
-    return { story: { ...base, state, row: { ...tell.row, says } }, count: counted.length }
+    const mixedInstruments = says.latest.source !== says.highBefore.source
+    return { story: { ...base, state, row: { ...tell.row, mixedInstruments, says } }, count: counted.length }
   }
   const nearHigh = top.x.r.kg - WEIGHT_RULES.agreeBandShare * noiseBandKg(top.x.r.kg) - EPS
   const loneLow = open.length === 1 && range[range.length - 1] === tell.low && range.slice(0, -1).every((x) => x.r.kg >= nearHigh)

@@ -6562,10 +6562,19 @@ Deno.test('CUL-3547 — a newer weigh-in near the high: the flag names the low o
   const flag = held.safetyFlags.find((f) => f.kind === 'weight_loss')
   assert.ok(flag && flag.kind === 'weight_loss' && flag.tier === 'firm' && flag.latest.day === '2026-05-17', JSON.stringify(held.safetyFlags))
   const p = readAs(renderReport(held))
-  assert.ok(/Weighed 4\.95 kg.{0,20} since, on Jun 20, 2026 ?: the loss is not confirmed as regained\./.test(p))
+  assert.ok(/Weighed 4\.95 kg.{0,20} since, on Jun 20, 2026 on a home scale, a single reading ?: the loss is not confirmed as regained\./.test(p))
   assert.ok(/The May 17, 2026 reading against the highest before it/.test(p) && !/The latest reading against the highest before it in the last 365 days, not a diagnosis/.test(p))
   assert.ok(/Weight from Apr 10, 2026 to May 17, 2026/.test(p))
   assert.ok(/it compares the reading on May 17, 2026 with the highest/.test(p))
+  // A past window that closed before the regain says it the same way.
+  const back = [...loss, at('e', 4.95, '2026-05-25'), at('f', 5, '2026-06-20'), at('g', 5, '2026-06-27')]
+  idSeq = 0
+  const past = assembleReport(baseInput({
+    now: '2026-07-02T20:00:00Z', events: mealsOn(dayKeys('2026-04-04', '2026-06-01')), weightChecks: back, weightHistory: back, engineFlags: EN8,
+    requestedWindow: { startDate: '2026-04-04', endDate: '2026-06-01' },
+  }))
+  assert.deepEqual(past.safetyFlags.flatMap((f) => (f.kind === 'weight_loss' ? [[f.asOf, f.latest.day, f.since?.day]] : [])), [['window_end', '2026-05-17', '2026-05-25']])
+  assert.ok(!/The latest reading against/.test(readAs(renderReport(past)).split('it compares')[0].slice(0, 8000)))
   // With nothing newer, every word is as it was.
   const plain = readAs(renderReport(build(loss)))
   assert.ok(!/not confirmed as regained/.test(plain) && /Weight since Apr 10, 2026/.test(plain) && /it compares the latest reading with/.test(plain))

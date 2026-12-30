@@ -1430,8 +1430,9 @@ export interface SymptomBurdenFinding extends FindingBase {
 }
 
 /**
- * What a weight card SAYS (spec §5.2, the one sentence every surface states): the latest reading
- * and the highest reading before it in the window, each saying whether it is a single reading.
+ * What a weight card SAYS (spec §5.2, the one sentence every surface states): the last reading that
+ * read low, which is the latest unless `since` is set, and the highest reading before it, each
+ * saying whether it is a single reading.
  */
 interface WeightSentence {
   latest: WeightRow['low']
@@ -1474,6 +1475,9 @@ export interface WeightLossFinding extends FindingBase, WeightSentence {
   high: WeightRow['high']
   low: WeightRow['low']
   mixedInstruments: boolean
+  /** A newer weigh-in than the low one said, back near the high but not an answer: the warning
+   *  stands (CUL-3547). Absent when the low one is the newest. */
+  since?: WeightRow['low'] & { day: string }
   planned: boolean
   juvenile: boolean
   /** The window, in days (the predicate's). */
@@ -6125,6 +6129,10 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
   const story = weightStoryOf(input)
   const row = story?.row ?? null
   if (story === null || row === null) return []
+  const newest = story.latest
+  const since = newest !== null && Date.parse(newest.occurredAt) > Date.parse(row.says.latest.occurredAt)
+    ? { since: { ...newest, day: localIsoDay(newest.occurredAt, input.timezone) } }
+    : {}
   return [
     {
       type: 'weight_loss',
@@ -6135,6 +6143,7 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
       high: row.high,
       low: row.low,
       mixedInstruments: row.mixedInstruments,
+      ...since,
       planned: row.planned,
       juvenile: row.juvenile,
       windowDays: story.windowDays,

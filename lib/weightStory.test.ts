@@ -1077,16 +1077,60 @@ describe('only an answer ends what the app said about a loss (CUL-3547 and CUL-3
     expect(tier(asOf(120, [v(0, 4.71), v(50, 4.96), h(100, 4.6, { createdAt: at(119) })]))).not.toBe('soft');
   });
 
-  it('a loss typed in late is not raised once a confirmed weight since is no longer down', () => {
+  it('a loss typed in late is raised like one typed on the day, unless the weight is already regained', () => {
     const late = { createdAt: at(100) };
     const byHome = [h(0, 4.4), h(7, 4.4), h(20, 3.95, late), h(21, 3.95, late)];
-    expect(tier(asOf(101, [...byHome, h(50, 4.38)]))).toBe('firm'); // one home reading is not one
-    expect(tier(asOf(101, [...byHome, h(50, 4.38), h(57, 4.38)]))).toBeNull();
+    for (const back of [[h(50, 4.4)], [h(50, 4.38), h(57, 4.38)], [v(50, 4.38)]]) expect(tier(asOf(101, [...byHome, ...back]))).toBe('firm');
+    for (const back of [[h(50, 4.4), h(57, 4.4)], [v(50, 4.4)]]) expect(tier(asOf(101, [...byHome, ...back]))).toBeNull();
     // Between two vet weights, home readings short of the high do not settle it (Q4 W7).
     expect(tier(asOf(101, [v(0, 4.4), v(20, 3.95, late), h(50, 4.3), h(57, 4.3)]))).toBe('firm');
-    const dip = [h(0, 4.4), h(7, 4.4), v(20, 3.95, late)];
-    expect(tier(asOf(101, [...dip, v(50, 4.38)]))).toBeNull();
-    expect(tier(asOf(101, [...dip, v(50, 4.1)]))).toBe(tier(asOf(101, dip)));
+    // The high typed in late, over a loss a vet has since read as 4.5%: the vet's never hides it.
+    const high = [h(30, 4.1), h(37, 4.1), h(0, 4.4, late), h(7, 4.4, late)];
+    for (const more of [[], [v(50, 4.2)]]) expect(tier(asOf(101, [...high, ...more]))).toBe('soft');
+  });
+
+  // The first adversarial pass's records.
+  it('the other scale inside the same minute is the same weigh-in, never its answer', () => {
+    for (const s of [-26, 26]) {
+      const beside = h(0, 3.74, { occurredAt: new Date(Date.parse(at(210)) + s * 1000).toISOString(), createdAt: new Date(Date.parse(at(210)) + 60_000).toISOString() });
+      expect([s, tier(asOf(211, [h(10, 4.4), v(210, 4.4), beside]))]).toEqual([s, 'firm']);
+      expect([s, tier(asOf(211, [v(10, 4.4), v(60, 4.38), { ...beside, kg: 3.7 }]))]).toEqual([s, 'firm']);
+    }
+    // At the very same instant, the high is still the one said.
+    const same = asOf(300, [h(0, 4.0), h(108, 5.0, { createdAt: at(200) }), v(108, 4.1, { createdAt: at(230) })]);
+    expect(same.row?.says).toMatchObject({ latest: { kg: 4.1 }, highBefore: { kg: 5.0 } });
+  });
+
+  it('asked on a home scale, a vet\'s reading that agrees confirms it, in either order', () => {
+    const high = [h(0, 4.4), h(7, 4.4)];
+    for (const low of [[h(30, 4.1), v(37, 4.0)], [h(30, 4.0), v(37, 4.0)], [v(30, 4.0), h(37, 4.0)], [v(30, 4.0), h(37, 3.95)], [v(30, 4.0), h(37, 4.1)]]) {
+      expect([low.map((x) => x.kg), tier(asOf(60, [...high, ...low]))]).toEqual([low.map((x) => x.kg), 'soft']);
+    }
+    // The vet's weight and a home scale that reads low is still two scales (spec §5.3).
+    expect(tier(asOf(60, [v(0, 4.5), h(30, 4.25), h(37, 4.25)]))).toBeNull();
+  });
+
+  it('a home reading relabelled as the vet\'s does not end a warning; the vet\'s own does', () => {
+    const loss = [h(0, 4.4), h(7, 4.4), h(30, 3.74), h(37, 3.74)];
+    expect(tier(asOf(60, [...loss, v(44, 4.4, { sourceBasis: 'owner' })]))).toBe('firm');
+    expect(tier(asOf(60, [...loss, v(44, 4.4, { sourceBasis: 'entry' })]))).toBeNull();
+  });
+
+  it('a regain dated before the newest low reading ends nothing', () => {
+    const r = [h(0, 4.4), h(7, 4.4), h(30, 4.1), h(37, 4.1), h(60, 4.25), v(50, 4.0, { createdAt: at(62) })];
+    expect(asOf(63, r).row?.says.latest).toMatchObject({ kg: 4.0, occurredAt: at(50) });
+    expect(tier(asOf(70, [...r, h(44, 4.4, { createdAt: at(64) }), h(45, 4.4, { createdAt: at(64) })]))).toBe('soft');
+  });
+
+  it('at a stand-down, a vet reading before or after the home one leaves the home level standing', () => {
+    const r = [h(2, 4.1), h(9.8, 4.1), h(30, 3.85), h(37, 3.85)];
+    const standDowns = [at(10)];
+    for (const more of [[], [v(9.5, 4.0)], [v(9.9, 4.0)]]) expect(tier(asOf(40, [...r, ...more], { standDowns }))).toBe('soft');
+  });
+
+  it('"different scales" is said of the two weights the row names', () => {
+    expect(asOf(241, [h(30, 8), v(40, 6.8), h(240, 7.56)]).row).toMatchObject({ mixedInstruments: false, says: { latest: { kg: 7.56 } } });
+    expect(asOf(10, [h(3, 8), h(6, 6.8), v(9, 7.12)]).row).toMatchObject({ mixedInstruments: true, says: { latest: { kg: 7.12 } } });
   });
 
   // The property the ruling is: one more weigh-in, typed last, takes a warning or a request away
