@@ -55,6 +55,7 @@ import {
 } from './chartModels';
 import type { SignalFinding, SignalSymptomType } from './signal';
 import { MIN_INTERPRETABLE_DAYS } from './dietTrial';
+import { MAX_DAYS } from './trialNumbers';
 import { dayKeyFromIndex, formatCalendarDate, localDayIndexOf } from './utils';
 
 /** The chart's default lookback, for a finding type whose payload carries none. It is the
@@ -219,7 +220,8 @@ export function signalWindowDays(finding: SignalFinding): number {
 }
 
 function positiveOr(n: number | undefined, fallback: number): number {
-  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+  // Past ten years it was damaged, and placing it threw and shut the finding's screen (CUL-3599).
+  return typeof n === 'number' && n > 0 && n <= MAX_DAYS ? Math.floor(n) : fallback;
 }
 
 function indexOf(key: string, what: string): number {
