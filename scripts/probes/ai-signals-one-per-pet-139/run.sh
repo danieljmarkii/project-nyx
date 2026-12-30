@@ -6,7 +6,7 @@
 #   main     the clean up, the cases, the races
 #   apply    139 meeting a write that is under way
 #   again    138's whole probe under the rule; every difference is in changed-from-138.txt
-#   dropped  138's races with the rule dropped, which is the rollback
+#   dropped  138's races with the rule dropped, which is the rollback, and saves while it goes and comes
 #   handler  (asked for) the real generate-signal handler against 139; needs deno and the network
 # MIGRATION_139=<file> replays a mutated copy. Exits non-zero on any difference.
 set -euo pipefail
@@ -19,7 +19,7 @@ tag="${PROBE_TAG:-main}"
 case "${PGHOST:-}" in /tmp/*) ;; *) echo "refusing: PGHOST must be a scratch server's socket directory under /tmp" >&2; exit 2 ;; esac
 
 [ -n "${PROBE_BASE_READY:-}" ] || "$before/run.sh" base
-[ "${1:-}" = base ] && exit 0
+case "${1:-}" in base) exit 0 ;; ""|handler) ;; *) echo "unknown part: $1" >&2; exit 2 ;; esac
 fresh() { psql -X -q -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $1 TEMPLATE probe_as138_base"; one "$1" "$m138"; }
 one() { psql -X -q -v ON_ERROR_STOP=1 -1 -d "$1" -f "$2"; }   # one transaction, as apply_migration runs it
 sql() { psql -X -q -At -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
@@ -79,14 +79,30 @@ again() {
 }
 
 dropped() {
-  local db="probe_as139_${tag}_dropped" tmp; fresh "$db"; one "$db" "$m139"
+  local db="probe_as139_${tag}_dropped" tmp n pids=() s got; fresh "$db"; one "$db" "$m139"
+  # Six sessions of 150 saves, the starts all different, while the rule goes and comes back.
+  tmp="$(mktemp -d)"
+  for s in 1 2 3 4 5 6; do
+    { echo "SELECT set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false); SET ROLE authenticated; SET statement_timeout = '8s';"
+      for n in $(seq 150); do echo "SELECT public.save_ai_signal('$P1', '2026-01-01Z'::timestamptz + interval '1 s' * $(((n * 6 + s) * 7919 % 100003)), 'save', false, '[]', '[]', NULL, NULL, NULL);"; done
+    } | psql -X -q -At -d "$db" >"$tmp/$s" 2>&1 & pids+=($!)
+  done
+  for n in $(seq 10); do
+    sql "$db" "ALTER TABLE public.ai_signals DROP CONSTRAINT IF EXISTS ai_signals_one_per_pet;"
+    sql "$db" "ALTER TABLE public.ai_signals ADD CONSTRAINT ai_signals_one_per_pet UNIQUE (pet_id);"
+  done
+  wait "${pids[@]}"
+  n="$(for s in 1 2 3 4 5 6; do for n in $(seq 150); do echo $(((n * 6 + s) * 7919 % 100003)); done; done | sort -n | tail -1)"
+  got="$(cat "$tmp"/* | grep -cE '^(saved|newer_kept)$') $(sql "$db" "SELECT count(*) || ' ' || extract(epoch FROM max(generated_at) - '2026-01-01Z')::int FROM public.ai_signals WHERE pet_id = '$P1'")"
+  rm -rf "$tmp"
+  [ "$got" = "900 1 $n" ] && echo "dropped pass: 900 saves while the rule goes and comes back leave the latest start" || { echo "dropped FAIL: saves while the rule moves: want [900 1 $n] got [$got]"; return 1; }
   sql "$db" "ALTER TABLE public.ai_signals DROP CONSTRAINT IF EXISTS ai_signals_one_per_pet;"
-  tmp="$("$before/race.sh" "$db" 2>&1)" && echo "dropped pass: 138's $(grep -c 'race pass' <<<"$tmp") races hold with the rule dropped" || { echo "dropped FAIL:"; grep -v pass <<<"$tmp"; return 1; }
+  tmp="$("$before/race.sh" "$db" 2>&1)" && [ "$(grep -c 'race pass' <<<"$tmp")" = 20 ] && echo "dropped pass: 138's 20 races hold with the rule dropped" || { echo "dropped FAIL:"; grep -v pass <<<"$tmp"; return 1; }
 }
 
 handler() {
   local db="probe_as139_${tag}_handler"; fresh "$db"; one "$db" "$m139"
-  deno run --no-lock --allow-read="$root" --allow-env --allow-run=psql "$before/overlap.deno.ts" "$db" 2>/dev/null
+  deno run --no-lock --allow-read="$root" --allow-env --allow-run=psql "$before/overlap.deno.ts" "$db"
 }
 
 parts="${PROBE_PARTS:-main apply again dropped}"; [ "${1:-}" = handler ] && parts="$parts handler"

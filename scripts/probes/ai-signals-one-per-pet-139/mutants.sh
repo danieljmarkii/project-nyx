@@ -42,11 +42,12 @@ export PROBE_BASE_READY=1 here src tmp
 one() {
   local i="$1" m name rest parts
   m="$(cat "$tmp/$i.m")"; name="${m%%|*}"; rest="${m#*|}"; parts="${rest%%|*}"
-  perl -0pe "${rest#*|}" "$src" > "$tmp/$i.sql"
+  perl -0pe "${rest#*|}" "$src" > "$tmp/$i.sql" || { echo "FAIL: the change does not run: $name"; return; }
   if [ "$name" != REAL ] && cmp -s "$src" "$tmp/$i.sql"; then echo "FAIL: mutant changed nothing: $name"; return; fi
   if PROBE_PARTS="$parts" PROBE_TAG="m$i" MIGRATION_139="$tmp/$i.sql" "$here/run.sh" >"$tmp/$i.log" 2>&1; then
     [ "$name" = REAL ] && echo "pass: the real migration" || echo "FAIL: the probe passed a mutant: $name"
   elif [ "$name" = REAL ]; then echo "FAIL: the real migration does not pass"; grep FAIL "$tmp/$i.log" || true
+  elif grep -q 'syntax error' "$tmp/$i.log"; then echo "FAIL: mutant is not SQL: $name"
   else echo "pass: probe caught: $name ($(grep -E 'FAIL|ERROR: ' "$tmp/$i.log" | grep -v '^FAIL: part' | head -1 | tr -s ' ' | cut -c1-120))"; fi
 }
 export -f one

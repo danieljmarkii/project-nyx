@@ -3,6 +3,7 @@
 # A started first, B second. "Plain" is a write that skips the save step.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+case "${PGHOST:-}" in /tmp/*) ;; *) echo "refusing: PGHOST must be a scratch server's socket directory under /tmp" >&2; exit 2 ;; esac
 # 138's helpers (q, as_owner, save, put, gone, say, rows, reset), without its races.
 # shellcheck disable=SC1090
 . <(sed -n '/^db=/,/^reset()/p' "$here/../ai-signals-one-row-138/race.sh")

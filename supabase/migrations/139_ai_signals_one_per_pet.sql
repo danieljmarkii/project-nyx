@@ -42,7 +42,8 @@
 -- ------------------------------------------------------------
 -- Policies and grants do not change. A row for a pet that is not the caller's is
 -- refused by row security before the rule is looked at, in the same words whether
--- or not that pet has a Signal (C-31). Only the owner can meet the rule's error.
+-- or not that pet has a Signal (C-31). Only the owner, or the server's own role,
+-- can meet the rule's error.
 --
 -- BLIND SPOTS, stated
 -- ------------------------------------------------------------
@@ -55,8 +56,8 @@
 --     writes to their own pet's row.
 --
 -- Migration Safety Pre-flight:
---   Destructive:  y in principle (step 2 deletes a second row), n on the data read
---                 2026-12-30: 4 rows for 4 pets.
+--   Destructive:  y  (step 2 deletes a second row; on 2026-12-30 there was none,
+--                 4 rows for 4 pets).
 --   Rollback:     ALTER TABLE public.ai_signals DROP CONSTRAINT IF EXISTS ai_signals_one_per_pet;
 --                 The save function can stay. A removed second row does not come
 --                 back; the next build rewrites it.
@@ -64,6 +65,8 @@
 --   Affected tables: ai_signals. Check before applying:
 --                   SELECT count(*), count(DISTINCT pet_id) FROM public.ai_signals;
 --                   -- equal: nothing is removed
+--                 And the live generate-signal is at or after 1a7dc197c (CUL-3500),
+--                 with no rollback to older code live.
 --   Lock:         ACCESS EXCLUSIVE on ai_signals, given up after 5 s. A timeout
 --                 changes nothing: run it again.
 --   After:        the VERIFY block at the foot, then get_advisors.

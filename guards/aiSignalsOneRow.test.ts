@@ -22,7 +22,9 @@ import { stripSqlComments } from './sqlComments';
 // STATED BLIND SPOTS (C-38): text, not a database; dynamic SQL and a change made by hand in the
 // dashboard are not read; a later policy or grant on ai_signals is not judged here, nor a
 // narrower UPDATE policy on pets (the save locks the pet through it), a new required column, or a
-// changed expires_at default (the save writes its own 24 hours).
+// changed expires_at default (the save writes its own 24 hours). Nor a second unique rule on
+// ai_signals: the save steps aside for any of them, so it would end in its own error. Nor a drop of
+// pets or of the schema.
 
 const DIR = join(__dirname, '..', 'supabase', 'migrations');
 const PROVEN: Record<number, { file: string; hash: string }> = {
@@ -53,10 +55,11 @@ export function laterProblems(sql: string): string[] {
   if (/(?<!\w)save_ai_signal(?!\w)/i.test(sql)) out.push('names the save');
   if (/(?<!\w)ai_signals_one_per_pet(?!\w)/i.test(sql)) out.push('names the one row rule');
   if (new RegExp(String.raw`\bDROP\s+TABLE\b[^;]*${TABLE}`, 'i').test(sql)) out.push('drops ai_signals');
-  if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${TABLE}[^;]*\b(?:DROP|RENAME)\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?"?(?:pet_id|generated_at|signal_text|is_building|findings|coverage|summary|engine_flags|engine_fingerprint|expires_at)\b`, 'i').test(sql)) {
+  if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${TABLE}[^;]*\b(?:DROP|RENAME)\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?"?(?:id|pet_id|generated_at|signal_text|is_building|findings|coverage|summary|engine_flags|engine_fingerprint|expires_at)\b`, 'i').test(sql)) {
     out.push('drops or renames a column the save depends on');
   }
   if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${TABLE}\s+(?:RENAME\s+TO|SET\s+SCHEMA)\b`, 'i').test(sql)) out.push('moves ai_signals');
+  if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${TABLE}\s+DISABLE\s+ROW\s+LEVEL\b`, 'i').test(sql)) out.push('turns row security off');
   if (/\bGRANT\s+(?:EXECUTE|ALL)[^;]*\bON\s+ALL\s+(?:FUNCTIONS|ROUTINES)\s+IN\s+SCHEMA\b/i.test(sql)) out.push('grants every function');
   return out;
 }
@@ -71,6 +74,8 @@ describe('migrations 138 and 139: one saved Signal per pet, swapped in one step'
     const verbs = (n: number) => only(n)[0].sql.match(/\b(?:CREATE|ALTER|DROP|GRANT|REVOKE|DELETE|LOCK)\s+\w+/g);
     expect(verbs(138)).toEqual(['CREATE FUNCTION', 'DELETE FROM', 'REVOKE ALL', 'GRANT EXECUTE']);
     expect(verbs(139)).toEqual(['LOCK TABLE', 'DELETE FROM', 'ALTER TABLE', 'CREATE OR', 'DELETE FROM']);
+    // The strongest lock at once: a weaker one is raised by the ALTER, while others may wait on it.
+    expect(only(139)[0].sql).toMatch(/LOCK TABLE public\.ai_signals IN ACCESS EXCLUSIVE MODE;/);
     expect(only(139)[0].sql).toMatch(/ADD CONSTRAINT ai_signals_one_per_pet UNIQUE \(pet_id\);/);
   });
 
@@ -108,6 +113,8 @@ describe('migrations 138 and 139: one saved Signal per pet, swapped in one step'
     'ALTER TABLE public.ai_signals DROP CONSTRAINT IF EXISTS ai_signals_one_per_pet;',
     'DROP TABLE IF EXISTS public.ai_signals;',
     'ALTER TABLE public.ai_signals DROP COLUMN pet_id;',
+    'ALTER TABLE public.ai_signals DROP COLUMN id CASCADE;',
+    'ALTER TABLE public.ai_signals DISABLE ROW LEVEL SECURITY;',
     'ALTER TABLE public.ai_signals RENAME generated_at TO built_at;',
     'ALTER TABLE public.ai_signals DROP COLUMN IF EXISTS coverage;',
     'ALTER TABLE public.ai_signals RENAME TO signals;',

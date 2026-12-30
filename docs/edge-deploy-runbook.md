@@ -210,7 +210,8 @@ whichever row landed first stands, even a calm one. To tell whether a ref is tha
 none of this.
 
 1. Before any deploy, drop the rule. It is a database change: its own migration, on the PM's
-   typed `apply <NNN>`.
+   typed `apply <NNN>`. The same PR pins the new file in `guards/aiSignalsOneRow.test.ts`
+   (its hash, and `LAST`), which otherwise fails on any later migration that names the rule.
 
    ```sql
    ALTER TABLE public.ai_signals DROP CONSTRAINT IF EXISTS ai_signals_one_per_pet;
@@ -220,7 +221,7 @@ none of this.
    works with the rule or without it.
 2. Roll the function back.
 3. Once newer code is live again and no old build can still be running, a new migration cleans
-   up and adds the rule back, as 139 does.
+   up and adds the rule back, as 139 does, and pins itself in the same guard.
 
 The revert path refuses this on its own, since later merges carried migrations. A **manual
 run does not check it**, so this is the step to remember there.
