@@ -18,6 +18,14 @@ interface Server {
   /** The save's answers, in order; the last repeats. */
   saves: unknown[]
   saveError?: boolean
+  /** What each ask for the database's time gets, in order; the last repeats. Default: the true time. */
+  starts?: ((n: number) => Response | Promise<Response>)[]
+  asks: { auth: string | null; reads: number }[]
+  /** The asks the build gave up on. */
+  dropped: number
+  /** Reads of the record so far. */
+  reads: number
+  badSignIn?: boolean
   /** A table whose reads fail from here on. */
   failReads?: string
   tables: Record<string, Row[]>
@@ -37,6 +45,11 @@ const redFlag = (): Row => ({
   updated_at: new Date().toISOString(), call_said_at: null, events: { occurred_at: new Date(Date.now() - 3_600_000).toISOString() },
 })
 
+/** The database's time as PostgREST writes it: microseconds and an offset. */
+const pg = (ms: number, micros = '417') => new Date(ms).toISOString().replace('Z', `${micros}+00:00`)
+
+const justAfter = (ms: number) => new Date(ms).toISOString().replace('Z', '001Z')
+
 const server = (over: Partial<Server> = {}): Server => ({
   saves: ['saved'],
   tables: {
@@ -44,7 +57,7 @@ const server = (over: Partial<Server> = {}): Server => ({
     ai_consent: [{ user_id: UID, scope: 'ai_boundary', granted: true }],
     event_ai_analysis: [redFlag()],
   },
-  saved: [], counted: 0, logged: [], model: 0, consentReads: 0, writes: [], ...over,
+  asks: [], dropped: 0, reads: 0, saved: [], counted: 0, logged: [], model: 0, consentReads: 0, writes: [], ...over,
 })
 
 async function call(s: Server, body: Row = {}): Promise<{ status: number; body: Row }> {
@@ -55,8 +68,17 @@ async function call(s: Server, body: Row = {}): Promise<{ status: number; body: 
     const req = new Request(input as RequestInfo, init)
     const url = new URL(req.url)
     if (url.host === 'api.anthropic.com') { s.model++; return Response.json({}, { status: 400 }) }
-    if (url.pathname === '/auth/v1/user') return Response.json({ id: UID, aud: 'authenticated' })
+    if (url.pathname === '/auth/v1/user') {
+      return s.badSignIn ? Response.json({ message: 'bad token' }, { status: 401 }) : Response.json({ id: UID, aud: 'authenticated' })
+    }
     const at = url.pathname.replace('/rest/v1/', '')
+    if (at === 'rpc/signal_build_start') {
+      s.asks.push({ auth: req.headers.get('authorization'), reads: s.reads })
+      const n = s.asks.length
+      req.signal.addEventListener('abort', () => { s.dropped++ })
+      const answer = s.starts?.[Math.min(n, s.starts.length) - 1]
+      return answer ? answer(n) : Response.json(pg(Date.now()))
+    }
     if (at === 'rpc/record_ai_usage') { s.counted++; return Response.json([{ day_count: 1, month_count: 1 }]) }
     if (at === 'rpc/save_ai_signal') {
       s.saved.push({ body: await req.json(), auth: req.headers.get('authorization') })
@@ -70,6 +92,7 @@ async function call(s: Server, body: Row = {}): Promise<{ status: number; body: 
       if (at === 'signal_shown_log') s.logged.push(...(await req.json()))
       return new Response(null, { status: 201 })
     }
+    s.reads++
     if (at === 'ai_consent') s.consentReads++
     if (at === s.failReads) return Response.json({ message: 'planted' }, { status: 400 })
     const rows = s.tables[at] ?? []
@@ -196,8 +219,10 @@ Deno.test('beaten once, then the second build fails: the same rule, over what th
   }
 })
 
-Deno.test('the second build is stamped after the row that beat it, whatever the clocks say', async () => {
-  const s = server({ saves: ['newer_kept', 'saved'] })
+const down = () => Response.json({ code: 'PGRST202', message: 'planted' }, { status: 404 })
+
+Deno.test('on its own clock, the second build is stamped after the row that beat it', async () => {
+  const s = server({ saves: ['newer_kept', 'saved'], starts: [down] })
   // Six minutes: this server's clock is slow by more than the save's own five.
   for (const lead of [30_000, 6 * 60_000]) {
     s.saved = []
@@ -206,16 +231,110 @@ Deno.test('the second build is stamped after the row that beat it, whatever the 
     assertEquals((await call(s)).status, 200)
     const [first, second] = s.saved.map((x) => Date.parse(x.body.p_generated_at as string))
     assert(first < ahead, 'the first build goes by its own clock')
-    assertEquals(second, ahead + 1)
+    assertEquals(second, ahead)
+    assertEquals(s.saved[1].body.p_generated_at, justAfter(ahead))
   }
   // A row behind the clock moves nothing, and one hours ahead is no clock's.
   for (const lead of [-30_000, 2 * HOUR]) {
-    const t = server({ saves: ['newer_kept', 'saved'] })
+    const t = server({ saves: ['newer_kept', 'saved'], starts: [down] })
     t.tables.ai_signals = [standing([CALM], Date.now() + lead)]
     const before = Date.now()
     await call(t)
     const at = Date.parse(t.saved[1].body.p_generated_at as string)
     assert(at >= before && at <= Date.now())
+  }
+})
+
+Deno.test('a build takes its start from the database, asked for as the owner and before the record is read', async () => {
+  // The two clocks an hour and more apart, either way: this server's is never what a build goes by.
+  for (const skew of [-90 * 60_000, 90 * 60_000]) {
+    const at = pg(Date.now() + skew)
+    const s = server({ starts: [() => Response.json(at)] })
+    assertEquals((await call(s, { unsentRows: true })).status, 200)
+    assertEquals(s.asks, [{ auth: USER_JWT, reads: 0 }])
+    const b = s.saved[0].body
+    assertEquals(b.p_generated_at, at, 'the database\'s own text, not a rounded one')
+    assertEquals(s.logged.map((l) => l.generated_at), [at])
+    assertEquals(life(b), HOUR, 'its end is measured from the same clock')
+  }
+})
+
+Deno.test('what the build counts at is that same instant', async () => {
+  const found = async (skew: number) => {
+    const s = server({ starts: [() => Response.json(pg(Date.now() + skew))] })
+    await call(s)
+    return (s.saved[0].body.p_findings as { finding: { type: string } }[]).map((f) => f.finding.type)
+  }
+  assertEquals(await found(0), ['incident_red_flag'])
+  assertEquals(await found(60 * 24 * HOUR), [], 'sixty days on, that photo is no longer a current warning')
+})
+
+Deno.test('each build asks for its own start', async () => {
+  const [t1, t2] = [pg(Date.now()), pg(Date.now() + 40)]
+  const s = server({ saves: ['newer_kept', 'saved'], starts: [() => Response.json(t1), () => Response.json(t2)] })
+  s.tables.ai_signals = [standing([CALM], Date.now() + 20)]
+  assertEquals((await call(s)).status, 200)
+  assertEquals(s.saved.map((x) => x.body.p_generated_at), [t1, t2], 'no stamp is moved past a row the clock is already past')
+})
+
+Deno.test('a row dated ahead of the database\'s clock is followed by one microsecond, up to five minutes', async () => {
+  for (const [lead, follows] of [[30_000, true], [6 * 60_000, false]] as const) {
+    const now = Date.now()
+    const s = server({ saves: ['newer_kept', 'saved'], starts: [() => Response.json(pg(now))] })
+    s.tables.ai_signals = [standing([CALM], now + lead)]
+    await call(s)
+    assertEquals(s.saved.map((x) => x.body.p_generated_at), [pg(now), follows ? justAfter(now + lead) : pg(now)])
+  }
+})
+
+Deno.test('a call for the time that fails, or answers no time, costs no rebuild', async () => {
+  const bad: [string, () => Response][] = [
+    ['missing', down],
+    ['null', () => Response.json(null)],
+    ['a year', () => Response.json('5')],
+    ['a day', () => Response.json('2026-12-30')],
+    ['no offset', () => Response.json('2026-12-30T10:00:00.123456')],
+    ['no such day', () => Response.json('2026-13-45T10:00:00+00:00')],
+    ['a number', () => Response.json(Date.now())],
+    ['a row', () => Response.json([{ signal_build_start: pg(Date.now()) }])],
+    ['not JSON', () => new Response('<html>', { status: 502 })],
+    ['a dropped connection', () => { throw new TypeError('connection reset') }],
+  ]
+  for (const [name, answer] of bad) {
+    const before = Date.now()
+    const s = server({ starts: [answer] })
+    assertEquals([(await call(s)).status, s.asks.length, s.saved.length, s.logged.length], [200, 2, 1, 1], name)
+    const at = Date.parse(s.saved[0].body.p_generated_at as string)
+    assert(at >= before && at <= Date.now(), `${name}: this server's own clock`)
+    // The second try is a real one.
+    const t = server({ starts: [answer, () => Response.json('2026-12-30T10:00:00.123456+00:00')] })
+    await call(t)
+    assertEquals(t.saved[0].body.p_generated_at, '2026-12-30T10:00:00.123456+00:00', name)
+  }
+})
+
+Deno.test('a call for the time that hangs is left after two seconds, twice', async () => {
+  const held: ReturnType<typeof setTimeout>[] = []
+  const hang = () => new Promise<Response>((r) => { held.push(setTimeout(() => r(Response.json(pg(0))), 60_000)) })
+  try {
+    const before = Date.now()
+    const s = server({ starts: [hang] })
+    assertEquals((await call(s)).status, 200)
+    const took = Date.now() - before
+    assert(took >= 3_900 && took < 8_000, `took ${took} ms`)
+    assertEquals([s.asks.length, s.dropped, s.saved.length], [2, 2, 1], 'neither call is left open')
+    // Its clock is read after the wait: a change that landed during it is one this build does read.
+    assert(Date.parse(s.saved[0].body.p_generated_at as string) >= before + 3_900)
+  } finally {
+    held.forEach(clearTimeout)
+  }
+})
+
+Deno.test('a bad sign in answers 401, whatever the call for the time did', async () => {
+  for (const starts of [undefined, [down]]) {
+    const s = server({ badSignIn: true, starts })
+    const r = await call(s)
+    assertEquals([r.status, r.body, s.reads, s.saved.length], [401, { error: 'Unauthorized' }, 0, 0])
   }
 })
 

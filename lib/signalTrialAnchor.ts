@@ -46,7 +46,8 @@ import { localDayIndex, localDayIndexOf } from './utils';
 
 /**
  * How long after the engine's clock read the cache row can be stamped. Since CUL-2844
- * `ai_signals.generated_at` IS the function's own `Date.now()`, the instant it counted at, so a
+ * `ai_signals.generated_at` IS the instant the function counted at (the database's clock since
+ * CUL-3563, or the function's own when that gave no answer), so a
  * new row never stamps the next day; the band stays for rows written before that, when the
  * stamp was the insert's `DEFAULT now()`, AFTER detection and phrasing, and a regen that
  * straddled local midnight stamped the next day. Bounded by the Edge Function's wall-clock limit (400 s on the
