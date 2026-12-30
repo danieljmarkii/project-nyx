@@ -88,10 +88,9 @@ Some features send specific data to **Anthropic**, the AI provider whose Claude 
   - your pet's name, and whether to say she, he or they;
   - counts and dates worked out from what you logged: symptoms, meals and treats and how much was eaten, medicines and doses, and how many days had entries;
   - weights and their dates;
-  - food and medicine names, as they are saved in the app;
-  - a diet trial's name and dates, and the dates of vet visits;
+  - a diet trial's dates, and the dates of vet visits;
   - short notes you wrote on symptoms, word for word;
-  - when a warning about your pet is showing, its words;
+  - when a warning about your pet is showing, its words, with any food or medicine name taken out;
   - the AI's own draft, so that it can be corrected and checked before you see it.
 
   Your photos, your answers in Noticed, and notes on anything other than a symptom are never sent for this purpose. We do not add your name, your email, or your vet's or clinic's name.
