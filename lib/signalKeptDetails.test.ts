@@ -1,12 +1,13 @@
 // No detail of a warning is left out of the comparison that hides one card behind another (CUL-3594).
 //
-// `worse` (`lib/signalKept.ts`) decides which of two cards stands when their order is not known, so a
+// `saysMore` (`lib/signalKept.ts`), over `worse` and `words`, decides which of two cards stands when their order is not known, so a
 // detail it does not read can be hidden. This holds the two together from the sentences' side: every
 // field of a warning, and every other field the sentence code is SEEN to read, either decides the
 // comparison or is named below with why it cannot be the worse part of a card.
 //
 // Read is not enough: each field is changed alone on the newer card, and one of the changes must keep it
-// from being hidden by an older card with the higher count.
+// from being hidden by an older card with the higher count. WHICH change does is not asked: that a detail
+// is worse the right way round needs its own case in `lib/signalKept.test.ts`.
 //
 // The fields are complete by type (`Full`), so one added to a warning fails the typecheck here first.
 jest.mock('./db', () => ({ getDb: () => ({}) }));
@@ -73,7 +74,6 @@ const gap = { type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vo
 const WINDOW = 'the window the counts are taken over: the engine fixes it';
 const UNSAID = 'no sentence says it';
 const FLOOR = '"at least" on the count, which it settles only when the counts are the same';
-const STATE = 'the words of the state, and the state decides';
 const BESIDE = 'on this kind a visit is carried in its state';
 const NO_STATE = 'read for a booked visit alone: on this kind no state changes what it asks';
 
@@ -84,11 +84,10 @@ const NOT_WORSE: Record<string, Record<string, string>> = {
     activeWeeks: 'the weeks said are `episodeWeeks`; this stands in only where that is absent, and is read then',
     'compare.halfDays': WINDOW, 'compare.priorCount': 'the rest of the total and the recent half, both read',
     'compare.recentLoggingDays': 'how much was logged, not how bad', 'compare.priorLoggingDays': 'how much was logged, not how bad', 'compare.comparable': 'how much was logged, not how bad',
-    'careState.text': STATE, bookedVisit: BESIDE,
+    bookedVisit: BESIDE,
   },
   symptom_worsening: {
-    windowDays: WINDOW, trigger: 'which of the two counts leads; both are read',
-    'careState.text': STATE,
+    bookedVisit: BESIDE, windowDays: WINDOW, trigger: 'which of the two counts leads; both are read',
   },
   symptom_burden: { windowDays: WINDOW, countIsFloor: FLOOR, countArm: 'whether the count is said; the count is read', careState: NO_STATE },
   intake_decline: {
@@ -106,7 +105,6 @@ const NOT_WORSE: Record<string, Record<string, string>> = {
     trialDayNumber: 'how far into the trial', targetDurationDays: 'how long the trial is', trialLoggedDays: 'how much was logged, not how bad', baselineLoggedDays: 'how much was logged, not how bad',
     baselineWindowDays: WINDOW, trialWindowDays: WINDOW, rapidWindowMinutes: WINDOW, longGapHours: WINDOW, densityComparable: 'how much was logged, not how bad', countIsFloor: FLOOR,
     comparisonDirection: 'a fall is no warning, and none is ever put beside a rise',
-    rapid: 'when the episodes came, all counted in the total', mid: 'when the episodes came, all counted in the total',
     treatShare: 'what was fed', mealsPerDay: 'what was fed', medContext: 'a medicine given in those days',
   },
   incident_red_flag: {
@@ -120,8 +118,8 @@ const NOT_WORSE: Record<string, Record<string, string>> = {
 
 /** Each warning, in enough forms that every branch of its words is taken. */
 const FORMS: Record<string, object[]> = {
-  symptom_chronicity: [{ ...chronicity, ...care }, { ...chronicity, countIsFloor: undefined, coughVomitAdjacent: undefined, tier: 'firm' }],
-  symptom_worsening: (['firm', 'standard', 'soft'] as const).flatMap((tier) => (['more_episodes', 'more_days'] as const).flatMap((trigger) => [true, undefined].map((countIsFloor) => ({ ...worsening, ...care, tier, trigger, countIsFloor })))).concat({ ...worsening, ...care, careState: { ...care.careState, state: 'raised' } } as never),
+  symptom_chronicity: [{ ...chronicity, ...care }, { ...chronicity, countIsFloor: undefined, coughVomitAdjacent: undefined, tier: 'firm' }, { ...chronicity, careState: { state: 'with_vet', text: 'Since December 1: 2 episodes.' } }],
+  symptom_worsening: (['firm', 'standard', 'soft'] as const).flatMap((tier) => (['more_episodes', 'more_days'] as const).flatMap((trigger) => [true, undefined].map((countIsFloor) => ({ ...worsening, ...care, tier, trigger, countIsFloor })))).concat({ ...worsening, ...care, careState: { ...care.careState, state: 'raised' } } as never, { ...worsening, careState: { state: 'with_vet', text: 'Since December 1: 2 episodes.' } } as never),
   symptom_burden: (['today', 'soon'] as const).flatMap((tier) => [true, false].flatMap((persistenceArm) => [true, false].map((countArm) => ({ ...burden, ...booked, tier, persistenceArm, countArm })))),
   intake_decline: (['sustained_refusal', 'refused_then_vomited', 'consecutive_low', 'refused_normal_food'] as const).flatMap((trigger) => [{}, { allRefused: true }, { noGoodMeal24h: true }, { species: 'dog' }, { sustainedRefusal: { ...intake.sustainedRefusal, refusedRun: 0 } }].map((x) => ({ ...intake, ...booked, trigger, ...x }))),
   weight_loss: [{ ...weight, bookedVisit: booked.bookedVisit }, { ...weight, tier: 'soft', planned: false, latest: { ...weight.latest, confirmed: true } }],
@@ -170,7 +168,7 @@ const HIGHER: Record<string, object> = {
 };
 /** One of these is another value for any field, higher or later or simply different. */
 const VALUES: unknown[] = [undefined, true, false, 0, 1, 2, 3, 4, 5, 6, 500, iso(-2000), iso(-23), iso(-1), '2025-01-02', '2027-06-07', 'firm', 'today', 'call_now', 'call_today', 'dog', 'cat', 'raised', 'raised_again',
-  'refused_then_vomited', 'consecutive_low', 'vomit', 'stool', 'cough', 'Back because of a new reason.', ['blood', 'foreign_material'], [150, 71, 40, 20], [{ kind: 'visit', text: 'Since the visit: 6.' }]];
+  'refused_then_vomited', 'consecutive_low', 'vomit', 'stool', 'cough', 'Back because of a new reason.',  ['blood', 'foreign_material'], [150, 71, 40, 20], [{ kind: 'visit', text: 'Since the visit: 6.' }]];
 
 const changed = (o: object, [key, ...rest]: string[], value: unknown): object =>
   ({ ...o, [key]: rest.length === 0 ? value : changed((o as Record<string, object | undefined>)[key] ?? {}, rest, value) });

@@ -176,6 +176,7 @@ describe('a card put beside a row keeps the start of the build that said it', ()
     ];
     /** Said differently, and no worse for it: enough to keep the newer card, never to keep the older one. */
     const back = (backLine: string) => ({ ...chronic, careState: { state: 'raised_again', backLine } });
+    const knows = (text: string, state = 'with_vet') => ({ ...chronic, careState: { state, text } });
     const context = (text: string) => ({ ...chronic, careContext: [{ kind: 'visit', text }] });
     const wordings: [string, object, object, object][] = [
       ['a later reading typed in long after', weighed({ latestEnteredDay: '2026-12-28' }), weighed({}), { latest: { kg: 4 } }],
@@ -185,6 +186,9 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       ['a gap down from a longer one', { ...gap, latestGapHours: 20, recentGapsHours: [150, 40, 20] }, { ...gap, latestGapHours: 20, recentGapsHours: [90, 40, 20] }, { latestGapHours: 9 }],
       ['a visit booked no longer', chronic, { ...chronic, ...visit('2027-01-04') }, { episodeCount: 9 }],
       ['why it came back', back('Back because of lethargy.'), back('Back because it comes more often.'), { episodeCount: 9 }],
+      ['a row the vet knows about, with a new count', knows('Since December 1: 6 episodes.'), knows('Since December 1: 2 episodes.'), { episodeCount: 9 }],
+      ['a recheck on another day', knows('Recheck on January 4.', 'recheck_booked'), knows('Recheck on January 9.', 'recheck_booked'), { episodeCount: 9 }],
+      ['when the vomits came', trial({}), trial({ long: { trial: 0, baseline: 0 } }), { pooledTrialCount: 9 }],
       ['what it was counted beside', context('Since the visit: 5.'), context('Since the visit: 4.'), { episodeCount: 9 }],
       ['which visit is booked', { ...chronic, ...visit('2027-01-02') }, { ...chronic, ...visit('2027-01-04') }, { episodeCount: 9 }],
       ['which food was turned down', { ...refusal, refusedFoodLabel: 'Salmon' }, { ...refusal, refusedFoodLabel: 'Duck' }, { daysBelowBaseline: 9 }],
@@ -195,15 +199,20 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       for (const [newer, older] of [[one, two], [two, one]]) expect(said(newer, older, 0.1, -1)).toEqual([[newer], [newer]]);
     });
 
-    it('the card that will ask for a call sooner stands, whichever is newer and whatever else it says', () => {
+    describe('two cats’ cards whose calls will come at different hours', () => {
       const cat = (days: number, ateHoursAgo: number, more: object = {}) => ({ ...refusal, species: 'cat', daysBelowBaseline: days, lastGoodMealIso: iso(-ateHoursAgo), ...more });
-      const [soon, late] = [cat(3, 23, { askSinceIso: iso(-50) }), cat(2, 2, { askSinceIso: iso(-1) })];
-      const [soonMild, lateHigh] = [cat(2, 23), cat(3, 2)];
-      for (const [first, then] of [[soon, late], [soonMild, lateHigh]]) {
-        for (const at of [[0.2, 0.1], [0.1, 0.2]]) expect(said(first, then, at[0], at[1])).toEqual([[first], [first]]);
-      }
-      // A dog has no such hour, so its cards are told apart by what they say.
-      expect(said({ ...soonMild, species: 'dog' }, { ...lateHigh, species: 'dog' }, 0.1, -1)).toEqual([[{ ...lateHigh, species: 'dog' }], [{ ...lateHigh, species: 'dog' }]]);
+      const thenVomited = { refusedThenVomited: { episodeCount: 3, dayCount: 2, windowMinutes: 30, firstLocalDay: '2026-12-20' } };
+      it.each<[string, object, object, 'newer' | 'older']>([
+        ['the older call is sooner and it is worse about the meals, whatever else the newer says', cat(2, 2, { askSinceIso: iso(-1) }), cat(3, 23, { askSinceIso: iso(-50) }), 'older'],
+        ['the newer call is sooner, over a higher count', cat(2, 23), cat(3, 2), 'newer'],
+        ['the newer build knows of a good meal, and says the same', cat(2, 2), cat(2, 23), 'newer'],
+        ['the newer says more of the meals', cat(3, 2, thenVomited), cat(2, 3), 'newer'],
+        ['each is worse about the meals in its own way', cat(2, 2, thenVomited), cat(3, 3), 'newer'],
+        ['a dog has no such hour', { ...cat(2, 23), species: 'dog' }, { ...cat(3, 2), species: 'dog' }, 'older'],
+      ])('%s', (_name, newer, older, whose) => {
+        const stands = whose === 'newer' ? newer : older;
+        for (const [newerAt, olderAt] of [[0.2, 0.1], [0.1, -1]]) expect(said(newer, older, newerAt, olderAt)).toEqual([[stands], [stands]]);
+      });
     });
 
     it('a partly read count is "at least": more than the same count, and less than a higher one', () => {

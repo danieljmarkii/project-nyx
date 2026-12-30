@@ -5,7 +5,7 @@
 // and beside a row that could not be read in full, the other's warnings are put next to its own, and no
 // warning is ever worded from two builds.
 import { careContextLinesOf } from './careContext';
-import { bookedVisitOf, careStateValueOf, careStateViewOf } from './careState';
+import { bookedVisitOf, careStateBody, careStateValueOf, careStateViewOf } from './careState';
 import { findingIdentity } from './findingIdentity';
 import type { CachedFinding, IncidentRedFlagFinding, SignalCacheRow, SignalFinding } from './signal';
 import { raises, readEntries } from './signalEntry';
@@ -111,12 +111,13 @@ const counted = (n: unknown, f: SignalFinding): number => num(n) + (partlyRead(f
  *  be hidden behind a card that is worse in the rest, so every field a sentence says is read here or
  *  named, with why not, in `lib/signalKeptDetails.test.ts` (CUL-3594). */
 function worse(f: SignalFinding): number[] {
+  // An intake card's first `INTAKE_COUNTS` are how much was refused and for how long (`worseMeals`).
   switch (f.type) {
     case 'intake_decline': {
       const [r, v] = [f.sustainedRefusal, f.refusedThenVomited];
       return [f.allRefused === true ? 1 : 0, num(r?.refused) / Math.max(1, num(r?.meals)), num(r?.refused),
-        r ? num(floorRefusedLast(r)) : 0, num(r?.picked),
-        num(r?.days), num(r?.windowHours), num(v?.episodeCount), num(v?.dayCount), -at(v?.firstLocalDay, Infinity), num(f.daysBelowBaseline), askedFrom(f)];
+        r ? num(floorRefusedLast(r)) : 0, num(r?.picked), num(v?.episodeCount), num(v?.dayCount), num(f.daysBelowBaseline),
+        num(r?.days), num(r?.windowHours), -at(v?.firstLocalDay, Infinity), askedFrom(f)];
     }
     case 'symptom_burden':
       return [counted(f.count, f), num(f.days), num(f.runDays), f.persistenceArm === true ? 1 : 0, -num(f.daysSinceRunEnd), askedFrom(f)];
@@ -140,13 +141,27 @@ function worse(f: SignalFinding): number[] {
   }
 }
 
+const INTAKE_COUNTS = 8;
+
+/** 1 when `x` is nowhere lower than `y` and somewhere higher, -1 the other way round, else 0. */
+function higher(x: readonly number[], y: readonly number[]): number {
+  const [more, less] = [x.some((v, i) => v > y[i]), x.some((v, i) => v < y[i])];
+  return more === less ? 0 : more ? 1 : -1;
+}
+
+/** `higher` over two intake cards' meals alone. */
+const worseMeals = (a: SignalFinding, b: SignalFinding): number => higher(worse(a).slice(0, INTAKE_COUNTS), worse(b).slice(0, INTAKE_COUNTS));
+
 /** What a card says that is neither better nor worse than another's, only different: why it came back,
- *  what it was counted beside, which food, which visit, what a weigh-in asks or admits. */
+ *  what a row the vet knows about counts, what it was counted beside, when the vomits came, which food, which visit, what a weigh-in asks or admits. */
 function words(f: SignalFinding): unknown[] {
   const care = careStateViewOf(f);
   const visit = bookedVisitOf(f);
   const said: unknown[] = [care?.backLine, ...careContextLinesOf(f), visit && `${visit.on} ${visit.passed}`];
+  // The row of a concern the vet knows about is this sentence, count or date included, and little else.
+  if (care?.state === 'with_vet' || care?.state === 'recheck_booked') said.push(careStateBody(care));
   if (f.type === 'intake_decline') said.push(f.refusedFoodLabel);
+  if (f.type === 'trial_response') said.push([f.rapid, f.mid, f.long].map((band) => `${num(band?.trial)} was ${num(band?.baseline)}`).join());
   if (f.type === 'weight_loss') {
     said.push(f.latest?.confirmed === false && 'weigh again', f.planned === true && 'past the plan', f.latestEnteredDay, f.highBeforeEnteredDay && `earlier ${f.highBeforeEnteredDay}`);
   }
@@ -162,10 +177,9 @@ function words(f: SignalFinding): unknown[] {
 function saysMore(a: SignalFinding, b: SignalFinding): number {
   // A visit booked no longer is worse than one booked: the card must not go on naming it.
   const [x, y] = [a, b].map((f) => [...worse(f), bookedVisitOf(f) ? 0 : 1]);
-  const [more, less] = [x.some((v, i) => v > y[i]), x.some((v, i) => v < y[i])];
-  if (more === less) return 0;
-  const [stays, goes] = more ? [words(a), words(b)] : [words(b), words(a)];
-  return goes.some((w) => !stays.includes(w)) ? 0 : more ? 1 : -1;
+  const more = higher(x, y);
+  const [stays, goes] = more > 0 ? [words(a), words(b)] : [words(b), words(a)];
+  return goes.some((w) => !stays.includes(w)) ? 0 : more;
 }
 
 /** Warnings first, the most urgent ask leading, in the engine's order inside each. */
@@ -180,8 +194,8 @@ function place({ finding }: CachedFinding, nowMs: number): number {
  *
  * A warning both hold is the newer one: `row`'s own when `rowIsLater`, else the one whose build started
  * later. With no order between them (`rowIsLater` false, or a start ahead of the clock), it is the one
- * that asks for more, then the one that will ask for a call sooner, then the one that says more in every
- * way (`saysMore`), then the one that started later. Being ahead decides nothing by itself: to a phone
+ * that asks for more, then, for a cat not eating, the one whose call will come sooner unless the later build says
+ * more of the meals, then the one that says more in every way (`saysMore`), then the one that started later. Being ahead decides nothing by itself: to a phone
  * whose clock runs slow every fresh build is. A photo's card is about its own photo, and in a damaged row
  * may have lost what it saw, so there both are drawn unless one says all of the other
  * (`sharedFoldIdentities`). `row` itself when nothing is added.
@@ -200,7 +214,14 @@ export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, r
     }
     if (sooner !== 0) return sooner > 0;
     const [mine, others] = [callsAfter(a.finding, nowMs), callsAfter(b.finding, nowMs)];
-    if (mine !== others) return mine < others;
+    if (mine !== others) {
+      // The later build stands if its call comes sooner. The earlier one, whose call would, stands only
+      // over a card no worse about the meals: the later build may know of a good meal, or of more.
+      const later = order >= 0;
+      if (later === mine < others) return later;
+      const meals = worseMeals(a.finding, b.finding);
+      return meals !== 0 ? meals > 0 : later;
+    }
     const more = saysMore(a.finding, b.finding);
     return more !== 0 ? more > 0 : order >= 0;
   };
