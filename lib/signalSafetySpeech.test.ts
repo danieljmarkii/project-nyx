@@ -164,6 +164,17 @@ describe('safetyArrivals', () => {
     expect(safetyArrivals(markHeard(first.heard, first.arriving), [burdenAt('today')]).arriving).toEqual([]);
   });
 
+  it.each([[['call_now', 'call_today']], [['call_today', 'call_now']]])('two photo cards of one identity, %j, are said once and not on every read (CUL-3501)', (tiers) => {
+    const pair = tiers.map((t) => redFlag(t));
+    let heard = markHeard(new Map(), pair);
+    for (let i = 0; i < 3; i += 1) {
+      const next = safetyArrivals(heard, pair);
+      expect(next.arriving).toEqual([]);
+      heard = next.heard;
+    }
+    expect(safetyArrivals(heardOf(redFlag('call_today')), pair).arriving).toHaveLength(1);
+  });
+
   it('a new identity arrives, and one that left is forgotten', () => {
     expect(safetyArrivals(new Map(), [chronicity()]).arriving).toHaveLength(1);
     const gone = safetyArrivals(heardOf(chronicity()), []);

@@ -22,7 +22,7 @@ import { visitMovedNearBuild } from './vetVisits';
 import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushInFlight } from './signalUnseen';
 import { currentSignOutEpoch } from './signOutEpoch';
 import { raises, readEntries } from './signalEntry';
-import { holdsWarning, withWarningsOf } from './signalKept';
+import { compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside } from './signalKept';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
 // The jsonb column ai_signals.findings is the contract. These types mirror the
@@ -762,6 +762,9 @@ export interface CachedFinding {
   rank: number;
   text: string;
   finding: SignalFinding;
+  /** The start of the build that said it, on a warning put beside another build's row on this phone
+   *  (`withWarningsBeside`). Absent on a row's own cards. */
+  builtAt?: string | null;
 }
 
 // ── Coverage diagnostics (B-053) ──────────────────────────────────────────────
@@ -894,12 +897,18 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalInHand>();
-/** How many reads had been asked when each kept row's warnings last landed: a later number was asked
- *  after them. */
-const keptAt = new Map<string, number>();
-/** The same count when each kept row itself last landed, and when the server last said "no row". */
+/** The kept row as the server sent it, before any warning was put beside it: how the same build is known
+ *  when it is read again. */
+const sentRows = new Map<string, SignalCacheRow>();
+/** How many reads had been asked when what is kept last changed, when the server last said "no row",
+ *  and when a start was last seen not to order. A read with a higher number was asked
+ *  after it, so it saw the server later. */
 const landedAt = new Map<string, number>();
 const emptyAt = new Map<string, number>();
+const unsureAt = new Map<string, number>();
+/** When it was last left open which row the server holds, and the one read out to settle it. */
+const openAt = new Map<string, number>();
+const questions = new Map<string, number>();
 /** The build the server last said it no longer has. */
 const goneBuild = new Map<string, string>();
 let readsAsked = 0;
@@ -926,61 +935,129 @@ export function signalThatCounts({ row, lastWord }: SignalInHand, onScreen: Sign
   return { ...row, signalText: null, coverage: [], findings: row.findings.filter((f) => raises(f) || f.finding.type === 'weight_recheck') };
 }
 
-/** What it says is compared too: a kept row can gain another build's warning and lose it again, and
+/** What it says is compared too: a row that could not be read in full can carry an older warning, and
  *  a row already cut to its asks is not the whole of it. */
 const sameBuild = (row: SignalCacheRow, other: SignalCacheRow | null): boolean =>
   other !== null && row.generatedAt !== null && row.generatedAt === other.generatedAt && saidBy(row) === saidBy(other);
 const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => JSON.stringify([findings, coverage, signalText]);
 
 /**
- * Two reads of one pet can answer out of order, so the row the server BUILT last is kept, never the
- * one that landed last: a slow read must not put an older row back over the warning a newer one
- * brought (CUL-3333). Rows of one age, or undated, go by which landed last. "No row" never
- * replaces a row, and never takes a warning down: it only makes the row no longer the server's last
- * word (`SignalInHand`). A kept row still runs out on its own expiry.
+ * One row is kept, and drawn whole: the one the server holds (CUL-3501). It saves one Signal per pet,
+ * and a build that started before the saved one never replaces it. So:
  *
- * A row is stamped when its build STARTED, so when two builds overlap the one stamped earlier can be
- * the server's last word (CUL-3465), and reads in flight together can be served in either order. So
- * the stamp picks the row and never drops a warning: ONE COMES DOWN ONLY WHEN A ROW BUILT NO EARLIER
- * WAS ASKED FOR AFTER IT LANDED. Until then it stays with the later built row (`withWarningsOf`).
- * The price is loud: a slow reply can bring back a warning since resolved, until the next read.
+ *   · a read ASKED AFTER the kept row landed saw the server later. That is proof, whatever the stamps
+ *     say, and its row is the one held;
+ *   · reads in flight together prove nothing by their order. The later start leads, as in the save, and
+ *     when the earlier row held a warning the server is asked which it holds (`askAgain`). Until it
+ *     answers, a warning only the earlier row held stays beside it. A warning both hold is the later
+ *     row's: its count and its meal times are the newer ones. A photo's card is about its own photo, so
+ *     there both stay unless one says all of the other.
  *
- * A row that could not be read in full takes nothing down either (CUL-3471): what it lost may be the
- * very warning in hand. That stays until a row that can be read whole lands. The mixed row runs out
- * when the new one does, so an older warning in it never makes every read ask for a rebuild.
+ * The question is there because a start does not always order. The server replaces a row dated over five
+ * minutes ahead of its clock with an earlier one, and a phone with a wrong clock cannot see that. Where
+ * the phone can see it (ahead of its clock, equal, unreadable, or a start already seen not to order),
+ * neither row leads: each warning is the form that asks for more, then says more, then started later.
+ *
+ * Two things stay loud. "No row" is not a build: it takes no warning down, and only makes the kept row
+ * no longer the server's last word (`SignalInHand`). And a calm row stamped EARLIER than a kept
+ * warning does not take it down, though the server holds it: nothing the server does today leads
+ * there, so it is no news that the warning resolved. A kept row still runs out on its own expiry.
+ *
+ * A row that could not be read in full keeps the older warnings beside it for as long as it stands
+ * (CUL-3471): what it lost may be one of them.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
+  // Any answer asked for no earlier settles the question, so one that hangs never blocks the next.
+  const question = questions.get(petId);
+  const settling = question !== undefined && asked >= question;
+  if (settling) questions.delete(petId);
+  // Something landed since this was asked, and it may be the newer of the two.
+  const reopened = settling && row !== null && asked <= (openAt.get(petId) ?? 0);
+  if (!keepRow(petId, row, asked) || reopened) askAgain(petId);
+}
+
+/** `keepAnswer`'s decision. False when it cannot tell which row the server holds. */
+function keepRow(petId: string, row: SignalCacheRow | null, asked: number): boolean {
   const held = lastAnsweredRows.get(petId);
   const kept = held?.row ?? null;
+  const askedAfter = (mark: Map<string, number>) => asked > (mark.get(petId) ?? 0);
   if (row === null) {
     emptyAt.set(petId, readsAsked);
     // Asked before the kept row landed, it may be from before that build was written.
-    if (kept?.generatedAt && asked > (landedAt.get(petId) ?? 0)) goneBuild.set(petId, kept.generatedAt);
+    if (kept?.generatedAt && askedAfter(landedAt)) goneBuild.set(petId, kept.generatedAt);
     keep(petId, { row: kept, lastWord: kept === null });
-    return;
+    return true;
   }
   // Asked before "no row" landed, it may be the very row the server deleted. So is the build it said
   // was gone, whenever that was asked for.
-  const current = asked > (emptyAt.get(petId) ?? 0) && (row.generatedAt === null || row.generatedAt !== goneBuild.get(petId));
-  let next = row;
-  let lastWord = current;
-  let base = row;
-  if (held && kept) {
-    const older = Date.parse(row.generatedAt ?? '') < Date.parse(kept.generatedAt ?? '');
-    // The kept row is not what the server holds, and this is: a calm one gives way whatever its stamp.
-    const replaces = current && !held.lastWord && !holdsWarning(kept);
-    if (older && !replaces) {
-      if (!holdsWarning(row)) return;
-      base = kept;
-      next = withWarningsOf(kept, row);
-      lastWord = held.lastWord;
-    } else if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
-    else if (row.findingsUnreadable) next = { ...withWarningsOf(row, kept), expiresAt: row.expiresAt };
+  const gone = row.generatedAt !== null && row.generatedAt === goneBuild.get(petId);
+  const lastWord = askedAfter(emptyAt) && askedAfter(openAt) && !gone;
+  let next = kept && row.findingsUnreadable ? withWarningsBeside(row, kept) : row;
+  if (held && kept && sameBuild(next, kept)) {
+    keep(petId, { row: next, lastWord: lastWord || held.lastWord });
+    return true;
   }
-  if (base === row) landedAt.set(petId, readsAsked);
-  // A row that brings no warning does not make the ones it carries any newer.
-  if (next === row || holdsWarning(row)) keptAt.set(petId, readsAsked);
-  keep(petId, { row: next, lastWord });
+  if (!held || !kept) {
+    sentRows.set(petId, row);
+    landedAt.set(petId, readsAsked);
+    keep(petId, { row: next, lastWord });
+    return true;
+  }
+
+  const order = compareStarts(row.generatedAt, kept.generatedAt);
+  if (askedAfter(landedAt)) {
+    if (order < 0) {
+      unsureAt.set(petId, readsAsked);
+      openAt.set(petId, readsAsked);
+      if (holdsWarning(kept) && !holdsWarning(row) && !startsAhead(kept.generatedAt)) {
+        keep(petId, { row: kept, lastWord: false });
+        return true;
+      }
+    }
+    sentRows.set(petId, row);
+    landedAt.set(petId, readsAsked);
+    keep(petId, { row: next, lastWord });
+    return true;
+  }
+  // The build in hand, read once more by a read already out: it says nothing new.
+  if (sameBuild(row, sentRows.get(petId) ?? null)) return true;
+
+  if (order !== 0 && !startsAhead(row.generatedAt) && !startsAhead(kept.generatedAt) && askedAfter(unsureAt)) {
+    const [later, earlier] = order > 0 ? [row, kept] : [kept, row];
+    if (!holdsWarning(earlier)) {
+      if (later === row) {
+        sentRows.set(petId, row);
+        landedAt.set(petId, readsAsked);
+        keep(petId, { row, lastWord });
+      }
+      return true;
+    }
+    next = withWarningsBeside(later, earlier);
+    if (later === row) sentRows.set(petId, row);
+  } else {
+    const louder = rowAsk(kept) - rowAsk(row);
+    const keptLeads = louder < 0 || (louder === 0 && order < 0);
+    next = keptLeads ? withWarningsBeside(kept, row, false) : withWarningsBeside(row, kept, false);
+    if (!keptLeads) sentRows.set(petId, row);
+    unsureAt.set(petId, readsAsked);
+  }
+  openAt.set(petId, readsAsked);
+  landedAt.set(petId, readsAsked);
+  keep(petId, { row: next, lastWord: false });
+  return false;
+}
+
+/** One more read, asked after everything in hand. One at a time for a pet, and asked again only when
+ *  another read landed meanwhile, so it stops when they do. */
+function askAgain(petId: string): void {
+  if (questions.has(petId)) return;
+  const asked = readsAsked + 1;
+  questions.set(petId, asked);
+  readSignalCache(petId).catch((e: unknown) => {
+    // The next focus asks again; until then the row in hand is not taken as the server's last word.
+    if (questions.get(petId) === asked) questions.delete(petId);
+    console.warn('[signal] could not settle which Signal is the latest:', e);
+  });
 }
 
 function keep(petId: string, next: SignalInHand): void {
@@ -1396,9 +1473,12 @@ export function cancelPendingSignalRegens(): void {
   regenTrailingForLog.clear();
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
-  keptAt.clear();
+  sentRows.clear();
   landedAt.clear();
   emptyAt.clear();
+  unsureAt.clear();
+  openAt.clear();
+  questions.clear();
   goneBuild.clear();
   answerListeners.forEach((heard) => heard());
   readRebuiltRows.clear();

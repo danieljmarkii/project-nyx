@@ -186,7 +186,7 @@ export function incidentFlagPhrase(flags: IncidentFlagKind[]): string {
 
 /** The tier a red-flag card asks in, or null for the shipped words. A cached value this build
  *  does not know is null too: it keeps the shipped ask, never a word the build cannot back. */
-export function incidentCallOf(finding: IncidentRedFlagFinding): 'call_now' | 'call_today' | null {
+function incidentCallOf(finding: IncidentRedFlagFinding): 'call_now' | 'call_today' | null {
   return finding.tier === 'call_now' || finding.tier === 'call_today' ? finding.tier : null;
 }
 

@@ -215,13 +215,15 @@ describe('readSignalCacheOrLast — the offline open (CUL-1219, GAP-7)', () => {
   });
 });
 
-// CUL-3465. A row is stamped when its build STARTED and the last build to WRITE stands, so the row
-// the server holds can be the earlier stamped one. Each read is asked and answered by hand.
-describe('two builds that overlapped: a warning the server holds is never lost to its stamp', () => {
+// CUL-3465, then CUL-3501: the server saves one Signal per pet and orders its builds by their start, so
+// one row is kept, whole. Each read is asked and answered by hand.
+describe('two builds that overlapped: the phone shows the row the server holds, whole', () => {
   type Reply = (v: { data: unknown; error: null }) => void;
   let asks: Reply[] = [];
   const at = (minute: number) => `2026-12-29T17:0${minute}:00.000Z`;
-  const built = (minute: number, findings: unknown[]) => ({ data: { ...row({ findings }), generated_at: at(minute) }, error: null });
+  const stamped = (generated_at: string | null, findings: unknown[]) => ({ data: { ...row({ findings }), generated_at }, error: null });
+  const built = (minute: number, findings: unknown[]) => stamped(at(minute), findings);
+  const ahead = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
   /** Asks a read; its answer is what the caller is handed. */
   const ask = () => {
     const read = readSignalCacheOrLast('P');
@@ -229,7 +231,9 @@ describe('two builds that overlapped: a warning the server holds is never lost t
     return async (v: { data: unknown; error: null }) => { reply(v); return (await read).row; };
   };
   const held = () => lastAnsweredSignal('P')?.row?.findings ?? [];
-  const other = { rank: 0, text: 'x', finding: { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' } };
+  const kinds = () => held().map((f) => f.finding.type);
+  const entry = (finding: object, text = 'x') => ({ rank: 0, text, finding: { priorityClass: 'safety', ...finding } });
+  const other = entry({ type: 'symptom_chronicity', symptomType: 'vomit', tier: 'firm' });
 
   beforeEach(() => {
     cancelPendingSignalRegens();
@@ -241,109 +245,345 @@ describe('two builds that overlapped: a warning the server holds is never lost t
     });
   });
 
-  it('the calm row read first: the warning asked for after it is handed to the caller, and kept', async () => {
-    await ask()(built(2, []));
-    const answered = await ask()(built(1, [safetyFinding()]));
-    expect(answered?.findings).toHaveLength(1);
-    expect(held()).toHaveLength(1);
+  /** Two reads in flight together, answered in this order. */
+  const together = async (first: ReturnType<typeof built>, second: ReturnType<typeof built>) => {
+    const [a, b] = [ask(), ask()];
+    await a(first);
+    await b(second);
+  };
+
+  describe.each([['the later start lands last', false], ['the later start lands first', true]])('%s', (_name, laterFirst) => {
+    /** Then the server answers whatever the phone asks to settle it. */
+    const land = async (earlier: ReturnType<typeof built>, later: ReturnType<typeof built>) => {
+      await (laterFirst ? together(later, earlier) : together(earlier, later));
+      for (let i = 2; i < asks.length; i += 1) { asks[i](later); await flush(); }
+      expect(asks.length).toBeLessThanOrEqual(3);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+    };
+
+    it('a warning it holds is up', async () => {
+      await land(built(1, []), built(2, [safetyFinding()]));
+      expect(kinds()).toEqual(['intake_decline']);
+    });
+    it('a warning it no longer holds is down', async () => {
+      await land(built(1, [safetyFinding()]), built(2, []));
+      expect(held()).toEqual([]);
+    });
+    it('its own warning alone, never the earlier build’s beside it', async () => {
+      await land(built(1, [safetyFinding()]), built(2, [other]));
+      expect(held()).toEqual([other]);
+    });
+    it('two starts in one millisecond keep the server’s order, to the microsecond', async () => {
+      await land(stamped('2026-12-29T17:01:00.123456+00:00', [other]), stamped('2026-12-29T17:01:00.1239+00:00', [safetyFinding()]));
+      expect(kinds()).toEqual(['intake_decline']);
+    });
+
+    // The four on CUL-3477, "What stays wrong". The row the server holds is drawn as it was saved.
+    const feeding = { type: 'intake_decline', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 2, refusedFoodLabel: null, ratedMealsConsidered: 9 };
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const photo = { type: 'incident_red_flag', incidentType: 'vomit', flaggedIncidentCount: 1, tier: 'call_today' };
+    it.each<[string, object, object]>([
+      ['a milder count, refused then vomited', { ...feeding, trigger: 'refused_then_vomited', daysBelowBaseline: 3, lastGoodMealIso: hoursAgo(3), refusedThenVomited: { episodeCount: 1 } }, { ...feeding, trigger: 'refused_then_vomited', lastGoodMealIso: hoursAgo(3), refusedThenVomited: { episodeCount: 3 } }],
+      ['a milder count, sustained refusal with no meal refused outright', { ...feeding, trigger: 'sustained_refusal', lastGoodMealIso: hoursAgo(30), sustainedRefusal: { meals: 4, refused: 0 } }, { ...feeding, trigger: 'sustained_refusal', lastGoodMealIso: hoursAgo(20), sustainedRefusal: { meals: 7, refused: 0 } }],
+      ['a milder count, a rise in the trial', { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial', pooledTrialCount: 7, pooledBaselineCount: 6 }, { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial', pooledTrialCount: 6, pooledBaselineCount: 1 }],
+      ['a milder count, a shortening gap', { type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit', latestGapHours: 20, priorGapHours: 24 }, { type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit', latestGapHours: 22, priorGapHours: 90 }],
+      ['two flags over a sentence that names one', { ...photo, flags: ['foreign_material'], mostRecentFlaggedIso: hoursAgo(5) }, { ...photo, flags: ['blood'], mostRecentFlaggedIso: hoursAgo(2) }],
+      ['"a photo" for flags from two', { ...photo, flags: ['blood'], mostRecentFlaggedIso: hoursAgo(5) }, { ...photo, flags: ['foreign_material'], mostRecentFlaggedIso: hoursAgo(2) }],
+      ['not eaten well in 24 hours, when the newer row knew of a good meal', { ...feeding, lastGoodMealIso: hoursAgo(30), noGoodMeal24h: true }, { ...feeding, lastGoodMealIso: hoursAgo(2) }],
+    ])('never %s', async (_what, earlier, later) => {
+      const [was, is] = [entry(earlier, 'earlier'), entry(later, 'later')];
+      await (laterFirst ? together(built(2, [is]), built(1, [was])) : together(built(1, [was]), built(2, [is])));
+      // Before the server has answered, too: the newer card is up, and any beside it is another photo's,
+      // each word for word as one build said it.
+      const cards = held().map(({ text, finding }) => ({ rank: 0, text, finding }));
+      expect(cards[0]).toEqual(is);
+      expect(cards.slice(1)).toEqual((later as { type: string }).type === 'incident_red_flag' ? [was] : []);
+      asks[2](built(2, [is]));
+      await flush();
+      expect(held()).toEqual([is]);
+    });
   });
 
-  it('the warning read first: a calm row asked for before it lands late, and takes nothing down', async () => {
-    const slow = ask();
-    await ask()(built(1, [safetyFinding()]));
-    expect((await slow(built(2, [])))?.findings).toHaveLength(1);
-    expect(lastAnsweredSignal('P')?.row?.generatedAt).toBe(at(2));
-  });
-
-  it('asked for while the calm read was still out, it counts too', async () => {
-    const calm = ask();
-    const warned = ask();
-    await calm(built(2, []));
-    await warned(built(1, [safetyFinding()]));
-    expect(held()).toHaveLength(1);
-  });
-
-  // Reads in flight together can be served in either order, so the order they were asked proves
-  // nothing. The loud cost: a slow reply can bring back a warning since resolved.
-  it('asked for first and answered last, the warning counts, until the next read', async () => {
-    const slow = ask();
-    await ask()(built(2, []));
-    expect((await slow(built(1, [safetyFinding()])))?.findings).toHaveLength(1);
-    await ask()(built(2, []));
-    expect(held()).toEqual([]);
-  });
-
-  it('a calm row asked for after the warning was, and before it landed, takes nothing down', async () => {
-    const warned = ask();
-    const calm = ask();
-    await warned(built(1, [safetyFinding()]));
-    await calm(built(2, []));
-    expect(held()).toHaveLength(1);
-  });
-
-  it('the calm row that carried it does not make it newer: a read asked since clears it', async () => {
-    const calm = ask();
-    await ask()(built(1, [safetyFinding()]));
-    const since = ask();
-    await calm(built(2, []));
-    expect(held()).toHaveLength(1);
-    await since(built(2, []));
-    expect(held()).toEqual([]);
-  });
-
-  it('a warning only the later built row holds stays beside it', async () => {
+  it('a read asked after the kept row landed is what the server holds, though it is stamped earlier', async () => {
     await ask()(built(2, [other]));
-    await ask()(built(1, [safetyFinding()]));
-    expect(held().map((f) => f.finding.type)).toEqual(['intake_decline', 'symptom_chronicity']);
+    expect((await ask()(built(1, [safetyFinding()])))?.findings).toHaveLength(1);
+    expect(kinds()).toEqual(['intake_decline']);
+    expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: true, row: { generatedAt: at(1) } });
   });
 
-  it('a third overlapping build adds its own, though it is stamped earliest', async () => {
-    await ask()(built(3, []));
-    await ask()(built(2, [safetyFinding()]));
-    await ask()(built(1, [other]));
-    expect(held()).toHaveLength(2);
-  });
-
-  it('and still does when it was asked for before the second one, and lands after it', async () => {
-    await ask()(built(3, []));
-    const third = ask();
-    await ask()(built(2, [safetyFinding()]));
-    await third(built(1, [other]));
-    expect(held()).toHaveLength(2);
-  });
-
-  it.each([['a row built later', 3], ['the calm row, still what the server holds', 2]])('%s, asked for after, takes it down', async (_name, minute) => {
+  it('a slow read of the row that one replaced never takes its warning down', async () => {
+    const slow = ask();
     await ask()(built(2, []));
+    await ask()(built(1, [safetyFinding()]));
+    await slow(built(2, []));
+    expect(kinds()).toEqual(['intake_decline']);
+  });
+
+  it.each([['a row built later', 3], ['one that started with it', 1]])('%s, calm and asked for after, takes a warning down', async (_name, minute) => {
     await ask()(built(1, [safetyFinding()]));
     await ask()(built(minute, []));
     expect(held()).toEqual([]);
   });
 
-  it('the calm row asked for before the warning, answering last, does not', async () => {
-    await ask()(built(2, []));
+  it('a calm row stamped earlier takes no warning down, slow or asked for after; the kept row is no longer the last word', async () => {
     const slow = ask();
-    await ask()(built(1, [safetyFinding()]));
-    await slow(built(2, []));
-    expect(held()).toHaveLength(1);
-  });
-
-  it('a warning both rows held, last read from the earlier one, survives a late calm row too', async () => {
     await ask()(built(2, [safetyFinding()]));
-    const slow = ask();
-    await ask()(built(1, [safetyFinding()]));
-    await slow(built(3, []));
-    expect(held()).toHaveLength(1);
+    await slow(built(1, []));
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+    await ask()(built(1, []));
+    expect(kinds()).toEqual(['intake_decline']);
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
   });
 
-  it('an older calm row, or the same row again, tells no screen anything', async () => {
+  it('a slow read of the row in hand changes neither answer', async () => {
+    let slow = ask();
     await ask()(built(2, []));
     await ask()(built(1, [safetyFinding()]));
+    await slow(built(1, [safetyFinding()]));
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+
+    cancelPendingSignalRegens();
+    slow = ask();
+    await ask()(built(2, [safetyFinding()]));
+    await ask()(built(1, []));
+    await slow(built(2, [safetyFinding()]));
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+  });
+
+  it('an earlier calm row still in flight tells no screen anything, and asks for nothing', async () => {
+    const slow = ask();
+    await ask()(built(2, [safetyFinding()]));
     const heard = jest.fn();
     const stop = onSignalAnswered(heard);
-    await ask()(built(1, []));
-    await ask()(built(1, [safetyFinding()]));
+    await slow(built(1, []));
     stop();
     expect(heard).not.toHaveBeenCalled();
+    expect(asks).toHaveLength(2);
+  });
+
+  // An earlier start looks the same as one that replaced a row dated ahead, when this phone could not
+  // tell it was. So a warning stays up while the server is asked, whichever of the two landed last.
+  it.each([['the warning last', true], ['the calm row last', false]])('an earlier warning and a later calm row, %s: it is up until the server answers', async (_name, warnedLast) => {
+    for (const [holds, up] of [[built(1, [safetyFinding()]), 1], [built(2, []), 0]] as const) {
+      cancelPendingSignalRegens();
+      asks = [];
+      await (warnedLast ? together(built(2, []), built(1, [safetyFinding()])) : together(built(1, [safetyFinding()]), built(2, [])));
+      expect(kinds()).toEqual(['intake_decline']);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+      expect(asks).toHaveLength(3);
+      asks[2](holds);
+      await flush();
+      expect(held()).toHaveLength(up);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+      expect(asks).toHaveLength(3);
+    }
+  });
+
+  it('a question that hangs never keeps the next one from being asked', async () => {
+    await together(built(1, [safetyFinding()]), built(2, []));
+    expect(asks).toHaveLength(3); // and the third never answers
+    await ask()(built(2, []));
+    expect(held()).toEqual([]);
+    asks = [];
+    await together(built(3, [safetyFinding()]), built(4, []));
+    expect(asks).toHaveLength(3);
+  });
+
+  it('one that lands while the question is out makes its answer doubtful, so it is asked once more, and then no more', async () => {
+    const [one, two] = [ask(), ask()];
+    await ask()(built(3, []));
+    await one(built(1, [safetyFinding()]));
+    await two(built(2, [other]));
+    expect(asks).toHaveLength(4);
+    asks[3](built(3, []));
+    await flush();
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+    expect(asks).toHaveLength(5);
+    asks[4](built(3, []));
+    await flush();
+    expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: true, row: { generatedAt: at(3) } });
+    expect(asks).toHaveLength(5);
+  });
+
+  it('a question that fails leaves the row in hand unconfirmed, and the next read settles it', async () => {
+    const slow = ask();
+    await ask()(built(2, []));
+    await slow(built(1, [safetyFinding()]));
+    asks[2]({ data: null, error: { message: 'offline' } } as never);
+    await flush();
+    expect(kinds()).toEqual(['intake_decline']);
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+    // And two more in flight ask again.
+    await together(built(3, []), built(2, [other]));
+    expect(asks).toHaveLength(6);
+    asks[5](built(3, []));
+    await flush();
+    expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: true, row: { findings: [], generatedAt: at(3) } });
+  });
+
+  it('after "no row", a slow earlier warning never takes the later one’s place', async () => {
+    const slow = ask();
+    await ask()(built(2, [other]));
+    await ask()({ data: null, error: null });
+    await slow(built(1, [safetyFinding()]));
+    expect(kinds()).toEqual(['intake_decline', 'symptom_chronicity']);
+  });
+
+  describe('what lands while the phone is not sure', () => {
+    const later = () => built(2, [safetyFinding()]);
+    /** The earlier build held the same warning, so the later row stands alone and is asked about. */
+    const unsure = async () => {
+      const slow = [ask(), ask(), ask()];
+      await slow[0](later());
+      await slow[1](built(1, [safetyFinding()]));
+      expect(asks).toHaveLength(4);
+      return slow[2];
+    };
+
+    it('the same row, asked for before, does not make it sure', async () => {
+      await (await unsure())(later());
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+    });
+
+    it('one that lands before the answer makes that answer doubtful, though it is the row in hand', async () => {
+      await (await unsure())(built(1, [safetyFinding()]));
+      asks[3](later());
+      await flush();
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+      expect(asks).toHaveLength(5);
+      asks[4](later());
+      await flush();
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+      expect(asks).toHaveLength(5);
+    });
+
+    it('after the question failed, one asked for before it asks again', async () => {
+      const slow = await unsure();
+      asks[3]({ data: null, error: { message: 'offline' } } as never);
+      await flush();
+      await slow(built(1, [other]));
+      expect(asks).toHaveLength(5);
+    });
+  });
+
+  it('the build in hand read again, with an older card beside it, is known for the same: the older count never comes back', async () => {
+    const chronic = (episodeCount: number) => entry({ type: 'symptom_chronicity', symptomType: 'vomit', tier: 'firm', episodeCount }, `${episodeCount}`);
+    const slow = [ask(), ask(), ask(), ask()];
+    await slow[0](built(1, [safetyFinding(), chronic(3)]));
+    await slow[1](built(2, [chronic(6)]));
+    await slow[2](built(2, [chronic(6)]));
+    await slow[3](built(1, [safetyFinding(), chronic(3)]));
+    expect(held().map((f) => f.text)).toEqual(['placeholder', '6']);
+  });
+
+  // A start seen not to order puts none of the reads still out in order either: the form that asks sooner
+  // is up until the server answers, never the milder one its stamp would pick.
+  describe('one card in two forms, where the starts do not order', () => {
+    const burden = (tier: 'today' | 'soon') => entry({ type: 'symptom_burden', symptomType: 'vomit', tier, count: 4 }, tier);
+    const tier = () => held().map((f) => f.text);
+
+    it.each([['lands last', false], ['lands first', true]])('a row dated ahead, which %s', async (_name, aheadFirst) => {
+      const [now, dated] = [built(1, [burden('today')]), stamped(ahead(0.2), [burden('soon')])];
+      await (aheadFirst ? together(dated, now) : together(now, dated));
+      expect(tier()).toEqual(['today']);
+    });
+
+    it('a third row, after two that started together', async () => {
+      const slow = ask();
+      await together(built(1, [burden('today')]), built(1, [burden('soon')]));
+      await slow(built(2, [burden('soon')]));
+      expect(tier()).toEqual(['today']);
+    });
+
+    it('a slow row, after the server was seen to hold an earlier start', async () => {
+      const slow = ask();
+      await ask()(built(2, []));
+      await ask()(built(1, [burden('today')]));
+      await slow(built(3, [burden('soon')]));
+      expect(tier()).toEqual(['today']);
+    });
+  });
+
+  // The save replaces a row dated over five minutes ahead with a build stamped earlier.
+  describe('a row dated ahead of the clock does not order the others', () => {
+    it.each([['asked for after', false], ['in flight with it', true]])('the warning that replaced a calm one is up, %s', async (_name, inFlight) => {
+      const early = inFlight ? ask() : null;
+      await ask()(stamped(ahead(5), []));
+      await (early ?? ask())(built(1, [safetyFinding()]));
+      expect(kinds()).toEqual(['intake_decline']);
+    });
+    it('and a slow read of the calm one never takes it down', async () => {
+      const slow = ask();
+      await ask()(stamped(ahead(5), []));
+      await ask()(built(1, [safetyFinding()]));
+      await slow(stamped(ahead(5), []));
+      expect(kinds()).toEqual(['intake_decline']);
+    });
+    it('a warning dated ahead comes down once the server holds a calm row in its place', async () => {
+      await ask()(stamped(ahead(5), [safetyFinding()]));
+      await ask()(built(1, []));
+      expect(held()).toEqual([]);
+    });
+    it('once one was seen, reads in flight with it are not ordered by their stamps either', async () => {
+      const [first, second] = [ask(), ask()];
+      await ask()(built(2, [other]));
+      await first(stamped(ahead(5), []));
+      const today = { ...safetyFinding(), finding: { ...safetyFinding().finding, species: 'cat', noGoodMeal24h: true, lastGoodMealIso: '2026-12-01T00:00:00.000Z' } };
+      await second(built(1, [today]));
+      expect(held().map((f) => f.finding.type)).toEqual(['intake_decline', 'symptom_chronicity']);
+    });
+  });
+
+  it('equal starts and two warnings: both stay, each as its own row said it, until the next read', async () => {
+    await together(built(1, [safetyFinding()]), built(1, [other]));
+    expect(held().map((f) => f.finding)).toEqual([safetyFinding().finding, other.finding]);
+    await ask()(built(1, [other]));
+    expect(held()).toEqual([other]);
+  });
+
+  it.each([['equal starts', at(1)], ['no start', null], ['a start that cannot be read', 'soon']])('%s, in flight together: the warning stays until the next read', async (_name, start) => {
+    for (const warnedFirst of [true, false]) {
+      cancelPendingSignalRegens();
+      const [warned, calm] = [stamped(start, [safetyFinding()]), stamped(start === at(1) ? start : at(1).replace('.000', '.123'), [])];
+      await (warnedFirst ? together(warned, calm) : together(calm, warned));
+      expect(held()).toHaveLength(1);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+      await ask()(calm);
+      expect(held()).toEqual([]);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+    }
+  });
+
+  // CUL-3471.
+  describe('a row that could not be read in full', () => {
+    it('takes no warning down: it stays beside what could be read, as its own row said it', async () => {
+      await ask()(built(1, [safetyFinding()]));
+      await ask()(built(2, [null, other]));
+      expect(held().map((f) => f.finding)).toEqual([safetyFinding().finding, other.finding]);
+      expect(lastAnsweredSignal('P')?.row).toMatchObject({ findingsUnreadable: true, generatedAt: at(2) });
+    });
+    it('nor does the same row read again, or another one; a whole row does', async () => {
+      await ask()(built(1, [safetyFinding()]));
+      for (const minute of [2, 2, 3]) await ask()(built(minute, [null]));
+      expect(kinds()).toEqual(['intake_decline']);
+      await ask()(built(4, []));
+      expect(held()).toEqual([]);
+    });
+    it('nor does it keep out an older warning that lands after it', async () => {
+      const [one, two] = [ask(), ask()];
+      await ask()(built(3, [null]));
+      await one(built(1, [safetyFinding()]));
+      await two(built(2, [other]));
+      await ask()(built(3, [null]));
+      expect(kinds()).toEqual(['intake_decline', 'symptom_chronicity']);
+    });
+    it('and runs out when the new row does', async () => {
+      await ask()(built(1, [safetyFinding()]));
+      const soon = new Date(Date.now() + 60_000).toISOString();
+      const damaged = built(2, [null]);
+      await ask()({ ...damaged, data: { ...damaged.data, expires_at: soon } });
+      expect(lastAnsweredSignal('P')?.row?.expiresAt).toBe(soon);
+    });
   });
 });
 

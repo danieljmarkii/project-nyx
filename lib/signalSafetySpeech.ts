@@ -78,7 +78,9 @@ export function safetyArrivals(
   prior: HeardSafety,
   safety: CachedFinding[],
 ): { arriving: CachedFinding[]; heard: Map<string, number> } {
-  // Identities are unique within one set by construction (`findingIdentity.engine.test.ts`).
+  // Unique within one saved set (`findingIdentity.engine.test.ts`). Two photo cards can share one beside
+  // a row that could not be read in full, or until the server says which row it holds (CUL-3501): the
+  // louder level is held, or it is said on every read.
   const heard = new Map<string, number>();
   const arriving: CachedFinding[] = [];
   for (const f of safety) {
@@ -91,7 +93,7 @@ export function safetyArrivals(
       if (before !== undefined) heard.set(id, before);
     } else {
       // The same ask or a softer one: held at the level now showing.
-      heard.set(id, level);
+      heard.set(id, Math.max(level, heard.get(id) ?? level));
     }
   }
   return { arriving, heard };
@@ -100,7 +102,9 @@ export function safetyArrivals(
 /** The held set once `arriving` has been said: each at the level it was said at. */
 export function markHeard(heard: ReadonlyMap<string, number>, arriving: CachedFinding[]): Map<string, number> {
   const next = new Map(heard);
-  for (const f of arriving) next.set(safetySpeechIdentity(f), safetySpeechLevel(f));
+  const said = new Map<string, number>();
+  for (const f of arriving) said.set(safetySpeechIdentity(f), Math.max(safetySpeechLevel(f), said.get(safetySpeechIdentity(f)) ?? 0));
+  for (const [id, level] of said) next.set(id, level);
   return next;
 }
 

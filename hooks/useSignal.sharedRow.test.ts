@@ -658,14 +658,15 @@ describe('the banner about another pet follows it too', () => {
     expect(result.current).toBeNull();
   });
 
-  // CUL-3465: asked before the calm row another screen reads, and answered after it.
-  describe('an earlier stamped warning that lands when no one is waiting for it', () => {
+  // CUL-3465: asked before the calm row another screen reads, and answered after it. The later start
+  // wins (CUL-3501), so the warning is the newer build here.
+  describe('a warning that lands when no one is waiting for it', () => {
     async function asked() {
       let answer: (r: Reply) => void = () => {};
       server[PET_B.id] = () => new Promise((r) => { answer = r; });
       const view = await mount(useCrossPetSafetyBanner);
       const lands = async () => { await act(async () => answer({ data: WARNED, error: null })); await settle(); };
-      await anotherScreenReads(PET_B.id, built(0, []));
+      await anotherScreenReads(PET_B.id, built(2, []));
       return { ...view, lands };
     }
 
@@ -770,6 +771,23 @@ describe('the banner about another pet follows it too', () => {
       minute();
       expect(result.current).toBe(shown);
     });
+  });
+
+  it.each([1.5, 2, 5])('on a phone %s minutes slow, a slow older read never puts a milder card over the newest, on Home or in the banner', async (slow) => {
+    const now = Date.now();
+    const eating = (over: object) => ({ ...warning, finding: { ...warning.finding, lastGoodMealIso: new Date(now - 40 * HOUR).toISOString(), noGoodMeal24h: true, ...over } });
+    const answers: ((r: Reply) => void)[] = [];
+    server[PET_B.id] = () => new Promise((r) => { answers.push(r); });
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now - slow * 60_000);
+    const { result } = await mount(useCrossPetSafetyBanner);
+    void readSignalCache(PET_B.id).catch(() => null);
+    await act(async () => answers[0]({ data: { ...built(0, [eating({ allRefused: true })]), generated_at: new Date(now).toISOString() }, error: null }));
+    const newest = result.current?.text;
+    expect(newest).toMatch(/refused/i);
+    await act(async () => answers[1]({ data: { ...built(0, [eating({})]), generated_at: new Date(now - HOUR).toISOString() }, error: null }));
+    await settle();
+    expect(result.current?.text).toBe(newest);
+    clock.mockRestore();
   });
 
   it('a sign-out takes it down with the rows', async () => {
