@@ -115,17 +115,22 @@ async function run(seed: number, world: World): Promise<string[]> {
   /** What the server was last seen to hold, and what a damaged row may not take down: every warning drawn
    *  since the last whole one. */
   let owed: CachedFinding[] = [];
+  /** An older warning a damaged row does not answer for: only a photo's card can have lost its claim. */
+  const owe = (older: CachedFinding[], damaged: CachedFinding[]) => owed.push(...older.filter((w) =>
+    raises(w) && (w.finding.type === 'incident_red_flag' || !damaged.some((x) => raises(x) && x.finding.type === w.finding.type))));
   const told = (seen: Seen) => {
     if (latest && seen.at <= latest.at) {
       // An older build after a damaged one: what the damaged one lost may be its warning.
-      if (latest.row && readEntries(latest.row.findings).unreadable && seen.row && seen.at > wholeAt) owed.push(...readEntries(seen.row.findings).findings);
+      if (latest.row && readEntries(latest.row.findings).unreadable && seen.row && seen.at > wholeAt) owe(readEntries(seen.row.findings).findings, readEntries(latest.row.findings).findings);
       return;
     }
     latest = seen;
     if (!seen.row) return;
     const { findings, unreadable } = readEntries(seen.row.findings);
-    if (!unreadable) { owed = []; wholeAt = seen.at; }
-    owed.push(...findings);
+    const before = owed;
+    owed = findings.filter(raises);
+    if (unreadable) owe(before, findings);
+    else wholeAt = seen.at;
   };
 
   const check = (when: string, settled: boolean) => {
@@ -136,18 +141,20 @@ async function run(seed: number, world: World): Promise<string[]> {
     const own = new Set(saved.flatMap((s) => readEntries(s.findings).findings.map((x) => JSON.stringify([x.text, x.finding]))));
     if (shown.some((x) => !own.has(JSON.stringify([x.text, x.finding])))) say('a card no build saved');
     if (!latest?.row) return;
-    // No warning the server is known to hold is missing or milder, unless the phone has said it is not
-    // sure and its question is still out.
+    const unsure = inHand()?.lastWord === false;
+    // No warning the server is known to hold is missing, ever. The one gap: until the phone is sure, a row
+    // dated ahead can lead with a milder form of the same card, on a phone that cannot tell it is ahead.
+    // That form was never drawn, so nothing later is said to have taken it down.
+    const milder = unsure && !settled && world.ahead ? missing(owed, shown).filter((w) => shown.some((x) => x.finding.type === w.finding.type)) : [];
+    owed = owed.filter((w) => !milder.includes(w));
     const lost = missing(owed, shown);
-    const asking = inHand()?.lastWord === false && reads.some((r) => r.again);
-    if (lost.length > 0 && !(asking && !settled)) say(`lost ${lost.map((w) => `${w.finding.type} of ${w.text}`).join()}`);
-    owed = owed.filter((w) => !lost.includes(w)); // never drawn here, so nothing later took it down
-    // And in the ordinary world it is that row exactly. The loud ways to differ: a calm row stamped
+    if (lost.length > 0) say(`lost ${lost.map((w) => `${w.finding.type} of ${w.text}`).join()}`);
+    // And it is that row exactly, once the server has answered. The loud ways to differ: a calm row stamped
     // earlier never takes a warning down, which only a row dated ahead can lead to; and a new pet's
     // first warning can stand over the calm build after it until the next read.
     const loud = shown.some(raises) && ((world.ahead && !latest.row.findings.some((x) => raises(x as CachedFinding))) || (world.fresh && !settled));
     const ordinary = !world.ahead && !world.ties && !world.phoneOff;
-    if (!world.damage && !loud && (settled || ordinary) && (row?.signalText !== `build ${latest.row.n}` || shown.length !== latest.row.findings.length)) say(`shows ${row?.signalText}, the server holds build ${latest.row.n}`);
+    if (!world.damage && !loud && (settled || (ordinary && !unsure)) && (row?.signalText !== `build ${latest.row.n}` || shown.length !== latest.row.findings.length)) say(`shows ${row?.signalText}, the server holds build ${latest.row.n}`);
   };
 
   for (let step = 0; step < 40; step += 1) {

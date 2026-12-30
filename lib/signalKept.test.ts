@@ -2,7 +2,7 @@
 // uses them: `lib/signal.test.ts` and, over the server's own save rule, `lib/signalServerOrder.test.ts`.
 import type { CachedFinding, SignalCacheRow } from './signal';
 import { raises } from './signalEntry';
-import { compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside } from './signalKept';
+import { compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside, type Standing } from './signalKept';
 
 const NOW = Date.parse('2026-12-29T17:00:00Z');
 const HOUR = 3_600_000;
@@ -57,48 +57,64 @@ it('holdsWarning: a warning, a rise, or a part it could not read', () => {
 });
 
 describe('withWarningsBeside', () => {
-  const beside = (ours: object[], kept: object[]) =>
-    withWarningsBeside(row(ours.map((f, i) => entry(f, i, 'ours')), { findingsUnreadable: true }), row(kept.map((f, i) => entry(f, i, 'kept'))), NOW);
-  const said = (r: SignalCacheRow) => r.findings.map((f) => [f.text, f.finding.type]);
+  const beside = (ours: object[], kept: object[], standing: Standing = 'damaged') =>
+    withWarningsBeside(row(ours.map((f, i) => entry(f, i, 'ours')), { findingsUnreadable: true }), row(kept.map((f, i) => entry(f, i, 'kept'))), standing, undefined, NOW);
+  const cards = (r: SignalCacheRow) => r.findings.map((f) => [f.text, f.finding.type]);
 
   it('puts each warning in hand above the insights, the most urgent ask first, ranked afresh', () => {
     const mixed = beside([refusal, correlation], [chronic, burden]);
-    expect(said(mixed)).toEqual([['kept', 'symptom_burden'], ['ours', 'intake_decline'], ['kept', 'symptom_chronicity'], ['ours', 'food_symptom_correlation']]);
+    expect(cards(mixed)).toEqual([['kept', 'symptom_burden'], ['ours', 'intake_decline'], ['kept', 'symptom_chronicity'], ['ours', 'food_symptom_correlation']]);
     expect(mixed.findings.map((f) => f.rank)).toEqual([0, 1, 2, 3]);
     expect(mixed).toMatchObject({ findingsUnreadable: true, generatedAt: iso(0), expiresAt: iso(24) });
   });
 
   it.each([['a rise in the trial', rise], ['a shortening gap', gap]])('carries %s', (_name, finding) => {
-    expect(said(beside([], [finding]))).toEqual([['kept', finding.type]]);
+    expect(cards(beside([], [finding]))).toEqual([['kept', finding.type]]);
   });
 
   it('never carries an insight, and says no reassuring line beside a warning it carries', () => {
     const ours = row([entry(correlation)], { findingsUnreadable: true });
-    expect(withWarningsBeside(ours, row([entry(correlation), entry(stoodDown), entry(improving), entry(fall)]), NOW)).toBe(ours);
-    expect(said(beside([stoodDown, improving, correlation], [chronic]))).toEqual([['kept', 'symptom_chronicity'], ['ours', 'food_symptom_correlation']]);
+    expect(withWarningsBeside(ours, row([entry(correlation), entry(stoodDown), entry(improving), entry(fall)]), 'damaged', undefined, NOW)).toBe(ours);
+    expect(cards(beside([stoodDown, improving, correlation], [chronic]))).toEqual([['kept', 'symptom_chronicity'], ['ours', 'food_symptom_correlation']]);
     expect(beside([fall], [rise]).findings.map((f) => f.finding)).toEqual([rise]);
   });
 
-  it.each<[string, object, object, string]>([
-    ['asks sooner in the kept row', watched, chronic, 'kept'],
-    ['asks sooner in the new row', watched, watched, 'ours'],
-    ['asks the same: the newer count stands', { ...chronic, episodeCount: 5 }, { ...chronic, episodeCount: 6 }, 'ours'],
-    ['call your vet now, over a card whose call was lost', photo, { ...photo, tier: 'call_now' }, 'kept'],
-    ['a photo whose flags were lost', { ...photo, flags: [] }, photo, 'kept'],
-    ['a photo that lost one of two', photo, { ...photo, flags: ['blood', 'foreign_material'] }, 'kept'],
-    ['the newer photo names more', { ...photo, flags: ['blood', 'foreign_material'] }, photo, 'ours'],
-  ])('a warning both hold is one of the two, whole: %s', (_name, ours, kept, whose) => {
-    const { findings } = beside([ours], [kept]);
-    expect(findings).toHaveLength(1);
-    expect(findings[0]).toEqual(entry(whose === 'ours' ? ours : kept, 0, whose));
+  const said = (tier: string, hoursAgo: number, flags = ['blood']) => ({ ...photo, tier, flags, tierIso: iso(-hoursAgo), tierReadIso: iso(-hoursAgo) });
+  const fed = { ...refusal, species: 'cat', lastGoodMealIso: iso(-2) };
+  const unfed = { ...fed, lastGoodMealIso: iso(-30), noGoodMeal24h: true };
+
+  it.each<[string, Standing, object, object, string[]]>([
+    ['a newer row’s own card stands', 'newer', { ...photo, flags: [] }, said('call_now', 1), ['ours']],
+    ['a damaged row’s readable card stands: the newer count', 'damaged', { ...chronic, episodeCount: 5 }, { ...chronic, episodeCount: 6 }, ['ours']],
+    ['and the good meal it knew of', 'damaged', fed, unfed, ['ours']],
+    ['a rise takes the place of the fall', 'damaged', fall, rise, ['other']],
+    ['neither known newer: the one that asks sooner', 'either', watched, chronic, ['other']],
+    ['the same, the other way round', 'either', unfed, fed, ['ours']],
+    ['a photo whose call was lost, under one that says call now', 'damaged', said('call_today', 1), said('call_now', 1), ['other']],
+    ['a photo whose flags were lost', 'damaged', { ...photo, flags: [] }, photo, ['other']],
+    ['a photo that lost one of two', 'damaged', photo, { ...photo, flags: ['blood', 'foreign_material'] }, ['other']],
+    ['a photo that names more', 'damaged', { ...photo, flags: ['blood', 'foreign_material'] }, photo, ['ours']],
+    ['today’s call now, over one from days ago', 'damaged', said('call_now', 2), said('call_now', 120), ['ours']],
+    ['today’s call now that lost its flag: an older call never stands in for it', 'damaged', said('call_now', 2, []), said('call_now', 120), ['ours', 'other']],
+    ['today’s call today, beside a call now from days ago', 'damaged', said('call_today', 2), said('call_now', 120), ['ours', 'other']],
+    ['two photos that each name a flag the other does not', 'damaged', said('call_now', 2), { ...photo, flags: ['foreign_material'] }, ['ours', 'other']],
+  ])('a card both hold: %s', (_name, standing, ours, theirs, whose) => {
+    const [mine, other] = [row([entry(ours, 0, 'ours')], { findingsUnreadable: true }), row([entry(theirs, 0, 'other')])];
+    const both = withWarningsBeside(mine, other, standing, undefined, NOW);
+    // Each is one row's own card, word for word.
+    expect(both.findings.map((f) => f.text).sort()).toEqual([...whose].sort());
+    for (const f of both.findings) expect(f.finding).toEqual(f.text === 'ours' ? ours : theirs);
+    // Read again, it changes nothing.
+    expect(withWarningsBeside(mine, both, standing, undefined, NOW).findings.map((f) => f.text).sort()).toEqual([...whose].sort());
   });
 });
 
-it('two photo cards that each say something the other does not are both drawn, and read again change nothing', () => {
-  const [ours, kept] = [row([entry({ ...photo, tier: 'call_now' }, 0, 'ours')], { findingsUnreadable: true }), row([entry({ ...photo, flags: ['foreign_material'] }, 0, 'kept')])];
-  const both = withWarningsBeside(ours, kept, NOW);
-  expect(both.findings.map((f) => [f.text, f.finding])).toEqual([['ours', ours.findings[0].finding], ['kept', kept.findings[0].finding]]);
-  expect(withWarningsBeside(ours, both, NOW)).toEqual(both);
+it('a card put beside a row earlier is not taken for that row’s own: a later one that asks sooner replaces it', () => {
+  const cat = { ...refusal, species: 'cat' };
+  const damaged = row([entry(chronic, 0, 'ours')], { findingsUnreadable: true });
+  const mixed = withWarningsBeside(damaged, row([entry(cat, 0, 'first')]), 'damaged', undefined, NOW);
+  const both = withWarningsBeside(mixed, row([entry({ ...cat, noGoodMeal24h: true, lastGoodMealIso: iso(-30) }, 0, 'second')]), 'damaged', damaged, NOW);
+  expect(both.findings.map((f) => f.text)).toEqual(['second', 'ours']);
 });
 
 it('raises: safety and the two rises, and nothing calm', () => {

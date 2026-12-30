@@ -253,8 +253,13 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
   };
 
   describe.each([['the later start lands last', false], ['the later start lands first', true]])('%s', (_name, laterFirst) => {
-    const land = (earlier: ReturnType<typeof built>, later: ReturnType<typeof built>) =>
-      laterFirst ? together(later, earlier) : together(earlier, later);
+    /** Then the server answers whatever the phone asks to settle it. */
+    const land = async (earlier: ReturnType<typeof built>, later: ReturnType<typeof built>) => {
+      await (laterFirst ? together(later, earlier) : together(earlier, later));
+      for (let i = 2; i < asks.length; i += 1) { asks[i](later); await flush(); }
+      expect(asks.length).toBeLessThanOrEqual(3);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+    };
 
     it('a warning it holds is up', async () => {
       await land(built(1, []), built(2, [safetyFinding()]));
@@ -287,8 +292,8 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
       ['not eaten well in 24 hours, when the newer row knew of a good meal', { ...feeding, lastGoodMealIso: hoursAgo(30), noGoodMeal24h: true }, { ...feeding, lastGoodMealIso: hoursAgo(2) }],
     ])('never %s', async (_what, earlier, later) => {
       const [was, is] = [entry(earlier, 'earlier'), entry(later, 'later')];
-      await land(built(1, [was]), built(2, [is]));
-      expect(held()).toEqual([is]);
+      await (laterFirst ? together(built(2, [is]), built(1, [was])) : together(built(1, [was]), built(2, [is])));
+      expect(held()).toEqual([is]); // before the server has answered, too
     });
   });
 
@@ -349,17 +354,31 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
     expect(asks).toHaveLength(2);
   });
 
-  // It looks the same as one that replaced a row dated ahead, when this phone could not tell it was.
-  it('an earlier warning still in flight is not drawn, and the server is asked which it holds', async () => {
-    const slow = ask();
+  // An earlier start looks the same as one that replaced a row dated ahead, when this phone could not
+  // tell it was. So a warning stays up while the server is asked, whichever of the two landed last.
+  it.each([['the warning last', true], ['the calm row last', false]])('an earlier warning and a later calm row, %s: it is up until the server answers', async (_name, warnedLast) => {
+    for (const [holds, up] of [[built(1, [safetyFinding()]), 1], [built(2, []), 0]] as const) {
+      cancelPendingSignalRegens();
+      asks = [];
+      await (warnedLast ? together(built(2, []), built(1, [safetyFinding()])) : together(built(1, [safetyFinding()]), built(2, [])));
+      expect(kinds()).toEqual(['intake_decline']);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+      expect(asks).toHaveLength(3);
+      asks[2](holds);
+      await flush();
+      expect(held()).toHaveLength(up);
+      expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+      expect(asks).toHaveLength(3);
+    }
+  });
+
+  it('a question that hangs never keeps the next one from being asked', async () => {
+    await together(built(1, [safetyFinding()]), built(2, []));
+    expect(asks).toHaveLength(3); // and the third never answers
     await ask()(built(2, []));
-    await slow(built(1, [safetyFinding()]));
-    expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: false, row: { findings: [] } });
-    expect(asks).toHaveLength(3);
-    asks[2](built(1, [safetyFinding()]));
-    await flush();
-    expect(kinds()).toEqual(['intake_decline']);
-    expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+    expect(held()).toEqual([]);
+    asks = [];
+    await together(built(3, [safetyFinding()]), built(4, []));
     expect(asks).toHaveLength(3);
   });
 
@@ -385,9 +404,22 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
     await slow(built(1, [safetyFinding()]));
     asks[2]({ data: null, error: { message: 'offline' } } as never);
     await flush();
-    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
-    await ask()(built(1, [safetyFinding()]));
     expect(kinds()).toEqual(['intake_decline']);
+    expect(lastAnsweredSignal('P')?.lastWord).toBe(false);
+    // And two more in flight ask again.
+    await together(built(3, []), built(2, [other]));
+    expect(asks).toHaveLength(6);
+    asks[5](built(3, []));
+    await flush();
+    expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: true, row: { findings: [], generatedAt: at(3) } });
+  });
+
+  it('after "no row", a slow earlier warning never takes the later one’s place', async () => {
+    const slow = ask();
+    await ask()(built(2, [other]));
+    await ask()({ data: null, error: null });
+    await slow(built(1, [safetyFinding()]));
+    expect(kinds()).toEqual(['intake_decline', 'symptom_chronicity']);
   });
 
   // The save replaces a row dated over five minutes ahead with a build stamped earlier.

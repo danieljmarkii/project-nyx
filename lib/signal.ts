@@ -894,7 +894,9 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalInHand>();
-/** How many reads had been asked when each kept row FIRST landed, when the server last said "no row",
+/** The kept row as the server sent it, before any warning was put beside it. */
+const sentRows = new Map<string, SignalCacheRow>();
+/** How many reads had been asked when what is kept last changed, when the server last said "no row",
  *  and when a start was last seen not to order. A read with a higher number was asked
  *  after it, so it saw the server later. */
 const landedAt = new Map<string, number>();
@@ -941,27 +943,30 @@ const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => J
  *
  *   · a read ASKED AFTER the kept row landed saw the server later. That is proof, whatever the stamps
  *     say, and its row is the one held;
- *   · reads in flight together prove nothing by their order, so the later start wins, as in the save.
+ *   · reads in flight together prove nothing by their order. The later start leads, as in the save, and
+ *     when the earlier row held a warning the server is asked which it holds (`askAgain`). Until it
+ *     answers, a warning only the earlier row held stays beside it. A warning both hold is the later
+ *     row's: its count and its meal times are the newer ones.
  *
- * Where neither tells, either may be the one held, so the row that asks for more stands with the
- * other's warnings beside it, and the server is asked once more (`askAgain`). That is: equal starts, one that
- * cannot be read, one ahead of the clock, which the server itself replaces, and any read already in
- * flight when a start was seen not to order.
- *
- * When the later start wins over an earlier row that held a warning, the server is asked then too: a
- * row dated ahead that this phone cannot tell is one looks the same.
+ * The question is there because a start does not always order. The server replaces a row dated over five
+ * minutes ahead of its clock with an earlier one, and a phone with a wrong clock cannot see that. Where
+ * the phone can see it (ahead of its clock, equal, unreadable, or a start already seen not to order),
+ * neither row leads: each warning is the form that asks for more.
  *
  * Two things stay loud. "No row" is not a build: it takes no warning down, and only makes the kept row
  * no longer the server's last word (`SignalInHand`). And a calm row stamped EARLIER than a kept
  * warning does not take it down, though the server holds it: nothing the server does today leads
  * there, so it is no news that the warning resolved. A kept row still runs out on its own expiry.
  *
- * A row that could not be read in full keeps the older warnings beside it too (`withWarningsBeside`).
+ * A row that could not be read in full keeps the older warnings beside it for as long as it stands
+ * (CUL-3471): what it lost may be one of them.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
-  const settling = questions.get(petId) === asked;
+  // Any answer asked for no earlier settles the question, so one that hangs never blocks the next.
+  const question = questions.get(petId);
+  const settling = question !== undefined && asked >= question;
   if (settling) questions.delete(petId);
-  // Something landed since the question was asked, and it may be the newer of the two.
+  // Something landed since this was asked, and it may be the newer of the two.
   const reopened = settling && row !== null && asked <= (openAt.get(petId) ?? 0);
   if (!keepRow(petId, row, asked) || reopened) askAgain(petId);
 }
@@ -982,51 +987,64 @@ function keepRow(petId: string, row: SignalCacheRow | null, asked: number): bool
   // was gone, whenever that was asked for.
   const gone = row.generatedAt !== null && row.generatedAt === goneBuild.get(petId);
   const lastWord = askedAfter(emptyAt) && askedAfter(openAt) && !gone;
-  let proven = true;
-  let unordered = false;
-  let next = kept && row.findingsUnreadable ? withWarningsBeside(row, kept) : row;
+  let next = kept && row.findingsUnreadable ? withWarningsBeside(row, kept, 'damaged') : row;
   if (held && kept && sameBuild(next, kept)) {
     keep(petId, { row: next, lastWord: lastWord || held.lastWord });
     return true;
   }
-  if (held && kept) {
-    const order = compareStarts(row.generatedAt, kept.generatedAt);
-    const ordered = order !== 0 && !startsAhead(row.generatedAt) && !startsAhead(kept.generatedAt);
-    if (askedAfter(landedAt)) {
-      if (order < 0) {
-        unsureAt.set(petId, readsAsked);
-        openAt.set(petId, readsAsked);
-        if (holdsWarning(kept) && !holdsWarning(row) && !startsAhead(kept.generatedAt)) {
-          keep(petId, { row: kept, lastWord: false });
-          return true;
-        }
-      }
-    } else if (ordered && askedAfter(unsureAt)) {
-      if (order < 0) {
-        if (!holdsWarning(row)) return true;
-        proven = false;
-        // What a damaged row lost may be this warning, in whichever order the two landed. Otherwise an
-        // earlier build is what the server held before, and its warning lands only over a calm row the
-        // server has since said it may not have.
-        if (kept.findingsUnreadable) next = withWarningsBeside(kept, row);
-        else if (held.lastWord || askedAfter(emptyAt) || holdsWarning(kept)) next = kept;
-      } else if (holdsWarning(kept)) proven = false;
-    } else {
-      const louder = rowAsk(kept) - rowAsk(row);
-      next = louder < 0 || (louder === 0 && order < 0) ? withWarningsBeside(kept, row) : withWarningsBeside(row, kept);
-      proven = false;
-      unordered = true;
-    }
-    if (!proven) openAt.set(petId, readsAsked);
-    if (unordered) unsureAt.set(petId, readsAsked);
+  const sent = sentRows.get(petId) ?? kept ?? row;
+  if (!held || !kept) {
+    sentRows.set(petId, row);
+    landedAt.set(petId, readsAsked);
+    keep(petId, { row: next, lastWord });
+    return true;
   }
-  if (next !== kept || unordered) landedAt.set(petId, readsAsked);
-  keep(petId, { row: next, lastWord: lastWord && proven });
-  return proven;
+
+  const order = compareStarts(row.generatedAt, kept.generatedAt);
+  if (askedAfter(landedAt)) {
+    if (order < 0) {
+      unsureAt.set(petId, readsAsked);
+      openAt.set(petId, readsAsked);
+      if (holdsWarning(kept) && !holdsWarning(row) && !startsAhead(kept.generatedAt)) {
+        keep(petId, { row: kept, lastWord: false });
+        return true;
+      }
+    }
+    sentRows.set(petId, row);
+    landedAt.set(petId, readsAsked);
+    keep(petId, { row: next, lastWord });
+    return true;
+  }
+
+  let leads: SignalCacheRow;
+  if (order !== 0 && !startsAhead(row.generatedAt) && !startsAhead(kept.generatedAt) && askedAfter(unsureAt)) {
+    const [later, earlier] = order > 0 ? [row, kept] : [kept, row];
+    if (!holdsWarning(earlier)) {
+      if (later === row) {
+        sentRows.set(petId, row);
+        landedAt.set(petId, readsAsked);
+        keep(petId, { row, lastWord });
+      }
+      return true;
+    }
+    leads = later === row ? row : sent;
+    next = withWarningsBeside(later, earlier, leads.findingsUnreadable ? 'damaged' : 'newer', leads);
+  } else {
+    const louder = rowAsk(kept) - rowAsk(row);
+    const keptLeads = louder < 0 || (louder === 0 && order < 0);
+    leads = keptLeads ? sent : row;
+    next = keptLeads ? withWarningsBeside(kept, row, 'either') : withWarningsBeside(row, kept, 'either');
+    unsureAt.set(petId, readsAsked);
+  }
+  sentRows.set(petId, leads);
+  openAt.set(petId, readsAsked);
+  landedAt.set(petId, readsAsked);
+  keep(petId, { row: next, lastWord: false });
+  return false;
 }
 
 /** One more read, asked after everything in hand. One at a time for a pet, and asked again only when
- *  something else landed meanwhile, which only a read already in flight can do: so it runs out. */
+ *  another read landed meanwhile, so it stops when they do. */
 function askAgain(petId: string): void {
   if (questions.has(petId)) return;
   const asked = readsAsked + 1;
@@ -1451,6 +1469,7 @@ export function cancelPendingSignalRegens(): void {
   regenTrailingForLog.clear();
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
+  sentRows.clear();
   landedAt.clear();
   emptyAt.clear();
   unsureAt.clear();
