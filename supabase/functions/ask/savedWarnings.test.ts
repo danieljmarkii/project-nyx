@@ -225,7 +225,8 @@ Deno.test('CUL-3543 — a warning’s own fields are the engine’s own, and no 
     count: true, days: true, runDays: true, daysSinceRunEnd: true, countArm: true, persistenceArm: true, basis: true, high: true, low: true, mixedInstruments: true, since: true, planned: true, juvenile: true,
     spanDays: true, activeWeeks: true, episodeWeeks: true, symptomDays: true, daysSinceLastEpisode: true, firstOnsetIso: true, coughVomitAdjacent: true, compare: true,
   }
-  const STAMPED = ['careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso']
+  // Stamped by the pipeline on warnings alone. No type says so: `carriedFrom` sits on the base of every finding.
+  const STAMPED = ['careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso', 'bookedVisit', 'carriedFrom', 'ownCard', 'photoReads', 'earlierCall']
   assert.deepEqual([...WARNING_ONLY_FIELDS].sort(), [...Object.keys(OWN), ...STAMPED].sort())
 })
 
@@ -250,6 +251,10 @@ Deno.test('CUL-3543 — no warning left with a field of its own is silent under 
       assert.equal(cards[0].priorityClass, 'safety')
     }
   }
+  // Every name on the list, the pipeline's stamps included, whatever became of its value.
+  for (const key of WARNING_ONLY_FIELDS) for (const type of INSIGHT_TYPES) for (const value of [day(1), null]) {
+    assert.ok(read([{ text: '', finding: { type, priorityClass: 'insight', [key]: value } }]).lead, `${key} as ${type}`)
+  }
 })
 
 Deno.test('CUL-3543 — beside a wordless warning no quiet sentence leads, whatever became of its state or its name', () => {
@@ -266,9 +271,14 @@ Deno.test('CUL-3543 — beside a wordless warning no quiet sentence leads, whate
   }
 })
 
-Deno.test('CUL-3543 — an intake card stripped to its words is never softer than the generic line, and calls only if it did', () => {
-  for (const e of LOUD.filter((x) => x.finding.type === 'intake_decline')) for (const finding of [undefined, {}, { priorityClass: 'safety' }, { type: 'zzz', priorityClass: 'insight' }]) {
-    assert.equal(read([{ text: e.text, finding }]).lead, GENERIC)
+Deno.test('CUL-3543 — an intake card stripped to its words is the generic line, whatever the pet or the food is called', () => {
+  for (const name of [NAME, 'Callie', 'Booker', 'Cal']) for (const food of ['salmon', 'Call of the Wild salmon', 'Book & Bowl']) {
+    for (const f of WARNINGS.intake_decline) for (const finding of [undefined, {}, { priorityClass: 'safety' }, { type: 'zzz', priorityClass: 'insight' }]) {
+      const text = templateForFinding(f.refusedFoodLabel === null ? f : { ...f, refusedFoodLabel: food }, name)
+      const raw = mapEngineFindings([{ findings: [{ text, finding }] }])!
+      assert.equal(leadingSafetyText(raw, name, START), GENERIC_SAFETY_LEAD.replace('{pet}', name), text)
+      assert.equal((findingsAt(raw, name, START)[0].payload as Row).text, GENERIC_SAFETY_LEAD.replace('{pet}', name))
+    }
   }
 })
 

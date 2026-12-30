@@ -1603,7 +1603,8 @@ export const GENERIC_SAFETY_LEAD =
  *  Every other sentence the engine writes is quoted verbatim.
  *
  *  The cache is owner-writable, so a card that cannot be read is taken as the louder one
- *  (`safetyCardsAt`), and a wordless card more urgent than every worded one leads with the generic line.
+ *  (`safetyCardsAt`), and a wordless card leads with the generic line when no card as urgent
+ *  has words that ask (CUL-3543).
  *  Ask shows the sentence alone, where Home draws its own ask beside it, so a card that leads as a
  *  call and does not say so gets the call after it, "now" on a call now. Every call the engine words
  *  says so.
@@ -1673,7 +1674,7 @@ export const WARNING_ONLY_FIELDS: ReadonlySet<string> = new Set([
   // ongoing
   'spanDays', 'activeWeeks', 'episodeWeeks', 'symptomDays', 'daysSinceLastEpisode', 'firstOnsetIso', 'coughVomitAdjacent', 'compare',
   // what the pipeline stamps on a warning after detection
-  'careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso',
+  'careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso', 'bookedVisit', 'carriedFrom', 'ownCard', 'photoReads', 'earlierCall',
 ])
 /** The tiers of a warning that is not a call. An insight's are 'early' and 'established'. */
 const WARNING_TIERS: readonly unknown[] = ['soft', 'standard', 'firm', 'soon']
@@ -1692,8 +1693,9 @@ const QUIET_WORDS_RE = /\byour vet knows\b|\bvisit is booked\b|\bvisit has passe
 /** Words about eating. The engine words such a card softly only while a cat's 24 hours have not run
  *  out, so with the meal time gone they cannot be repeated as they stand (CUL-3543). */
 const EATING_WORDS_RE = /\b(?:ate|eat\w*|refus\w*|turn\w* down|meals?|food|appetite|bowl)\b/i
-/** An ask at least as loud as the generic line's, which is then kept. */
-const FIRM_ASK_RE = /\b(?:call|book)/i
+/** An ask at least as loud as the generic line's, which is then kept. The whole ask, since the sentence
+ *  holds a pet's name and a food's: "Callie", "Call of the Wild". */
+const FIRM_ASK_RE = /\bworth booking\b|\bcall (?:to )?your vet\b/i
 
 /** The stand-down marker's own words (`templateStoodDown`): what was NOT logged, never a warning's. */
 const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i
