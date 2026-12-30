@@ -132,6 +132,7 @@ import {
   latchOf,
   priorCareCarry,
   readPriorMarkers,
+  unreadFlagMarkers,
   storedInstant,
   type CareRecord,
   type CareStateStep,
@@ -725,7 +726,8 @@ export function signalDetectionConfig(engineFlags: EngineFlags, en11Config: Dete
 // finding so its running is always visible; production always takes EN10_CONTEXT_STEP.
 // `en11Config` likewise (Engines v3 PR-32, CUL-1141): the guard hands in a config that throws on
 // any read, so a gate that lets it through is a red test, never a quiet difference; production
-// always takes EN11_CONFIG.
+// always takes EN11_CONFIG. The one read with the key not on is a failed flag read over a row whose
+// answers it would vouch for (CUL-3569); that one decides a stamp, never a card.
 export function runSignalPipeline(
   args: SignalPipelineInput,
   careContextStep: CareContextStep = EN10_CONTEXT_STEP,
@@ -1002,7 +1004,10 @@ export function runSignalPipeline(
   // answer about an old visit then quieted it. Both memories are read off the prior row alone, so an
   // account whose rows never had one writes the row it always did.
   const keepsCareMemory = !careStepRuns && (en9On || !engineFlags.readOk)
-  const priorLatches = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
+  const priorMarkers = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
+  const priorLatches = priorMarkers && !engineFlags.readOk
+    ? unreadFlagMarkers(priorMarkers, priorSignal?.findings ?? null, stepped.map((r) => r.finding), symptomEvents, nowMs, timezone)
+    : priorMarkers
   const withLatch = (f: Finding): Finding => {
     const sign = priorLatches ? concernSignOf(f) : null
     const m = sign === null ? undefined : priorLatches?.get(sign)

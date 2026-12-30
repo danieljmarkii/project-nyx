@@ -8,7 +8,8 @@
 // the record holds no trace of the return, so the row is the only memory of it (the cough and vomit
 // pair, or a care history that did not load).
 // Proven by mutation: gating `keepsCareMemory` on `en9On` alone reds the model and the row test;
-// dropping `en9On` and `readOk` from it reds the key-off test; removing the EN-11 vouch reds its own.
+// dropping `en9On` and `readOk` from it reds the key-off test; removing the EN-11 vouch reds its own;
+// handing the prior markers on without `unreadFlagMarkers` reds the two tests on a turn a failed read is first to see.
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { runSignalPipeline, templatePayload, type PriorSignal, type SignalRows } from './pipeline.ts'
@@ -121,6 +122,87 @@ Deno.test('CUL-3569: in every order of steps, a return is never forgotten and ne
 })
 
 const MARKER = { raisedAgainAt: new Date(NOW_MS - 5 * DAY).toISOString(), raisedAgainOn: dayKey(NOW_MS - 5 * DAY) }
+
+// Adversarial pass 1, B1 and B2: the return itself can begin during a failed read. A dog coughs every
+// three days and vomits now and then; the next vomit makes the vomiting chronic too, which brings the
+// answered cough back. That return is the one the record cannot replay.
+const PAIR_VOMITS = [-20, -16, -12, -9, -6]
+const PAIR_START = NOW_MS
+const pairDay = (d: number) => PAIR_START + d * DAY
+function pairGo(flags: EngineFlags, prior: PriorSignal | null, d: number, acks: AckFact[], turnedOn: number | null, incomplete = false) {
+  const nowMs = pairDay(d)
+  const events = [
+    ...Array.from({ length: 24 }, (_, i) => ({ type: 'cough', d: -49.2 + i * 3 })),
+    ...[...PAIR_VOMITS, ...(turnedOn === null ? [] : [turnedOn])].map((x) => ({ type: 'vomit', d: x })),
+  ].filter((e) => e.d <= d)
+  const like = COURSE.symptoms[0]
+  const symptoms = events.map((e, i) => ({ ...like, id: `s${i}`, event_type: e.type, occurred_at: new Date(pairDay(e.d)).toISOString() }))
+  const read = flags.on.includes('engines_v3_en9')
+  return runSignalPipeline({
+    rows: { ...COURSE, meals: [], symptoms: symptoms as typeof COURSE.symptoms },
+    incompletePulls: incomplete ? ['meals'] : [],
+    prior,
+    priorReadFailed: false,
+    nowMs,
+    engineFlags: flags,
+    careRecord: read ? { ...EMPTY_CARE_RECORD, acknowledgements: acks } : EMPTY_CARE_RECORD,
+    careContextFacts: read ? { ...POPULATED_CARE_CONTEXT_FACTS, lastVisitOn: null, lastContactOn: null, loggedAt: Array.from({ length: 170 }, (_, i) => new Date(nowMs - i * DAY).toISOString()), readSinceIso: new Date(nowMs - 180 * DAY).toISOString() } : null,
+    weightFacts: null,
+  })
+}
+const coughOf = (r: Run) => cardsOf(r).find((e) => e.finding.type === 'symptom_chronicity' && e.finding.symptomType === 'cough')!
+const coughState = (r: Run) => careStateOf(coughOf(r).finding as never)?.state
+const about = (id: string, d: number, createdD: number): AckFact => ({ ...visitAnswer(id, dayKey(pairDay(d)), pairDay(createdD)), sign: 'cough' })
+
+Deno.test('CUL-3569 adversarial B1, B2: a return first seen by a failed read is remembered, and only a later visit clears it', () => {
+  const first = about('first', 0, 0.1)
+  for (const blinds of [[4], [4, 4.5]]) {
+    for (const [answer, expected] of [[about('old', -10, 4.1), 'raised_again'], [about('seen', 3, 4.1), 'with_vet']] as const) {
+      let row = rowOf(pairGo(ON, null, 0, [], null), pairDay(0))
+      const calm = pairGo(ON, row, 1, [first], null)
+      assertStrictEquals(coughState(calm), 'with_vet', 'control: answered, and the vomiting is not chronic yet')
+      row = rowOf(calm, pairDay(1))
+      for (const d of blinds) {
+        const run = pairGo(UNREAD, row, d, [], 3)
+        assertEquals(coughOf(run).finding.raisedAgainLatch, { at: new Date(pairDay(3)).toISOString(), on: dayKey(pairDay(3)) })
+        row = rowOf(run, pairDay(d))
+      }
+      assertStrictEquals(coughState(pairGo(ON, row, 5, [first, answer], 3)), expected, `${blinds.length} failed reads, ${answer.id}`)
+    }
+  }
+})
+
+Deno.test('CUL-3569: whatever a failed read is first to see, the next full run is never quieter than if every read had worked', () => {
+  const PAIR_STEPS = ['turns', 'full', 'flags unread', 'both', 'old visit', 'visit today'] as const
+  let compared = 0
+  let returns = 0
+  // `row` is what really gets saved; `ideal` is the same history with every flag read answering.
+  const walk = (row: PriorSignal, ideal: PriorSignal, acks: AckFact[], turnedOn: number | null, path: string[]) => {
+    if (path.length === 4) return
+    for (const step of PAIR_STEPS) {
+      const d = 1 + (path.length + 1) * 0.5
+      const label = [...path, step].join(' → ')
+      if (step === 'turns') {
+        if (turnedOn === null) walk(row, ideal, acks, d, [...path, step])
+        continue
+      }
+      if (step === 'old visit' || step === 'visit today') {
+        walk(row, ideal, [...acks, about(`a${path.length}`, step === 'old visit' ? -10 : Math.floor(d), d)], turnedOn, [...path, step])
+        continue
+      }
+      const best = pairGo(ON, ideal, d, acks, turnedOn)
+      const real = step === 'full' ? pairGo(ON, row, d, acks, turnedOn) : pairGo(UNREAD, row, d, [], turnedOn, step === 'both')
+      if (coughState(best) === 'raised_again') returns++
+      compared++
+      const quiet = (r: Run) => ['with_vet', 'recheck_booked', 'visit_booked'].includes(coughState(r) ?? '')
+      assertStrictEquals(quiet(real) && !quiet(best), false, `${label}: quieter than the whole reads`)
+      walk(rowOf(real, pairDay(d)), rowOf(best, pairDay(d)), acks, turnedOn, [...path, step])
+    }
+  }
+  const start = rowOf(pairGo(ON, rowOf(pairGo(ON, null, 0, [], null), pairDay(0)), 1, [about('first', 0, 0.1)], null), pairDay(1))
+  walk(start, start, [about('first', 0, 0.1)], null, [])
+  assertStrictEquals(compared > 300 && returns > 50, true, `only ${compared} compared, ${returns} returns`)
+})
 
 Deno.test('CUL-3569: a failed flag read keeps both memories; a key read as off keeps neither, as before', () => {
   const prior = withCare(rowOf(go({ flags: OFF, prior: null }), NOW_MS - HOUR), { lapsed: ['x'], reason: 'rate', ...MARKER })

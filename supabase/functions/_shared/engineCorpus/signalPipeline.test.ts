@@ -11,7 +11,9 @@
 // (c-en11) Engines v3 PR-32 (CUL-1141), the first key that changes what is detected: with
 //     engines_v3_en11 off, the pipeline never reads EN-11's config (one that throws on any read
 //     is handed in), so deleting the gate reds it; with it on, the config is read on every case;
-//     and with the real config on, no safety card appears that flag-off did not show.
+//     and with the real config on, no safety card appears that flag-off did not show. The guard's
+//     runs hold no answers: a failed flag read over a row with some does read it, to decide what
+//     it may vouch for (CUL-3569, flagReadMemory.test.ts).
 // (c-en9) Engines v3 PR-23 (CUL-1417), EN-9's care state: with engines_v3_en9 off, the
 //     pipeline equals the pipeline with the care-state step ABSENT, even with a populated care
 //     record, populated facts and a step that throws; with it on and the facts in hand, the
