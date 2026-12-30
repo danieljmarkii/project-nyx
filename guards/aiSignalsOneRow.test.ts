@@ -31,6 +31,7 @@ const PROVEN: Record<number, { file: string; hash: string }> = {
   138: { file: '138_ai_signals_one_row.sql', hash: 'ce4691052e874488dbdae34f4a563cf393a9aaac953f762189194db663c65d15' },
   139: { file: '139_ai_signals_one_per_pet.sql', hash: 'ba9b31a79fcd5717543c2706a39d6288a775c761fb1e8c7058f99efe88a48816' },
 };
+const PINNED = Object.keys(PROVEN).map(Number);
 const LAST = 139;
 
 const squash = (s: string): string => s.replace(/\s+/g, ' ').trim();
@@ -65,7 +66,7 @@ export function laterProblems(sql: string): string[] {
 }
 
 describe('migrations 138 and 139: one saved Signal per pet, swapped in one step', () => {
-  it.each([138, 139])('%i is the file its replay proved', (n) => {
+  it.each(PINNED)('%i is the file its replay proved', (n) => {
     expect(only(n).map((m) => m.file)).toEqual([PROVEN[n].file]);
     expect(hashOf(only(n)[0].sql)).toBe(PROVEN[n].hash);
   });
@@ -96,10 +97,12 @@ describe('migrations 138 and 139: one saved Signal per pet, swapped in one step'
   });
 
   it('no later migration undoes either', () => {
-    expect(migrations.filter((m) => m.n > LAST).flatMap((m) => laterProblems(m.sql).map((p) => `${m.file} ${p}`))).toEqual([]);
+    // Only a pinned file is let through, so raising LAST exempts nothing by itself.
+    expect(LAST).toBe(Math.max(...PINNED));
+    expect(migrations.filter((m) => m.n > 138 && !PINNED.includes(m.n)).flatMap((m) => laterProblems(m.sql).map((p) => `${m.file} ${p}`))).toEqual([]);
   });
 
-  it.each([138, 139])('the hash of %i reads statements, not comments or spacing', (n) => {
+  it.each(PINNED)('the hash of %i reads statements, not comments or spacing', (n) => {
     const { sql } = only(n)[0];
     expect(hashOf(sql.replace(/\n/g, '\n  '))).toBe(PROVEN[n].hash);
     expect(hashOf(sql.replace('5 minutes', '6 minutes'))).not.toBe(PROVEN[n].hash);
