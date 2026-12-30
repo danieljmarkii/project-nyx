@@ -538,13 +538,18 @@ describe('the last meal comes to be owed with nothing logged and nothing asked (
       expect([known(), words()]).toEqual([true, down]);
     });
 
-    it.each(['vet_visits', 'diet_trials'])('%s that can’t be read: the words go', async (table) => {
+    // The server still answers in the second: an answer this phone can't check is not drawn.
+    it.each<[string, string, () => Promise<void>]>(['vet_visits', 'diet_trials'].flatMap((table): [string, string, () => Promise<void>][] => [
+      [table, 'behind a number', () => recheckSummary(NYX.id)],
+      [table, 'on the page', async () => { mockRead = served(); useSyncStore.getState().bumpHydrationTick(); }],
+    ]))('%s that can’t be read, %s: the words go', async (table, _where, check) => {
       await open();
       expect(words()).toEqual(up);
       const said = jest.spyOn(console, 'error').mockImplementation(() => {});
       mockRead = unreached;
       mockRaw.exec(`ALTER TABLE ${table} RENAME TO away`);
-      await act(async () => { await recheckSummary(NYX.id); });
+      await act(check);
+      await settle();
       expect(useRecordSummaryStore.getState().slot).toBeNull();
       expect(said).toHaveBeenCalled();
       said.mockRestore();
