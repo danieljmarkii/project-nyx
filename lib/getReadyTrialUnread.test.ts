@@ -57,7 +57,7 @@ jest.mock('../store/petStore', () => ({
   ...jest.requireActual('../store/petStore'),
   usePetStore: { getState: () => ({ pets: [{ id: 'pet-1', name: 'Mochi', species: 'cat', sex: 'female' }] }) },
 }));
-jest.mock('./signal', () => ({ readSignalCache: jest.fn() }));
+jest.mock('./signal', () => ({ readSignalCache: jest.fn(), lastAnsweredSignal: () => undefined }));
 jest.mock('./getReadySignal', () => ({ readScreenSentences: jest.fn(async () => new Map()) }));
 jest.mock('./screenMasking', () => ({ ...jest.requireActual('./screenMasking'), loadMaskingRecord: jest.fn(async () => null) }));
 

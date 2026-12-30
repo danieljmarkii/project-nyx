@@ -27,8 +27,8 @@ jest.mock('./getReady', () => {
   return { ...actual, buildWorthRaising: jest.fn(() => ({ rows: [], signalUnavailable: false, intakeUnavailable: false })) };
 });
 
-import { buildForAppointment } from './getReadyBuild';
-import { buildWorthRaising } from './getReady';
+import { buildForAppointment, signalKey } from './getReadyBuild';
+import { buildWorthRaising, screenSentenceKey } from './getReady';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
 import { readScreenSentences } from './getReadySignal';
 import { cancelPendingSignalRegens, lastAnsweredSignal, readSignalCache } from './signal';
@@ -88,7 +88,7 @@ describe('a damaged reply, beside the row every screen shares', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     (supabase.from as jest.Mock).mockReset().mockImplementation(() => {
-      const chain: Record<string, unknown> = { maybeSingle: async () => { const next = replies.shift(); return next instanceof Error ? { data: null, error: next } : { data: next, error: null }; } };
+      const chain: Record<string, unknown> = { maybeSingle: async () => { const next = await replies.shift(); return next instanceof Error ? { data: null, error: next } : { data: next, error: null }; } };
       for (const k of ['select', 'eq', 'order', 'limit']) chain[k] = () => chain;
       return chain;
     });
@@ -129,10 +129,14 @@ describe('a damaged reply, beside the row every screen shares', () => {
     expect(out.signalUnavailable).toBe(false);
   });
 
-  it('nor is an older row put beside it where the two still differ', async () => {
+  // CUL-3560: until then the reply won here. A reply is kept as it lands, so where the two still differ
+  // the kept row is the one the server last vouched for.
+  it('where the two still differ, the server’s last word is what is drawn', async () => {
     await homeReads(row(2, [card('Vomiting 5 times.', burden)]));
     (readSignalCache as jest.Mock).mockResolvedValueOnce({ findings: [], coverage: [], signalText: null, isBuilding: false, generatedAt: ago(1), expiresAt: ago(-1), engineFlags: null });
-    expect(await build()).toMatchObject({ rows: [], signalUnavailable: false });
+    const out = await build();
+    expect(lines(out)).toEqual([['Vomiting 5 times.', FROM, false]]);
+    expect(out.signalUnavailable).toBe(false);
   });
 
   it('nothing shared: a damaged reply reads as it did', async () => {
@@ -237,5 +241,145 @@ describe('a damaged reply, beside the row every screen shares', () => {
     const out = await build();
     expect(lines(out)).toEqual([['Vomiting 5 times.', FROM, false]]);
     expect(out.signalUnavailable).toBe(true);
+  });
+
+  // CUL-3560: the page's own reply is not the only thing the phone knows.
+  describe('a warning the reply does not hold', () => {
+    const VOMIT = card('Vomiting 5 times.', burden);
+    const FALL = card('Vomiting is down.', fall);
+    const later = <T,>() => { let answer!: (v: T) => void; const held = new Promise<T>((r) => { answer = r; }); return { held, answer }; };
+    const asked = () => (readScreenSentences as jest.Mock).mock.calls.length;
+    const landsMeanwhile = (data: unknown) => (readScreenSentences as jest.Mock).mockImplementationOnce(async () => { await homeReads(data); return new Map(); });
+    const clock = () => ({ petName: 'Mochi', nowMs: Date.now() });
+    afterEach(() => jest.useRealTimers());
+
+    it('the reply is slow and calm, and another screen has read a newer warning: the warning, as current', async () => {
+      const slow = later<unknown>();
+      replies = [slow.held];
+      const page = build();
+      await homeReads(row(1, [VOMIT]));
+      slow.answer(row(3, [FALL]));
+      const out = await page;
+      expect(lines(out)).toEqual([['Vomiting 5 times.', FROM, false]]);
+      expect(out.signalUnavailable).toBe(false);
+    });
+
+    it('it lands while the page is still building: the page is built again with it, from what was already read', async () => {
+      replies = [row(2, [FALL])];
+      landsMeanwhile(row(1, [VOMIT]));
+      const drawnKey = { current: null as string | null };
+      const before = reads();
+      const out = await buildForAppointment({ petName: 'Mochi', tiles: [], pastMedications: [], facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] } } as unknown as Rundown, 'pet-1', 1, { current: 1 }, drawnKey);
+      expect(lines(out)).toEqual([['Vomiting 5 times.', FROM, false]]);
+      // Its own read and the other screen's: nothing asked twice.
+      expect(reads()).toBe(before + 2);
+      expect(drawnKey.current).toBe(signalKey('pet-1'));
+    });
+
+    it('a Signal that never stops moving ends the build, and its caller can see it moved', async () => {
+      replies = [row(9, [])];
+      const drawnKey = { current: null as string | null };
+      const from = asked();
+      for (const n of [6, 7, 8]) landsMeanwhile(row(9 - n, [card(`Vomiting ${n} times.`, { ...burden, count: n })]));
+      await buildForAppointment({ petName: 'Mochi', tiles: [], pastMedications: [], facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] } } as unknown as Rundown, 'pet-1', 1, { current: 1 }, drawnKey);
+      expect(asked()).toBe(from + 3);
+      expect(drawnKey.current).not.toBe(signalKey('pet-1'));
+    });
+
+    it.each([['calm', FALL, []], ['a warning', VOMIT, [['Vomiting 5 times.', EARLIER, true]]]])('the server said "no row" after this reply was asked for, and it held %s: nothing in it is current, and the gap is said', async (_what, held, said) => {
+      const slow = later<unknown>();
+      replies = [slow.held];
+      const page = build();
+      await homeReads(null);
+      slow.answer(row(2, [held]));
+      const out = await page;
+      expect(lines(out)).toEqual(said);
+      expect(out.signalUnavailable).toBe(true);
+    });
+
+    it('a warning only the reply held stays, beside the later Signal, said to be from an earlier read', async () => {
+      const slow = later<unknown>();
+      replies = [slow.held];
+      const page = build();
+      slow.answer(row(3, [VOMIT]));
+      await Promise.resolve();
+      landsMeanwhile(row(1, [card('Itching for weeks.', chronic), card('Vomiting is down.', fall, 1)]));
+      const out = await page;
+      expect(lines(out)).toEqual([['Vomiting 5 times.', EARLIER, true], ['Itching for weeks.', FROM, false]]);
+      expect(out.signalUnavailable).toBe(false);
+    });
+
+    // CUL-3528, the first problem: a kept warning over a failed read is never shown as current.
+    it.each([['fails', new Error('offline')], ['answers "no row"', null]])('first open, and the read %s: the warning Home shows is there, marked, with the gap, and no calm line', async (_what, reply) => {
+      await homeReads(row(2, [VOMIT, card('Itching is down.', { ...fall, symptomType: 'itch' }, 1)]));
+      replies = [reply];
+      const out = await build();
+      expect(lines(out)).toEqual([['Vomiting 5 times.', EARLIER, true]]);
+      expect(out.signalUnavailable).toBe(true);
+    });
+
+    it('a failed read with nothing to warn of reads as it did', async () => {
+      await homeReads(row(2, [FALL]));
+      replies = [new Error('offline')];
+      const out = await build();
+      expect(out.rows).toEqual([]);
+      expect(out.signalUnavailable).toBe(true);
+    });
+
+    // CUL-3528, the third problem.
+    it('a stalled connection is waited on once, though the warning in hand has a screen to read', async () => {
+      await homeReads(row(2, [card('Itching for weeks.', chronic)]));
+      jest.useFakeTimers();
+      replies = [new Promise(() => {})];
+      const from = asked();
+      let out: Awaited<ReturnType<typeof build>> | null = null;
+      void build().then((w) => { out = w; });
+      await jest.advanceTimersByTimeAsync(3_999);
+      expect(out).toBeNull();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(out && lines(out)).toEqual([['Itching for weeks.', EARLIER, true]]);
+      expect(asked()).toBe(from);
+    });
+
+    it('nor is it waited on again once the screens’ own read has stalled', async () => {
+      jest.useFakeTimers();
+      replies = [row(2, [card('Itching for weeks.', chronic)])];
+      const from = asked();
+      (readScreenSentences as jest.Mock).mockImplementationOnce(() => new Promise(() => {}));
+      let out: Awaited<ReturnType<typeof build>> | null = null;
+      void build().then((w) => { out = w; });
+      await jest.advanceTimersByTimeAsync(1_000);
+      await homeReads(row(1, [VOMIT, card('Itching for weeks.', chronic, 1)]));
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(out && lines(out)).toEqual([['Vomiting 5 times.', FROM, false], ['Itching for weeks.', FROM, false]]);
+      expect(asked()).toBe(from + 1);
+    });
+
+    // CUL-3528, the second problem.
+    it('a rebuild whose read fails says the warning once, in the sentence the owner has already read', async () => {
+      replies = [row(2, [card('Itching for weeks.', chronic)])];
+      (readScreenSentences as jest.Mock).mockResolvedValueOnce(new Map([[screenSentenceKey(chronic as never), 'Itching 16 times in 8 weeks.']]));
+      const first = await build();
+      expect(lines(first)).toEqual([['Itching 16 times in 8 weeks.', FROM, false]]);
+      replies = [new Error('offline')];
+      expect(lines(carryUnanswered(first, await build(), clock()))).toEqual([['Itching 16 times in 8 weeks.', EARLIER, true]]);
+    });
+
+    it('and once where a newer count has landed since, the newer', async () => {
+      replies = [row(3, [VOMIT])];
+      const first = await build();
+      await homeReads(row(1, [card('Vomiting 8 times.', { ...burden, count: 8 })]));
+      replies = [new Error('offline')];
+      expect(lines(carryUnanswered(first, await build(), clock()))).toEqual([['Vomiting 8 times.', EARLIER, true]]);
+    });
+
+    it('an ordinary reply is drawn once, from one read, as the reply alone', async () => {
+      replies = [row(2, [card('Itching for weeks.', chronic), card('Vomiting is down.', fall, 1)])];
+      const [from, before] = [asked(), reads()];
+      const out = await build();
+      expect(lines(out)).toEqual([['Itching for weeks.', FROM, false]]);
+      expect([asked() - from, reads() - before]).toEqual([1, 1]);
+      expect(out.signalUnavailable).toBe(false);
+    });
   });
 });

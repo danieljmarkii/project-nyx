@@ -730,7 +730,7 @@ function placeOf(row: WorthRaisingRow, nowMs: number | undefined): PlacedRow {
 }
 
 /** Whether a sentence already asks for the call today, in the floor's words (any case). */
-function carriesFloorAsk(text: string): boolean {
+export function carriesFloorAsk(text: string): boolean {
   return text.toLowerCase().includes(FLOOR_ASK.inline);
 }
 

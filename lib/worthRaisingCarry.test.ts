@@ -309,3 +309,36 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
       .toEqual(['BURDEN', 'DEVICE', 'BOOKS']);
   });
 });
+
+// CUL-3560: a build can now bring the shared row's warnings itself, so the carry meets them.
+describe('one warning, carried and brought by the new build', () => {
+  const NOW = Date.now();
+  const clock = { petName: 'Nyx', nowMs: NOW };
+  const low = (over: object = {}) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: new Date(NOW - 3 * 3_600_000).toISOString(), ...over }) as never;
+  const photo = (iso: string) => ({ type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: iso, flaggedIncidentCount: 1 }) as never;
+  const burden = (tier: string, count: number) => ({ type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count, days: 4, runDays: 3, tier, windowDays: 7 }) as never;
+  const EARLIER = { sourceLabel: 'from the Signal, read earlier', fromBefore: true };
+  const after = (before: WorthRaisingRow, now: WorthRaisingRow) =>
+    carryUnanswered(answer({ rows: [before] }), answer({ rows: [now], signalUnavailable: true }), clock).rows.map((r) => r.text);
+
+  it('the call the eating check added is never the one dropped', () => {
+    const called = 'Nyx has eaten less than usual. Call your vet today.';
+    expect(after(row({ text: called, finding: low() }), row({ text: 'Nyx has eaten less than usual.', finding: low(), ...EARLIER }))).toEqual([called]);
+    expect(after(row({ text: called, finding: low() }), row({ text: 'Two days now.', finding: low({ daysBelowBaseline: 2 }), ...EARLIER }))).toEqual([called, 'Two days now.']);
+    expect(after(row({ text: called, finding: low() }), row({ text: 'Nyx has eaten less than usual.', finding: low() }))).toEqual(expect.arrayContaining([called, 'Nyx has eaten less than usual.']));
+  });
+
+  it('the one that asks sooner stays, whichever it is', () => {
+    expect(after(row({ text: 'today', finding: burden('today', 5) }), row({ text: 'soon', finding: burden('soon', 5), ...EARLIER }))).toEqual(['today']);
+    expect(after(row({ text: 'soon', finding: burden('soon', 5) }), row({ text: 'today', finding: burden('today', 5), ...EARLIER }))).toEqual(['today']);
+  });
+
+  it('a row stated as current is never taken out for an earlier one', () => {
+    expect(after(row({ text: 'earlier', finding: burden('today', 9) }), row({ text: 'current', finding: burden('soon', 4) }))).toEqual(expect.arrayContaining(['earlier', 'current']));
+  });
+
+  it('two photos of one sign are two rows, and two signs never stand for each other', () => {
+    expect(after(row({ text: 'photo A', finding: photo('2026-01-02T00:00:00Z') }), row({ text: 'photo B', finding: { ...(photo('2026-01-01T00:00:00Z') as object), flags: ['foreign_material'] } as never, ...EARLIER }))).toHaveLength(2);
+    expect(after(row({ text: 'eating', finding: low() }), row({ text: 'vomiting', finding: burden('soon', 5), ...EARLIER }))).toHaveLength(2);
+  });
+});

@@ -1,14 +1,16 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { useAppReturn } from './useAppReturn';
 import { useRebuildAt } from './useRebuildAt';
 import { readVetReminderStatus, type VetReminderStatus } from './useVetReminders';
 import type { WorthRaising } from '../lib/getReady';
-import { buildForAppointment } from '../lib/getReadyBuild';
+import { askSignalAgain, buildForAppointment, signalKey } from '../lib/getReadyBuild';
 import { buildRundown, type Rundown } from '../lib/rundown';
+import { onSignalAnswered } from '../lib/signal';
 import { describeReminderInstant, upcomingReminderInstants } from '../lib/vetReminders';
 import { readReminderInputs, type AppointmentDetail } from '../lib/vetVisits';
 import { allFromBefore, atTheClock, carryUnanswered } from '../lib/worthRaisingCarry';
+import { useSyncStore } from '../store/syncStore';
 
 // The Booked face's own reads (Correct the visit row 12, CUL-2930; spec §4.5, CV-12): what
 // the record would raise before this visit, and whether this phone will remind the owner
@@ -46,6 +48,11 @@ import { allFromBefore, atTheClock, carryUnanswered } from '../lib/worthRaisingC
 // time listed (a fired one drops off), local midnight (the Booked face becomes Today's, in
 // `useTodayVisit`), and a ceiling for anything unnamed (`lib/visitClock.ts`). The rebuild is
 // `loadRecord`, cue, carry and failure rules unchanged.
+//
+// AND A SIGNAL THAT LANDS WHILE IT IS IN FRONT REBUILDS IT (CUL-3560). Any screen's read can bring a
+// warning (`onSignalAnswered`), and a rebuild that finishes on the server is asked for once
+// (`signalTick`). The page is built again only when what the phone holds would be said differently
+// from what is drawn (`signalKey`): its own reads answer here too, and must not start another build.
 //
 // THE REMINDER IS THE PLANNER'S ANSWER (CUL-2728 D2). The times come from
 // `upcomingReminderInstants` over every OTHER live booking, so the row never promises a
@@ -107,6 +114,11 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // After a build that threw, when the clock's timer tries again (CUL-2954); null otherwise.
   const [retryAtMs, setRetryAtMs] = useState<number | null>(null);
 
+  // Whether the newest build is still out, and what the phone held when the one drawn was built.
+  const building = useRef(false);
+  const drawnKey = useRef<string | null>(null);
+  const signalTick = useSyncStore((s) => s.signalTick);
+
   const id = appointment?.id ?? null;
   const petId = appointment?.pet_id ?? null;
   const scheduledAt = appointment?.scheduled_at ?? null;
@@ -114,6 +126,7 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   const loadRecord = useCallback(async () => {
     if (!id || !petId) return;
     const mine = ++loadId.current;
+    building.current = true;
     // EVERY build says it is running, the first and each one on the way back. The rows on
     // screen stay (they are the last answer), with the reading cue over them: a list drawn
     // as current while a rebuild is out could be missing what was logged a minute ago.
@@ -121,7 +134,7 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
     try {
       const built = await buildRundown(petId, petName);
       if (loadId.current !== mine) return;
-      const rows = await buildForAppointment(built, petId, mine, loadId);
+      const rows = await buildForAppointment(built, petId, mine, loadId, drawnKey);
       if (loadId.current !== mine) return;
       // A read that did not answer this time keeps the rows it gave this booking last time.
       // A carried row is re-timed on this build's clock (CUL-2954): never softer, only firmer.
@@ -136,6 +149,7 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       setWorthRaising(raised);
       setRecordState('ready');
       setRetryAtMs(null);
+      building.current = false;
     } catch (err) {
       console.warn('[booked-visit] record read failed:', err);
       if (loadId.current !== mine) return;
@@ -156,6 +170,8 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       // A failed build may have been the one at a mark: the next try comes soon, not at the
       // ceiling (CUL-2954, adversarial pass 1).
       setRetryAtMs(Date.now() + RETRY_AFTER_FAILURE_MS);
+      drawnKey.current = signalKey(petId);
+      building.current = false;
     }
   }, [id, petId, petName]);
 
@@ -180,6 +196,18 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
     }
   }, [id, scheduledAt]);
 
+  // A build that is out asks again itself before it answers, so nothing is started over it.
+  const rebuildIfMoved = useCallback(() => {
+    if (!petId || !focused.current || building.current) return;
+    const now = signalKey(petId);
+    if (now !== null && now !== drawnKey.current) void loadRecord();
+  }, [petId, loadRecord]);
+
+  // And once a build is drawn, for a Signal that was still moving when it stopped asking.
+  useEffect(() => {
+    if (recordState !== 'loading') rebuildIfMoved();
+  }, [recordState, rebuildIfMoved]);
+
   // On focus: back from Settings the reminder's state is re-read, and back from the report
   // or a log the record's rows are rebuilt.
   useFocusEffect(
@@ -188,12 +216,30 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
       setIsFocused(true);
       void loadRecord();
       void loadReminder();
+      const unfollow = onSignalAnswered(rebuildIfMoved);
       return () => {
+        unfollow();
         focused.current = false;
         setIsFocused(false);
       };
-    }, [loadRecord, loadReminder]),
+    }, [loadRecord, loadReminder, rebuildIfMoved]),
   );
+
+  // A Signal was rebuilt on the server. Its answer is heard above; one that cannot be read is a gap the
+  // page has to say, which its own build does.
+  const heardTick = useRef(signalTick);
+  useEffect(() => {
+    if (heardTick.current === signalTick) return;
+    heardTick.current = signalTick;
+    if (!id || !petId || !focused.current) return;
+    let over = false;
+    void askSignalAgain(petId).then((answered) => {
+      if (!answered && !over && focused.current) void loadRecord();
+    });
+    return () => {
+      over = true;
+    };
+  }, [signalTick, id, petId, loadRecord]);
 
   // Back in the app (CUL-2952): the same two reads. The clock has moved, the Signal may
   // have been regenerated, and the OS permission may have been changed in Settings.
