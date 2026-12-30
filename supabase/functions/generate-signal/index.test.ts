@@ -277,7 +277,7 @@ Deno.test('CUL-2844 — generated_at is the instant taken before the build\'s fi
   const fields = save.slice(0, save.indexOf('})'))
   assertStrictEquals(/\bgenerated_at:\s*new Date\(nowMs\)\.toISOString\(\),/.test(fields), true, 'the cache row is no longer stamped with the build\'s start')
   const handler = src.slice(src.indexOf('async function buildSignal('))
-  const stamp = handler.indexOf('const nowMs = Date.now()')
+  const stamp = handler.indexOf('const nowMs = Math.max(Date.now(), ')
   assertStrictEquals(stamp > 0, true, 'the handler no longer takes nowMs')
   assertStrictEquals((handler.match(/\bconst nowMs\b|\bnowMs = /g) ?? []).length, 1, 'nowMs is taken or reassigned more than once')
   // Every database touch in the handler comes after the stamp: the auth check, the gate config,

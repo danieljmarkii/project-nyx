@@ -46,7 +46,10 @@ globalThis.fetch = async (input, init) => {
   let rows: Row[] = []
   if (at === 'pets') rows = [{ id: PET, name: 'A1', species: 'cat', user_id: OWNER }]
   if (at === 'event_ai_analysis' && w.warning) rows = [warningRow()]
-  if (at === 'ai_signals') rows = await stored()
+  if (at === 'ai_signals') {
+    rows = await stored()
+    if (new URL(req.url).searchParams.get('order')?.startsWith('generated_at')) rows.sort((a, b) => Date.parse(b.generated_at as string) - Date.parse(a.generated_at as string))
+  }
   return Response.json(rows, { headers: { 'content-range': rows.length ? `0-${rows.length - 1}/${rows.length}` : '*/0' } })
 }
 
@@ -104,14 +107,31 @@ for (const olderSaw of [false, true]) {
   say(`${name}: a reader always found exactly one row`, await stop(), { reads: true, fewest: 1, most: 1 })
 }
 
-// 3. Beaten twice: the newest row stands, untouched, and the answer is no success.
-await start(false, true)
-w.beforeSave = async () => {
-  await psql(asOwner(`DELETE FROM public.ai_signals WHERE pet_id = '${PET}'; INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES ('${PET}', 'newest', clock_timestamp() + interval '1 s')`))
+// 3. Beaten twice, by rows that started later. The phone that logged gets a success only when the
+// row that stands holds its warning, and then it is that row it is handed.
+for (const holds of [true, false]) {
+  await start(false, true)
+  await invoke()
+  const [{ findings }] = await stored()
+  w = { warning: true, logged: [], answers: [], saves: 0 }
+  w.beforeSave = async () => {
+    await psql(asOwner(`DELETE FROM public.ai_signals WHERE pet_id = '${PET}'; INSERT INTO public.ai_signals (pet_id, signal_text, generated_at, findings) VALUES ('${PET}', 'newest', clock_timestamp() + interval '1 s' * ${w.saves}, ${quoted(holds ? findings : [])})`))
+  }
+  const res = await invoke()
+  const body = await res.json()
+  say(`beaten twice, warning ${holds ? 'held' : 'missing'}: two builds, then the answer`, [w.answers, res.status, body.signal_text ?? null], [['newer_kept', 'newer_kept'], holds ? 200 : 409, holds ? 'newest' : null])
+  say(`beaten twice, warning ${holds ? 'held' : 'missing'}: the newest stands and nothing is logged`, [(await stored()).map((r) => r.signal_text), w.logged.length], [['newest'], 0])
 }
-const beaten = await invoke()
-say('beaten twice: two builds, then a 409', [beaten.status, w.answers], [409, ['newer_kept', 'newer_kept']])
-say('beaten twice: the newest stands and nothing is logged', [(await stored()).map((r) => r.signal_text), w.logged.length], [['newest'], 0])
+
+// 3b. No overlap: a calm row saved by a server whose clock runs 30 s fast. The next build, on a true
+// clock, found a warning, and saves it.
+await start(false, true)
+await psql(`INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES ('${PET}', 'calm', clock_timestamp() + interval '30 s')`)
+const skewed = await invoke()
+say('a calm row from a fast clock does not refuse a warning', [skewed.status, w.answers, (await stored()).map(count)], [200, ['newer_kept', 'saved'], [1]])
+w.answers = []
+await invoke()
+say('and the build after that one is kept too', [w.answers.at(-1), (await stored()).map(count)], ['saved', [1]])
 
 // 4. The saved values: 24 hours when nothing shortens it.
 await start(false, true)

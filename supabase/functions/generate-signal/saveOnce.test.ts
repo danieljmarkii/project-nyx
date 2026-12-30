@@ -1,12 +1,13 @@
 // CUL-3500: the handler itself, end to end over a fake server (Auth, the reads, the save, the model).
 // What it proves: a dropped build writes and logs nothing, builds once more and only once, never
-// counts or phrases that second build, and never answers a phone with a success it did not earn.
+// counts or phrases that second build, and answers a success only over a row that holds what it found.
 // The save's own ordering is Postgres's: scripts/probes/ai-signals-one-row-138/overlap.sh runs
 // this same handler against the real function.
 
 import { assert, assertEquals, assertNotEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { handler, saveSignal, type SignalRow } from './index.ts'
+import { handler, saveSignal, type SignalRow, standsForUnsaved } from './index.ts'
+import type { CachedEntry } from './standDown.ts'
 
 const PET = '1a1a1a1a-0000-4000-8000-000000000001'
 const UID = '0a0a0a0a-0000-4000-8000-000000000001'
@@ -17,6 +18,8 @@ interface Server {
   /** The save's answers, in order; the last repeats. */
   saves: unknown[]
   saveError?: boolean
+  /** A table whose reads fail from here on. */
+  failReads?: string
   tables: Record<string, Row[]>
   /** Runs as each save arrives, before its answer: what lands while the build was out. */
   onSave?: (n: number) => void
@@ -68,6 +71,7 @@ async function call(s: Server, body: Row = {}): Promise<{ status: number; body: 
       return new Response(null, { status: 201 })
     }
     if (at === 'ai_consent') s.consentReads++
+    if (at === s.failReads) return Response.json({ message: 'planted' }, { status: 400 })
     const rows = s.tables[at] ?? []
     return Response.json(rows, { headers: { 'content-range': rows.length ? `0-${rows.length - 1}/${rows.length}` : '*/0' } })
   }
@@ -138,16 +142,80 @@ Deno.test('the second build is not counted, and its phrasing gate is shut', asyn
   assertEquals(await reads(['newer_kept', 'saved']), { counted: 1, consent: 3, model: 0 })
 })
 
-Deno.test('beaten twice: it stops, logs nothing, and answers no success', async () => {
-  for (const reason of ['log', 'refresh']) {
+// What stands when a request is beaten, as Home reads it.
+const RED = { rank: 0, text: 'call your vet today', finding: { type: 'incident_red_flag', incidentType: 'vomit', priorityClass: 'safety' } }
+const CALM = { rank: 0, text: 'quiet', finding: { type: 'reflection', symptomType: 'vomit', priorityClass: 'insight' } }
+const standing = (findings: unknown[], startMs = Date.now()): Row => ({ generated_at: new Date(startMs).toISOString(), is_building: false, signal_text: null, findings, coverage: [], summary: null })
+
+Deno.test('beaten twice by a row that holds the warning: a success with that row, so the phone draws it', async () => {
+  for (const flags of [{}, { unsentRows: true }, { refusedRows: true }]) {
     const s = server({ saves: ['newer_kept'] })
-    const r = await call(s, { reason })
-    assertEquals(s.saved.length, 2, 'two builds at most')
-    assertEquals(r.status, 409)
-    assertEquals(Object.keys(r.body), ['error'], 'no findings, no is_building, no cap_reached')
-    assertEquals(s.logged, [])
-    assertEquals(s.counted, 1)
+    s.tables.ai_signals = [standing([CALM, RED])]
+    const r = await call(s, { reason: 'log', ...flags })
+    assertEquals([r.status, r.body.findings], [200, [CALM, RED]])
+    assertEquals([s.saved.length, s.logged.length, s.counted], [2, 0, 1], 'two builds at most, none logged, one counted')
   }
+})
+
+Deno.test('beaten twice by a row that lacks it, or by nothing readable: no success', async () => {
+  for (const row of [standing([CALM]), standing([]), undefined]) {
+    for (const reason of ['log', 'refresh']) {
+      const s = server({ saves: ['newer_kept'] })
+      s.tables.ai_signals = row ? [row] : []
+      const r = await call(s, { reason })
+      assertEquals([r.status, Object.keys(r.body)], [409, ['error']], 'no findings, no is_building, no cap_reached')
+      assertEquals([s.saved.length, s.logged.length, s.counted], [2, 0, 1])
+    }
+  }
+})
+
+Deno.test('beaten once, then the second build fails: the same rule, over what the first build found', async () => {
+  for (const [findings, status] of [[[RED], 200], [[CALM], 500]] as const) {
+    const s = server({ saves: ['newer_kept'] })
+    s.tables.ai_signals = [standing([...findings])]
+    s.onSave = (n) => { if (n === 1) s.failReads = 'events' }
+    const r = await call(s)
+    assertEquals([r.status, s.saved.length], [status, 1])
+  }
+})
+
+Deno.test('the second build is stamped after the row that beat it, whatever the clocks say', async () => {
+  const s = server({ saves: ['newer_kept', 'saved'] })
+  const ahead = Date.now() + 30_000
+  s.tables.ai_signals = [standing([CALM], ahead)]
+  assertEquals((await call(s)).status, 200)
+  const [first, second] = s.saved.map((x) => Date.parse(x.body.p_generated_at as string))
+  assert(first < ahead, 'the first build goes by its own clock')
+  assertEquals(second, ahead + 1)
+  // A row behind the clock moves nothing.
+  const t = server({ saves: ['newer_kept', 'saved'] })
+  t.tables.ai_signals = [standing([CALM], Date.now() - 30_000)]
+  const before = Date.now()
+  await call(t)
+  const at = Date.parse(t.saved[1].body.p_generated_at as string)
+  assert(at >= before && at <= Date.now())
+})
+
+Deno.test('what stands for an unsaved build', () => {
+  const as = (...e: unknown[]) => e as CachedEntry[]
+  const worse = (careState?: unknown) => ({ rank: 0, text: 'x', finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', ...(careState ? { careState } : {}) } })
+  const watched = worse({ state: 'with_vet' })
+  const gap = { rank: 0, text: 'x', finding: { type: 'gap_shortening', symptomType: 'vomit', priorityClass: 'insight' } }
+  const trial = (comparisonDirection: string) => ({ rank: 0, text: 'x', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection } })
+  const cases: [string, unknown[], unknown[], boolean, boolean][] = [
+    ['nothing found, nothing stands', [], [], false, true],
+    ['the same warning', [worse()], [worse()], false, true],
+    ['another warning is not this one', [RED], [worse()], false, false],
+    ['the warning, quieted there', [watched], [worse()], false, false],
+    ['quieted here, asking there', [worse()], [watched], false, true],
+    ['quieted in both', [watched], [watched], false, true],
+    ['a rise ranked as an insight', [], [gap], false, false],
+    ['a trial going up', [trial('fewer_during_trial')], [trial('more_during_trial')], false, false],
+    ['a good line is no warning', [], [CALM, trial('fewer_during_trial')], false, true],
+    ['a phone holding rows, a calm row', [CALM], [], true, false],
+    ['a phone holding rows, a row that warns', [RED], [], true, true],
+  ]
+  for (const [name, there, here, holds, want] of cases) assertEquals(standsForUnsaved(as(...there), as(...here), holds), want, name)
 })
 
 Deno.test('a refused save is a failure, on the first build and never retried', async () => {
