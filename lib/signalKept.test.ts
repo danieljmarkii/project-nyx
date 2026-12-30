@@ -151,6 +151,44 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       return [withWarningsBeside(a, b, false, NOW), withWarningsBeside(b, a, false, NOW)].map((r) => r.findings.map((f) => f.finding));
     };
 
+    /** A detail that makes a card worse, the card without it, and a count that makes that one worse (CUL-3594). */
+    const trial = (t: object) => ({ ...rise, pooledTrialCount: 5, pooledBaselineCount: 2, long: { trial: 3, baseline: 1 }, ...t });
+    const run = { ...burden, persistenceArm: true, runDays: 3, daysSinceRunEnd: 0 };
+    const weighed = (w: object) => ({ ...loss(5), ...w });
+    const details: [string, object, object, object][] = [
+      ['a refused meal before it, in the trial', trial({ longAfterRefusal: { trial: 2, baseline: 0 } }), trial({}), { pooledTrialCount: 9 }],
+      ['a refused meal before it, before the trial', trial({ longAfterRefusal: { trial: 0, baseline: 1 } }), trial({}), { pooledTrialCount: 9 }],
+      ['going on since an earlier month', { ...chronic, firstOnsetIso: iso(-1500) }, { ...chronic, firstOnsetIso: iso(-800) }, { episodeCount: 9 }],
+      ['more of it lately', { ...chronic, compare: { recentCount: 6 } }, { ...chronic, compare: { recentCount: 3 } }, { episodeCount: 9 }],
+      ['back after the vet knew', { ...chronic, careState: { state: 'raised_again' } }, { ...chronic, careState: { state: 'raised' } }, { episodeCount: 9 }],
+      ['a rise that is back after the vet knew', itch({ careState: { state: 'raised_again' } }), itch({ careState: { state: 'raised' } }), { currentCount: 9 }],
+      ['asking since later', { ...chronic, askSinceIso: iso(-2) }, { ...chronic, askSinceIso: iso(-90) }, { episodeCount: 9 }],
+      ['a run that ended later', run, { ...run, daysSinceRunEnd: 2 }, { count: 9 }],
+      ['days in a row, over a count', run, { ...run, persistenceArm: false }, { count: 9 }],
+      ['refused over more days', ate({ days: 4 }), ate({ days: 2 }), { daysBelowBaseline: 9 }],
+      ['refused over more hours', ate({ windowHours: 72 }), ate({ windowHours: 30 }), { daysBelowBaseline: 9 }],
+      ['vomiting after refusals since earlier', vomited({ firstLocalDay: '2026-12-01' }), vomited({ firstLocalDay: '2026-12-20' }), { daysBelowBaseline: 9 }],
+      ['a later reading typed in long after', weighed({ latestEnteredDay: '2026-12-28' }), weighed({}), { latest: { kg: 4 } }],
+      ['an earlier one typed in long after', weighed({ highBeforeEnteredDay: '2026-08-01' }), weighed({}), { latest: { kg: 4 } }],
+      ['weigh again this week', weighed({ latest: { kg: 5, confirmed: false } }), weighed({}), { latest: { kg: 4 } }],
+      ['past the weight plan', weighed({ planned: true }), weighed({}), { latest: { kg: 4 } }],
+      ['a gap down from a longer one', { ...gap, latestGapHours: 20, recentGapsHours: [150, 40, 20] }, { ...gap, latestGapHours: 20, recentGapsHours: [90, 40, 20] }, { latestGapHours: 9 }],
+    ];
+
+    it.each(details)('a newer card worse only in a detail is not hidden by an older one with the higher count: %s', (_name, newer, older, higher) => {
+      const louder = { ...older, ...higher };
+      // Under a slow phone clock both look dated ahead; the later start is still the newer build.
+      for (const [newerAt, olderAt] of [[0.2, 0.1], [0.1, -1]]) expect(said(newer, louder, newerAt, olderAt)).toEqual([[newer], [newer]]);
+      // Its order known, the later build stands whole, whatever the other says, as it always did.
+      const known = (a: object, b: object) => withWarningsBeside(row([entry(a)], { findingsUnreadable: true }), row([entry(b)], { generatedAt: iso(-1) }), true, NOW).findings.map((f) => f.finding);
+      expect([known(newer, louder), known(louder, newer)]).toEqual([[newer], [louder]]);
+    });
+
+    it('a refused meal the line would not say is not one: the count over the long row', () => {
+      const [unsaid, more] = [trial({ long: { trial: 0, baseline: 0 }, longAfterRefusal: { trial: 2, baseline: 2 } }), trial({ long: { trial: 0, baseline: 0 }, pooledTrialCount: 9 })];
+      expect(said(unsaid, more, 0.1, -1)).toEqual([[more], [more]]);
+    });
+
     it.each<[string, object, object]>([
       ['more episodes', { ...chronic, episodeCount: 9 }, { ...chronic, episodeCount: 3 }],
       ['across more weeks', { ...chronic, episodeCount: 6, episodeWeeks: 6 }, { ...chronic, episodeCount: 6, episodeWeeks: 3 }],
@@ -177,6 +215,7 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       ['more vomiting in the trial', { ...rise, pooledTrialCount: 7 }, { ...rise, pooledTrialCount: 4 }],
       ['the same in the trial, from less before it', { ...rise, pooledTrialCount: 7, pooledBaselineCount: 1 }, { ...rise, pooledTrialCount: 7, pooledBaselineCount: 6 }],
       ['a shorter gap', { ...gap, latestGapHours: 20 }, { ...gap, latestGapHours: 40 }],
+      ...details.map(([name, more, less]): [string, object, object] => [name, more, less]),
     ])('the card that says more stands, whichever is ahead or first: %s', (_name, more, less) => {
       for (const [moreAt, lessAt] of [[0.1, -1], [-1, 0.1], [0, 0]]) expect(said(more, less, moreAt, lessAt)).toEqual([[more], [more]]);
     });

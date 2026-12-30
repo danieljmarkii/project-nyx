@@ -4,6 +4,7 @@
 // (`save_ai_signal`, migrations 138 and 139), so the phone shows one row whole. Until it knows which,
 // and beside a row that could not be read in full, the other's warnings are put next to its own, and no
 // warning is ever worded from two builds.
+import { careStateValueOf } from './careState';
 import { findingIdentity } from './findingIdentity';
 import type { CachedFinding, IncidentRedFlagFinding, SignalCacheRow, SignalFinding } from './signal';
 import { raises, readEntries } from './signalEntry';
@@ -78,29 +79,51 @@ function saysAllOf(a: IncidentRedFlagFinding, b: IncidentRedFlagFinding): boolea
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+/** The month a card says its sign began ("since March"), in UTC as the sentence names it, or `unsaid`. */
+const monthOf = (iso: unknown, unsaid: number): number => {
+  const d = new Date(at(iso, NaN));
+  return Number.isNaN(d.getTime()) ? unsaid : d.getUTCFullYear() * 12 + d.getUTCMonth();
+};
+
+/** 1 when the sign came back after the owner said the vet knew ("Back because ..."). */
+const cameBack = (f: SignalFinding): number => (careStateValueOf(f) === 'raised_again' ? 1 : 0);
+
+/** When a card began to ask what it asks: a call to the vet logged before that is not one about it
+ *  (`lib/vetContactLine.ts`), so an older start must not stand in for a later one. */
+const askedFrom = (f: SignalFinding): number => at((f as { askSinceIso?: unknown }).askSinceIso, -Infinity);
+
 /** What a card says that can make its warning worse, higher for worse. Not a ranking: two cards are
- *  compared field by field (`saysMore`), so none of these outweighs another. */
+ *  compared field by field (`saysMore`), so none of these outweighs another. A detail left out here can
+ *  be hidden behind a card that is worse in the rest, so every field a sentence says is read here or
+ *  named, with why not, in `lib/signalKeptDetails.test.ts` (CUL-3594). */
 function worse(f: SignalFinding): number[] {
   switch (f.type) {
     case 'intake_decline': {
       const [r, v] = [f.sustainedRefusal, f.refusedThenVomited];
       return [f.allRefused === true ? 1 : 0, num(r?.refused) / Math.max(1, num(r?.meals)), num(r?.refused), num(r?.refusedRun), num(r?.picked),
-        num(v?.episodeCount), num(v?.dayCount), num(f.daysBelowBaseline)];
+        num(r?.days), num(r?.windowHours), num(v?.episodeCount), num(v?.dayCount), -at(v?.firstLocalDay, Infinity), num(f.daysBelowBaseline), askedFrom(f)];
     }
     case 'symptom_burden':
-      return [num(f.count), num(f.days), num(f.runDays)];
+      return [num(f.count), num(f.days), num(f.runDays), f.persistenceArm === true ? 1 : 0, -num(f.daysSinceRunEnd), askedFrom(f)];
     case 'symptom_chronicity':
-      return [num(f.episodeCount), num(f.episodeWeeks ?? f.activeWeeks), f.coughVomitAdjacent ? 1 : 0, -num(f.daysSinceLastEpisode)];
+      return [num(f.episodeCount), num(f.episodeWeeks ?? f.activeWeeks), f.coughVomitAdjacent ? 1 : 0, -num(f.daysSinceLastEpisode),
+        -monthOf(f.firstOnsetIso, Infinity), num(f.compare?.recentCount), cameBack(f), askedFrom(f)];
     case 'symptom_worsening':
-      return [num(f.currentCount), num(f.currentDays), -num(f.priorCount), -num(f.priorDays)];
+      return [num(f.currentCount), num(f.currentDays), -num(f.priorCount), -num(f.priorDays), cameBack(f), askedFrom(f)];
     case 'weight_loss': {
       const [now, before] = [num(f.latest?.kg), num(f.highBefore?.kg)];
-      return [now > 0 && before > 0 ? 1 - now / before : 0];
+      return [now > 0 && before > 0 ? 1 - now / before : 0, f.latest?.confirmed === false ? 1 : 0, f.planned === true ? 1 : 0,
+        at(f.latestEnteredDay, -Infinity), at(f.highBeforeEnteredDay, -Infinity)];
     }
     case 'trial_response':
-      return [num(f.pooledTrialCount), -num(f.pooledBaselineCount)];
-    default:
-      return [-num((f as { latestGapHours?: unknown }).latestGapHours)];
+      // The refused meals as their line says them: a part of the long row, never more than it.
+      return [num(f.pooledTrialCount), -num(f.pooledBaselineCount), Math.min(num(f.longAfterRefusal?.trial), num(f.long?.trial)),
+        Math.min(num(f.longAfterRefusal?.baseline), num(f.long?.baseline))];
+    default: {
+      // `gap_shortening`, which this build's types do not list: how short the last gap is, and from what.
+      const gap = f as { latestGapHours?: unknown; recentGapsHours?: unknown };
+      return [-num(gap.latestGapHours), num(Array.isArray(gap.recentGapsHours) ? gap.recentGapsHours[0] : 0)];
+    }
   }
 }
 
