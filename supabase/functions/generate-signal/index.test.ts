@@ -268,21 +268,25 @@ Deno.test('EN-F wiring — the flag is read for the pet\'s owner, and the cache 
 // Home's backstops (lib/signal.ts `landedReadRebuildKey`, lib/vetVisits.ts `visitMovedNearBuild`)
 // call a change at or after `generated_at` unseen. Stamped by the column's NOW() at the insert, a
 // change landing early in a build slower than LANDED_READ_RACE_MS sorted as seen and Home kept the
-// old warning. The handler has no fake-client harness, so the wiring is pinned on the source; the
-// backstops' behaviour over a slow build is proven in lib/readCopy.test.ts and lib/vetVisits tests.
+// old warning. CUL-3563: the instant is the database's, asked for beside the sign-in check, or this
+// server's when there is no answer. saveOnce.test.ts runs the handler over both; the order of every
+// read against it is pinned here on the source. The backstops' behaviour over a slow build is proven in lib/readCopy.test.ts and lib/vetVisits tests.
 Deno.test('CUL-2844 — generated_at is the instant taken before the build\'s first read', async () => {
   const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
   const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
   const save = src.slice(src.indexOf('await saveSignal(supabase, {'))
   const fields = save.slice(0, save.indexOf('})'))
-  assertStrictEquals(/\bgenerated_at:\s*new Date\(nowMs\)\.toISOString\(\),/.test(fields), true, 'the cache row is no longer stamped with the build\'s start')
+  assertStrictEquals(/\bgenerated_at:\s*start\.iso,/.test(fields), true, 'the cache row is no longer stamped with the build\'s start')
   const handler = src.slice(src.indexOf('async function buildSignal('))
-  const stamp = handler.indexOf('const nowMs = Math.max(Date.now(), ')
-  assertStrictEquals(stamp > 0, true, 'the handler no longer takes nowMs')
+  const asked = handler.indexOf('askBuildStart(supabase)')
+  const start = handler.indexOf('const start = buildStartFrom(')
+  const stamp = handler.indexOf('const nowMs = start.ms')
+  assertStrictEquals(asked > 0 && start > asked && stamp > start, true, 'the handler no longer takes nowMs from the start it asked for')
+  assertStrictEquals((handler.match(/\bbuildStartFrom\(|\bstart = /g) ?? []).length, 2, 'the start is taken more than once')
   assertStrictEquals((handler.match(/\bconst nowMs\b|\bnowMs = /g) ?? []).length, 1, 'nowMs is taken or reassigned more than once')
-  // Every database touch in the handler comes after the stamp: the auth check, the gate config,
-  // the usage read, the pulls and the prior row.
-  for (const call of ['supabase.auth.getUser()', 'readGateConfig(', 'readUsage(', ".from('pets')", ".from('ai_signals')"]) {
+  // Every read of the database comes after the stamp: the gate config, the usage read, the pulls
+  // and the prior row. The sign-in check reads no record and runs beside the ask.
+  for (const call of ['readGateConfig(', 'readUsage(', ".from('pets')", ".from('ai_signals')"]) {
     const at = handler.indexOf(call)
     assertStrictEquals(at > stamp, true, `${call} runs before the stamp is taken`)
   }
