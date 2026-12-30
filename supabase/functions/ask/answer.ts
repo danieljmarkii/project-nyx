@@ -1604,7 +1604,8 @@ export const GENERIC_SAFETY_LEAD =
  *
  *  The cache is owner-writable, so a card that cannot be read is taken as the louder one
  *  (`safetyCardsAt`), and a wordless card leads with the generic line when no card as urgent
- *  has words that ask (CUL-3543), unless the vet knows about every one.
+ *  has words but the engine's quiet ones, unless the vet knows about every one. Words that may be out of
+ *  date are said with the generic line after them (CUL-3543).
  *  Ask shows the sentence alone, where Home draws its own ask beside it, so a card that leads as a
  *  call and does not say so gets the call after it, "now" on a call now. Every call the engine words
  *  says so.
@@ -1617,18 +1618,27 @@ export function leadingSafetyText(
   nowMs: number,
 ): string | null {
   const cards = safetyCardsAt(raw, petName, nowMs)
+  // A card kept from under an insight's name speaks only where the others leave nothing or a quiet sentence.
+  const named = speaks(cards.filter((f) => !f.renamed), petName)
+  return (named !== null && named.quiet !== 'whole' ? named : speaks(cards, petName))?.line ?? null
+}
+
+/** The sentence a list of warnings leads with, and whether it is a quiet one; null when there is no card. */
+function speaks(cards: SafetyCardAt[], petName: string): { line: string; quiet: SafetyCardAt['quiet'] } | null {
   if (cards.length === 0) return null
   // A call now sets the call for the whole class, wherever the saved order put it.
   const top = cards.filter((f) => f.urgency === cards[0].urgency)
   const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
   // A card known to be a warning is spoken for by its own kind, never by words that may not be one's.
   const asking = top.filter((f) => f.owes === owes)
-  // Nor does a quiet card speak for one that asks and has no words, or stale ones (CUL-3543): "a vet visit
-  // is booked" would be all the owner reads of it.
+  // Nor does a quiet sentence speak for a card that asks and has no words, or stale ones (CUL-3543): "a vet
+  // visit is booked" would be all the owner reads of it. Any other words that sound quiet are said, and the
+  // generic line after them, so a care state that means nothing on a card never costs its words.
   const lostWords = top[0].urgency !== WARNING_URGENCY.vetKnows && asking.some((f) => f.text === '' || f.stale)
-  const speakers = lostWords ? asking.filter((f) => !f.quiet) : asking
+  const speakers = lostWords ? asking.filter((f) => f.quiet !== 'whole') : asking
   const worded = (speakers.some((f) => f.sure) ? speakers.filter((f) => f.sure) : speakers).find((f) => f.text !== '')
-  return sentenceOf(worded ?? { text: '', said: false }, owes, petName)
+  const said = worded && lostWords && worded.quiet !== null ? { ...worded, text: withGenericLine(worded.text, petName) } : worded
+  return { line: sentenceOf(said ?? { text: '', said: false }, owes, petName), quiet: worded?.quiet ?? null }
 }
 
 type RawFinding = NonNullable<AskDataContext['engineFindingsRaw']>[number]
@@ -1646,8 +1656,11 @@ interface SafetyCardAt extends WarningFields {
   sure: boolean
   /** Its words may be out of date, so the generic line follows them. */
   stale: boolean
-  /** Its words say the vet has it or a visit is booked, and do not call. */
-  quiet: boolean
+  /** Whether its words sound like a quiet card's: 'whole' when they are one of the engine's quiet
+   *  sentences, 'part' when its saved care state or a phrase in them says so, null when neither or it calls. */
+  quiet: 'whole' | 'part' | null
+  /** Known for a warning only by what was left on it, under an insight's name: it goes after its equals. */
+  renamed: boolean
 }
 
 /** The tiers that are a call. No other card carries one of these words. */
@@ -1693,8 +1706,9 @@ function isInsight(type: string, payload: WarningFields, saved: string): boolean
  *  generate-signal), for a card that kept the words and lost the state. */
 const QUIET_STATES: readonly unknown[] = ['visit_booked', 'with_vet', 'recheck_booked']
 const QUIET_WORDS_RE = /\byour vet knows\b|\bvisit is booked\b|\bvisit has passed\b|\brecheck booked\b/i
-/** The quiet sentences whole, as the engine writes them: enough on their own to say whose they are. */
-const QUIET_SENTENCE_RE = /, your vet knows\.(?: |$)|^A vet visit is booked for [^.]+\. Worth mentioning |: the [^.]+ visit has passed, and how it went isn't recorded yet\.$/
+/** The quiet sentences whole, as the engine writes them: enough on their own to say whose they are. One with
+ *  an ask in it is not one of them. */
+const QUIET_SENTENCE_RE = /^(?!.*\b(?:worth (?!mentioning )|call your|word with|book a))(?:.+, your vet knows\.(?: (?:You said|Since|Something logged|Recheck booked) .+)?|A vet visit is booked for [^.]+\. Worth mentioning .+|.+: the [^.]+ visit has passed, and how it went isn't recorded yet\.)$/i
 /** What every other soft warning has and an eating card does not: the sign it is about, the weight it
  *  fell from, or a tier. With no readable type, no such field and no call, soft words may be an eating card's, which is
  *  worded softly only while a cat's 24 hours have not run out: they may be a call by now. So the generic line
@@ -1743,26 +1757,31 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const sure = known || f?.priorityClass === 'safety'
     const trusted = saved.trim() !== '' && (known || savedCalls || (!MARKER_WORDS_RE.test(saved) && (sure || /\bvet\b/i.test(saved))))
     const stale = trusted && !known && !savedCalls && !NOT_EATING_FIELDS.some((k) => k in payload) && !QUIET_SENTENCE_RE.test(saved)
-    const words = !trusted ? '' : stale ? `${saved.trim()} ${GENERIC_SAFETY_LEAD.replace('{pet}', petName)}` : saved
+    const words = !trusted ? '' : stale ? withGenericLine(saved, petName) : saved
     const text = intakeSentenceAt(finding, petName, words, nowMs).trim()
     const says = (ask: string) => text.toLowerCase().includes(ask)
     const saysCall = CALL_ASKS.some(says)
     const calls = saysCall || tierCalls
     const watched = isWatchedPayload(type, finding)
-    const urgency = calls ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
+    const care = payload as { careState?: { state?: unknown } | null }
+    const part = QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text)
+    const quiet = saysCall || stale ? null : QUIET_SENTENCE_RE.test(text) ? 'whole' : part ? 'part' : null
+    const renamed = insight && INSIGHT_TYPES.has(type) && !tierCalls && !savedCalls
+    // Kept from under an insight's name with a quiet sentence whole, it asks for nothing, so nothing that asks waits behind it.
+    const urgency = calls ? WARNING_URGENCY.call : urgencyOf(finding, watched || (renamed && quiet === 'whole'), nowMs)
     // A read's tier that is there and cannot be read may have said now, unless the card's words say today.
     const lostTier = type === 'incident_red_flag' && payload.tier != null && !tierCalls && !saysCall
     const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
-    const care = payload as { careState?: { state?: unknown } | null }
-    const quiet = !saysCall && !stale && (QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text))
-    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, stale, quiet }]
+    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, stale, quiet, renamed }]
   })
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
   // of the cards the engine writes only a red flag says now, and it is the first kind already.
   const today = (f: SafetyCardAt) => (f.owes === CALL_NOW ? 0 : 1)
-  return cards.sort((a, b) => a.urgency - b.urgency || today(a) - today(b) || compareAsks(a, b, (f) => f.urgency) || Number(b.sure) - Number(a.sure))
+  return cards.sort((a, b) => a.urgency - b.urgency || today(a) - today(b) || compareAsks(a, b, (f) => f.urgency) || Number(b.sure) - Number(a.sure) || Number(a.renamed) - Number(b.renamed))
 }
+
+const withGenericLine = (text: string, petName: string): string => `${text.trim()} ${GENERIC_SAFETY_LEAD.replace('{pet}', petName)}`
 
 /** A card's words, with the call after them when it owes one its words do not make. */
 function sentenceOf(card: Pick<SafetyCardAt, 'text' | 'said'>, owes: string | null, petName: string): string {

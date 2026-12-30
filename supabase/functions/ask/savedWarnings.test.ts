@@ -109,7 +109,14 @@ const TABLE: Case[] = [
   // A quiet card never speaks for a wordless one that asks.
   { name: 'a wordless warning beside a weight card with a visit booked', findings: [BOOKED_WEIGHT, WORDLESS], lead: GENERIC, types: ['intake_decline', 'weight_loss'] },
   { name: 'the same, the booking lost and its words left', findings: [without(BOOKED_WEIGHT, 'careState'), WORDLESS], lead: GENERIC, types: ['intake_decline', 'weight_loss'] },
-  { name: 'the same, a booking said in words the engine does not use', findings: [card(`${NAME} goes in on Monday.`, BOOKED_WEIGHT.finding), WORDLESS], lead: GENERIC, types: ['intake_decline', 'weight_loss'] },
+  { name: 'the same, a booking said in words the engine does not use', findings: [card(`${NAME} goes in on Monday.`, BOOKED_WEIGHT.finding), WORDLESS], lead: `${NAME} goes in on Monday. ${GENERIC}`, first: GENERIC, types: ['intake_decline', 'weight_loss'] },
+  { name: 'a care state that means nothing on a card does not cost its words', findings: [unfed(5, { species: 'dog', careState: { state: 'with_vet' } }), safety('symptom_worsening', '', { tier: 'firm' })], lead: `${SOFT_LOW} ${GENERIC}`, first: SOFT_LOW, types: ['intake_decline', 'symptom_worsening'] },
+  { name: 'nor does it cost a photo card what it saw', findings: [safety('incident_red_flag', `${NAME}: the photo shows blood.`, { tier: 'call_today', careState: { state: 'with_vet' } }), safety('incident_red_flag', '', { tier: 'call_today' })], lead: `${NAME}: the photo shows blood. ${GENERIC} ${FLOOR_ASK.imperative}`, first: `${NAME}: the photo shows blood. ${FLOOR_ASK.imperative}`, types: ['incident_red_flag', 'incident_red_flag'] },
+  { name: 'a quiet sentence with an ask in it keeps the ask', findings: [card(`${BOOKED_WEIGHT.text} Still worth raising with your vet.`, BOOKED_WEIGHT.finding), WORDLESS], lead: `${BOOKED_WEIGHT.text} Still worth raising with your vet. ${GENERIC}`, first: GENERIC, types: ['intake_decline', 'weight_loss'] },
+  { name: 'nor does one that asks go ahead of an unnamed one, for the line or the model', findings: [card(`${NAME}: a word with your vet.`, { type: 'reflection', priorityClass: 'insight', tier: 'soft' }), card(`${NAME}: worth booking a vet visit.`, { symptomType: 'vomit' })], lead: `${NAME}: worth booking a vet visit.`, types: ['safety_flag', 'reflection'] },
+  { name: 'nor of a vet-knows card whose words ask', findings: [card(`${NAME}: a word with your vet.`, { type: 'reflection', priorityClass: 'insight', tier: 'soft' }), card(`${NAME}: worth booking a vet visit.`, VET_KNOWS.finding)], lead: `${NAME}: worth booking a vet visit.`, first: `${NAME}: a word with your vet.`, types: ['reflection', 'symptom_chronicity'] },
+  { name: 'two of them, one quiet: the one that asks leads', findings: [card(VET_KNOWS.text, { ...VET_KNOWS.finding, type: 'reflection', priorityClass: 'insight' }), card(SOFT.text, { ...SOFT.finding, type: 'timing_story', priorityClass: 'insight' })], lead: SOFT.text as string, types: ['timing_story', 'reflection'] },
+  { name: 'a quiet card under an insight’s name goes behind an unnamed one that asks', findings: [card(BOOKED_WEIGHT.text, { ...BOOKED_WEIGHT.finding, type: 'reflection', priorityClass: 'insight' }), card(SOFT.text, { symptomType: 'diarrhea' })], lead: SOFT.text as string, types: ['safety_flag', 'reflection'] },
   { name: 'the same, beside a card that asks', findings: [BOOKED_WEIGHT, WORDLESS, SOFT], lead: SOFT.text as string, first: GENERIC, types: ['intake_decline', 'weight_loss', 'symptom_worsening'] },
   { name: 'a wordless warning beside a vet-knows card renamed', findings: [card(VET_KNOWS.text, { ...VET_KNOWS.finding, type: 'stood_down' }), safety('symptom_worsening', '', { tier: 'soft' })], lead: GENERIC, types: ['symptom_worsening', 'safety_flag'] },
   { name: 'a weight card with a visit booked, alone and beside a card with words', findings: [BOOKED_WEIGHT, SOFT], lead: BOOKED_WEIGHT.text as string, types: ['weight_loss', 'symptom_worsening'] },
@@ -277,6 +284,36 @@ Deno.test('CUL-3543 — beside a wordless warning no quiet sentence leads, whate
   }
 })
 
+Deno.test('CUL-3543 — a card kept from under an insight’s name never takes the line from one that asks', () => {
+  const isQuiet = (e: Entry) => ['visit_booked', 'with_vet', 'recheck_booked'].includes(String((e.finding.careState as Row | undefined)?.state))
+  for (const other of [...LOUD, ...CARED]) {
+    const { type: _t, ...unnamed } = other.finding
+    for (const finding of [other.finding, unnamed]) {
+      const alone = read([{ text: other.text, finding }]).lead
+      for (const kept of [...LOUD, ...CARED].filter((k) => !['intake_decline', 'incident_red_flag'].includes(String(k.finding.type)) && k.finding.tier !== 'today')) for (const text of [kept.text, '']) {
+        const renamed = { text, finding: { ...kept.finding, type: 'reflection', priorityClass: 'insight' } }
+        for (const list of [[renamed, { text: other.text, finding }], [{ text: other.text, finding }, renamed]]) {
+          const { lead, cards } = read(list)
+          if (!isQuiet(other)) assert.equal(lead, alone)
+          // Beside a quiet card alone it is heard: a warning with no words is never left to "a visit is booked".
+          else if (text === '') assert.equal(lead, GENERIC)
+          if (!isQuiet(other)) assert.equal(cards[1].type, 'reflection')
+        }
+      }
+    }
+  }
+})
+
+Deno.test('CUL-3543 — a care state never costs a card its words, whatever card it is on', () => {
+  for (const e of LOUD) for (const state of [{ state: 'with_vet' }, { state: 'visit_booked', bookedVisit: JAN_4 }, { state: 'recheck_booked' }]) for (const wordless of LOUD) {
+    const held = { text: e.text, finding: { ...e.finding, careState: state } }
+    const plain = read([held]).cards[0]
+    const { lead, cards } = read([held, { text: '', finding: wordless.finding }])
+    // Its words lead, or the other card asks for more and has none.
+    assert.ok(lead!.includes(String(e.text)) || lead!.startsWith(GENERIC) && cards[0].payload !== plain.payload && !String((cards[0].payload as Row).text).includes(String(e.text)), `${lead}`)
+  }
+})
+
 Deno.test('CUL-3543 — an intake card stripped to its words keeps them, with the generic line after, whatever the pet or the food is called', () => {
   for (const name of [NAME, 'Callie', 'Booker', 'Cal']) for (const food of ['salmon', 'Call of the Wild salmon', 'Book & Bowl']) {
     for (const f of WARNINGS.intake_decline) for (const finding of [undefined, {}, { priorityClass: 'safety' }, { type: 'zzz', priorityClass: 'insight' }]) {
@@ -305,10 +342,11 @@ Deno.test('CUL-3543 — soft words with no type get the generic line after them,
   for (const e of [...LOUD, ...CARED].filter((x) => !['intake_decline', 'incident_red_flag'].includes(String(x.finding.type)))) {
     const { type: _t, ...rest } = e.finding
     assert.ok(NOT_EATING_FIELDS.some((k) => k in rest))
-    assert.equal(read([{ text: e.text, finding: rest }]).lead, String(e.text) + (e.finding.tier === 'today' && !String(e.text).includes('today') ? ` ${FLOOR_ASK.imperative}` : ''))
+    assert.equal(read([{ text: e.text, finding: rest }]).lead, e.text)
   }
   // Down to its words alone, no warning says less than it did: they lead, with a call or the generic line.
-  // The engine's quiet sentences say whose they are, so they stand as they are.
+  // The engine's quiet sentences say whose they are, so they stand as they are. One that never mentions a vet
+  // (a visit that has passed) is not trusted without a class, as before.
   for (const e of [...LOUD, ...CARED]) {
     const lead = read([{ text: e.text, finding: undefined }]).lead!
     const quiet = ['visit_booked', 'with_vet', 'recheck_booked'].includes(String((e.finding.careState as Row | undefined)?.state))
