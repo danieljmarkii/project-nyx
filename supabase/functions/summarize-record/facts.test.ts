@@ -846,9 +846,9 @@ Deno.test('CUL-3585, 1: doses not given are said, how many were refused, and bes
   assertEquals([textOf(two), two.parts.some((x) => x.n !== undefined)], ['2 doses refused from Dec 8 to 21 (2 doses logged), the last on Dec 18', false])
 })
 
-Deno.test('CUL-3585, 2: entries under Other are counted, and that nothing reads them is said', () => {
-  assertEquals(told(new Pet().meals(50, 0).sign('other', 3, 'Seizure')), ['1 entry under Other on Dec 18. AI doesn’t read it'])
-  assertEquals(told(new Pet().meals(50, 0).sign('other', 40, 'Seizure').sign('other', 3, 'Seizure')), ['2 entries under Other since Nov 1, 1 of them since Dec 8, the last on Dec 18. AI doesn’t read these'])
+Deno.test('CUL-3585, 2: entries under Other are counted, and never said to go unread', () => {
+  assertEquals(told(new Pet().meals(50, 0).sign('other', 3, 'Seizure')), ['1 entry under Other on Dec 18'])
+  assertEquals(told(new Pet().meals(50, 0).sign('other', 40, 'Seizure').sign('other', 3, 'Seizure')), ['2 entries under Other since Nov 1, 1 of them since Dec 8, the last on Dec 18'])
 })
 
 Deno.test('CUL-3585, 3: a note of blood is said whether or not it can be quoted, whatever it is on', () => {
@@ -859,9 +859,9 @@ Deno.test('CUL-3585, 3: a note of blood is said whether or not it can be quoted,
   }
   assertEquals(told(new Pet().meals(50, 0).sign('diarrhea', 9, 'Black and tarry').sign('vomit', 3, 'like coffee-grounds').sign('vomit', 2, 'Pink foam')), ['Your notes mention something red (last on Dec 19), something black or tarry (last on Dec 12) and something like coffee grounds (last on Dec 18)'])
   // Pass 1, B1 and B2: words owners use, and a colour on an entry where it could be a bowl or an ear.
-  for (const [type, note] of [['sneeze', 'Nosebleed after sneezing'], ['cough', 'Hemoptysis?'], ['sneeze', 'epistaxis'], ['vomit', 'blod in it'], ['vomit', 'blood test, then blood in it'], ['vomit', '\u{1FA78}'], ['vomit', 'some ｂｌｏｏｄ'], ['vomit', 'hemorage']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), ['Your notes mention blood (last on Dec 18)'], note)
+  for (const [type, note] of [['sneeze', 'Nosebleed after sneezing'], ['cough', 'Hemoptysis?'], ['sneeze', 'epistaxis'], ['vomit', 'blod in it'], ['vomit', 'blood test, then blood in it'], ['vomit', '\u{1FA78}'], ['vomit', 'some ｂｌｏｏｄ'], ['vomit', 'hemorage'], ['stool_normal', 'bLOOD IN STOOL'], ['itch', 'Scratched till it bLed'], ['vomit', 'Bloood'], ['diarrhea', 'Clots in stool']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), ['Your notes mention blood (last on Dec 18)'], note)
   for (const [type, note] of [['lethargy', 'Red urine'], ['itch', 'Red discharge from ear'], ['vomit', 'Rust colored'], ['vomit', 'RedStreaks'], ['diarrhea', 'red_streaks'], ['vomit', 'raspberry jam']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), ['Your notes mention something red (last on Dec 18)'], note)
-  for (const [note, said] of [['Threw up red after eating', 'something red'], ['Stool was black and tarry', 'something black or tarry'], ['threw up, looked coffee colored', 'something like coffee grounds']]) assertEquals(told(new Pet().meals(50, 0).meal(3, undefined, { note })), [`Your notes mention ${said} (last on Dec 18)`], note)
+  for (const [note, said] of [['Threw up red after eating', 'something red'], ['Stool was black and tarry', 'something black or tarry'], ['Black feces after', 'something black or tarry'], ['Red feces on the rug', 'something red'], ['Brought up red on the carpet', 'something red'], ['Red in the litter box', 'something red'], ['something pink after', 'something red'], ['threw up, looked coffee colored', 'something like coffee grounds']]) assertEquals(told(new Pet().meals(50, 0).meal(3, undefined, { note })), [`Your notes mention ${said} (last on Dec 18)`], note)
   for (const [type, note] of [['itch', 'Red ears'], ['lethargy', 'on the red couch'], ['vomit', 'Scrambled eggs, enabled'], ['vomit', 'Bloodwork booked'], ['vomit', 'blood-work, blood test and blood pressure'], ['lethargy', 'lying on the black couch'], ['itch', 'Black specks in fur'], ['vomit', 'Bored and scared'], ['vomit', null], ['vomit', 'Start of the walk']] as const) assertEquals(told(new Pet().meals(50, 0).sign(type, 3, note)), [], String(note))
   // An old one is still said.
   assertEquals(told(new Pet().meals(300, 0).sign('vomit', 200, 'blood')), ['Your notes mention blood (last on Jun 4)'])
@@ -869,10 +869,10 @@ Deno.test('CUL-3585, 3: a note of blood is said whether or not it can be quoted,
 
 Deno.test('CUL-3585: under every warning they are still said', () => {
   const p = new Pet().meals(50, 0).sign('vomit', 3, 'blood').sign('other', 2).dose(1, 'Motozol', 'refused').weigh(4, 4)
-  p.entries[0].marked = { blood: true, foreign: true }
-  for (const w of Object.values(WARNINGS)) assertEquals(build(p, [w]).told.map((f) => f.id), ['told_blood', 'told_marked_blood', 'told_marked_foreign', 'told_doses', 'told_other'])
+  p.entries[0].marked = { blood: true, colour: true, foreign: true }
+  for (const w of Object.values(WARNINGS)) assertEquals(build(p, [w]).told.map((f) => f.id), ['told_blood', 'told_marked_blood', 'told_marked_colour', 'told_marked_foreign', 'told_doses', 'told_other'])
   // Pass 1, B3: beside a warning about vomits or stools an old day would say the blood is old.
-  assertEquals(told(p, [WARNINGS.vomit]).slice(0, 3), ['Your notes mention blood', 'Blood is marked or mentioned in the details of a vomit or stool you logged', 'Something that may not be food is marked in the details of a vomit or stool you logged'])
+  assertEquals(told(p, [WARNINGS.vomit]).slice(0, 4), ['Your notes mention blood', 'Blood is marked or mentioned in the details of a vomit or stool you logged', 'Something red or black is marked or mentioned in the details of a vomit or stool you logged', 'Something that may not be food is marked in the details of a vomit or stool you logged'])
   assertEquals(told(p, [{ type: 'incident_red_flag', incidentType: 'stool', state: '', text: 'x' }])[0], 'Your notes mention blood')
   assertEquals(told(p, [WARNINGS.weight])[0], 'Your notes mention blood (last on Dec 18)')
 })

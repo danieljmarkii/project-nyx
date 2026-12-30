@@ -23,7 +23,7 @@ export interface Entry {
   dose?: { drugKey: string; drug: string | null; adherence: string | null };
   kg?: number;
   /** Marked or typed on what a photo showed. The server's alone: this phone keeps no copy of those. */
-  marked?: { blood: boolean; foreign: boolean };
+  marked?: { blood: boolean; colour: boolean; foreign: boolean };
 }
 
 export interface Span { from: string; to: string }
@@ -67,24 +67,24 @@ export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== n
 export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
 // "Bloodwork" and "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
 const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
-  ['blood', /bl(?:oo?|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|\u{1FA78}/iu],
+  ['blood', /bl(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|\bclot(?:s|ted)?\b|\u{1FA78}/iu],
   ['red', /\b(?:red(?:dish)?|pink(?:ish)?|maroon|burgundy|crimson|scarlet|rust(?:y|[\s-]colou?red)?|raspberry)\b/i],
   ['black', /\b(?:black(?:ish)?|tarry|tar)\b/i],
   ['grounds', /\bcoffee[\s-]*(?:grounds?|colou?red)\b|\bground\s+coffee\b/i],
 ];
-/** On these a colour is as likely a bowl, a pill or an ear, so it counts only beside a word for something
- *  that came out of the pet. */
-const COLOUR_ELSEWHERE: Readonly<Record<'red' | 'black', readonly string[]>> = {
-  red: ['meal', 'medication', 'weight_check', 'itch', 'lethargy'], black: ['meal', 'medication', 'weight_check', 'itch', 'lethargy'],
-};
-const CAME_OUT = /vomit|threw|throw|puk(?:e|ing)|barf|sick|foam|froth|bile|urin|\bpee|\bwee|stool|\bpoo|diarr|discharge|spit|spat|saliva|drool|mucus|slim[ey]|liquid|phlegm|snot|\btarry\b|cough|sneez/i;
+/** Where a colour is as likely a bowl, a pill or an ear. It still counts there unless the note names one of
+ *  those, and nothing that came out of the pet: a word missing from either list leaves it said. */
+const COLOUR_CAN_BE_ELSEWHERE: ReadonlySet<string> = new Set(['meal', 'medication', 'weight_check', 'itch', 'lethargy']);
+const ELSEWHERE = /\b(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?|legs?|tail|neck|chin|face|nose|armpits?|groin|toes?|pads?|bumps?|rash|coat|fur|hair|bowls?|dish|plate|couch|sofa|bed|carpet|rug|blanket|towel|floor|toys?|ball|collar|leash|harness|crate|car|pills?|capsules?|tablets?|bottles?|labels?|kibble|cans?|bags?|box)\b/i;
+const CAME_OUT = /vomit|threw|throw|puk(?:e|ing)|barf|sick|regurg|(?:brought|came|coming|bringing) (?:it )?(?:back )?(?:up|out)|hack|gag|retch|foam|froth|bile|urin|\bpee|\bwee|stool|fa?ec(?:es|al)|\bbms?\b|bowel|dropping|turd|defecat|litter|\bpoo|diarr|discharge|ooz|drip|weep|leak|\bpus|spit|spat|saliva|drool|mucus|slim[ey]|liquid|fluid|phlegm|snot|cough|sneez|gums?\b|streak|clot/i;
 
 /** Read off the raw note, whatever kind of entry holds it. */
 export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
-  // "RedStreaks" and "red_streaks" are words too.
-  const note = (e.note ?? '').normalize('NFKC').replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replace(/_/g, ' ');
-  const said = BLOOD_WORDS.filter(([sign, re]) => re.test(note) &&
-    !((sign === 'red' || sign === 'black') && COLOUR_ELSEWHERE[sign].includes(e.type) && !CAME_OUT.test(note))).map(([sign]) => sign);
+  const note = (e.note ?? '').normalize('NFKC');
+  // As typed ("bLOOD"), and with words run together pulled apart ("RedStreaks", "red_streaks").
+  const read = [note, note.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replace(/_/g, ' ')];
+  const colourSaid = !COLOUR_CAN_BE_ELSEWHERE.has(e.type) || !ELSEWHERE.test(note) || CAME_OUT.test(note);
+  const said = BLOOD_WORDS.filter(([sign, re]) => read.some((t) => re.test(t)) && (colourSaid || (sign !== 'red' && sign !== 'black'))).map(([sign]) => sign);
   // "Bright red blood" is one thing, not two.
   return said.includes('blood') ? said.filter((sign) => sign !== 'red') : said;
 }

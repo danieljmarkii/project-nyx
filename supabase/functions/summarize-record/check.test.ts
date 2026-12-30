@@ -103,11 +103,11 @@ Deno.test('each rule, alone', () => {
 })
 
 Deno.test('CUL-3585: no fact is made the subject of another', () => {
-  for (const bad of ['{vomit_total} is {vomit_recent}.', '{weight} had {vomit_total}.', '{itch_total} has {vomit_total}.', '{itch_total}, was {vomit_total}.', '{itch_total} and had {vomit_total}.', '{itch_total} has been {weight}.', '{pet} is {vomit_total}.', 'The record is also {vomit_total}.', '{pet} had {itch_total} and is {vomit_total}.', '{itch_total} here has {vomit_total}.', '{itch_total} there had {vomit_total}.', '{itch_total} was logged {vomit_total}.']) {
+  for (const bad of ['{vomit_total} is {vomit_recent}.', '{weight} had {vomit_total}.', '{itch_total} has {vomit_total}.', '{itch_total}, was {vomit_total}.', '{itch_total} and had {vomit_total}.', '{itch_total} has been {weight}.', '{pet} is {vomit_total}.', 'The record is also {vomit_total}.', '{pet} had {itch_total} and is {vomit_total}.', '{itch_total} here has {vomit_total}.', '{itch_total} there had {vomit_total}.', '{itch_total} here are {vomit_total}.', '{itch_total} there were {vomit_total}.', '{itch_total} was logged {vomit_total}.']) {
     const r = reasons(withSummary(bad))
     assert(r.length > 0 && r.every((x) => /subject of its own|straight before/.test(x)), `${bad} ${JSON.stringify(r)}`)
   }
-  for (const ok of ['{pet} had {itch_total}, and the record shows {vomit_total}.', '{pet} had {itch_total} and also had {vomit_total}.', 'The record holds {itch_total} and lists {vomit_total}.', 'There were {itch_total}, and there was {vomit_total}.', 'Here is {itch_total}.', '{pet} was {weight}.', 'She had {itch_total}, and she had {vomit_total}.', "{pet}'s record shows {itch_total}.", '{itch_total}, and also {vomit_total}.', '{vomit_total} was logged.', '{pet} had {itch_total}, and {vomit_total} was also logged.', 'There have been {itch_total}.']) assertEquals(reasons(withSummary(ok)), [], ok)
+  for (const ok of ['{pet} had {itch_total}, and the record shows {vomit_total}.', '{pet} had {itch_total} and also had {vomit_total}.', 'The record holds {itch_total} and lists {vomit_total}.', 'There were {itch_total}, and there was {vomit_total}.', 'Here is {itch_total}.', '{pet} was {weight}.', 'She had {itch_total}, and she had {vomit_total}.', "{pet}'s record shows {itch_total}.", '{itch_total}, and also {vomit_total}.', '{vomit_total} was logged.', '{pet} had {itch_total}, and {vomit_total} was also logged.', 'There have been {itch_total}.', '{itch_total} and {vomit_total} have been logged.', '{itch_total} and {vomit_total} are logged here.', '{itch_total}, and there are {vomit_total}.']) assertEquals(reasons(withSummary(ok)), [], ok)
 })
 
 Deno.test('CUL-3585: what no summary may leave out is in every answer, in the first part, and no model sees it', () => {
@@ -118,7 +118,7 @@ Deno.test('CUL-3585: what no summary may leave out is in every answer, in the fi
   assert(c.ok, JSON.stringify(c))
   const drawn = c.answer.summary.map((l) => l.map((s) => s.t).join(''))
   assertEquals([drawn[0], ...drawn.slice(2)], [
-    'Your notes mention blood (last on Dec 18).', '1 dose refused from Dec 8 to 21 (2 doses logged), on Dec 20.', '1 entry under Other on Dec 19. AI doesn’t read it.', CAUSE_LINE.medicine,
+    'Your notes mention blood (last on Dec 18).', '1 dose refused from Dec 8 to 21 (2 doses logged), on Dec 20.', '1 entry under Other on Dec 19.', CAUSE_LINE.medicine,
   ])
   // Said once, in the first part, for what stands under it too.
   assertEquals(c.answer.more.length, 1)

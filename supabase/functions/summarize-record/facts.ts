@@ -136,7 +136,8 @@ export interface Sheet {
   facts: readonly Fact[]
   /** What the app says itself, whole, in the first part (`check.ts`): a dose not given or not confirmed,
    *  an entry under Other, blood in a note or marked on a photo (CUL-3585). Never sent to a model: one that is not asked for a line can't
-   *  leave it out, and what is sent stays what the owner said yes to. */
+   *  leave it out, and what is sent stays what the owner said yes to. All that shows of it there is a
+   *  last meal without `plain`, as any symptom leaves it. */
   told: readonly Fact[]
   chapters: readonly Chapter[]
   /** A warning stands over this page. It is about the pet, so it counts as a sign on screen: the
@@ -532,7 +533,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const seenIn = (Object.keys(BLOOD_SAID) as BloodSign[]).filter((sign) => blood.has(sign)).map((sign) => `${BLOOD_SAID[sign]}${last(blood.get(sign)!)}`)
     if (seenIn.length > 0) out.push({ id: 'told_blood', classes: ['sign'], parts: [{ t: `Your notes mention ${seenIn.length === 1 ? seenIn[0] : `${seenIn.slice(0, -1).join(', ')} and ${seenIn[seenIn.length - 1]}`}` }] })
     // Who marked it, the owner or the photo's read, is not said: the row can't always tell.
-    for (const [id, what, on] of [['told_marked_blood', 'Blood is marked or mentioned', (e: Entry) => e.marked?.blood], ['told_marked_foreign', 'Something that may not be food is marked', (e: Entry) => e.marked?.foreign]] as const) {
+    for (const [id, what, on] of [['told_marked_blood', 'Blood is marked or mentioned', (e: Entry) => e.marked?.blood], ['told_marked_colour', 'Something red or black is marked or mentioned', (e: Entry) => e.marked?.colour], ['told_marked_foreign', 'Something that may not be food is marked', (e: Entry) => e.marked?.foreign]] as const) {
       const es = entries.filter(on)
       if (es.length > 0) out.push({ id, classes: ['sign'], parts: [{ t: `${what} in the details of a vomit or stool you logged${last(dayOf(es[es.length - 1]))}` }] })
     }
@@ -559,6 +560,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     doseLine('told_doses', 'short', entries.filter(isShort))
     doseLine('told_unconfirmed', 'unmarked', entries.filter((e) => e.dose && e.dose.adherence === null))
 
+    // Not said: that AI doesn't read them. This summary's doesn't, and Ask's can (rls-privacy-reviewer).
     // Counted with a sign's selector, which every phone has. Classed as one too: it can be anything.
     const others = entries.filter((e) => e.type === 'other')
     if (others.length > 0) {
@@ -566,7 +568,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       out.push({ id: 'told_other', classes: ['sign'], parts: [
         { t: plural(others.length, 'entry', 'entries'), n: others.length, src: all }, { t: others.length === 1 ? ' under Other' : ` under Other since ${say(startIx)}` },
         ...(n(lately) > 0 && n(lately) < others.length ? [{ t: ', ' }, { t: `${count(n(lately))} of them`, n: n(lately), src: lately }, { t: ` since ${say(recentIx)}` }] : []),
-        { t: `${lastOf(others)}. AI doesn’t read ${others.length === 1 ? 'it' : 'these'}` },
+        { t: lastOf(others) },
       ] })
     }
     return out

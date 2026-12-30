@@ -5,7 +5,7 @@
 // LOOKS ARE NEVER FETCHED (T-8). The `looks` table is not named in this function, and their
 // parent entry (`check_in`) is excluded in the query itself, so no row of one reaches it.
 //
-// ONLY `events.notes` IS QUOTED. What was typed on a photo's details is read too, for the word blood alone
+// ONLY `events.notes` IS QUOTED. What was typed on a photo's details is read too, for blood and its colors alone
 // (`markedOn`, CUL-3585), and no word of it leaves this file. A meal's, a weigh-in's, a visit's or a trial's own notes are
 // other fields: 137's guard can only vouch for the entry's, so no other may be quoted.
 //
@@ -47,7 +47,7 @@ export interface EntryRow {
 }
 /** What a photo of a vomit or stool showed, as it stands after the owner's edits (clinical-guardrails
  *  Pattern 9: the fields, never the cached read). */
-interface PhotoRow { event_id: string; blood_present: string | null; stool_blood_present: string | null; foreign_material_present: string | null; foreign_material_note: string | null; description: string | null }
+interface PhotoRow { event_id: string; colour: string | null; stool_colour: string | null; stool_blood_type: string | null; blood_present: string | null; stool_blood_present: string | null; foreign_material_present: string | null; foreign_material_note: string | null; description: string | null }
 interface CourseRow { id: string; medication_item_id: string | null; drug_name: string | null }
 interface BowlRow { id: string; food_item_id: string | null; active_from: string | null; active_until: string | null; created_at: string | null; ended_at: string | null }
 interface VisitRow { id: string; visited_at: string }
@@ -91,12 +91,17 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
   return e
 }
 
+/** `components/event/vomitFields.ts` and `stoolFields.ts`: every red or black choice an owner has. */
+const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'black_coffee_ground', 'red_streaked', 'black_tarry', 'fresh_red', 'dark_tarry'])
+
 /** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
-  const typed = [r.description, r.foreign_material_note].some((note) => bloodIn({ type: 'vomit', note }).some((sign) => sign === 'blood' || sign === 'grounds'))
-  const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed
+  const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodIn({ type: 'vomit', note }))
+  const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
+  // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
+  const colour = !blood && (typed.length > 0 || BLOOD_COLOURS.has(r.colour ?? '') || BLOOD_COLOURS.has(r.stool_colour ?? '') || BLOOD_COLOURS.has(r.stool_blood_type ?? ''))
   const foreign = r.foreign_material_present === 'yes'
-  return blood || foreign ? { blood, foreign } : undefined
+  return blood || colour || foreign ? { blood, colour, foreign } : undefined
 }
 
 /** Are these notes still on live entries of this pet, word for word? Asked before each request
@@ -137,7 +142,7 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
       fetchAll<TrialRow>('diet_trials', (r) => r.id, (from, to) => admin.from('diet_trials').select('id, started_at, ended_at, completed_at, target_duration_days', { count: 'exact' })
         .eq('pet_id', petId).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       // Tested here and never sent, the typed words included (`Sheet.told`).
-      fetchAll<PhotoRow>('event_ai_analysis', (r) => r.event_id, (from, to) => admin.from('event_ai_analysis').select('event_id, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description', { count: 'exact' })
+      fetchAll<PhotoRow>('event_ai_analysis', (r) => r.event_id, (from, to) => admin.from('event_ai_analysis').select('event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description', { count: 'exact' })
         .eq('pet_id', petId).order('event_id', { ascending: false }).range(from, to)),
     ])
     if (![events, courses, bowls, visits, trials, photos].every((p) => p.complete)) return null

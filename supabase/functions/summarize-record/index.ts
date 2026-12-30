@@ -20,6 +20,8 @@
 //      last visit and trials;
 //   6. the facts built now require nothing the answer was not asked for (the last meal's date), and
 //      no meal has come since an answer that gives that date.
+// The line on a note of blood rests on an entry `note_quotes` does not name, so deleting that entry leaves
+// the line stored until the next request finds the facts changed. It is never served stale.
 // A failure of 1, 3 or 4 means the row holds words that are no longer true or allowed, so it is
 // deleted (that version only). 2, 5 and 6 only hide it: the words were true when written.
 //

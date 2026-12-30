@@ -108,9 +108,9 @@ const readsAsDateOrNumber = (name: string): boolean =>
   extractDates(`1 ${name} 1`, '2026')[0].length > 0 || extractNumbers(name).length > 0 || WEEKDAY.test(name)
 
 const VERB = /\b(?:is|are|was|were|has|have|had|been|shows|holds|lists|includes|logged)\b/i
-const SUBJECT = /\{pet\}|\b(?:record|she|he|they)\b|\b(?:there|here)(?=[\s,]+(?:also\s+)?(?:is|are|was|were|ha(?:s|ve)\s+been)\b)/i
+const SUBJECT = /\{pet\}|\b(?:record|she|he|they)\b|(?:[,;]|\band)\s*(?:also\s+)?\b(?:there|here)(?=[\s,]+(?:also\s+)?(?:is|are|was|were|ha(?:s|ve)\s+been)\b)/i
 /** "6 vomits were also logged" says nothing of the fact but that it is on record. */
-const WAS_LOGGED = /\b(?:is|are|was|were)\s+(?:also\s+)?logged(?=\s*(?:[.,;]|and\b))/gi
+const WAS_LOGGED = /\b(?:is|are|was|were|ha(?:s|ve)\s+(?:also\s+)?been)\s+(?:also\s+)?logged(?:\s+here)?(?=\s*(?:[.,;]|and\b))/gi
 /** "is", and nothing but filler, straight before a fact. */
 const IS_BEFORE = /\b(?:is|are|was|were|been)\b(?:[\s,;]|\b(?:also|and|a|an|the)\b)*$/i
 
