@@ -5,7 +5,8 @@
 // already folded away. So over an incomplete read the card remembers the photo READS behind it, each
 // with the date of the run that last saw it, and the next incomplete read hands the ones it did not
 // reach to `detectIncidentRedFlags` beside its own. The engine builds the card, its dates, its clauses
-// and its count, as it would from the whole record. A read is remembered for CARRY_MAX_DAYS from the
+// and its count from them. One thing is louder than a whole read: under a "now", a flagged photo with no
+// tier is a call today (`photoCardFrom`). A read is remembered for CARRY_MAX_DAYS from the
 // run that saw it, and remembering it again never moves that date.
 //
 // One call cannot be handed over as a read: an earlier "now" whose date cannot be read, or whose photo
@@ -30,6 +31,8 @@ export interface SeenRead {
   from: string
   /** Taken off a saved card, which names only its latest "now": older ones may stand behind it. */
   offCard?: true
+  /** A saved later call today may be dated by when it was said, so `at` may be no photo's own time. */
+  maybeSaidAt?: true
 }
 export interface EarlierCall {
   at?: string
@@ -72,7 +75,7 @@ export function photoMemoryOf(card: PhotoCard, originIso: string, fromOf: (from:
     const flags = Array.isArray(r?.flags) ? FLAG_ORDER.filter((k) => r.flags?.includes(k)) : []
     const call = r?.call === 'call_now' || r?.call === 'call_today' ? r.call : null
     if (!r || !real(r.at) || (call === null && flags.length === 0)) whole = false
-    else reads.push({ id: typeof r.id === 'string' ? r.id : null, at: r.at, call, said: real(r.said) ? r.said : null, flags, from: fromOf(r.from), ...(r.offCard === true ? { offCard: true } : {}) })
+    else reads.push({ id: typeof r.id === 'string' ? r.id : null, at: r.at, call, said: real(r.said) ? r.said : null, flags, from: fromOf(r.from), ...(r.offCard === true ? { offCard: true } : {}), ...(r.maybeSaidAt === true ? { maybeSaidAt: true } : {}) })
   }
   const saved = card.earlierCall as Partial<EarlierCall> | null | undefined
   let earlier: EarlierCall | null = saved && typeof saved === 'object'
@@ -108,8 +111,8 @@ function offCard(card: PhotoCard, from: string, earlierSaved: boolean): { reads:
   const flagged = real(mostRecentFlaggedIso) ? mostRecentFlaggedIso : real(tierIso) ? tierIso : from
   if (card.tier === 'call_today') add(real(tierIso) ? tierIso : flagged, { call: 'call_today', said: real(tierReadIso) ? tierReadIso : null })
   if (card.flags.length > 0) add(flagged, { flags: card.flags })
-  if (real(laterCallTodayIso)) add(laterCallTodayIso, { call: 'call_today', said: real(callTodaySaidIso) ? later(laterCallTodayIso, callTodaySaidIso) : laterCallTodayIso })
-  else if (card.tier === 'call_now' && real(callTodaySaidIso) && real(tierReadIso) && ms(callTodaySaidIso) > ms(tierReadIso)) add(callTodaySaidIso, { call: 'call_today', said: callTodaySaidIso })
+  if (real(laterCallTodayIso)) add(laterCallTodayIso, { ...(laterCallTodayIso === callTodaySaidIso ? { maybeSaidAt: true } : {}), call: 'call_today', said: real(callTodaySaidIso) ? later(laterCallTodayIso, callTodaySaidIso) : laterCallTodayIso })
+  else if (card.tier === 'call_now' && real(callTodaySaidIso) && real(tierReadIso) && ms(callTodaySaidIso) > ms(tierReadIso)) add(callTodaySaidIso, { call: 'call_today', said: callTodaySaidIso, maybeSaidAt: true })
   return { reads, earlier }
 }
 
@@ -139,7 +142,8 @@ const asInput = (r: SeenRead, family: Card['incidentType']): IncidentAnalysisInp
 /**
  * The family's card from this run's reads and the remembered ones it did not reach, or null when
  * neither says anything. `base` is the card whose other fields stand. A reached photo speaks for
- * itself, so what the owner took back does not return.
+ * itself, so a call or a flag the owner took off it does not return. One that is not there at all
+ * (deleted, or not read) cannot be told apart, so it stays for its days.
  */
 export function photoCardFrom(base: PhotoCard, memories: readonly PhotoMemory[], run: PhotoRun): PhotoCard | null {
   const family = base.incidentType
@@ -149,8 +153,9 @@ export function photoCardFrom(base: PhotoCard, memories: readonly PhotoMemory[],
   const inWindow = photos.filter((a) => ms(nowIso) - ms(a.occurredAt) <= windowMs)
   // A photo too old for the detector that still says the same has aged, not been answered: its call was
   // made to the owner inside its days, so it stays remembered for the rest of them.
-  const reached = (r: Pick<SeenRead, 'id' | 'at' | 'call'>) => photos.filter((a) =>
-    (r.id === null ? ms(a.occurredAt) === ms(r.at) : a.eventId === r.id) &&
+  const saidAt = (a: IncidentAnalysisInput, iso: string) => [a.callSaidAt, a.writtenAt].some((x) => real(x) && ms(x) === ms(iso))
+  const reached = (r: Pick<SeenRead, 'id' | 'at' | 'call' | 'maybeSaidAt'>) => photos.filter((a) =>
+    (r.id !== null ? a.eventId === r.id : ms(a.occurredAt) === ms(r.at) || (r.maybeSaidAt === true && saidAt(a, r.at))) &&
     (inWindow.includes(a) || (r.call === null ? deriveIncidentFlags(a).length === 0 : a.call !== r.call)))
 
   const missed: SeenRead[] = []
@@ -181,16 +186,20 @@ export function photoCardFrom(base: PhotoCard, memories: readonly PhotoMemory[],
   if (photoReads.length === 0 && earlier.length === 0) return null
 
   // Under a "now", a flagged photo with no tier of its own is a call today, which is what its card asked
-  // for: the phone ranks a day-old "now" under that ask, so on its own it would ask for less.
+  // for (`incidentRedFlagAsk`) and what its record says: the phone ranks a day-old "now" under that ask,
+  // so on its own the "now" would ask for less than the card before it.
   const saysNow = earlier.length > 0 || photoReads.some((r) => r.call === 'call_now')
   const rows = [...inWindow, ...missed.map((r) => asInput(r, family))].map((a) =>
     saysNow && !a.call && deriveIncidentFlags(a).length > 0 ? { ...a, call: 'call_today' as const, writtenAt: null, callSaidAt: a.occurredAt } : a)
   // A remembered read is dropped by its run's date, not by the photo's age, as every carried card is.
   const wide = { ...run.config, incidentRedFlag: { ...run.config.incidentRedFlag, windowDays: run.config.incidentRedFlag.windowDays * 3 } }
   const built = detectIncidentRedFlags({ ...run.input, incidentAnalyses: rows }, wide).find((c) => c.incidentType === family) ?? null
+  // A call that may be no photo's own time says its clause and is not counted as one more photo.
+  const uncounted = built?.callOnly ? missed.filter((r) => r.maybeSaidAt).length : 0
   const rest = Object.fromEntries(Object.entries(base).filter(([k]) => !PHOTO_FIELDS.includes(k)))
   const card = (from: Card | null, over: object): PhotoCard => {
     const photo = Object.fromEntries(Object.entries({ ...from, ...over }).filter(([k, v]) => PHOTO_FIELDS.includes(k) && v !== undefined))
+    if (uncounted > 0) photo.flaggedIncidentCount = Math.max(1, Number(photo.flaggedIncidentCount) - uncounted)
     return { ...rest, ...photo, photoReads } as unknown as PhotoCard
   }
 

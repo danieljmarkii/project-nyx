@@ -1466,7 +1466,7 @@ function unreadEntry(lostFromIso: string, rank: number): CachedEntry {
  * nothing when nothing is. Every other entry, and a card whose reads all still stand, is as saved.
  */
 function stillSaid(p: PriorSafetyEntry, input: DetectionInput, config: DetectionConfig): PriorSafetyEntry[] {
-  if (p.photos === undefined || !p.photos.expired || (p.photos.reads.length === 0 && p.photos.earlier === null)) return p.photos?.expired ? [] : [p]
+  if (!p.photos?.expired) return [p]
   const card = photoCardFrom(p.finding as PhotoCard, [p.photos], { photos: [], whole: false, input, config })
   return card === null ? [] : [{ ...p, finding: card, carriedFromIso: lastSeen(p.photos) }]
 }
