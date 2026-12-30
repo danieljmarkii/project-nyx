@@ -8,7 +8,7 @@
 //   · where the phone or Ask sees a possible warning, the rebuild carries it or leaves it unread;
 //   · the row the rebuild writes is read by the phone as the same warning, never as calm;
 //   · it never asks for less than the phone did.
-// One gap stands (CUL-3597), stated below: Ask alone knows a warning saved under an insight's name by the fields it kept.
+// One gap stands (CUL-3597), stated below: Ask alone knows a warning saved under an insight's name by the fields, the tier or the words it kept.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { EMPTY_CARE_RECORD } from '../supabase/functions/generate-signal/careState';
@@ -88,7 +88,7 @@ const askSees = (findings: unknown): boolean => {
   return leadingSafetyText(raw, 'Rex', NOW) !== null;
 };
 
-/** A calm card carrying a warning's `carriedFrom`: the one row of the table that meets the gap (CUL-3597). */
+/** A calm card carrying a warning's `carriedFrom`: the only rows of the table that meet the gap (CUL-3597). */
 const renamed = (findings: unknown): boolean => {
   const f = Array.isArray(findings) ? (findings[0]?.finding as Row | undefined) : undefined;
   return f?.priorityClass === 'insight' && (f.type === 'reflection' || f.type === 'stood_down') && 'carriedFrom' in f;
@@ -119,7 +119,7 @@ describe('a damaged saved entry, read by all three', () => {
 
   // Delete this case, and `renamed`, when the phone and the rebuild learn the rule.
   it('CUL-3597: only Ask sees a warning saved under a calm name by the field or the words it kept', () => {
-    const kept: Row[] = [{ ...HEALTHY.chronicity, type: 'reflection', priorityClass: 'insight' }, { ...HEALTHY.chronicity, type: 'stood_down', priorityClass: 'insight' }, { type: 'reflection', priorityClass: 'insight', tier: 'firm' }];
+    const kept: Row[] = [{ ...HEALTHY.chronicity, type: 'reflection', priorityClass: 'insight' }, { ...HEALTHY.chronicity, type: 'stood_down', priorityClass: 'insight' }, { type: 'reflection', priorityClass: 'insight', tier: 'firm' }, HEALTHY.stoodDown];
     for (const finding of kept) {
       const saved = [{ rank: 0, text: 'Saved words.', finding }];
       expect(askSees(saved)).toBe(true);
