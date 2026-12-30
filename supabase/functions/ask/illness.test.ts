@@ -189,7 +189,7 @@ Deno.test('a refused reply that sent the owner to the vet still does, in the app
   for (const [headline, detail, general, want] of [
     ['He turned down his meals since Dec 1.', 'A cat that stops eating can get fatty liver, so call your vet today.', false, 'Call your vet today.'],
     ['Straining with no urine is an emergency.', 'It can be a blockage. Go to a vet now.', true, 'Call your vet now.'],
-    ['He may have pancreatitis.', 'If he keeps vomiting, talk to your vet.', false, 'Worth a call today.'],
+    ['He may have pancreatitis.', 'If he keeps vomiting, talk to your vet.', false, 'Call your vet today.'],
   ] as const) {
     const body = await reply(null, headline, detail, general, true)
     assert.equal(body.headline, want)
@@ -207,8 +207,19 @@ Deno.test('a refused reply that sent the owner to the vet still does, in the app
   assert.doesNotMatch(JSON.stringify(await reply(null, 'He has gastritis.', 'No need to call your vet.', false, true)), /Call your vet|Worth a call/)
 })
 
+Deno.test('every way of sending the owner to a vet keeps a call, and any hurry makes it now', () => {
+  const ways = ['Have him seen by a vet', 'He should be seen by your vet', 'He needs to be seen by a vet', 'He must be seen', 'Get to a vet', 'Get him to the vet', 'Take Biscuit to the vet', 'Call your vet', 'See a vet', 'Go to the emergency clinic', 'He needs a vet', 'A vet should look at him', 'Bring him in', 'Book a vet visit', 'Speak to your vet', 'Let your vet know', 'Your vet will want to see him', 'He needs veterinary care', 'Consider a vet visit']
+  const now = ['now', 'right now', 'immediately', 'right away', 'straight away', 'straightaway', 'at once', 'tonight', 'ASAP', 'as soon as possible', 'as soon as you can', 'within the hour', 'within the next few hours', 'in the next few hours', 'in the next hour', 'in the next 24 hours', 'within 2 hours', 'this minute', 'urgently', 'promptly', 'without delay', 'and do not wait']
+  const today = ['', 'today', 'this morning', 'in the morning', 'on Monday', 'this afternoon', 'first thing', 'tomorrow', 'this week', 'if it happens again', 'if you are worried', 'when you can']
+  for (const w of ways) {
+    for (const t of now) for (const s of [`${w} ${t}.`, `If he can't pee, ${w.toLowerCase()} ${t}.`]) assert.equal(vetCallIn(['He may have a blockage.', s]), 'Call your vet now.', s)
+    for (const t of today) assert.match(String(vetCallIn(['He has not eaten since Dec 1.', `${w} ${t}`.trim() + '.'])), /^Call your vet (?:today|now)\.$/, `${w} ${t}`)
+  }
+  for (const s of ['Go in tonight.', "That can't wait until Monday.", 'Every hour matters.', 'He could die without help.', 'He needs surgery now.', 'A blocked cat can die within a day.']) assert.equal(vetCallIn([s]), 'Call your vet now.', s)
+})
+
 Deno.test('a vet call is kept however it is put, never softer, and none is made up', () => {
-  const NOW = 'Call your vet now.', TODAY = 'Call your vet today.', SOFT = 'Worth a call today.'
+  const NOW = 'Call your vet now.', TODAY = 'Call your vet today.'
   const says = (want: string | null, ...replies: string[]) => { for (const t of replies) assert.equal(vetCallIn(t.split(' || ')), want, t) }
   says(NOW,
     "A cat that hasn't eaten for a day can develop fatty liver, so call your vet now.", "This can be an emergency || A male cat that can't pass urine may have a urinary blockage, so take Biscuit to a vet now.",
@@ -216,10 +227,11 @@ Deno.test('a vet call is kept however it is put, never softer, and none is made 
     'If he is not peeing, go to an emergency vet now.', "Don't give him food, and call your vet now.", 'Get him to a vet as soon as possible.', 'Get him to a vet straightaway.', 'Call your vet in the next hour.', 'Hold off on food and call your vet now.', 'Call the number your vet gave you now.', 'Bring him in right away.', 'Do not hold off on calling your vet.', 'There is no need to wait before calling your vet.', 'Get help now.', 'No, dogs should not eat grapes.', 'Grapes are bad for dogs.', 'He needs treatment right away.', 'No, grapes are not safe for dogs.', 'Call your vet ASAP.', 'He should be seen tonight.', 'See a vet within the hour.', "Don't wait, call your vet.", "Don't wait to call your vet.",
     'No, lilies are very toxic to cats. || Even a little pollen can cause kidney failure.', 'Onions are poisonous to dogs and cause anemia.', 'It could be bloat, so get Biscuit seen right away.', 'No need to panic, but this is urgent.', "He can't pee and needs an emergency vet.", "This can't wait, call a vet.", "He isn't eating, urgent care is best.", 'The vet saw him on Dec 1. Call your vet now.')
   says(TODAY,
-    'Call your vet today || Biscuit has not eaten since Dec 1, and cats can develop fatty liver when they stop eating.', 'A vet should see him today.', 'Have a vet look at him today.', 'Get him in to the vet today.', 'Let your vet know today.', 'Biscuit needs a vet visit today.', 'This needs a same-day vet visit.', 'Book a vet visit today.', 'Not eating for two days needs a vet visit.', 'No need to panic but call your vet today.', 'He needs to be examined today.', 'Take him in today.', 'Your vet said to bring him back if he stops eating, so bring him back today.', 'Call your vet.', "He can't pee and needs a vet.", 'Call your vet today if he keeps vomiting.')
-  says(SOFT, 'If it happens again, call your vet.', 'If he keeps vomiting, talk to your vet.', 'A vet can check for an infection.')
+    'Call your vet today || Biscuit has not eaten since Dec 1, and cats can develop fatty liver when they stop eating.', 'A vet should see him today.', 'Have a vet look at him today.', 'Get him in to the vet today.', 'Let your vet know today.', 'Biscuit needs a vet visit today.', 'This needs a same-day vet visit.', 'Book a vet visit today.', 'Not eating for two days needs a vet visit.', 'No need to panic but call your vet today.', 'Hold off on food until you reach your vet.', 'He needs to be examined today.', 'Take him in today.', 'Your vet said to bring him back if he stops eating, so bring him back today.', 'Call your vet.', "He can't pee and needs a vet.", 'Call your vet today if he keeps vomiting.')
+  // Named softly, it is still today: an unknown reason is never the quiet one.
+  says(TODAY, 'If it happens again, call your vet.', 'If he keeps vomiting, talk to your vet.', 'A vet can check for an infection.')
   says(null,
-    'It is pancreatitis.', 'He vomited 3 times since the vet visit.', 'The vet checked him on Dec 1.', 'He was seen by the vet on Dec 1.', 'You logged a call to the vet on Dec 2.', 'No need to call your vet.', "He doesn't need a vet.",
+    'It is pancreatitis.', 'He vomited 3 times since the vet visit.', 'The vet checked him on Dec 1.', 'The vet said it was a virus.', 'You called your vet on Dec 2.', 'He went to an emergency vet on Dec 2.', 'He was seen by the vet on Dec 1.', 'You logged a call to the vet on Dec 2.', 'No need to call your vet.', "He doesn't need a vet.",
     'You can wait to call your vet.', 'This is nothing that needs a vet.', "It isn't an emergency.", 'Chicken is not toxic to dogs.', 'Blood can be seen in the photo.')
 })
 

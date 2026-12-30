@@ -9,7 +9,7 @@
 // side: the owner gets the app's own reply, every warning the app holds, and any vet call the refused
 // reply made (`vetCallIn`).
 
-import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { TIER_WORDS } from '../../../lib/incidentTierWords.ts'
 
 /** The names in `generate-signal/summary.ts` are mirrored here, not imported: `illness.test.ts` reads
@@ -262,8 +262,8 @@ export function takesIllnessAsGiven(chip: string): boolean {
 // ── The vet call a refused reply made ─────────────────────────────────────────────
 
 const VET = String.raw`(?:vets?(?:'s)?|veterinar\w*|clinics?|hospital|er|(?:poison|emergency) (?:control|help\w*|hot ?line|line|room|service)s?|emergency|urgent\w*|urgency)`
-const GETS_SEEN = String.raw`(?:should|must|needs? to|has to|have|get|getting|gets) [^.,;]{0,25}\b(?:seen|checked|examined|looked at)|(?:bring|take|get) (?:him|her|them|it|he) (?:back |right |straight )?in\b|get help|(?:a|the) doctor|(?:seek|find)\w* (?:\w+ ){0,2}(?:care|help|attention)|needs? (?:\w+ ){0,2}(?:care|help|attention|treatment)`
-const DANGER = String.raw`toxic|poison\w*|dangerous|harmful|unsafe|(?:not|never|isn't|aren't) safe|(?:never|not|n't) (?:eat|give|feed|be given|be fed)|bad for (?:dogs|cats|him|her|them)|very sick|splinter\w*|away from (?:cats|dogs|pets)|fatal|deadly|lethal|life threatening|kill\w*`
+const GETS_SEEN = String.raw`(?:should|must|needs? to|has to|have|get|getting|gets) [^.,;]{0,25}\b(?:seen|checked|examined|looked at)|(?:bring|take|get) (?:him|her|them|it|he) (?:back |right |straight )?in\b|(?:go|come) (?:back |right |straight )?in\b|(?:can't|cannot|can not|won't|shouldn't|not) wait|get help|(?:a|the) doctor|(?:seek|find)\w* (?:\w+ ){0,2}(?:care|help|attention)|needs? (?:\w+ ){0,2}(?:care|help|attention|treatment)`
+const DANGER = String.raw`toxic|poison\w*|dangerous|harmful|unsafe|(?:not|never|isn't|aren't) safe|(?:never|not|n't) (?:eat|give|feed|be given|be fed)|bad for (?:dogs|cats|him|her|them)|very sick|splinter\w*|away from (?:cats|dogs|pets)|fatal|deadly|lethal|life threatening|kill\w*|die|dies|died|death|surgery|every (?:hour|minute)|hours? matters?|minutes? matters?`
 const CARE = new RegExp(String.raw`\b(?:${VET}|${GETS_SEEN}|${DANGER})\b`, 'i')
 
 // The reply counts as a call by default. Only these come out first: a wait it warns against, a call it
@@ -272,32 +272,32 @@ const DONT_WAIT = /(?:n't|\b(?:not|never|without|cannot)) (?:to )?(?:wait\w*|del
 // Only these may sit between the "no" and the need: "can't pee and needs a vet" is a call.
 const ADVERB = '(?:(?:a|an|really|even|usually|always|actually|yet|necessarily|very|known|considered|to be|be) ){0,3}'
 const NOT_CALLED_FOR = new RegExp(
-  String.raw`(?:\bno (?:need|reason|rush)|(?:n't|\b(?:not|never|rarely|nothing (?:that|here)|no longer)) ${ADVERB}(?:needs?|require\w*|have to|necessary|warrant\w*)|\b(?:needn't|hold off|can wait|wait (?:to|before|until)))\b[^.,;]{0,30}?\b${VET}\b|(?:n't|\b(?:not|never|non)) ${ADVERB}(?:${DANGER}|emergency|urgent)\b|\bnon-?toxic\b`,
+  String.raw`(?:\bno (?:need|reason|rush)|(?:n't|\b(?:not|never|rarely|nothing (?:that|here)|no longer)) ${ADVERB}(?:needs?|require\w*|have to|necessary|warrant\w*)|\b(?:needn't|hold off|can wait|wait (?:to|before|until)))\b(?:(?!\b(?:and|but|so|then|until)\b)[^.,;]){0,30}?\b${VET}\b|(?:n't|\b(?:not|never|non)) ${ADVERB}(?:${DANGER}|emergency|urgent)\b|\bnon-?toxic\b`,
   'gi',
 )
+// A visit that happened, and only that: "was seen by the vet", never "have him seen by a vet".
 const ALREADY_SEEN = new RegExp(
-  String.raw`\b(?:since|after|at|from|before|last|logged) (?:(?:the|that|a|his|her|your|last) )?(?:\w+ \d+ )?vet (?:visits?|appointments?)|\bvet (?:visits?|appointments?) (?:on|was|were|in|last)\b|\bvet(?:'s)? (?:checked|saw|said|says|diagnosed|found|thinks?|thought|ruled|gave|prescribed|treated|confirmed|mentioned|noted|did|ran|was|had)\b|\b(?:seen by|saw|visited|went to|been to|took (?:him|her|them|it|he) to|logged (?:a|the) (?:call|visit) to) (?:the|your|a|his|her) vet\b`,
-  'gi',
+  String.raw`\b(?:since|after|at|from|before|last|logged) (?:(?:the|that|a|his|her|your|last) )?(?:\w+ \d+ )?vet (?:visits?|appointments?)\b|\bvet (?:visits?|appointments?) (?:was|were|last|(?:on|in) (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|\b(?:visit|call) to (?:the|a|your|his|her) vet (?:was|on)\b|\b(?:vet|clinic|hospital)(?:'s)? (?:checked|saw|said|says|diagnosed|found|thinks?|thought|ruled|gave|prescribed|treated|confirmed|mentioned|noted|did|ran|was|had)\b|\b(?:(?:was|were|got|been) (?:already )?seen by|saw|visited|went to|been to|called|took (?:him|her|them|it|he) to|logged (?:a|the) (?:call|visit) to) (?:the|your|an?|his|her) (?:emergency )?(?:vet|clinic|hospital)\b`,
+  'i',
 )
-const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight ?away|at once|emergency|urgent\w*|urgency|er|asap|as soon as|tonight|rush|hurry|quickly|(?:with)?in (?:the next|the|an|a few|\d+|two|a couple of) (?:hours?|minutes?)|${DANGER})\b`, 'i')
-const ON_A_CLOCK = /\b(?:today|tonight|now|immediate\w*|right away|straight ?away|at once|asap|as soon as)\b/i
-const ASKS_FOR_IT = /\b(?:call|ring|phone|contact|see|visit|go|get|take|bring|head|book|have|let|reach|needs?|should|must|seek|today)\b/i
-const SOFTLY = /\b(?:if|when|worth|word with|talk|ask|check with|next|can(?!'t))\b/i
+// Anything still to be done, or with a clock on it, is not only a past visit.
+const STILL_TO_DO = /\b(?:should|must|needs?|have to|has to|ought|please|get|take|bring|go|see|book|rush|ring|phone|contact|have (?:him|her|them|he|your|a|the)|(?<!a )(?<!the )call|today|tonight|now|immediate\w*|asap|hours?|right away|straight ?away|at once|as soon as)\b/i
+const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight ?away|at once|emergency|urgent\w*|urgency|er|asap|soon\w*|tonight|rush|hurry|quickly|promptly|fast|hours?|minutes?|(?:can't|cannot|can not|won't|shouldn't|not) wait|${DANGER})\b`, 'i')
 
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
- *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). Read
- *  loud: a vet merely mentioned is the softest call. `parts` are the headline and the detail, apart. */
+ *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). It
+ *  starts loud: a vet, care or a danger mentioned at all is a call today, and any hurry in the reply makes
+ *  it now. Only a visit that already happened, or a plain "no need", brings a sentence down.
+ *  `parts` are the headline and the detail, apart. */
 export function vetCallIn(parts: readonly string[]): string | null {
   const calls = parts.flatMap((p) => sentencesOf(plain(p))).flatMap((s) => {
     const hurry = s.search(DONT_WAIT) >= 0
-    const left = s.replace(DONT_WAIT, ' ').replace(NOT_CALLED_FOR, ' ').replace(ALREADY_SEEN, ' ')
-    // With a clock on it, a vet word is always a call: "hold off on food and call your vet now".
-    if (CARE.test(s) && ON_A_CLOCK.test(s)) return [{ left: s, hurry }]
-    return CARE.test(left) ? [{ left, hurry }] : []
+    const left = s.replace(DONT_WAIT, ' ').replace(NOT_CALLED_FOR, ' ')
+    if (!hurry && !CARE.test(left)) return []
+    return ALREADY_SEEN.test(left) && !STILL_TO_DO.test(left.replace(ALREADY_SEEN, ' ')) ? [] : [{ left, hurry }]
   })
   if (calls.length === 0) return null
-  if (calls.some((c) => c.hurry || AT_ONCE.test(c.left))) return `${TIER_WORDS.call_now.label}.`
-  return calls.some((c) => /\btoday\b/i.test(c.left) || (ASKS_FOR_IT.test(c.left) && !SOFTLY.test(c.left))) ? FLOOR_ASK.imperative : DEFERENTIAL_ASK.imperative
+  return calls.some((c) => c.hurry || AT_ONCE.test(c.left)) ? `${TIER_WORDS.call_now.label}.` : FLOOR_ASK.imperative
 }
 
 /** In general mode, the danger a refused reply stated without naming an illness: "Lilies are very toxic
