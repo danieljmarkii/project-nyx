@@ -8,12 +8,13 @@
 //   · where the phone or Ask sees a possible warning, the rebuild carries it or leaves it unread;
 //   · the row the rebuild writes is read by the phone as the same warning, never as calm;
 //   · it never asks for less than the phone did.
-// One gap stands (CUL-3597), stated below: Ask alone knows a warning saved under an insight's name by the fields, the tier or the words it kept.
+// Whether an insight's name is true is one rule all three import (lib/savedInsight.ts, CUL-3597).
 jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { EMPTY_CARE_RECORD } from '../supabase/functions/generate-signal/careState';
 import { templateStoodDown, type StoodDownMarker } from '../supabase/functions/generate-signal/standDown';
 import { runSignalPipeline, templatePayload } from '../supabase/functions/generate-signal/pipeline';
+import { INSIGHT_TYPES, VETLESS_INSIGHTS, WARNING_ONLY_FIELDS } from './savedInsight';
 import { warningUrgency } from './signalCopy';
 import { readEntries } from './signalEntry';
 
@@ -88,12 +89,6 @@ const askSees = (findings: unknown): boolean => {
   return leadingSafetyText(raw, 'Rex', NOW) !== null;
 };
 
-/** A calm card carrying a warning's `carriedFrom`: the only rows of the table that meet the gap (CUL-3597). */
-const renamed = (findings: unknown): boolean => {
-  const f = Array.isArray(findings) ? (findings[0]?.finding as Row | undefined) : undefined;
-  return f?.priorityClass === 'insight' && (f.type === 'reflection' || f.type === 'stood_down') && 'carriedFrom' in f;
-};
-
 describe('a damaged saved entry, read by all three', () => {
   let carried = 0;
   let unread = 0;
@@ -102,7 +97,7 @@ describe('a damaged saved entry, read by all three', () => {
     const written = rebuilt(findings);
     const after = phoneSees(written);
 
-    if (phone.unreadable || phone.warnings.length > 0 || (askSees(findings) && !renamed(findings))) expect(written.length).toBeGreaterThan(0);
+    if (phone.unreadable || phone.warnings.length > 0 || askSees(findings)) expect(written.length).toBeGreaterThan(0);
     // Whatever was written is a warning on the phone, or one it says it could not read.
     if (written.length > 0) expect(after.unreadable || after.warnings.length > 0).toBe(true);
     // Never a softer ask than Home was making; what cannot be said again is left unread.
@@ -117,20 +112,49 @@ describe('a damaged saved entry, read by all three', () => {
     if (after.unreadable) unread += 1;
   });
 
-  // Delete this case, and `renamed`, when the phone and the rebuild learn the rule.
-  it('CUL-3597: only Ask sees a warning saved under a calm name by the field or the words it kept', () => {
-    const kept: Row[] = [{ ...HEALTHY.chronicity, type: 'reflection', priorityClass: 'insight' }, { ...HEALTHY.chronicity, type: 'stood_down', priorityClass: 'insight' }, { type: 'reflection', priorityClass: 'insight', tier: 'firm' }, HEALTHY.stoodDown];
-    for (const finding of kept) {
-      const saved = [{ rank: 0, text: 'Saved words.', finding }];
+  // CUL-3597. The words are the warning's own, so what each reader does with them is seen too.
+  it('a warning saved under a calm name is a warning to all three, by the field, the tier or the words it kept', () => {
+    const words = 'Rex has had vomiting across 5 weeks, worth a word with your vet.';
+    const renames = ['chronicity', 'weight', 'photo', 'intake', 'burden', 'worsening'].flatMap((name) => [...INSIGHT_TYPES].map((type): [Row, string] => [{ ...HEALTHY[name], type, priorityClass: 'insight' }, words]));
+    const kept: [Row, string][] = [
+      ...renames,
+      ...[...WARNING_ONLY_FIELDS].flatMap((key) => [...INSIGHT_TYPES].map((type): [Row, string] => [{ type, priorityClass: 'insight', [key]: null }, ''])),
+      [{ type: 'reflection', priorityClass: 'insight', tier: 'firm' }, 'Saved words.'],
+      [{ type: 'weight_recheck', priorityClass: 'insight', basis: 'one_reading' }, 'Saved words.'],
+      [HEALTHY.stoodDown, 'Saved words.'],
+      ...[...VETLESS_INSIGHTS].map((type): [Row, string] => [{ type, priorityClass: 'insight' }, words]),
+    ];
+    for (const [finding, text] of kept) {
+      const saved = [{ rank: 0, text, finding }];
       expect(askSees(saved)).toBe(true);
-      expect(rebuilt(saved)).toEqual([]);
-      expect(phoneSees(saved)).toMatchObject({ unreadable: false, warnings: [] });
+      const phone = phoneSees(saved);
+      expect(phone.unreadable).toBe(true);
+      // The rebuild hands on that it was lost, and none of its words.
+      const written = rebuilt(saved);
+      expect(written).toHaveLength(1);
+      expect(written[0]).toMatchObject({ text: '', finding: { priorityClass: 'safety' } });
+      expect(phoneSees(written).unreadable).toBe(true);
     }
+  });
+
+  it('CUL-3597: Home draws none of them as calm, and keeps one it would keep with no class', () => {
+    for (const type of INSIGHT_TYPES) {
+      const { findings } = readEntries([{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.chronicity, type, priorityClass: 'insight' } }], NOW);
+      expect(findings.map((f) => f.finding.type)).toEqual(['weight_recheck', 'gap_shortening'].includes(type) ? [type] : []);
+    }
+  });
+
+  it('under a name whose own sentence speaks of a vet, words alone tell nothing: still open', () => {
+    const saved = [{ rank: 0, text: 'Worth a word with your vet.', finding: { type: 'timing_story', priorityClass: 'insight' } }];
+    expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([false, 0, false]);
   });
 
   it('checked both answers, and leaves a healthy calm row calm', () => {
     expect(carried).toBeGreaterThan(100);
     expect(unread).toBeGreaterThan(50);
-    for (const calm of ['reflection', 'stoodDown']) expect(rebuilt([{ rank: 0, text: 'x', finding: HEALTHY[calm] }])).toEqual([]);
+    for (const calm of ['reflection', 'stoodDown']) {
+      const saved = [{ rank: 0, text: wordsOf(calm), finding: HEALTHY[calm] }];
+      expect([rebuilt(saved), askSees(saved), phoneSees(saved)]).toMatchObject([[], false, { unreadable: false, warnings: [] }]);
+    }
   });
 });

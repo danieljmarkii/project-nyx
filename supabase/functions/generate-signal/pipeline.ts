@@ -89,9 +89,9 @@ import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposi
 import { stampAskSince } from './askSince.ts'
 import { lastSeen, memoryApart, photoCardFrom, photoMemoryOf, withMemory, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
+import { isInsight } from '../../../lib/savedInsight.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
-import { isTieredRow, tierDisplayOf, TIER_WORDS } from '../../../lib/incidentTierWords.ts'
-import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { isTieredRow, tierDisplayOf } from '../../../lib/incidentTierWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
 // function boundary exactly as `./protein.ts` already re-exports `lib/protein.ts`
 // — a second copy of `start + target + grace` living here is the failure mode.
@@ -101,7 +101,6 @@ import {
   buildBuildingText,
   canRenderCarried,
   curateFindings,
-  INTAKE_TRIGGERS,
   intakeMeetsCatFloor,
   mendCarried,
   templateCarried,
@@ -1392,36 +1391,13 @@ export const CARRY_MAX_DAYS = 14
 /** `photos`: what a red flag card was built from (photoMemory.ts). */
 type PriorSafetyEntry = { rank: number; finding: Finding; carriedFromIso: string; photos?: PhotoMemory }
 
-/** What the engine writes that is not a warning, held to its own types by the type check. */
-const NOT_WARNINGS: Readonly<Record<Extract<Finding | StoodDownMarker, { priorityClass: 'insight' }>['type'], true>> = {
-  food_symptom_correlation: true,
-  reflection: true,
-  weight_recheck: true,
-  postprandial_timing: true,
-  empty_stomach_timing: true,
-  timing_story: true,
-  trial_response: true,
-  gap_shortening: true,
-  timeofday_clustering: true,
-  stood_down: true,
-}
-
-/** The words of a call to a vet, as Ask's `CALL_ASKS` lists them. */
-const CALL_WORDS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].map((w) => w.toLowerCase())
-
 /**
- * Whether an entry saved as one of the engine's insights is that insight. One that carries a call, or a
- * field only a warning has, may be a warning whose name and class were both lost, as Ask reads it; one
- * the phone cannot draw (a week with no readable count, a stand-down with no sentence) it already calls unread. The saved words are only looked
- * at here, never sent on.
+ * Whether an entry saved as one of the engine's insights is that insight, by the rule all three readers
+ * share (`isInsight`). One the phone cannot draw (a week with no readable count) it already calls unread.
+ * The saved words are only looked at here, never sent on.
  */
 function isPlainInsight(f: Record<string, unknown>, text: unknown): boolean {
-  if (f.priorityClass !== 'insight' || typeof f.type !== 'string' || !Object.prototype.hasOwnProperty.call(NOT_WARNINGS, f.type)) return false
-  if (f.tier === 'call_now' || f.tier === 'call_today' || f.tier === 'today') return false
-  if (['lastGoodMealIso', 'noGoodMeal24h', 'incidentType', 'mostRecentFlaggedIso'].some((k) => k in f)) return false
-  if (typeof f.trigger === 'string' && Object.prototype.hasOwnProperty.call(INTAKE_TRIGGERS, f.trigger)) return false
-  if (typeof text === 'string' && CALL_WORDS.some((w) => text.toLowerCase().includes(w))) return false
-  if (f.type === 'stood_down' && (typeof text !== 'string' || text === '')) return false
+  if (f.priorityClass !== 'insight' || typeof f.type !== 'string' || !isInsight(f.type, f, text)) return false
   return f.type !== 'reflection' || [f.currentCount, f.priorCount].every((n) => n === undefined || n === null || typeof n === 'number')
 }
 
@@ -1466,9 +1442,11 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
   }
   const visit = (e: unknown, i: number): void => {
     const { finding, rank, text, memory } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown; memory?: unknown }
-    const f = withMemory((finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>, memory)
+    const saved = (finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>
+    const f = withMemory(saved, memory)
     const type = typeof f.type === 'string' ? f.type : ''
-    if (isPlainInsight(f, text)) return
+    // Asked of the card as saved too: a memory field on the card itself is taken off `f`, and it is a warning's.
+    if (isPlainInsight({ ...saved, ...f }, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
     if (!CARRYABLE.has(type)) return lost(originMs)
     // A carried weight or eating card past its days gives way to the softer one it stood in for.
