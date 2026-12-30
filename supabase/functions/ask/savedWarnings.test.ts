@@ -7,9 +7,11 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, mapEngineFindings, refusedRowsAnswer } from './index.ts'
-import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, INSIGHT_TYPES, leadingSafetyText, type AskDataContext } from './answer.ts'
+import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, findingsAt, INSIGHT_TYPES, leadingSafetyText, WARNING_ONLY_FIELDS, type AskDataContext } from './answer.ts'
 import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import type { Finding } from '../generate-signal/detection.ts'
+import { templateForFinding } from '../generate-signal/phrasing.ts'
+import { bookedVisitSentence } from '../generate-signal/careState.ts'
 import { templateStoodDown, type StoodDownMarker } from '../generate-signal/standDown.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
@@ -21,9 +23,9 @@ const UID = '11111111-1111-4111-8111-111111111111'
 const PET = '33333333-3333-4333-8333-333333333333'
 const EVENT = '44444444-4444-4444-8444-444444444444'
 
-const card = (text: unknown, finding: Row) => ({ rank: 1, text, finding })
+const card = (text: unknown, finding: Row | undefined) => ({ rank: 1, text, finding })
 const safety = (type: string, text: string, over: Row = {}) => card(text, { type, priorityClass: 'safety', ...over })
-const without = (c: { text: unknown; finding: Row }, ...keys: string[]) => card(c.text, Object.fromEntries(Object.entries(c.finding).filter(([k]) => !keys.includes(k))))
+const without = (c: { text: unknown; finding: Row | undefined }, ...keys: string[]) => card(c.text, Object.fromEntries(Object.entries(c.finding ?? {}).filter(([k]) => !keys.includes(k))))
 
 const SOFT_LOW = `${NAME} has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.`
 const FIRMED = `${NAME} has eaten less than usual today, and hasn't eaten most of any meal you rated in the last 24 hours — ${FLOOR_ASK.inline}.`
@@ -41,9 +43,15 @@ const booked = (on: unknown, over: Row = {}) => safety('symptom_chronicity', `${
 const EATS = card(`${NAME} eats salmon most.`, { type: 'reflection', priorityClass: 'insight' })
 const DOWN = card(templateStoodDown({ symptomType: 'vomit', tier: 'standard', recencyDays: 14 } as StoodDownMarker, NAME), { type: 'stood_down', priorityClass: 'insight' })
 const GENERIC = GENERIC_SAFETY_LEAD.replace('{pet}', NAME)
+const JAN_4 = { on: '2027-01-04', appointmentId: 'a', passed: false }
+const sayBooked = (what: string, passed = false) => bookedVisitSentence({ ...JAN_4, passed }, Date.UTC(2027, 0, 4) / 86_400_000, Date.UTC(2026, 11, 29) / 86_400_000, `${NAME}'s ${what}`)
+const BOOKED_WEIGHT = safety('weight_loss', sayBooked('weight'), { tier: 'soft', careState: { state: 'visit_booked', bookedVisit: JAN_4 } })
+const VET_KNOWS = safety('symptom_chronicity', `${NAME}'s vomiting, your vet knows. Since Dec 20, 9 days: 2 episodes, with something logged on 9 of 9.`, { tier: 'firm', careState: { state: 'with_vet' } })
+const WORDLESS = safety('intake_decline', '', { trigger: 'consecutive_low', species: 'dog' })
 
-/** What a row must say. `lead` null is a list with no warning in it; `unread` is a list Ask could not read. */
-interface Case { name: string; findings: unknown; lead: string | null; types: string[]; unread?: true; error?: true; atHours?: number }
+/** What a row must say. `lead` null is a list with no warning in it; `unread` is a list Ask could not read.
+ *  `first` is the first card's own text, where it has no words and the line takes another's. */
+interface Case { name: string; findings: unknown; lead: string | null; first?: string; types: string[]; unread?: true; error?: true; atHours?: number }
 const TABLE: Case[] = [
   // ── good: to the letter, as before ──
   { name: 'nothing saved', findings: [], lead: null, types: [] },
@@ -97,6 +105,29 @@ const TABLE: Case[] = [
   { name: 'two unnamed cards, one of them classed', findings: [card(`${NAME}: ask a vet.`, {}), card(`${NAME}: a word with your vet.`, { priorityClass: 'safety' })], lead: `${NAME}: a word with your vet.`, types: ['safety_flag', 'safety_flag'] },
   { name: 'a burden card with no tier', findings: [SOFT, safety('symptom_burden', `${NAME} has vomited 4 times.`)], lead: `${NAME} has vomited 4 times. ${FLOOR_ASK.imperative}`, types: ['symptom_burden', 'symptom_worsening'] },
   { name: 'a care state over words that call', findings: [SOFT, safety('symptom_chronicity', `${NAME}: ${FLOOR_ASK.inline}.`, { careState: { state: 'with_vet' } })], lead: `${NAME}: ${FLOOR_ASK.inline}.`, types: ['symptom_chronicity', 'symptom_worsening'] },
+  // ── damaged: CUL-3543, two things wrong at once ──
+  // A quiet card never speaks for a wordless one that asks.
+  { name: 'a wordless warning beside a weight card with a visit booked', findings: [BOOKED_WEIGHT, WORDLESS], lead: GENERIC, types: ['intake_decline', 'weight_loss'] },
+  { name: 'the same, the booking lost and its words left', findings: [without(BOOKED_WEIGHT, 'careState'), WORDLESS], lead: GENERIC, types: ['intake_decline', 'weight_loss'] },
+  { name: 'the same, a booking said in words the engine does not use', findings: [card(`${NAME} goes in on Monday.`, BOOKED_WEIGHT.finding), WORDLESS], lead: GENERIC, types: ['intake_decline', 'weight_loss'] },
+  { name: 'the same, beside a card that asks', findings: [BOOKED_WEIGHT, WORDLESS, SOFT], lead: SOFT.text as string, first: GENERIC, types: ['intake_decline', 'weight_loss', 'symptom_worsening'] },
+  { name: 'a wordless warning beside a vet-knows card renamed', findings: [card(VET_KNOWS.text, { ...VET_KNOWS.finding, type: 'stood_down' }), safety('symptom_worsening', '', { tier: 'soft' })], lead: GENERIC, types: ['symptom_worsening', 'safety_flag'] },
+  { name: 'a weight card with a visit booked, alone and beside a card with words', findings: [BOOKED_WEIGHT, SOFT], lead: BOOKED_WEIGHT.text as string, types: ['weight_loss', 'symptom_worsening'] },
+  { name: 'a vet-knows card with no words beside one with them stays quiet', findings: [card('', VET_KNOWS.finding), VET_KNOWS], lead: VET_KNOWS.text as string, first: GENERIC, types: ['symptom_chronicity', 'symptom_chronicity'] },
+  { name: 'a wordless call beside quiet words that call', findings: [safety('symptom_burden', '', { tier: 'today' }), safety('symptom_chronicity', `Your vet knows, and ${FLOOR_ASK.inline}.`, { careState: { state: 'with_vet' } })], lead: `Your vet knows, and ${FLOOR_ASK.inline}.`, first: `${GENERIC} ${FLOOR_ASK.imperative}`, types: ['symptom_burden', 'symptom_chronicity'] },
+  // A warning under an insight's name.
+  { name: 'an ongoing card renamed as an insight', findings: [EATS, card(`${NAME} has vomited most weeks since August.`, { type: 'reflection', priorityClass: 'insight', activeWeeks: 6 })], lead: GENERIC, types: ['reflection', 'reflection'] },
+  { name: 'the same, its words about a vet', findings: [card(SOFT.text, { ...SOFT.finding, type: 'reflection', priorityClass: 'insight', currentDays: 5 }), EATS], lead: SOFT.text as string, types: ['reflection', 'reflection'] },
+  { name: 'only a warning’s tier is left of it', findings: [card(`${NAME}: worth booking a vet visit soon.`, { type: 'timing_story', priorityClass: 'insight', tier: 'soon' })], lead: `${NAME}: worth booking a vet visit soon.`, types: ['timing_story'] },
+  { name: 'a warning renamed as a stood-down line, saved as an insight', findings: [card('Worth booking a vet visit.', { type: 'stood_down', priorityClass: 'insight', tier: 'firm' })], lead: 'Worth booking a vet visit.', types: ['safety_flag'] },
+  { name: 'the same with a warning’s field, under the marker’s own words', findings: [card(DOWN.text, { ...DOWN.finding, activeWeeks: 6 })], lead: GENERIC, types: ['safety_flag'] },
+  { name: 'a stood-down line that lost its words', findings: [card('', DOWN.finding)], lead: GENERIC, types: ['safety_flag'] },
+  // An intake card that lost its finding: the soft words were soft because of a clock that is gone.
+  { name: 'an intake card with nothing but its soft words', findings: [card(SOFT_LOW, undefined)], lead: GENERIC, types: ['safety_flag'] },
+  { name: 'the same, still classed', findings: [card(SOFT_LOW, { priorityClass: 'safety' })], lead: GENERIC, types: ['safety_flag'] },
+  { name: 'the same, a food turned down', findings: [EATS, card(`${NAME} just turned down salmon, which ${NAME} normally eats — worth keeping an eye on, and a word with your vet if it carries on.`, undefined)], lead: GENERIC, types: ['safety_flag', 'reflection'] },
+  { name: 'the same, its words asking to book', findings: [card(`${NAME} has eaten less than usual — worth booking a vet visit.`, undefined)], lead: `${NAME} has eaten less than usual — worth booking a vet visit.`, types: ['safety_flag'] },
+  { name: 'the same, its words already a call', findings: [card(FIRMED, undefined)], lead: FIRMED, types: ['safety_flag'] },
   // ── not read ──
   { name: 'the read fails', findings: [NOW_CARD], error: true, unread: true, lead: null, types: [] },
   { name: 'the saved value is not a list', findings: 'x', unread: true, lead: null, types: [] },
@@ -110,6 +141,135 @@ Deno.test('CUL-3527 — the insight names are the engine’s own, held by its ty
     timing_story: true, trial_response: true, gap_shortening: true, timeofday_clustering: true,
   }
   assert.deepEqual([...INSIGHT_TYPES].sort(), [...Object.keys(ENGINE), 'stood_down'].sort())
+})
+
+type Of<C extends Finding['priorityClass']> = Extract<Finding, { priorityClass: C }>
+type KeysOf<T> = T extends unknown ? keyof T : never
+const day = (daysAgo: number) => new Date(START - daysAgo * 24 * HOUR).toISOString()
+const kg = (v: number, confirmed: boolean) => ({ kg: v, occurredAt: day(3), source: 'clinic' as const, confirmed })
+const BANDS = { rapid: 4, mid: 1, long: 1 }
+const assoc = { associationalOnly: true } as const
+/** One of every card the engine writes, with every field it always gives it, held by its types. */
+const INSIGHTS: { [T in Of<'insight'>['type']]: Extract<Finding, { type: T }> } = {
+  food_symptom_correlation: {
+    type: 'food_symptom_correlation', priorityClass: 'insight', tier: 'early', symptomType: 'vomit', protein: 'beef', proteins: ['beef'], jointCandidate: false, jointGuidance: null,
+    matchedPairs: 6, caseExposed: 5, controlExposed: 1, discordantCaseOnly: 5, discordantControlOnly: 1, riskDifference: 0.6, pValue: 0.04, correctedAlpha: 0.05, symptomEventCount: 6,
+    correlationWindowHours: 12, attributionFloor: 'high', ...assoc,
+  },
+  reflection: { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 2, priorCount: 4, direction: 'improving', windowDays: 7, density: { comparable: true, currentLoggingDays: 7, priorLoggingDays: 7 } },
+  weight_recheck: { type: 'weight_recheck', priorityClass: 'insight', loneLow: true, windowDays: 365, latest: kg(3.7, false), highBefore: kg(4.4, true), latestDay: '2026-12-26', highBeforeDay: '2026-09-30', latestEnteredDay: '2026-12-27', ...assoc },
+  postprandial_timing: {
+    type: 'postprandial_timing', priorityClass: 'insight', symptomType: 'vomit', rapidCount: 4, eligibleCount: 6, totalEpisodes: 7, rapidWindowMinutes: 30, lastTwoEligibleRapid: true,
+    medianMinutesSinceFeeding: 12, feedingFormsInEvidence: ['dry'], windowDays: 56, rapidEpisodeOnsets: [START], medContext: { drugLabel: 'Cerenia', doseCount: 2 }, ...assoc,
+  },
+  empty_stomach_timing: {
+    type: 'empty_stomach_timing', priorityClass: 'insight', symptomType: 'vomit', longCount: 4, eligibleCount: 6, bandCounts: BANDS, totalEpisodes: 7, longGapHours: 8, lastTwoEligibleLong: true,
+    medianHoursSinceFeeding: 10, longAfterRefusalCount: 1, feedingFormsInEvidence: ['dry'], clockBand: { startLocalHour: 4, windowHours: 4 }, clockCount: 3, longEpisodeOnsets: [START], windowDays: 56, ...assoc,
+  },
+  timing_story: {
+    type: 'timing_story', priorityClass: 'insight', symptomType: 'vomit', bandCounts: BANDS, eligibleCount: 6, totalEpisodes: 7, rapidWindowMinutes: 30, longGapHours: 8, windowDays: 56,
+    rapid: { count: 4, medianMinutesSinceFeeding: 12, lastTwoEligible: true, feedingFormsInEvidence: ['dry'] },
+    long: { count: 3, medianHoursSinceFeeding: 10, lastTwoEligible: true, afterRefusalCount: 1, feedingFormsInEvidence: ['dry'] }, ...assoc,
+  },
+  trial_response: {
+    type: 'trial_response', priorityClass: 'insight', trialDayNumber: 30, targetDurationDays: 56, trialLoggedDays: 28, baselineLoggedDays: 40, baselineWindowDays: 49, pooledTrialCount: 9, pooledBaselineCount: 4,
+    rapid: { trial: 3, baseline: 1 }, mid: { trial: 3, baseline: 1 }, long: { trial: 3, baseline: 2 }, longAfterRefusal: { trial: 0, baseline: 0 }, rapidWindowMinutes: 30, longGapHours: 8,
+    treatShare: { trial: null, baseline: null }, mealsPerDay: { trial: 2, baseline: 2 }, comparisonDirection: 'more_during_trial', densityComparable: true, trialWindowDays: 30, ...assoc,
+  },
+  gap_shortening: { type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit', recentGapsHours: [96, 48, 20], medianGapHours: 72, latestGapHours: 20, gapCount: 5, episodeCount: 6, lastOnsetIso: day(1), ...assoc },
+  timeofday_clustering: { type: 'timeofday_clustering', priorityClass: 'insight', symptomType: 'vomit', clusterStartLocalHour: 4, clusterWindowHours: 4, clusterCount: 5, eligibleCount: 6, totalEpisodes: 7, timezone: 'UTC', windowDays: 56, clusterEpisodeOnsets: [START], ...assoc },
+}
+const WARNINGS: { [T in Of<'safety'>['type']]: Extract<Finding, { type: T }>[] } = {
+  incident_red_flag: (['call_now', 'call_today', undefined] as const).map((tier) => ({ type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: day(1), flaggedIncidentCount: 1, windowDays: 14, ...(tier ? { tier, tierIso: day(1), tierReadIso: day(1) } : {}) })),
+  intake_decline: (['dog', 'cat'] as const).flatMap((species) => (['consecutive_low', 'refused_normal_food', 'refused_then_vomited'] as const).map((trigger) => ({
+    type: 'intake_decline' as const, priorityClass: 'safety' as const, trigger, species, baselineScore: 3.6, recentScore: 1.5, daysBelowBaseline: 1, refusedFoodLabel: trigger === 'refused_normal_food' ? 'salmon' : null,
+    ratedMealsConsidered: 12, lastFullMealIso: day(1), lastGoodMealIso: new Date(START - 5 * HOUR).toISOString(), noGoodMeal24h: false,
+    ...(trigger === 'refused_then_vomited' ? { refusedThenVomited: { episodeCount: 2, dayCount: 2, firstIso: day(4), firstLocalDay: '2026-12-25', windowMinutes: 60 } } : {}),
+  }))),
+  symptom_worsening: (['firm', 'standard', 'soft'] as const).map((tier) => ({ type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'diarrhea', currentCount: 5, priorCount: 2, currentDays: 4, priorDays: 2, trigger: 'more_episodes', tier, windowDays: 7 })),
+  symptom_burden: (['today', 'soon'] as const).map((tier) => ({ type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true, tier, windowDays: 7, ...assoc })),
+  weight_loss: (['firm', 'soft'] as const).map((tier) => ({ type: 'weight_loss', priorityClass: 'safety', tier, basis: 'confirmed_levels', high: kg(4.4, true), low: kg(3.7, true), mixedInstruments: false, planned: false, juvenile: false, windowDays: 365, latest: kg(3.7, true), highBefore: kg(4.4, true), latestDay: '2026-12-26', highBeforeDay: '2026-09-30', ...assoc })),
+  symptom_chronicity: (['firm', 'standard'] as const).map((tier) => ({ type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', episodeCount: 14, spanDays: 40, activeWeeks: 6, episodeWeeks: 6, symptomDays: 12, daysSinceLastEpisode: 1, firstOnsetIso: day(41), tier, windowDays: 56, ...assoc })),
+}
+type Entry = { text: unknown; finding: Row }
+const entry = (f: Finding): Entry => ({ text: templateForFinding(f, NAME), finding: { ...f } })
+const CALM: Entry[] = [...Object.values(INSIGHTS).map(entry), ...(['firm', 'standard'] as const).map((tier) => {
+  const marker: StoodDownMarker = { type: 'stood_down', priorityClass: 'insight', symptomType: 'vomit', recencyDays: 14, tier, lastEpisodeIso: day(15), stoodDownAt: day(1), formerRank: 0, associationalOnly: true }
+  return { text: templateStoodDown(marker, NAME), finding: { ...marker } }
+})]
+/** Every warning, and the two kinds that carry a care state in every one of them, in the engine's words. */
+const LOUD: Entry[] = Object.values(WARNINGS).flat().map(entry)
+const inCare = (e: Entry, what: string): Entry[] => {
+  const state = (care: Row, text: unknown = e.text): Entry => ({ text, finding: { ...e.finding, careState: { ackId: null, lapsed: [], text: null, ...care } } })
+  const bookings = [false, true].map((passed) => state({ state: 'visit_booked', bookedVisit: { ...JAN_4, passed } }, sayBooked(what, passed)))
+  if (e.finding.type !== 'symptom_chronicity') return e.finding.type === 'weight_loss' ? bookings : [state({ state: 'raised' }), state({ state: 'with_vet' }, `${NAME}'s ${what}, your vet knows. You said on Dec 20 ${NAME}'s vet knows.`)]
+  return [
+    ...bookings, state({ state: 'raised' }), state({ state: 'raised_again' }, `Back because the ${what} is coming more often. ${e.text}`),
+    state({ state: 'with_vet' }, `${NAME}'s ${what}, your vet knows. Since Dec 20, 9 days.`), state({ state: 'recheck_booked' }, `${NAME}'s ${what}, your vet knows. Recheck booked for Jan 4.`),
+  ]
+}
+const WORD: Row = { symptom_chronicity: 'vomiting', symptom_worsening: 'loose stool', weight_loss: 'weight' }
+const CARED: Entry[] = LOUD.filter((e) => String(e.finding.type) in WORD).flatMap((e) => inCare(e, String(WORD[String(e.finding.type)])))
+const read = (findings: unknown[], nowMs = START) => {
+  const raw = mapEngineFindings([{ findings }])!
+  return { lead: leadingSafetyText(raw, NAME, nowMs), cards: findingsAt(raw, NAME, nowMs) }
+}
+
+Deno.test('CUL-3543 — a warning’s own fields are the engine’s own, and no insight or marker has one', () => {
+  // A field added to a warning, or given to an insight, fails the type check here until the list agrees.
+  type Own = Exclude<KeysOf<Of<'safety'>>, KeysOf<Of<'insight'>> | keyof StoodDownMarker>
+  const OWN: Record<Own, true> = {
+    incidentType: true, flags: true, mostRecentFlaggedIso: true, flaggedIncidentCount: true, tierIso: true, laterCallTodayIso: true, tierReadIso: true, callTodaySaidIso: true, callOnly: true,
+    mostRecentFlaggedLocalDay: true, tierLocalDay: true, laterCallTodayLocalDay: true, trigger: true, species: true, baselineScore: true, recentScore: true, daysBelowBaseline: true, refusedFoodLabel: true,
+    ratedMealsConsidered: true, lastFullMealIso: true, refusedThenVomited: true, sustainedRefusal: true, allRefused: true, lastGoodMealIso: true, noGoodMeal24h: true, currentDays: true, priorDays: true,
+    count: true, days: true, runDays: true, daysSinceRunEnd: true, countArm: true, persistenceArm: true, basis: true, high: true, low: true, mixedInstruments: true, since: true, planned: true, juvenile: true,
+    spanDays: true, activeWeeks: true, episodeWeeks: true, symptomDays: true, daysSinceLastEpisode: true, firstOnsetIso: true, coughVomitAdjacent: true, compare: true,
+  }
+  const STAMPED = ['careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso']
+  assert.deepEqual([...WARNING_ONLY_FIELDS].sort(), [...Object.keys(OWN), ...STAMPED].sort())
+})
+
+Deno.test('CUL-3543 — every card the engine writes reads as it was saved, and no insight is raised', () => {
+  assert.ok(CALM.length === INSIGHT_TYPES.size + 1 && LOUD.length === 18 && CARED.length === 22)
+  for (const calm of CALM) {
+    assert.equal(read([calm]).lead, null, String(calm.finding.type))
+    for (const loud of [...LOUD, ...CARED]) {
+      const { lead, cards } = read([calm, loud])
+      assert.equal(lead, loud.text)
+      assert.equal((cards[0].payload as Row).text, loud.text)
+      assert.deepEqual(cards[1], { type: calm.finding.type, priorityClass: 'insight', payload: { text: calm.text, ...calm.finding } })
+    }
+  }
+})
+
+Deno.test('CUL-3543 — no warning left with a field of its own is silent under any insight’s name', () => {
+  for (const e of [...LOUD, ...CARED]) for (const type of INSIGHT_TYPES) {
+    for (const key of Object.keys(e.finding).filter((k) => WARNING_ONLY_FIELDS.has(k))) for (const text of [e.text, '', null]) {
+      const { lead, cards } = read([{ text, finding: { type, priorityClass: 'insight', [key]: e.finding[key] } }])
+      assert.ok(lead, `${e.finding.type}.${key} as ${type}`)
+      assert.equal(cards[0].priorityClass, 'safety')
+    }
+  }
+})
+
+Deno.test('CUL-3543 — beside a wordless warning no quiet sentence leads, whatever became of its state or its name', () => {
+  const quiet = CARED.filter((e) => ['visit_booked', 'with_vet', 'recheck_booked'].includes((e.finding.careState as Row).state as string))
+  assert.ok(quiet.length === 15)
+  for (const e of quiet) for (const wordless of LOUD) {
+    const { careState: _c, ...bare } = e.finding
+    for (const finding of [e.finding, bare, { ...e.finding, type: 'stood_down' }, { ...bare, type: undefined }]) for (const flip of [false, true]) {
+      const pair = [{ text: e.text, finding }, { text: '', finding: wordless.finding }]
+      const { lead } = read(flip ? pair.reverse() : pair)
+      assert.notEqual(lead, null)
+      assert.ok(!lead!.startsWith(String(e.text)), `${lead} beside a wordless ${wordless.finding.type}`)
+    }
+  }
+})
+
+Deno.test('CUL-3543 — an intake card stripped to its words is never softer than the generic line, and calls only if it did', () => {
+  for (const e of LOUD.filter((x) => x.finding.type === 'intake_decline')) for (const finding of [undefined, {}, { priorityClass: 'safety' }, { type: 'zzz', priorityClass: 'insight' }]) {
+    assert.equal(read([{ text: e.text, finding }]).lead, GENERIC)
+  }
 })
 
 Deno.test('CUL-3527 — no field handed to the model is softer than the sentence beside it', () => {
@@ -214,7 +374,7 @@ for (const row of TABLE) {
       assert.equal(hasFindings, row.types.length > 0)
       if (row.lead !== null) {
         assert.equal(findings[0].priorityClass, 'safety')
-        assert.equal(findings[0].payload.text, row.lead)
+        assert.equal(findings[0].payload.text, row.first ?? row.lead)
       }
       for (const f of findings.filter((x) => x.priorityClass === 'safety')) if ('priorityClass' in f.payload) assert.equal(f.payload.priorityClass, 'safety')
     }
@@ -240,7 +400,7 @@ for (const row of TABLE) {
 }
 
 Deno.test('CUL-3521 — a care state that did not hold is never told to the model, and one that held is', () => {
-  const state = (c: { text: unknown; finding: Row }) => {
+  const state = (c: { text: unknown; finding: Row | undefined }) => {
     const raw = mapEngineFindings([{ findings: [c] }])
     const r = dispatchTool('engine_findings', {}, { engineFindingsRaw: raw, petName: NAME, nowMs: START } as AskDataContext).result as ReturnType<typeof handed>
     return r.findings[0].payload.careState

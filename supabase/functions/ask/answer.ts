@@ -1622,7 +1622,10 @@ export function leadingSafetyText(
   const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
   // A card known to be a warning is spoken for by its own kind, never by words that may not be one's.
   const asking = top.filter((f) => f.owes === owes)
-  const worded = (asking.some((f) => f.sure) ? asking.filter((f) => f.sure) : asking).find((f) => f.text !== '')
+  // Nor does a quiet card speak for one that asks and has no words (CUL-3543): "a vet visit is booked"
+  // would be all the owner reads of it.
+  const lostWords = top[0].urgency !== WARNING_URGENCY.vetKnows && asking.some((f) => f.text === '')
+  const worded = (asking.some((f) => f.sure) ? asking.filter((f) => f.sure) : asking).find((f) => f.text !== '' && !(lostWords && f.quiet))
   return sentenceOf(worded ?? { text: '', said: false }, owes, petName)
 }
 
@@ -1639,6 +1642,8 @@ interface SafetyCardAt extends WarningFields {
   said: boolean
   /** Its type or its class says it is a warning, so its words are a warning's. */
   sure: boolean
+  /** Its words say the vet has it or a visit is booked, and do not call. */
+  quiet: boolean
 }
 
 /** The tiers that are a call. No other card carries one of these words. */
@@ -1652,6 +1657,44 @@ export const INSIGHT_TYPES: ReadonlySet<string> = new Set([
   'food_symptom_correlation', 'reflection', 'weight_recheck', 'postprandial_timing', 'empty_stomach_timing', 'timing_story',
   'trial_response', 'gap_shortening', 'timeofday_clustering', 'stood_down',
 ])
+/** Every field a warning has and no insight or stand-down marker does. One left on an entry saved as an
+ *  insight means it was a warning (CUL-3543). Held to the engine's own types by savedWarnings.test.ts. */
+export const WARNING_ONLY_FIELDS: ReadonlySet<string> = new Set([
+  // the photo flag
+  'incidentType', 'flags', 'mostRecentFlaggedIso', 'flaggedIncidentCount', 'tierIso', 'laterCallTodayIso', 'tierReadIso',
+  'callTodaySaidIso', 'callOnly', 'mostRecentFlaggedLocalDay', 'tierLocalDay', 'laterCallTodayLocalDay',
+  // intake
+  'trigger', 'species', 'baselineScore', 'recentScore', 'daysBelowBaseline', 'refusedFoodLabel', 'ratedMealsConsidered',
+  'lastFullMealIso', 'refusedThenVomited', 'sustainedRefusal', 'allRefused', 'lastGoodMealIso', 'noGoodMeal24h',
+  // coming more often, and several days close together
+  'currentDays', 'priorDays', 'count', 'days', 'runDays', 'daysSinceRunEnd', 'countArm', 'persistenceArm',
+  // weight
+  'basis', 'high', 'low', 'mixedInstruments', 'since', 'planned', 'juvenile',
+  // ongoing
+  'spanDays', 'activeWeeks', 'episodeWeeks', 'symptomDays', 'daysSinceLastEpisode', 'firstOnsetIso', 'coughVomitAdjacent', 'compare',
+  // what the pipeline stamps on a warning after detection
+  'careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso',
+])
+/** The tiers of a warning that is not a call. An insight's are 'early' and 'established'. */
+const WARNING_TIERS: readonly unknown[] = ['soft', 'standard', 'firm', 'soon']
+
+/** Whether an entry under an insight's name is one, or a warning that lost its name. */
+function isInsight(type: string, payload: WarningFields, saved: string): boolean {
+  if (!INSIGHT_TYPES.has(type) || Object.keys(payload).some((k) => WARNING_ONLY_FIELDS.has(k))) return false
+  // The marker carries a warning's tier, so its words are what tell it from one.
+  return type === 'stood_down' ? MARKER_WORDS_RE.test(saved) : !WARNING_TIERS.includes(payload.tier)
+}
+
+/** The care states whose sentence asks for nothing, and those sentences' own words (`careState.ts`,
+ *  generate-signal), for a card that kept the words and lost the state. */
+const QUIET_STATES: readonly unknown[] = ['visit_booked', 'with_vet', 'recheck_booked']
+const QUIET_WORDS_RE = /\byour vet knows\b|\bvisit is booked\b|\bvisit has passed\b|\brecheck booked\b/i
+/** Words about eating. The engine words such a card softly only while a cat's 24 hours have not run
+ *  out, so with the meal time gone they cannot be repeated as they stand (CUL-3543). */
+const EATING_WORDS_RE = /\b(?:ate|eat\w*|refus\w*|turn\w* down|meals?|food|appetite|bowl)\b/i
+/** An ask at least as loud as the generic line's, which is then kept. */
+const FIRM_ASK_RE = /\b(?:call|book)/i
+
 /** The stand-down marker's own words (`templateStoodDown`): what was NOT logged, never a warning's. */
 const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i
 
@@ -1674,7 +1717,7 @@ const isFutureMeal = (v: unknown, nowMs: number): boolean => typeof v === 'strin
  *  and nothing after it decides again whether an entry is a warning, how loud it is or what it says.
  *
  *  The engine always writes a class, so an entry is left out only when it says `insight`, under a name
- *  the engine gives one, and nothing else in it is a warning's. A call in its words or its tier is a call whatever the other fields say,
+ *  the engine gives one, and nothing else in it is a warning's (`isInsight`). A call in its words or its tier is a call whatever the other fields say,
  *  "now" included, and even over a care state that would quiet it. */
 function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): SafetyCardAt[] {
   const cards = (raw ?? []).flatMap((f): SafetyCardAt[] => {
@@ -1687,11 +1730,13 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const saved = typeof payload.text === 'string' ? payload.text : ''
     const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')
     const savedCalls = CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))
-    if (insight && INSIGHT_TYPES.has(type) && !tierCalls && !savedCalls) return []
+    if (insight && isInsight(type, payload, saved) && !tierCalls && !savedCalls) return []
     // With neither a class nor a known type, words that never mention a vet may not be a warning's
     // ("eats salmon most"), and the marker's words say what was NOT logged: the generic line stands in.
     const sure = known || f?.priorityClass === 'safety'
-    const trusted = known || savedCalls || (!MARKER_WORDS_RE.test(saved) && (sure || /\bvet\b/i.test(saved)))
+    // Nor are soft words about eating, once nothing says whose meals or when: they may have been a call by now.
+    const stale = EATING_WORDS_RE.test(saved) && !FIRM_ASK_RE.test(saved)
+    const trusted = known || savedCalls || (!MARKER_WORDS_RE.test(saved) && !stale && (sure || /\bvet\b/i.test(saved)))
     const text = intakeSentenceAt(finding, petName, trusted ? saved : '', nowMs).trim()
     const says = (ask: string) => text.toLowerCase().includes(ask)
     const saysCall = CALL_ASKS.some(says)
@@ -1702,7 +1747,9 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const lostTier = type === 'incident_red_flag' && payload.tier != null && !tierCalls && !saysCall
     const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
-    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure }]
+    const care = payload as { careState?: { state?: unknown } | null }
+    const quiet = !saysCall && (QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text))
+    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, quiet }]
   })
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
   // of the cards the engine writes only a red flag says now, and it is the first kind already.

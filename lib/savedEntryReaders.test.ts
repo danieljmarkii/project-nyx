@@ -11,6 +11,7 @@
 jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { EMPTY_CARE_RECORD } from '../supabase/functions/generate-signal/careState';
+import { templateStoodDown, type StoodDownMarker } from '../supabase/functions/generate-signal/standDown';
 import { runSignalPipeline, templatePayload } from '../supabase/functions/generate-signal/pipeline';
 import { warningUrgency } from './signalCopy';
 import { readEntries } from './signalEntry';
@@ -38,20 +39,22 @@ const HEALTHY: Record<string, Row> = {
 /** Every field the rebuild reads off a card that has it: lost, then odd four ways, one at a time. */
 const FIELDS = ['type', 'priorityClass', 'tier', 'symptomType', 'incidentType', 'flags', 'trigger', 'species', 'callOnly', 'carriedFrom', 'currentCount', 'priorCount', 'noGoodMeal24h', 'lastGoodMealIso'];
 const ODD: unknown[] = [undefined, null, 'zz', 7, {}];
+// A stand-down is known by its words (CUL-3543), so its row carries the engine's.
+const wordsOf = (name: string): string => (name === 'stoodDown' ? templateStoodDown(HEALTHY.stoodDown as unknown as StoodDownMarker, 'Rex') : 'Saved words.');
 const lists: [string, unknown][] = [
   ...[null, undefined, 'zz', 7, {}].map((v): [string, unknown] => [`the list is ${JSON.stringify(v)}`, v]),
   ...[null, 'zz', 7, {}, { rank: 0, text: 'x' }, { rank: 0, text: 'x', finding: null }, { rank: 0, text: 'x', finding: 'zz' }].map((v): [string, unknown] => [`the entry is ${JSON.stringify(v)}`, [v]]),
   ...Object.entries(HEALTHY).flatMap(([name, f]) => [
-    [name, [{ rank: 0, text: 'Saved words.', finding: f }]] as [string, unknown],
+    [name, [{ rank: 0, text: wordsOf(name), finding: f }]] as [string, unknown],
     ...FIELDS.filter((field) => field in f || field === 'carriedFrom').flatMap((field) => ODD.map((v): [string, unknown] => {
       const { [field]: _lost, ...rest } = f;
-      return [`${name}, ${field} ${v === undefined ? 'lost' : JSON.stringify(v)}`, [{ rank: 0, text: 'Saved words.', finding: v === undefined ? rest : { ...rest, [field]: v } }]];
+      return [`${name}, ${field} ${v === undefined ? 'lost' : JSON.stringify(v)}`, [{ rank: 0, text: wordsOf(name), finding: v === undefined ? rest : { ...rest, [field]: v } }]];
     })),
-    [`${name}, stored as an insight`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'insight' } }]] as [string, unknown],
-    ...[{ tier: 'call_now' }, { tier: 'today' }, { noGoodMeal24h: true }, { incidentType: 'vomit' }].map((over): [string, unknown] => [`${name}, as an insight with ${JSON.stringify(over)}`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'insight', ...over } }]]),
+    [`${name}, stored as an insight`, [{ rank: 0, text: wordsOf(name), finding: { ...f, priorityClass: 'insight' } }]] as [string, unknown],
+    ...[{ tier: 'call_now' }, { tier: 'today' }, { noGoodMeal24h: true }, { incidentType: 'vomit' }].map((over): [string, unknown] => [`${name}, as an insight with ${JSON.stringify(over)}`, [{ rank: 0, text: wordsOf(name), finding: { ...f, priorityClass: 'insight', ...over } }]]),
     ...[undefined, null, '', 7, {}].map((text): [string, unknown] => [`${name}, its sentence ${text === undefined ? 'lost' : JSON.stringify(text)}`, [{ rank: 0, ...(text === undefined ? {} : { text }), finding: f }]]),
     [`${name}, saying a call, as an insight`, [{ rank: 0, text: 'Call your vet today.', finding: { ...f, priorityClass: 'insight' } }]] as [string, unknown],
-    [`${name}, stored as a warning`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'safety' } }]] as [string, unknown],
+    [`${name}, stored as a warning`, [{ rank: 0, text: wordsOf(name), finding: { ...f, priorityClass: 'safety' } }]] as [string, unknown],
   ]),
 ];
 
