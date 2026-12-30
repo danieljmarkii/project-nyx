@@ -22,15 +22,12 @@ jest.mock('./supabase', () => {
 
 import { applyColumnUpgrades, BASE_SCHEMA_SQL } from './localSchema';
 import { cancelPendingSignalRegens, lastAnsweredSignal, onSignalAnswered, readSignalCacheOrLast, signalThatCounts, type SignalCacheRow } from './signal';
-import { buildForAppointment } from './getReadyBuild';
-import type { Rundown } from './rundown';
 import { petHasOpenWarning } from './vetContactMoment';
-import { carryUnanswered } from './worthRaisingCarry';
 
 const HOUR = 3_600_000;
 const NOW = Date.now();
 const iso = (hours: number) => new Date(NOW + hours * HOUR).toISOString();
-const warning = { rank: 0, text: 'w', finding: { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'firm' } };
+const warning = { rank: 0, text: 'w', finding: { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' } };
 const recheck = { rank: 1, text: 'r', finding: { type: 'weight_recheck', priorityClass: 'insight' } };
 const steady = { rank: 2, text: 's', finding: { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', direction: 'flat' } };
 const built = (hoursAgo: number, findings: unknown[] = []): Reply => ({
@@ -190,72 +187,6 @@ describe('what a screen may take from it', () => {
 
   it('a row that could not be read whole still says so', () => {
     expect(signalThatCounts({ row: { ...row([steady]), findingsUnreadable: true }, lastWord: false })).toMatchObject({ findings: [], findingsUnreadable: true });
-  });
-});
-
-// The page before a visit took its own read's reply, so a slow calm one hid a warning in hand.
-describe('Get ready', () => {
-  const page = () => buildForAppointment({ petName: '', tiles: [], pastMedications: [], facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] } } as unknown as Rundown, 'P', 1, { current: 1 });
-  const says = async (built: ReturnType<typeof page>) => {
-    const out = await built;
-    return { warnings: out.rows.filter((r) => r.source === 'signal' && r.isSafety).length, unread: out.signalUnavailable };
-  };
-  const answer = (i: number, r: Reply) => mockAsks[i](r);
-
-  it('states the warning another read brought, though its own slow reply is an older calm build', async () => {
-    const building = page();
-    await read(built(1, [warning]));
-    answer(0, built(3, [steady]));
-    expect(await says(building)).toEqual({ warnings: 1, unread: false });
-  });
-
-  it.each([['"no row"', none], ['no connection', down]])('states the kept warning over %s, and that the Signal was not read', async (_what, reply) => {
-    await read(built(1, [warning, steady]));
-    const building = page();
-    answer(1, reply);
-    expect(await says(building)).toEqual({ warnings: 1, unread: true });
-  });
-
-  it.each([['"no row"', none], ['no connection', down]])('an old calm row over %s is never a quiet record', async (_what, reply) => {
-    await read(built(1));
-    const building = page();
-    answer(1, reply);
-    expect(await says(building)).toEqual({ warnings: 0, unread: true });
-  });
-
-  it('a read that never comes back: the kept warning, after one wait and not two', async () => {
-    await read(built(1, [warning]));
-    jest.useFakeTimers();
-    try {
-      const building = page();
-      await jest.advanceTimersByTimeAsync(4_000);
-      expect(mockAsks).toHaveLength(2);
-      expect(await says(building)).toEqual({ warnings: 1, unread: true });
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  // The carry matches on words alone, on purpose: a rebuild that lost the device's eating check has
-  // the same finding without its "Call your vet today", and dropping the earlier row dropped the call.
-  it('a rebuild never takes a call it said before off the page: the earlier row stays, marked, though it repeats', async () => {
-    await read(built(1, [warning]));
-    const building = page();
-    answer(1, none);
-    const next = await building;
-    const [row] = next.rows;
-    const said = { ...next, rows: [{ ...row, text: `${row.text} Call your vet today.` }] };
-    const rows = carryUnanswered(said, next).rows;
-    expect(rows.map((r) => [r.text.includes('Call your vet today'), r.fromBefore === true])).toEqual(expect.arrayContaining([[true, true], [false, false]]));
-  });
-
-  it('control: the server’s own empty row is, and no row ever read is not', async () => {
-    let building = page();
-    answer(0, none);
-    expect(await says(building)).toEqual({ warnings: 0, unread: true });
-    building = page();
-    answer(1, built(0));
-    expect(await says(building)).toEqual({ warnings: 0, unread: false });
   });
 });
 

@@ -13,7 +13,7 @@ import {
   type TrialPredicateFacts,
 } from './dietTrialFacts';
 import { isAnimalNotEating, resolveTrialStrip, trialResponseSoFarLine } from './dietTrialCard';
-import { lastAnsweredSignal, readSignalCacheOrLast, signalThatCounts, type SignalInHand } from './signal';
+import { readSignalCache } from './signal';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
 import { symptomWord, withIntakeSentencesAt } from './signalCopy';
@@ -27,7 +27,7 @@ import { toLocalDayKey } from './utils';
 // (`app/rundown.tsx`) and the one page's Booked face (`hooks/useBookedVisit.ts`) both call
 // this, so the rows an owner reads before a visit are the same rows wherever she reads them.
 // Moved here from `app/rundown.tsx` unchanged; that file's header keeps the account of why
-// it reads the Signal's cache directly and never `useSignal()` (AC 4: zero model calls).
+// it reads `readSignalCache` directly and never `useSignal()` (AC 4: zero model calls).
 
 /**
  * How long Get ready waits on the Signal cache before drawing the page without it (F7).
@@ -69,28 +69,6 @@ function answeredWithin<T>(read: Promise<T | null>, ms: number): Promise<T | nul
 }
 
 /**
- * The Signal as this page may state it, or null when nobody here has read one.
- *
- * Null, never `[]`: "no row" with nothing kept means the engine has not run for this pet, not that
- * it found nothing, and an owner reads an empty list as a quiet record. A row the engine wrote with
- * nothing in it is `[]`, the quiet page. A kept row that is not the server's last word gives its
- * warnings, and the page still says the Signal was not read in full (CUL-3528).
- */
-function signalForVisit(inHand: SignalInHand, answered: boolean) {
-  const row = signalThatCounts(inHand);
-  if (row === null) return null;
-  return {
-    findings: row.findings,
-    unreadable: row.findingsUnreadable === true || !inHand.lastWord,
-    // Half the trial anchor (CUL-1364).
-    generatedAt: row.generatedAt,
-    engineFlags: row.engineFlags ?? null,
-    /** False when the read never came back: nothing after it waits on the same network. */
-    answered,
-  };
-}
-
-/**
  * Worth raising, for this appointment's pet.
  *
  * The Signal cache is read here and its FAILURE is kept distinct from its emptiness
@@ -112,9 +90,27 @@ export async function buildForAppointment(
   // One clock for every read and the build, so the two trial reads bound the same window.
   const nowMs = Date.now();
   const [signalRow, trialInput, recheckRead, petDeclines] = await Promise.all([
-    // A read that failed, or has done neither by the bound (F7), leaves what this phone last read.
-    answeredWithin(readSignalCacheOrLast(subjectId), SIGNAL_CACHE_WAIT_MS).then((read) =>
-      signalForVisit(read ?? { row: lastAnsweredSignal(subjectId)?.row ?? null, lastWord: false }, read !== null),
+    answeredWithin(
+      readSignalCache(subjectId)
+        // `row ? row.findings : null` — NOT `row?.findings ?? []`, and the difference is
+        // the whole point of the two states.
+        //
+        // `readSignalCache` returns null when there is NO CACHE ROW, and it gets there
+        // without throwing: PostgREST's `maybeSingle()` answers zero rows with
+        // `{data: null, error: null}`. So the `?? []` form turned "the engine has never
+        // run for this pet" into "the engine found nothing" — `signalUnavailable` false,
+        // no gap line, and the quiet-record treatment on a record nobody has looked at.
+        // Reachable on a new pet booking a first appointment, and on any pet whose regens
+        // have never succeeded. Absence of a computed finding is not absence of a finding.
+        //
+        // `row.findings` is already `[]` when the engine ran and found nothing, so the
+        // genuinely-quiet record still renders mock B1b. The row's `generated_at` rides with
+        // them: it is half the trial anchor (CUL-1364).
+        .then((row) => (row ? { findings: row.findings, unreadable: row.findingsUnreadable === true, generatedAt: row.generatedAt, engineFlags: row.engineFlags ?? null } : null))
+        // A throw is the other unreadable case (offline, or a failed request).
+        .catch(() => null),
+      // And a read that has done neither by the bound is the third (F7).
+      SIGNAL_CACHE_WAIT_MS,
     ),
     pet
       ? loadDietTrialFacts({
@@ -243,7 +239,7 @@ export async function buildForAppointment(
   // Bounded like the cache read (F7): the screen's loader reads the network again, and a stall
   // there costs the rows their composed sentence (each quotes its cached one), never the page.
   const screenSentences =
-    (findings && signalRow?.answered ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
+    (findings ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
     new Map<string, string>();
   if (loadIdRef.current !== myId) {
     return { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
