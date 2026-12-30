@@ -168,6 +168,21 @@ describe('the trial read, and what its refusal comes from did not', () => {
     expect(new Set(out.rows.map((r) => r.id)).size).toBe(out.rows.length);
   });
 
+  // Adversarial pass 2: the comparison goes, never the count that was read.
+  it('9 vomits in 10 days against 10 in the 49 before: the count stays, without the comparison', async () => {
+    seed('all');
+    mockDb.events = [
+      ...mockEvents.filter((e) => e.occurred_at < new Date(2026, 6, 3).toISOString() || e.event_type === 'meal'),
+      ...Array.from({ length: 9 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, 4 + i, 9).toISOString() })),
+    ];
+    (readSignalCache as jest.Mock).mockResolvedValue(null);
+    expect(said(await build())).toContain('Vomiting: 9 in the trial\'s 10 days · 10 in the 49 days before');
+    mockDb.fails = ['FROM meals m'];
+    const out = said(await build());
+    expect(out).toContain('"Vomiting: 9 in the trial\'s 10 days."');
+    expect(out).not.toContain('before');
+  });
+
   it('a rise in vomiting is still raised', async () => {
     seed('refused');
     (readSignalCache as jest.Mock).mockResolvedValue({

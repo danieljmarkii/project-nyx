@@ -455,7 +455,7 @@ export async function loadDietTrialFacts(args: {
   /** CUL-1297 — when true, a failed TRIAL-ROW read rejects instead of resolving to the
    *  trial-less base input. The base input is the card's state 0 ("no trial"), so without
    *  this a caller cannot tell "no trial" from "couldn't read". Opt-in: `useDietTrial` passes
-   *  it and maps the rejection to its `unreadable` status, and Get ready passes it and names
+   *  it (as do the widget and the Signal screen) and maps the rejection to its `unreadable` status, and Get ready passes it and names
    *  the gap (CUL-3545). */
   rethrowUnreadable?: boolean;
 }): Promise<LoadedTrialInput> {
@@ -525,7 +525,7 @@ export async function loadDietTrialFacts(args: {
   const standingNote = noteRead === 'unread' ? null : noteRead;
   const trialResponse = countsRead === 'unread' ? null : countsRead;
   // B-598 — the pause disclosure is derivable from the flag ALONE, so it must
-  // survive the two paths where `readStandingNote` returns null with the arm still
+  // survive the two paths where the note is null with the arm still
   // dark: an independent protein-context read failure, and the ctx===null path where
   // `trialDietNote` is never called. When the note lane DID speak it already carries
   // the pause (or a higher-precedence contamination finding), so this only fills a

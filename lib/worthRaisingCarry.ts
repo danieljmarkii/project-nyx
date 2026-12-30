@@ -48,9 +48,9 @@ function flagLines(row: WorthRaisingRow): string[] {
  * Whether the trial's earlier safety row stays past a trial that could not be read (CUL-3545).
  *
  * The row's `text` is only the trial's title, which a row read today without its facts prints
- * too, so "already said" is asked of its safety LINES, never of the title. A row about another
- * trial goes: that the trial changed is something the read did answer. So does one beside a row
- * whose safety lines were all read, when the unread part was another of its lines.
+ * too, so "already said" is asked of its safety LINES, never of the title. Beside a row read
+ * today about another trial it goes: that the trial changed is something the read did answer. It
+ * goes too beside a row whose safety lines were all read, when only another of its lines was not.
  */
 function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
   if (!next.trialUnavailable) return false;

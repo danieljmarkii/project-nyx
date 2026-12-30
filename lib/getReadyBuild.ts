@@ -12,7 +12,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { isAnimalNotEating, resolveTrialStrip } from './dietTrialCard';
+import { isAnimalNotEating, resolveTrialStrip, trialResponseSoFarLine } from './dietTrialCard';
 import { readSignalCache } from './signal';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
@@ -201,10 +201,17 @@ export async function buildForAppointment(
   // beside "couldn't check how Mochi has been eating" (or beside the pet read's decline)
   // while the Signal's own falling pair was withheld (the adversarial pass, CUL-1972 #6).
   // The fall only: a rise or the trial-so-far count stays, as on Home.
+  // CUL-3545: with only the trial's own record unread, the comparison goes and the trial's COUNT
+  // stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
+  // in the 49 before is a rise in rate that a raw comparison calls a fall. A line already withheld
+  // (masking, the strip) stays withheld.
+  const mayFall = maskedScreen && maskedScreen.kind === 'trial' && maskedScreen.vomiting !== null && vomitLineMayReassure(counts);
   const trialScreen =
-    maskedScreen && maskedScreen.kind === 'trial' && (intakeUnavailable || trialUnread || intakeDecline.length > 0) && vomitLineMayReassure(counts)
+    mayFall && (intakeUnavailable || intakeDecline.length > 0)
       ? { ...maskedScreen, vomiting: null }
-      : maskedScreen;
+      : mayFall && trialUnread
+        ? { ...maskedScreen, vomiting: counts ? trialResponseSoFarLine(counts) : null }
+        : maskedScreen;
   // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
   // span touches (a trial pair, a falling reflection, a stood-down line) is dropped rather than
   // rewritten (the adversarial pass, findings 1 and 2). Dropping can only empty the list, never
