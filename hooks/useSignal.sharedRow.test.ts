@@ -798,3 +798,50 @@ describe('the banner about another pet follows it too', () => {
     expect(result.current).toBeNull();
   });
 });
+
+// CUL-3537 (PM ruling A): a pet whose saved Signal lost something says so, only when nothing can be worded.
+describe('the banner, over a Signal that lost something', () => {
+  const LINE = "Couldn't read everything in Mochi's Signal";
+  const three = () => usePetStore.setState({ pets: [PET_A, PET_B, PET_C], activePet: PET_A });
+
+  it('says so on a cold start, and stops when a whole row lands', async () => {
+    server[PET_B.id] = says(built(1, [null]));
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current).toMatchObject({ petId: PET_B.id, petName: 'Mochi', text: LINE });
+    await anotherScreenReads(PET_B.id, built(0, []));
+    expect(result.current).toBeNull();
+  });
+
+  it.each([['before', [PET_B, PET_C]], ['after', [PET_C, PET_B]]])('a warning that can be worded wins, the damaged pet %s it in the list', async (_where, others) => {
+    usePetStore.setState({ pets: [PET_A, ...others], activePet: PET_A });
+    server[PET_B.id] = says(built(1, [null]));
+    server[PET_C.id] = says(WARNED);
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current).toMatchObject({ petId: PET_C.id });
+    expect(result.current?.lead).toBeUndefined();
+    // Its warning resolved, the loss is said again.
+    await anotherScreenReads(PET_C.id, built(0, []));
+    expect(result.current?.text).toBe(LINE);
+  });
+
+  it('the same pet’s own warning wins over what it lost beside it', async () => {
+    server[PET_B.id] = says(built(1, [null, warning]));
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current?.text).toMatch(/^Mochi /);
+  });
+
+  it.each<[string, () => Promise<Reply>]>([['no row', says(null)], ['a read still out', hang], ['a read that failed', fails], ['a calm row', says(built(1, [steady]))]])('%s says nothing', async (_what, reply) => {
+    three();
+    server[PET_B.id] = reply;
+    server[PET_C.id] = reply;
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current).toBeNull();
+  });
+
+  it('never about the pet whose Home this is, nor an archived one', async () => {
+    server[PET_A.id] = says(built(1, [null]));
+    await anotherScreenReads(PET_C.id, built(1, [null]));
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current).toBeNull();
+  });
+});

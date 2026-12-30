@@ -50,8 +50,10 @@ const LOST: EntryRead = { entry: null, unreadable: true };
  * A warning that can still be said keeps its place: one lost field must not cost its ask. A photo's
  * flags that cannot be read become none, which the copy already says as "a possible red flag"
  * (`incidentFlagPhrase`), and a food label that is not text becomes no label. A tier that cannot be
- * read asks at its loudest, as a weight warning's does; a photo's keeps its shipped call today, since
- * "a read says call your vet now" is a fact this phone does not hold. `partly` when what was lost was
+ * read asks at its loudest, as a weight warning's does; a photo's comes off, which leaves the shipped
+ * "call your vet today", since "a read says call your vet now" is a fact this phone does not hold (PM
+ * ruling A, CUL-3537). Off, not left: a page that reads the entry again would find it damaged again and
+ * drop the warning, as Record did. `partly` when what was lost was
  * part of the claim, so the page also says it could not read everything.
  */
 function mended(finding: SignalFinding): { finding: SignalFinding; partly: boolean } {
@@ -62,8 +64,8 @@ function mended(finding: SignalFinding): { finding: SignalFinding; partly: boole
     const stored: unknown = finding.flags;
     const oddTier = tier != null && tier !== 'call_now' && tier !== 'call_today';
     const flags = Array.isArray(stored) ? finding.flags.filter((kind) => kind === 'blood' || kind === 'foreign_material') : [];
-    if (!Array.isArray(stored) || flags.length !== stored.length) return { finding: { ...finding, flags }, partly: true };
-    if (oddTier) return { finding, partly: true };
+    const lostFlags = !Array.isArray(stored) || flags.length !== stored.length;
+    if (lostFlags || oddTier) return { finding: { ...finding, ...(lostFlags ? { flags } : {}), ...(oddTier ? { tier: undefined } : {}) }, partly: true };
   }
   if (finding.type === 'intake_decline' && finding.refusedFoodLabel != null && typeof finding.refusedFoodLabel !== 'string') {
     return { finding: { ...(finding as IntakeDeclineFinding), refusedFoodLabel: null }, partly: false };
@@ -74,6 +76,8 @@ function mended(finding: SignalFinding): { finding: SignalFinding; partly: boole
 /** A week's two counts are drawn as they stand, and one that is no number takes the screen down. */
 const countsUnreadable = (finding: SignalFinding): boolean =>
   finding.type === 'reflection' && [finding.currentCount, finding.priorCount].some((n: unknown) => n != null && typeof n !== 'number');
+
+const hasPlace = (raw: unknown): boolean => Number.isFinite((raw as { rank?: unknown } | null | undefined)?.rank);
 
 /** Reading a reading changes nothing, and an entry with nothing wrong comes back as itself. */
 export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRead {
@@ -105,7 +109,7 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
 
     // A warning whose place is lost leads: it is never put under a calm card by where it sat. Only a
     // warning: a rise ranked with the insights would go above one.
-    const rank = typeof stored.rank === 'number' && Number.isFinite(stored.rank) ? stored.rank : finding.priorityClass === 'safety' ? -1 : index;
+    const rank = hasPlace(stored) ? (stored.rank as number) : finding.priorityClass === 'safety' ? -1 : index;
     // Without its sentence a warning is said from its own fields, in the words of Home's row.
     const text = typeof stored.text === 'string' ? stored.text : line === null ? '' : signalHomeLabel(line);
     if (text === '' && finding.type === 'stood_down') return LOST;
@@ -123,11 +127,16 @@ export interface EntriesRead {
 }
 
 /** A saved list. What was lost may have said the pet is not eating, and fewer vomits is no good
- *  news beside that (`isFallingVomitPair`), so it is withheld from a list that lost anything. */
+ *  news beside that (`isFallingVomitPair`), so it is withheld from a list that lost anything. A card
+ *  that lost its place keeps where it was stored, unless a warning comes after it there: then it goes
+ *  straight after the last warning (CUL-3537). */
 export function readEntries(raw: unknown, nowMs = Date.now()): EntriesRead {
   if (!Array.isArray(raw)) return { findings: [], unreadable: true };
   const reads = raw.map((entry, i) => readEntry(entry, i, nowMs));
   const unreadable = reads.some((r) => r.unreadable);
-  const findings = reads.flatMap((r) => (r.entry && !(unreadable && isFallingVomitPair(r.entry.finding)) ? [r.entry] : []));
+  const lastWarning = Math.max(...reads.map(({ entry }) => (entry?.finding.priorityClass === 'safety' ? entry.rank : -Infinity)));
+  const placed = (entry: CachedFinding, i: number): CachedFinding =>
+    hasPlace(raw[i]) || entry.finding.priorityClass === 'safety' || entry.rank > lastWarning ? entry : { ...entry, rank: lastWarning + 0.5 };
+  const findings = reads.flatMap((r, i) => (r.entry && !(unreadable && isFallingVomitPair(r.entry.finding)) ? [placed(r.entry, i)] : []));
   return { findings, unreadable };
 }

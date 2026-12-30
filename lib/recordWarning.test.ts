@@ -2,8 +2,9 @@
 // own row in `components/record/WarningStrip.test.tsx`.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
-import { gapWarnings, liveWarnings, warningDoor } from './recordWarning';
+import { gapWarnings, liveWarnings, warningDoor, warningWords } from './recordWarning';
 import type { CachedFinding, SignalFinding } from './signal';
+import { readEntries } from './signalEntry';
 
 const NOW = Date.parse('2026-12-28T18:00:00Z');
 const chronic = {
@@ -50,6 +51,13 @@ describe('which are said, and in what order', () => {
     const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
     expect(live(recheck)).toEqual({ said: [], unsaid: false });
     expect(live(recheck, weight, chronic)).toEqual({ said: [weight, chronic], unsaid: false });
+  });
+  it('a photo whose call could not be read is still said, as a call today and never now (CUL-3537)', () => {
+    const photo = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'stool', flags: ['blood'], tier: 'someday', mostRecentFlaggedIso: '2026-12-27T12:00:00Z', flaggedIncidentCount: 1, windowDays: 14 };
+    const { findings, unreadable } = readEntries(set(photo), NOW);
+    const { said, unsaid } = liveWarnings(findings, NOW);
+    expect([unreadable, unsaid, said.length]).toEqual([true, false, 1]);
+    expect(warningWords(said[0].finding, null, NOW)?.spoken).toMatch(/^Warning\. .*Possible blood in a stool photo\. Call your vet today\.$/);
   });
   it('a weight warning is said, with every other field missing too (CUL-1414)', () => {
     expect(live(weight)).toEqual({ said: [weight], unsaid: false });

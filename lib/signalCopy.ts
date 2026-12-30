@@ -2837,8 +2837,10 @@ export function selectCrossPetSafetyFinding<P extends { id: string }>(
 }
 
 export interface BannerCopy {
-  /** Full sentence — the a11y label. Always starts with the pet name. */
+  /** Full sentence — the a11y label. `lead + petName + rest`. */
   text: string;
+  /** What comes before the pet name; absent when the sentence opens with it, as every warning's does. */
+  lead?: string;
   /** The sentence with the leading pet name removed, so the name can render bold (mock A3). */
   rest: string;
   /** The same sentence with the owner's words (the pet name, a refused food's label) replaced
@@ -2866,6 +2868,14 @@ export function bannerCopy(
     // A stand-in only where the owner's word is: a blank label keeps the no-label sentence.
     screened: `${SCREEN_PET_NAME}${bannerRest(finding, food === null ? null : SCREEN_FOOD_LABEL, nowMs)}`,
   };
+}
+
+/** Another pet's saved Signal lost something that may have been a warning, and nothing it holds can be
+ *  said (PM ruling A, CUL-3537): the loss is the fact, never what was lost nor how soon to call. */
+export function bannerUnreadCopy(petName: string): BannerCopy {
+  const lead = "Couldn't read everything in ";
+  const rest = "'s Signal";
+  return { text: `${lead}${petName}${rest}`, lead, rest, screened: `${lead}${SCREEN_PET_NAME}${rest}` };
 }
 
 // The guardrail screen reads the APP's words, never the owner's. The pet name and a refused
