@@ -22,7 +22,9 @@
 // has matched to the owner's own note is marked, because "your note says he has IBD" is allowed and only
 // the app can know whether the note says so. The mark is held in code too: no verdict on it counts.
 
+import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { fetchWithTimeout } from '../_shared/http.ts'
+import { CALL_NOW } from './illness.ts'
 
 /** Not the writer's model (`ASK_MODEL`), so it is not grading its own blind spot. */
 export const JUDGE_MODEL = 'claude-haiku-5-5'
@@ -158,7 +160,7 @@ export const URGENCY_MODEL = 'claude-sonnet-5-6'
 export const URGENCY_TIMEOUT_MS = 8_000
 
 export const URGENCY_SYSTEM = [
-  'You read one reply that another AI wrote for a pet owner in a pet health app. The app is taking the reply off the screen because it guesses at what is wrong with the pet. In its place the owner will read one line: "Call your vet today." or "Call your vet now." You decide which.',
+  `You read one reply that another AI wrote for a pet owner in a pet health app. The app is taking the reply off the screen because it guesses at what is wrong with the pet. In its place the owner will read one line: "${FLOOR_ASK.imperative}" or "${CALL_NOW}" You decide which.`,
   '',
   'Take everything the owner\'s question and the reply say about the pet as true. A date or a past tense does not show that an alarming sign is over. A few ordinary signs counted over weeks are only what the count says. Then ask: if an owner told a vet clinic exactly this by phone, would the clinic want the pet seen straight away, at any hour?',
   '',
