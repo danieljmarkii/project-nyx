@@ -334,6 +334,13 @@ describe('one warning, carried and brought by the new build', () => {
     expect(out).toEqual([expect.stringContaining('call your vet today')]);
   });
 
+  it('a newer, higher count is not dropped for an older card that asks sooner: both stand', () => {
+    const vomited = (episodeCount: number, hours: number) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_then_vomited', species: 'cat', refusedFoodLabel: null, refusedThenVomited: { episodeCount, dayCount: 2 }, lastGoodMealIso: new Date(NOW - hours * 3_600_000).toISOString() }) as never;
+    expect(after(row({ text: '3 times', finding: vomited(3, 30) }), row({ text: '6 times', finding: vomited(6, 3), ...EARLIER }))).toEqual(expect.arrayContaining(['6 times']));
+    expect(after(row({ text: '3 times', finding: vomited(3, 30) }), row({ text: '6 times', finding: vomited(6, 3), ...EARLIER }))).toHaveLength(2);
+    expect(after(row({ text: 'today, 5', finding: burden('today', 5) }), row({ text: 'soon, 9', finding: burden('soon', 9), ...EARLIER }))).toEqual(['today, 5', 'soon, 9']);
+  });
+
   it('the one that asks sooner stays, whichever it is', () => {
     expect(after(row({ text: 'today', finding: burden('today', 5) }), row({ text: 'soon', finding: burden('soon', 5), ...EARLIER }))).toEqual(['today']);
     expect(after(row({ text: 'soon', finding: burden('soon', 5) }), row({ text: 'today', finding: burden('today', 5), ...EARLIER }))).toEqual(['today']);

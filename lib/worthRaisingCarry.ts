@@ -1,7 +1,8 @@
 import { findingIdentity } from './findingIdentity';
 import { carriesFloorAsk, placeSafetyRows, sameSavedDecline, type WorthRaising, type WorthRaisingRow } from './getReady';
-import { intakeSentenceAt, isStoodDown, stoodDownExpired, WARNING_URGENCY, warningUrgency } from './signalCopy';
+import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warningUrgency } from './signalCopy';
 import { withWarningsBeside } from './signalKept';
+import type { SignalFinding } from './signal';
 import { worthRaisingChangesAtMs } from './visitClock';
 
 // What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
@@ -119,26 +120,42 @@ function changesAt(
   return Math.min(mine, fromRows);
 }
 
+/** Every number a card holds, by its place in it. */
+const numbersOf = (card: object, at = ''): string[] =>
+  Object.entries(card).flatMap(([k, v]) => (typeof v === 'number' ? [`${at}${k}=${v}`] : v && typeof v === 'object' ? numbersOf(v as object, `${at}${k}.`) : []));
+
+/** Whether two cards about one warning hold the same counts. A refused food's sentence says none. */
+function sameCounts(a: SignalFinding, b: SignalFinding): boolean {
+  if (a.type === 'intake_decline' && a.trigger === 'refused_normal_food') return true;
+  return numbersOf(a).sort().join() === numbersOf(b).sort().join();
+}
+
+/** Whether `a` asks sooner than `b`, about one warning, over counts that are not `b`'s (CUL-3560). Then `b`
+ *  is not taken out for it: it may be the one that says how bad it has become. */
+export function soonerOverOtherCounts(a: SignalFinding, b: SignalFinding, nowMs?: number): boolean {
+  if (findingIdentity(a) !== findingIdentity(b) || sameCounts(a, b)) return false;
+  const later = warningUrgency(b, nowMs) - warningUrgency(a, nowMs);
+  return later > 0 || (later === 0 && a.type !== 'incident_red_flag' && safetyAskLevel(a, nowMs) > safetyAskLevel(b, nowMs));
+}
+
 /** Of an earlier Signal row and one the new answer prints about the same warning, which are said
  *  (CUL-3560): the one that asks for more, then says more, then is the new answer's. One saved card twice
  *  is the row the owner has already read, unless the new answer states it as current. Both where neither
- *  stands for the other (two photos, two foods refused), and where the earlier one alone carries a call the eating check
- *  added, over an older count: the call is never the one dropped. */
+ *  stands for the other (two photos, two foods refused), and where the earlier one asks sooner over other
+ *  counts, whoever made it ask: neither the call nor the newer count is the one dropped. */
 function saidOf(before: WorthRaisingRow, now: WorthRaisingRow, clock: CarryClock | undefined): { before: boolean; now: boolean } {
   const [b, n] = [before.finding, now.finding];
   if (!b || !n || findingIdentity(b) !== findingIdentity(n)) return { before: true, now: true };
   if (b.type === 'intake_decline' && n.type === 'intake_decline' && !sameSavedDecline(b, n)) return { before: true, now: true };
   const oneCard = JSON.stringify(b) === JSON.stringify(n);
   const [bCalls, nCalls] = [carriesFloorAsk(carried(before, clock).text), carriesFloorAsk(now.text)];
-  // A call the card makes on its own is weighed with the rest of it, below.
-  const ownCall = warningUrgency(b, clock?.nowMs) === WARNING_URGENCY.call;
-  if (bCalls && !nCalls && !ownCall) return { before: true, now: !oneCard };
+  if (bCalls && !nCalls) return { before: true, now: !oneCard && !sameCounts(b, n) };
   if (oneCard && now.fromBefore && bCalls === nCalls) return { before: true, now: false };
   try {
     const rowOf = (text: string, finding: typeof b) =>
       ({ signalText: null, isBuilding: false, coverage: [], generatedAt: null, expiresAt: '', findings: [{ rank: 0, text, finding }] });
     const left = withWarningsBeside(rowOf(now.text, n), rowOf(before.text, b), false, clock?.nowMs).findings;
-    return { before: left.some((c) => c.finding !== n), now: left.some((c) => c.finding === n) };
+    return { before: left.some((c) => c.finding !== n), now: left.some((c) => c.finding === n) || soonerOverOtherCounts(b, n, clock?.nowMs) };
   } catch (e) {
     console.warn('[Get ready] two rows about one warning could not be compared:', e);
     return { before: true, now: true };

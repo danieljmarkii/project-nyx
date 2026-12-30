@@ -71,6 +71,7 @@ describe('a damaged reply, beside the row every screen shares', () => {
   const ago = (h: number) => new Date(Date.now() - h * HOUR).toISOString();
   const burden = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: false, tier: 'soon', windowDays: 7 };
   const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'itch', episodeCount: 14, spanDays: 40, activeWeeks: 5, symptomDays: 12, daysSinceLastEpisode: 1, firstOnsetIso: ago(960), tier: 'standard', windowDays: 56 };
+  const vomitedAfter = (episodeCount: number, hours: number) => ({ type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_then_vomited', refusedFoodLabel: null, refusedThenVomited: { episodeCount, dayCount: 2 }, lastGoodMealIso: ago(hours) });
   const fall = { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 1, priorCount: 5, direction: 'improving', windowDays: 14 };
   const card = (text: string, finding: object, rank = 0) => ({ rank, text, finding });
   let replies: unknown[] = [];
@@ -407,6 +408,8 @@ describe('a damaged reply, beside the row every screen shares', () => {
     it.each([
       ['asks sooner', { ...burden, tier: 'today' }, { ...burden, count: 5 }, [['reply', EARLIER, true]]],
       ['turned down another food', { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', refusedFoodLabel: 'Salmon', lastGoodMealIso: ago(3) }, { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', refusedFoodLabel: 'Chicken', lastGoodMealIso: ago(3) }, [['later', FROM, false], ['reply', EARLIER, true]]],
+      ['asks sooner over an older count,', { ...burden, tier: 'today', count: 5 }, { ...burden, count: 9 }, [['later', FROM, false], ['reply', EARLIER, true]]],
+      ['calls by its clock over an older count,', vomitedAfter(3, 30), vomitedAfter(6, 3), [['later', FROM, false], [expect.any(String), EARLIER, true]]],
       ['turned down another food, and asks sooner,', { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_normal_food', refusedFoodLabel: 'Salmon', lastGoodMealIso: ago(30) }, { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_normal_food', refusedFoodLabel: 'Chicken', lastGoodMealIso: ago(3) }, [['later', FROM, false], [expect.stringContaining('call your vet today'), EARLIER, true]]],
       ['refused every meal, not a dip,', { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'consecutive_low', allRefused: true, lastGoodMealIso: ago(30) }, { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'consecutive_low', lastGoodMealIso: ago(3) }, [['later', FROM, false], ['reply', EARLIER, true]]],
     ])('the reply %s than the later Signal', async (_what, mine, theirs, said) => {

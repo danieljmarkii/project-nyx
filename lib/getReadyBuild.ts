@@ -6,7 +6,7 @@ import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
 import { withEveryKnownTrialWarning, withKnownTrialWarnings } from './trialWarningMemory';
-import { carryUnanswered, READ_EARLIER } from './worthRaisingCarry';
+import { carryUnanswered, READ_EARLIER, soonerOverOtherCounts } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
   loadDietTrialFacts,
@@ -139,7 +139,8 @@ function signalToDraw(reply: SignalCacheRow | null, petId: string, nowMs: number
     const current = reply !== null && held.lastWord;
     const base = current ? held.row : signalThatCounts({ row: held.row, lastWord: false }) ?? held.row;
     const { findings: met } = reply ? withWarningsBeside(base, reply, false, nowMs) : base;
-    const all = [...met, ...otherRefusals(base, met), ...(reply ? otherRefusals(reply, met) : [])];
+    const outdone = base.findings.filter((c) => !met.some((m) => m.finding === c.finding) && met.some((m) => soonerOverOtherCounts(m.finding, c.finding, nowMs)));
+    const all = [...met, ...outdone, ...otherRefusals(base, [...met, ...outdone]), ...(reply ? otherRefusals(reply, met) : [])];
     // A card with a `builtAt` was put there from another build, so it is not this one's word.
     const own = new Set(current ? base.findings.filter((c) => c.builtAt === undefined).map((c) => c.finding) : []);
     const mine = all.filter((c) => own.has(c.finding));
