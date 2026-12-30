@@ -42,12 +42,14 @@
 // (CUL-1600, ruling B: `rebuiltMarker`) and a run that skips the step stamps the prior marker on
 // its concern cards, but the replay cannot see the cough/vomit pair (it reads the lane as it
 // stands now) or an answer whose reference left the read; those hold only while a prior row
-// carries them. A re-raise from before the concern left the set and came back within one course
+// carries them. (The full run after a failed flag read is the exception: it does replay the pair,
+// CUL-3569.) A re-raise from before the concern left the set and came back within one course
 // is rebuilt too (louder). The D4 lapse list lives in the cache row; a prior row the shell could
 // not read lapses every answer written before the run (CUL-1663, ruled expire: the owner answers
 // once more), and so does a missing row, or one whose findings say nothing (CUL-1667, ruled A). A run that
 // skips the step carries each detected concern's lapse list forward (`careCarry`, CUL-2662) when its own prior
-// vouched, so an incomplete read no longer voids every answer. The replay reads a trial's or course's end date, status and newest dose as they
+// vouched (never with the key read as off; with the flags unread, only where EN-11's
+// config holds the concern too, CUL-3569), so an incomplete read no longer voids every answer. The replay reads a trial's or course's end date, status and newest dose as they
 // stand TODAY, not as they stood on each past evening: a newer course that
 // lapsed over a dosing gap of more than 14 days and was dosed again reads as covering the gap, and
 // an end that synced late reads as on time. Both are quieter only with no prior row (the cache's
@@ -523,6 +525,9 @@ function loggedIn(logged: Set<number>, from: number, to: number): number {
   return k
 }
 
+/** What a sign's course is read from. */
+type CourseRecord = Pick<CareStateArgs, 'symptoms' | 'episodeGapHours' | 'recencyDaysFor'>
+
 // ── The live answer (§3.2) ────────────────────────────────────────────────────
 
 /**
@@ -530,7 +535,7 @@ function loggedIn(logged: Set<number>, from: number, to: number): number {
  * enough that ⑦ stopped firing (its recency floor). An answer given before it belongs to an
  * earlier course and lapsed at that stand-down (§3.2, AC 14). Null when no episode is in the read.
  */
-export function courseStartMs(args: CareStateArgs, sign: SymptomType): number | null {
+export function courseStartMs(args: CourseRecord, sign: SymptomType): number | null {
   const ms = collapseToEpisodeOnsets(
     args.symptoms.filter((e) => e.type === sign).map((e) => Date.parse(e.occurredAt)).filter((x) => Number.isFinite(x)).sort((x, y) => x - y),
     args.episodeGapHours,
@@ -909,12 +914,18 @@ export function storedInstant(v: unknown): number {
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? Date.parse(v) : NaN
 }
 
-/** A marker as a row stores it: the instant, and the day key when the row carries one. */
+/**
+ * A marker as a row stores it: the instant, and the day key when the row carries one. The stored day
+ * decides, since this run may read the owner's zone differently (CUL-1600), and a zone nearly always
+ * moves a day by one at most. A day further before its own instant than that is a damaged one, and an answer about an old
+ * visit would clear it, so the instant's own day stands (CUL-3569). A later day is louder and stays.
+ */
 function markerOf(at: unknown, on: unknown, tz: string | undefined, reason: unknown = null): ReRaiseMarker | null {
   const ms = storedInstant(at)
   if (!Number.isFinite(ms)) return null
   const day = typeof on === 'string' ? localDayIndexOf(on, tz) : null
-  return { ms, day: day ?? localDayIndex(ms, tz), dated: true, reason: reasonOf(reason) }
+  const own = localDayIndex(ms, tz)
+  return { ms, day: day === null || day < own - 1 ? own : day, dated: true, reason: reasonOf(reason) }
 }
 
 function reasonOf(r: unknown): ReRaiseReason | null {
@@ -1025,6 +1036,66 @@ export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: stri
 }
 
 /**
+ * CUL-3569: the signs a row says the care step was following: a care state, a latch or a carry on their
+ * concern, readable or not. `unreadOnly` keeps to those a run with the flags unread has held since: a
+ * carry marked `unread`, or a carry of null, which such a run leaves where it cannot vouch for the
+ * answers (`readPriorCare` reads null as no care fact, so they lapse).
+ */
+export function followedSigns(rawPrior: unknown, unreadOnly = false): Set<string> {
+  const out = new Set<string>()
+  if (!Array.isArray(rawPrior)) return out
+  for (const e of rawPrior) {
+    const f = (e as { finding?: unknown } | null)?.finding as Record<string, unknown> | undefined
+    if (!f || typeof f !== 'object' || !CONCERN_TYPES.has(f.type as Finding['type']) || typeof f.symptomType !== 'string') continue
+    const held = f.careCarry === null || (f.careCarry as { unread?: unknown } | undefined)?.unread === true
+    if (held || (!unreadOnly && (f.careState !== undefined || f.careCarry !== undefined || f.raisedAgainLatch !== undefined))) out.add(f.symptomType)
+  }
+  return out
+}
+
+/**
+ * CUL-3569: the markers a run with the flags unread keeps: the prior row's, and the cough and vomit
+ * pair's return when it is the first run to see one: the other sign is ongoing now and was not on the
+ * prior row, or its course began after that row (`pairTurnedAfter`'s two halves). The next full run
+ * looks for the return as well, but only while the other sign is still ongoing. Dated by the log the
+ * other sign turned on, never by the clock, so two builds of one record write the same marker. Whether
+ * the concern had been answered is not known here, so an unanswered one is marked too (louder).
+ */
+export function unreadRunMarkers(x: {
+  markers: ReadonlyMap<string, ReRaiseMarker>
+  prior: unknown
+  priorGeneratedAtMs: number | null
+  findings: readonly Finding[]
+  record: CourseRecord
+  wasChronicAt: (sign: SymptomType, ms: number) => boolean
+  nowMs: number
+  tz: string | undefined
+}): Map<string, ReRaiseMarker> {
+  const out = new Map(x.markers)
+  const followed = followedSigns(x.prior)
+  if (!Array.isArray(x.prior) || x.priorGeneratedAtMs === null) return out
+  const gen = x.priorGeneratedAtMs
+  const ongoing = (list: readonly unknown[], sign: SymptomType) => list.some((f) => {
+    const g = f as { type?: unknown; symptomType?: unknown } | null | undefined
+    return g?.type === 'symptom_chronicity' && g.symptomType === sign
+  })
+  const before = x.prior.map((e) => (e as { finding?: unknown } | null)?.finding)
+  for (const [sign, other] of [['vomit', 'cough'], ['cough', 'vomit']] as const) {
+    if (!followed.has(sign) || !ongoing(x.findings, other)) continue
+    const symptoms = x.record.symptoms.filter((e) => e.type === other && Date.parse(e.occurredAt) <= x.nowMs)
+    const start = courseStartMs({ ...x.record, symptoms }, other)
+    if (start === null || (ongoing(before, other) && start <= gen)) continue
+    const logs = symptoms.map((e) => Date.parse(e.occurredAt)).sort((a, b) => a - b)
+    // A log from before the prior row that reached the server after it leaves none to find: the newest.
+    const turned = logs.filter((m) => m > gen && m >= start).slice(0, TAKE_BACK_PROBE_CAP).find((m) => x.wasChronicAt(other, m + 1))
+    const ms = turned ?? logs[logs.length - 1]
+    const marker = laterMarker(x.markers.get(sign) ?? null, { ms, day: localDayIndex(ms, x.tz), dated: true, reason: 'pair' })
+    if (marker) out.set(sign, marker)
+  }
+  return out
+}
+
+/**
  * The answer state a run that SKIPPED the step stamps on a concern card it detected (CUL-2662,
  * ruled A 2026-11-07): the prior row's lapse list for the sign, and its re-raise reason. Without
  * it the next full run reads "held the concern without a care fact" as continuity unknown and
@@ -1034,13 +1105,16 @@ export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: stri
 export interface CareCarry {
   lapsed: string[]
   reason: ReRaiseReason | null
+  /** CUL-3569: a run since the last care step could not read the flags, so it could neither test an
+   *  answer nor mark a return. The next full run looks for one (`replayPair`). */
+  unread?: true
 }
 
 function readCareCarry(raw: unknown): CareCarry | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   const lapsed = readLapsed(r.lapsed)
-  return lapsed === null ? null : { lapsed, reason: reasonOf(r.reason) }
+  return lapsed === null ? null : { lapsed, reason: reasonOf(r.reason), ...(r.unread === true ? { unread: true } : {}) }
 }
 
 /** A stored lapse list, or null when it, or an id in it, cannot be read. */
@@ -1055,13 +1129,14 @@ function readLapsed(raw: unknown): string[] | null {
  * present with no care fact) gets no carry, so the next full run lapses exactly as it would have.
  * Louder than the record by construction: the carry only ever adds the lapses it was handed.
  */
-export function priorCareCarry(priorFindings: unknown, priorGeneratedAtMs: number | null, priorReadFailed: boolean): Map<string, CareCarry> {
+export function priorCareCarry(priorFindings: unknown, priorGeneratedAtMs: number | null, priorReadFailed: boolean, flagsUnread = false): Map<string, CareCarry> {
   const out = new Map<string, CareCarry>()
   if (priorReadFailed || priorGeneratedAtMs === null || !Number.isFinite(priorGeneratedAtMs)) return out
   const signs = priorConcernSigns(priorFindings)
   if (signs === null) return out
+  const unread = followedSigns(priorFindings, true)
   for (const [sign, p] of readPriorCare(priorFindings)) {
-    if (signs.has(sign)) out.set(sign, { lapsed: [...p.lapsed].sort(), reason: p.reason })
+    if (signs.has(sign)) out.set(sign, { lapsed: [...p.lapsed].sort(), reason: p.reason, ...(flagsUnread || unread.has(sign) ? { unread: true } : {}) })
   }
   return out
 }
@@ -1104,8 +1179,9 @@ const NEVER_LIVE = new Set(['malformed', 'future', 'future_anchor', 'anchor_afte
  * answer written on an EARLIER local day was live then (not yet retracted, not past its trial or
  * course), and the answer itself was not past its own. The latest surviving day is the marker,
  * dated from the start of that local day. The cough/vomit pair is replayed only for an answer
- * refused as not an exam (CUL-2957; it reads the lane as it stands now) or taken back (CUL-2964,
- * onto its take-back day, when the other lane was firing then), and an answer whose
+ * refused as not an exam (CUL-2957; it reads the lane as it stands now), taken back (CUL-2964,
+ * onto its take-back day, when the other lane was firing then), or on a sign a run with the
+ * flags unread has held (CUL-3569), and an answer whose
  * reference left the read replays its other arms only;
  * the cache's marker, and a skipped run's stamp, cover both while a prior row exists.
  */
@@ -1125,7 +1201,7 @@ const NO_PAIR = { pairOnsetIso: null, pairChronicAtAnswer: null, pairCourseStart
 // (adversarial pass 2, #D), so a sign's walk stays well inside the function's 2 s CPU limit.
 export const TAKE_BACK_PROBE_CAP = 28
 
-function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null, chronicOnset: ReadonlyMap<SymptomType, string>): ReRaiseMarker | null {
+function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg: CareStateConfig, exceptId: string | null, chronicOnset: ReadonlyMap<SymptomType, string>, replayPair: boolean): ReRaiseMarker | null {
   const tz = args.timezone
   const start = courseStartMs(args, sign)
   if (start === null) return null
@@ -1262,6 +1338,38 @@ function rebuiltMarker(sign: SymptomType, args: CareStateArgs, ix: DayIndex, cfg
       }
     }
   }
+  // CUL-3569: a run with the flags unread could neither test an answer nor see all of a return, so on a
+  // sign one has held (`replayPair`) the pair is replayed for every answer, the live one included (its
+  // own test would date the return today). When the other sign turned
+  // after an answer, the concern came back on the first evening the other sign was firing that the
+  // answer was the one the step tested. The other sign's present run of firing is walked back from
+  // today, by weeks and then by days, no further than the oldest answer that needs it: about 30
+  // detection runs over the whole read, once for all the answers, and the day it finds is a real one.
+  if (replayPair) {
+    const pairSign: SymptomType | null = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
+    const turnedAfter = valid
+      .filter((a) => answerStandsOnAnExam(a) && retractedAtMs(a) === null)
+      .map((a) => ({ a, createdMs: Date.parse(a.createdAt), p: pairInputs(sign, a, args, chronicOnset) }))
+      .filter((x) => pairTurnedAfter(x.p, x.createdMs))
+    const onsetIso = pairSign ? chronicOnset.get(pairSign) : undefined
+    if (pairSign && onsetIso !== undefined && turnedAfter.length > 0) {
+      const onsetDay = localDayIndex(Date.parse(onsetIso), tz)
+      const firingOn = (d: number) => args.wasChronicAt ? args.wasChronicAt(pairSign, localDayStartMs(d + 1, tz) - 1) : onsetDay <= d
+      const floor = Math.min(...turnedAfter.map((x) => localDayIndex(x.createdMs, tz)))
+      let since = ix.today
+      for (const step of [7, 1]) while (since - step >= floor && firingOn(since - step)) since -= step
+      for (const { a, createdMs, p } of turnedAfter) {
+        // Firing already when the answer was written: what turned after it is the course that began since.
+        const from = p.pairChronicAtAnswer === true && p.pairCourseStartMs !== null ? Math.max(since, localDayIndex(p.pairCourseStartMs, tz)) : since
+        for (let d = Math.max(from, localDayIndex(createdMs, tz), anchorDayOf(a) ?? from); d <= ix.today; d += 1) {
+          if (ownScopeEnded(a, d)) break
+          if (supersededOn(a, d)) continue
+          if (best === null || d > best.day) best = { day: d, reason: 'pair', ms: Math.max(localDayStartMs(d, tz), createdMs + 1) }
+          break
+        }
+      }
+    }
+  }
   // Assigned inside `walk`, so the compiler cannot see it change: read it through its declared type.
   const found = best as { day: number; reason: ReRaiseReason; ms?: number } | null
   return found === null ? null : { ms: found.ms ?? localDayStartMs(found.day, tz), day: found.day, dated: true, reason: found.reason }
@@ -1385,6 +1493,8 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
   // A row from before the marker existed that said raised_again stands on its own generation time,
   // which is no earlier than the true re-raise (the louder reading); with no generation time, on now.
   const priorMarkers = readPriorMarkers(args.priorFindings, priorGen ?? args.nowMs, tz)
+  // CUL-3569: the signs a run with the flags unread has held since the last care step.
+  const heldUnread = followedSigns(args.priorFindings, true)
   // CUL-2652: one booked visit per pet, read once (dates only, no topic test).
   const booked = bookedVisitFor(args)
   // The date beside an ask that still stands (ruling 3's "call before" line). CUL-2793 adv pass 2:
@@ -1414,7 +1524,8 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     // incomplete read, a failed flag or logging read, the flag-off engine), so it carried no lapse
     // list and cannot vouch that the concern never left (adversarial re-check of D4). Continuity
     // unknown is treated as broken: the louder reading, and the owner answers once more. A row
-    // that skipped the step with the key on stamps a `careCarry` instead (CUL-2662), which
+    // that skipped the step with the key not read as off stamps a `careCarry` instead (CUL-2662,
+    // CUL-3569) when its own prior vouched, which
     // `readPriorCare` reads as the care fact it stands in for, so this does not fire on it.
     if (priorSigns !== null && priorGen !== null && (!priorSigns.has(sign) || !prior.has(sign))) {
       for (const a of args.record.acknowledgements) {
@@ -1443,7 +1554,7 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     // every state since while the concern stayed in the set (or stamped by a run that skipped the
     // step), and the same marker REBUILT from the record (CUL-1600, ruling B), so a skipped night or
     // an unreadable prior row cannot drop it. The later of the two: later is louder.
-    const carried = laterMarker(priorMarkers.get(sign) ?? null, rebuiltMarker(sign, args, ix, cfg, ack?.id ?? null, chronicOnset))
+    const carried = laterMarker(priorMarkers.get(sign) ?? null, rebuiltMarker(sign, args, ix, cfg, ack?.id ?? null, chronicOnset, heldUnread.has(sign)))
     const keep = carried === null ? {} : { raisedAgainAt: new Date(carried.ms).toISOString(), raisedAgainOn: dayKeyFromIndex(carried.day) }
     if (!ack) {
       // CUL-2652 (ruling 1 = A): a booked visit is the answer to "worth booking a vet visit", so a

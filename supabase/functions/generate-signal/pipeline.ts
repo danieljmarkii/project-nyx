@@ -131,6 +131,8 @@ import {
   isWatched,
   latchOf,
   priorCareCarry,
+  followedSigns,
+  unreadRunMarkers,
   readPriorMarkers,
   storedInstant,
   type CareRecord,
@@ -725,7 +727,8 @@ export function signalDetectionConfig(engineFlags: EngineFlags, en11Config: Dete
 // finding so its running is always visible; production always takes EN10_CONTEXT_STEP.
 // `en11Config` likewise (Engines v3 PR-32, CUL-1141): the guard hands in a config that throws on
 // any read, so a gate that lets it through is a red test, never a quiet difference; production
-// always takes EN11_CONFIG.
+// always takes EN11_CONFIG. The one read with the key not on is a failed flag read over a row whose
+// answers it would vouch for (CUL-3569); that one decides a stamp, never a card.
 export function runSignalPipeline(
   args: SignalPipelineInput,
   careContextStep: CareContextStep = EN10_CONTEXT_STEP,
@@ -846,9 +849,9 @@ export function runSignalPipeline(
   // unless `engines_v3_en11` is on, so flag off is the same object as before.
   const config = signalDetectionConfig(engineFlags, en11Config)
   // Engines v3 PR-14d (CUL-1410): one card per sign where the burden card and ④ say the same week.
-  const detected = suppressWorseningUnderBurden(detectSignals(input, config), (exclude) =>
-    detectWorsening(input, config, exclude),
-  )
+  const detectWith = (cfg: DetectionConfig) =>
+    suppressWorseningUnderBurden(detectSignals(input, cfg), (exclude) => detectWorsening(input, cfg, exclude))
+  const detected = detectWith(config)
   // CUL-989 step 3, BEFORE curation so a withheld card never holds a slot under the cap.
   const ranked = readIncomplete ? withholdOverIncompleteRead(detected) : detected
 
@@ -996,7 +999,26 @@ export function runSignalPipeline(
   // the lane's own ask), so one skipped night cannot drop the latch. The step also rebuilds the
   // marker from the record; this covers what the record cannot replay (the cough/vomit pair, a
   // failed care-history read). Flag off writes nothing new.
-  const priorLatches = en9On && !careStepRuns ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
+  //
+  // CUL-3569: a flag read that did not answer is a skipped run too, never the key turned off. It
+  // reads as every key off, so the step does not run, and the row it wrote forgot the return: a later
+  // answer about an old visit then quieted it. Each stamp needs a care fact, a latch or a carry on the
+  // prior row, so an account whose rows never had one writes the row it always did.
+  const keepsCareMemory = !careStepRuns && (en9On || !engineFlags.readOk)
+  const priorMarkers = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
+  const recencyDaysFor = (sign: SymptomType) => chronicityFloorsFor(sign, rows.pet.species as Species, config.chronicity).ongoingRecencyDays
+  const priorLatches = priorMarkers && !engineFlags.readOk
+    ? unreadRunMarkers({
+      markers: priorMarkers,
+      prior: priorSignal?.findings ?? null,
+      priorGeneratedAtMs: priorMs(priorSignal),
+      findings: stepped.map((r) => r.finding),
+      record: { symptoms: symptomEvents, episodeGapHours: config.symptomEpisodeGapHours, recencyDaysFor },
+      wasChronicAt: chronicAsOf(input, config),
+      nowMs,
+      tz: timezone,
+    })
+    : priorMarkers
   const withLatch = (f: Finding): Finding => {
     const sign = priorLatches ? concernSignOf(f) : null
     const m = sign === null ? undefined : priorLatches?.get(sign)
@@ -1006,13 +1028,28 @@ export function runSignalPipeline(
   // bare `careCarry` (no state, so this card is not quieter), when that prior vouched for the
   // sign. The next full run then reads continuity as intact instead of lapsing every answer. A
   // card carried from the prior row (below) gets none: this read did not see that concern.
-  const priorCarry = en9On && !careStepRuns
-    ? priorCareCarry(priorSignal?.findings ?? null, priorMs(priorSignal), args.priorReadFailed)
+  const priorCarry = keepsCareMemory
+    ? priorCareCarry(priorSignal?.findings ?? null, priorMs(priorSignal), args.priorReadFailed, !engineFlags.readOk)
     : null
+  // CUL-3569: with the flags unread this run detected on the default config, whose ④ fires sooner than
+  // EN-11's. A concern only the default holds may have left the set, which lapses its answers, so the
+  // carry vouches only for one EN-11's config holds too. (The latch is louder, so it needs no such test.)
+  if (priorCarry && priorCarry.size > 0 && !engineFlags.readOk) {
+    const heldEitherWay = new Set(detectWith(en11Config).map((r) => concernSignOf(r.finding)))
+    for (const sign of [...priorCarry.keys()]) if (!heldEitherWay.has(sign as SymptomType)) priorCarry.delete(sign)
+  }
+  // CUL-3569: a sign the prior row followed and this one cannot vouch for keeps that much, as a null
+  // carry (`followedSigns`): its answers lapse, and the next full run still looks for a return. Handed
+  // on by every skipped run; nothing but a failed flag read starts one.
+  const followed = keepsCareMemory ? followedSigns(priorSignal?.findings ?? null, engineFlags.readOk) : null
+  const withUnvouched = (f: Finding): Finding => {
+    const sign = followed ? concernSignOf(f) : null
+    return sign !== null && followed?.has(sign) && !priorCarry?.has(sign) ? ({ ...f, careCarry: null } as unknown as Finding) : f
+  }
   const withCarry = (f: Finding): Finding => {
     const sign = priorCarry ? concernSignOf(f) : null
     const c = sign === null ? undefined : priorCarry?.get(sign)
-    return c ? ({ ...f, careCarry: c } as unknown as Finding) : f
+    return c ? ({ ...f, careCarry: c } as unknown as Finding) : withUnvouched(f)
   }
   // CUL-2834 (ruling A): each safety card's `askSinceIso`, stamped LAST, on the card as this row
   // will show it: after the tier hold, the care state, the latch and the carry (adversarial pass 1,
@@ -1020,7 +1057,7 @@ export function runSignalPipeline(
   // only (lib/vetContactLine.ts); nothing here or downstream computes a sentence, count, ask or
   // rank from it.
   const priorRowFindings = priorSignal?.findings ?? null
-  const stamped = stampAskSince((priorLatches && priorLatches.size > 0) || (priorCarry && priorCarry.size > 0)
+  const stamped = stampAskSince((priorLatches && priorLatches.size > 0) || (priorCarry && priorCarry.size > 0) || (followed && followed.size > 0)
     ? stepped.map((r) => ({ ...r, finding: withCarry(withLatch(r.finding)) }))
     : stepped, priorRowFindings, nowMs)
   // CUL-989: and no safety card the previous Signal showed disappears on an incomplete read.
@@ -1030,7 +1067,7 @@ export function runSignalPipeline(
   const carried: CachedFinding[] = readIncomplete
     ? stampAskSince(carryPriorSafety(priorSafety, stamped.map((r) => r.finding), petName, carriedInstead).map((c) => ({
       ...c,
-      finding: withLatch(c.finding),
+      finding: withUnvouched(withLatch(c.finding)),
     })), priorRowFindings, nowMs)
     : []
   // CUL-3463: a carried weight warning stands alone. "One reading so far" beside it would read as
