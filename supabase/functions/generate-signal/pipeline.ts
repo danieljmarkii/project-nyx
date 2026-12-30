@@ -87,7 +87,7 @@ import {
 // the vomit timing findings AFTER detection, so the engine's output is untouched.
 import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposition.ts'
 import { stampAskSince } from './askSince.ts'
-import { lastSeen, photoCardFrom, photoMemoryOf, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
+import { lastSeen, memoryApart, photoCardFrom, photoMemoryOf, withMemory, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
 import { isTieredRow, tierDisplayOf, TIER_WORDS } from '../../../lib/incidentTierWords.ts'
@@ -1428,8 +1428,8 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     if (recent(originMs)) lostMs = Math.max(lostMs, originMs)
   }
   const visit = (e: unknown, i: number): void => {
-    const { finding, rank, text } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown }
-    const f = (finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>
+    const { finding, rank, text, memory } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown; memory?: unknown }
+    const f = withMemory((finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>, memory)
     const type = typeof f.type === 'string' ? f.type : ''
     if (isPlainInsight(f, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
@@ -1665,7 +1665,7 @@ export function assembleSignal(
     }
   }
   if (result.priorLostFromIso !== null) entries = [...entries, unreadEntry(result.priorLostFromIso, entries.length)]
-  return { signalText, isBuilding: result.isBuilding, findings: entries, coverage: result.coverage, summary, standDownError }
+  return { signalText, isBuilding: result.isBuilding, findings: entries.map(memoryApart), coverage: result.coverage, summary, standDownError }
 }
 
 /**

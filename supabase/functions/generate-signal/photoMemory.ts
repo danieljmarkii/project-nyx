@@ -145,6 +145,9 @@ const asInput = (r: SeenRead, family: Card['incidentType']): IncidentAnalysisInp
   }
 }
 
+const loudestFirst = <T extends Pick<SeenRead, 'call' | 'at'>>(reads: readonly T[]): T[] =>
+  [...reads].sort((a, b) => loudness(b) - loudness(a) || ms(b.at) - ms(a.at)).slice(0, MAX_READS)
+
 /** This run's reads that call or carry a flag, as its card remembers them. */
 function readsOf(photos: readonly IncidentAnalysisInput[], windowMs: number, nowIso: string): Omit<SeenRead, 'from'>[] {
   return photos.filter((a) => ms(nowIso) - ms(a.occurredAt) <= windowMs).flatMap((a) => {
@@ -159,7 +162,7 @@ function readsOf(photos: readonly IncidentAnalysisInput[], windowMs: number, now
  *  of them it reached. Nothing on the card is decided by the list. */
 export function withPhotoReads(card: PhotoCard, run: PhotoRun): PhotoCard {
   const photos = run.photos.filter((a) => incidentCategory(a.incidentType) === card.incidentType)
-  return { ...card, photoReads: readsOf(photos, run.config.incidentRedFlag.windowDays * 86_400_000, run.input.now) }
+  return { ...card, photoReads: loudestFirst(readsOf(photos, run.config.incidentRedFlag.windowDays * 86_400_000, run.input.now)) }
 }
 
 /**
@@ -201,21 +204,26 @@ export function photoCardFrom(base: PhotoCard, memories: readonly PhotoMemory[],
   }
 
   const mine = readsOf(photos, windowMs, nowIso)
-  const photoReads = [...mine, ...missed].sort((a, b) => loudness(b) - loudness(a) || ms(b.at) - ms(a.at)).slice(0, MAX_READS)
+  const photoReads = loudestFirst([...mine, ...missed])
   if (photoReads.length === 0 && earlier.length === 0) return null
 
   // Under a "now", a flagged photo with no tier of its own is a call today, which is what its card asked
   // for (`incidentRedFlagAsk`) and what its record says: the phone ranks a day-old "now" under that ask,
   // so on its own the "now" would ask for less than the card before it.
   const saysNow = earlier.length > 0 || photoReads.some((r) => r.call === 'call_now')
-  // One read with no stamp turns the engine to event order for all of them, which would unsay a later
-  // call the last card said. Beside a remembered read, its write stands in, as it does for the "now".
-  const stamped = missed.length === 0 ? inWindow : inWindow.map((a) => (a.call && !real(a.callSaidAt) && real(a.writtenAt) ? { ...a, callSaidAt: a.writtenAt } : a))
-  const rows = [...stamped, ...missed.map((r) => asInput(r, family))].map((a) =>
-    saysNow && !a.call && deriveIncidentFlags(a).length > 0 ? { ...a, call: 'call_today' as const, writtenAt: null, callSaidAt: a.occurredAt } : a)
+  const asToday = (a: IncidentAnalysisInput): IncidentAnalysisInput =>
+    saysNow && !a.call && deriveIncidentFlags(a).length > 0 ? { ...a, call: 'call_today', writtenAt: null, callSaidAt: a.occurredAt } : a
+  const rows = [...inWindow, ...missed.map((r) => asInput(r, family))].map(asToday)
   // A remembered read is dropped by its run's date, not by the photo's age, as every carried card is.
   const wide = { ...run.config, incidentRedFlag: { ...run.config.incidentRedFlag, windowDays: run.config.incidentRedFlag.windowDays * 3 } }
-  const built = detectIncidentRedFlags({ ...run.input, incidentAnalyses: rows }, wide).find((c) => c.incidentType === family) ?? null
+  const build = (from: IncidentAnalysisInput[]): Card | null => detectIncidentRedFlags({ ...run.input, incidentAnalyses: from }, wide).find((c) => c.incidentType === family) ?? null
+  let built = build(rows)
+  // One call read with no stamp turns the engine to event order for them all, which would unsay a later
+  // call the last card said. Its write stands in for the stamp then, only to add that clause.
+  if (built?.tier === 'call_now' && built.laterCallTodayIso === undefined && missed.length > 0) {
+    const { laterCallTodayIso, laterCallTodayLocalDay } = build(rows.map((a) => (a.call && !real(a.callSaidAt) && real(a.writtenAt) ? { ...a, callSaidAt: a.writtenAt } : a))) ?? {}
+    if (laterCallTodayIso !== undefined) built = { ...built, laterCallTodayIso, laterCallTodayLocalDay }
+  }
   // A call that may be no photo's own time says its clause and is not counted as one more photo.
   const uncounted = built?.callOnly ? missed.filter((r) => r.maybeSaidAt).length : 0
   const rest = Object.fromEntries(Object.entries(base).filter(([k]) => !PHOTO_FIELDS.includes(k)))
@@ -256,6 +264,33 @@ export function photoCardFrom(base: PhotoCard, memories: readonly PhotoMemory[],
     callTodaySaidIso: said,
     earlierCall: call,
   })
+}
+
+/** What a card remembers, which its row keeps BESIDE it. Every reader of a saved card hands the card on
+ *  (Ask relays it whole to the model), and none of this is said by the card: not a list of photos, nor a
+ *  softer card under a louder one. */
+const MEMORY_KEYS = ['photoReads', 'earlierCall', 'ownCard'] as const
+type Kept = Partial<Record<(typeof MEMORY_KEYS)[number], unknown>>
+
+export function memoryApart<E extends { finding: unknown }>(entry: E): E & { memory?: Kept } {
+  const finding = { ...(entry.finding as Record<string, unknown>) }
+  const memory: Kept = {}
+  for (const k of MEMORY_KEYS) {
+    if (finding[k] !== undefined) memory[k] = finding[k]
+    delete finding[k]
+  }
+  return Object.keys(memory).length === 0 ? entry : { ...entry, finding, memory }
+}
+
+/** A saved entry's card with its own memory back on it, and none the card itself was given. */
+export function withMemory(finding: Record<string, unknown>, memory: unknown): Record<string, unknown> {
+  const kept = (memory && typeof memory === 'object' ? memory : {}) as Kept
+  const card = { ...finding }
+  for (const k of MEMORY_KEYS) {
+    delete card[k]
+    if (kept[k] !== undefined) card[k] = kept[k]
+  }
+  return card
 }
 
 /** The last run that saw anything a remembered card is built from: the date it is carried under. */

@@ -10,7 +10,7 @@ import { CARRY_MAX_DAYS, runSignalPipeline, templatePayload, type SignalRows } f
 import { EMPTY_CARE_RECORD } from './careState.ts'
 
 type Row = Record<string, unknown>
-type Entry = { rank: number; text: string; finding: Row }
+type Entry = { rank: number; text: string; finding: Row; memory?: Row }
 type Saved = { findings: unknown; generatedAt: string }
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-30T12:00:00.000Z')
@@ -43,7 +43,7 @@ function run(g: Given): { row: Entry[]; saved: Saved; signalText: string } {
 const THEN = Date.parse(DEC(29))
 const PART = ['incidentAnalyses']
 /** A row as it was saved before its photo cards listed their reads: only what the card says is left. */
-const unlisted = (r: Saved): Saved => ({ ...r, findings: (r.findings as Entry[]).map((e) => ({ ...e, finding: { ...e.finding, photoReads: undefined } })) })
+const unlisted = (r: Saved): Saved => ({ ...r, findings: (r.findings as Entry[]).map(({ memory: _list, ...e }) => e) })
 const NOTE = 'This is a read of your logs, not a diagnosis.'
 const EARLIER = "An earlier read of Rex's record, on December 29, showed a vomit read that called for your vet — call your vet now. Part of the record didn't load for this update, so it hasn't been checked again yet."
 const only = (r: { row: Entry[] }) => {
@@ -148,7 +148,7 @@ Deno.test('CUL-3567 photo: a call today the read missed is said under an older "
 Deno.test('CUL-3567 photo: a damaged "now" does not give way to an older one', () => {
   const before = only(run({ photos: [photo(DEC(29, 8), 'call_now', { blood: true })], now: THEN })).finding
   for (const lost of ['tierIso', 'mostRecentFlaggedIso', 'tierReadIso']) {
-    const r = run({ photos: [photo(DEC(18), 'call_now')], missed: PART, prior: { findings: [{ rank: 0, text: '', finding: { ...before, photoReads: undefined, [lost]: undefined } }], generatedAt: DEC(29) } })
+    const r = run({ photos: [photo(DEC(18), 'call_now')], missed: PART, prior: { findings: [{ rank: 0, text: '', finding: { ...before, [lost]: undefined } }], generatedAt: DEC(29) } })
     const f = only(r).finding
     // With no said-at the phone never dates it, so it goes on saying "now".
     assertEquals([lost, f.tier, f.tierReadIso], [lost, 'call_now', lost === 'tierReadIso' ? undefined : before.tierReadIso])
@@ -308,7 +308,7 @@ Deno.test('CUL-3567 photo: a held card that is then carried lets the call go on 
 
 Deno.test("CUL-3567 photo: a mended card holds its dated call; one with no readable date is said as an earlier read's", () => {
   const older = [photo(DEC(20), null, { blood: true })]
-  const before = { finding: { ...only(run({ photos: [photo(DEC(28), 'call_now')], now: THEN })).finding, photoReads: undefined } as Row }
+  const before = { finding: only(run({ photos: [photo(DEC(28), 'call_now')], now: THEN })).finding }
   const after = (finding: unknown) => run({ photos: older, missed: PART, prior: { findings: [{ rank: 0, text: 'Saved.', finding }], generatedAt: DEC(29) } }).row
   const { flags: _flags, priorityClass: _class, ...damaged } = before.finding
   assertStrictEquals(after(damaged)[0].text, `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 20. A read on December 28 says to call your vet now. ${NOTE}`)
@@ -328,7 +328,7 @@ Deno.test('CUL-3567 photo: remembered reads that cannot be read never drop the c
   for (const photoReads of [null, 'zz', 7, {}, [], [null], ['zz'], [{}], [{ ...read, at: 'zz' }], [{ ...read, call: 'zz' }], [{ ...read, from: 'zz' }], [{ ...read, said: 7, flags: 'zz' }]]) {
     for (const earlierCall of [undefined, null, 'zz']) {
       for (const photos of [[photo(DEC(20), null, { blood: true })], []]) {
-        const r = run({ photos, missed: PART, prior: { findings: [{ rank: 0, text: '', finding: { ...before, photoReads, earlierCall } }], generatedAt: DEC(29) } })
+        const r = run({ photos, missed: PART, prior: { findings: [{ rank: 0, text: '', finding: before, memory: { photoReads, earlierCall } }], generatedAt: DEC(29) } })
         assertStrictEquals(only(r).finding.tier, 'call_now', JSON.stringify([photoReads, earlierCall]))
       }
     }
@@ -410,4 +410,38 @@ Deno.test('CUL-3567: two builds of one record write the same cards, so a dropped
   const build = (now: number) => run({ photos: [photo(DEC(20), null, { blood: true })], weights: soft, missed: PART, prior, now }).row
   assertStrictEquals(build(NOW).length, 2)
   assertEquals(build(NOW), build(NOW + 1500))
+})
+
+Deno.test('CUL-3567: what a card remembers sits beside it, never on the card every reader relays', () => {
+  const w = (kg: number, occurredAt: string) => ({ kg, occurredAt, source: 'clinic' })
+  const soft = [w(4.4, '2026-06-20T09:00:00Z'), w(4.4, '2026-06-24T09:00:00Z'), w(4.05, DEC(10)), w(4.05, DEC(12))]
+  const whole = run({ photos: [photo(DEC(28), 'call_now')], weights: [...soft, w(3.6, DEC(27)), w(3.6, DEC(28))], now: THEN })
+  const part = run({ photos: [photo(DEC(20), null, { blood: true }), photo(DEC(28), 'logged')], weights: soft, missed: PART, prior: unlisted(whole.saved) })
+  const kept = (row: Entry[]) => row.map((e) => Object.keys(e.memory ?? {}).sort())
+  assertEquals([kept(whole.row), kept(part.row)], [[['photoReads'], []], [['earlierCall', 'photoReads'], ['ownCard']]])
+  for (const e of [...whole.row, ...part.row]) for (const k of ['photoReads', 'earlierCall', 'ownCard']) assertStrictEquals(k in e.finding, false, k)
+  // What somebody wrote on the card itself is not taken for its memory.
+  const forged = [{ ...whole.row[0], memory: undefined, finding: { ...whole.row[0].finding, photoReads: [], earlierCall: { from: DEC(29) } } }]
+  const next = run({ missed: PART, prior: { findings: forged, generatedAt: DEC(29) } }).row[0]
+  assertEquals(['photoReads' in next.finding, 'earlierCall' in next.finding, next.memory], [false, false, undefined])
+})
+
+Deno.test('CUL-3567 photo: days spent carried do not restart the days of the reads behind a card', () => {
+  const first = run({ photos: [photo(DEC(28), 'call_now')], now: THEN })
+  // Two reads with no photos at all, then one that reaches only a later photo.
+  let prior = run({ missed: PART, now: THEN + 5 * DAY, prior: first.saved }).saved
+  prior = run({ missed: PART, now: THEN + 9 * DAY, prior }).saved
+  const fresh = [photo(new Date(THEN + 9.5 * DAY).toISOString(), 'call_today')]
+  const at = (day: number) => {
+    const r = run({ photos: fresh, missed: PART, now: THEN + day * DAY, prior })
+    prior = r.saved
+    return only(r).finding.tier
+  }
+  assertEquals([at(10), at(14), at(14.5)], ['call_now', 'call_now', 'call_today'])
+})
+
+Deno.test('CUL-3567 photo: with no stamps, a rewritten "now" does not unsay the later call today', () => {
+  const rows = [{ ...photo(DEC(27), 'call_now'), updated_at: DEC(29) }, photo(DEC(28), 'call_today')]
+  const first = run({ photos: [...rows, photo(DEC(20), null, { blood: true })], now: THEN })
+  assertStrictEquals(only(run({ photos: rows, missed: PART, prior: first.saved })).finding.laterCallTodayIso, DEC(28))
 })
