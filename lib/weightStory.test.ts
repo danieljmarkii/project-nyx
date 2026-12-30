@@ -857,6 +857,13 @@ describe('a loss the app raised outlives the window (CUL-3478, ruled A 2026-12-2
     for (const day of [399, 401, 600]) expect([day, asOf(day, day < 400 ? live.slice(0, 6) : live).row?.high.kg]).toEqual([day, 4.4]);
   });
 
+  it('nor when the last two weights fall or rise a little instead of matching', () => {
+    for (const [a, b] of [[4.11, 4.1], [4.1, 4.11], [4.1, 4.1]]) {
+      const pair = [on(0, 4.4), on(7, 4.4), on(30, 4.15), on(37, 4.15), on(200, a), on(390, b), on(300, 4.4, { ...vet, createdAt: at(400) }), on(420, 4.1)];
+      for (const day of [421, 900]) expect([a, b, day, asOf(day, pair).row?.high.kg]).toEqual([a, b, day, 4.4]);
+    }
+  });
+
   it('a fall of exactly 5% that the birthday raises is held', () => {
     const born = { dateOfBirth: '2024-04-05' };
     const b2 = [on(0, 4.4, vet), on(20, 4.18, vet)];

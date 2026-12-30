@@ -709,7 +709,8 @@ interface OpenLoss {
    *  the row says what it said the day before they turned a year old. */
   fromMs: number
   raisedAtMs: number
-  /** When its lower end was weighed, the latest one while the loss goes on. Only a weight after it can regain the loss. */
+  /** The last weigh-in the record held while this loss was still raised. Only a weight after it can
+   *  regain the loss: never the day of the low the row names, which can be the earlier of two. */
   lowMs: number
   /** The highest weight a row of this loss was raised from. */
   highKg: number
@@ -771,7 +772,7 @@ function openLosses(input: WeightStoryInput, all: readonly Indexed[]): OpenLoss[
       return row === null ? null : { row, highKg: raisedHighKg }
     }
     const opened = (seen: readonly Indexed[], r: { row: WeightRow; highKg: number }): OpenLoss => (
-      { fromMs: justBefore(seen[0]), raisedAtMs: t, lowMs: Date.parse(r.row.low.occurredAt), highKg: r.highKg }
+      { fromMs: justBefore(seen[0]), raisedAtMs: t, lowMs: seen[seen.length - 1].ms, highKg: r.highKg }
     )
 
     let loudest: WeightRow | null = null
@@ -794,7 +795,7 @@ function openLosses(input: WeightStoryInput, all: readonly Indexed[]): OpenLoss[
       }
       const r = raisedOver(seen, true)
       // The low moves down with the loss: a weight from before it, typed in late, regains nothing.
-      hold(r === null ? o : { ...o, lowMs: Math.max(o.lowMs, Date.parse(r.row.low.occurredAt)), highKg: Math.max(o.highKg, r.highKg) }, r?.row ?? null)
+      hold(r === null ? o : { ...o, lowMs: Math.max(o.lowMs, seen[seen.length - 1].ms), highKg: Math.max(o.highKg, r.highKg) }, r?.row ?? null)
     }
     const plain = after(plainStart)
     const r = raisedOver(plain, false)
