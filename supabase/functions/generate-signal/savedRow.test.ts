@@ -76,6 +76,7 @@ const CASES: { name: string; findings: unknown; text: string | null; alsoUnread?
   { name: 'an insight with an intake trigger', findings: saved({ type: 'timing_story', priorityClass: 'insight', trigger: 'sustained_refusal' }), text: null },
   { name: 'an insight whose saved words are a call', findings: [{ rank: 0, text: 'Rex has refused every meal: call your vet today.', finding: { type: 'reflection', priorityClass: 'insight' } }], text: null },
   { name: 'a week whose count cannot be read', findings: saved({ type: 'reflection', priorityClass: 'insight', currentCount: '1', priorCount: 2 }), text: null },
+  { name: 'a stand-down with no sentence', findings: [{ rank: 0, text: '', finding: { type: 'stood_down', priorityClass: 'insight' } }], text: null },
   // The type settles the class.
   { name: 'no class', findings: saved(without(chronic, 'priorityClass')), text: CHRONIC },
   { name: 'an odd class', findings: saved({ ...chronic, priorityClass: 7 }), text: CHRONIC },

@@ -816,7 +816,8 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
 }
 
 const known = (map: object, k: unknown): boolean => typeof k === 'string' && Object.prototype.hasOwnProperty.call(map, k)
-const INTAKE_TRIGGERS: Record<IntakeDeclineFinding['trigger'], true> = { consecutive_low: true, refused_normal_food: true, refused_then_vomited: true, sustained_refusal: true }
+/** Every intake trigger the engine writes. */
+export const INTAKE_TRIGGERS: Record<IntakeDeclineFinding['trigger'], true> = { consecutive_low: true, refused_normal_food: true, refused_then_vomited: true, sustained_refusal: true }
 
 /**
  * Whether `templateCarried` can render this prior entry with every word it needs. A prior row is

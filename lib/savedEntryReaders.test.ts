@@ -49,6 +49,7 @@ const lists: [string, unknown][] = [
     })),
     [`${name}, stored as an insight`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'insight' } }]] as [string, unknown],
     ...[{ tier: 'call_now' }, { tier: 'today' }, { noGoodMeal24h: true }, { incidentType: 'vomit' }].map((over): [string, unknown] => [`${name}, as an insight with ${JSON.stringify(over)}`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'insight', ...over } }]]),
+    ...[undefined, null, '', 7, {}].map((text): [string, unknown] => [`${name}, its sentence ${text === undefined ? 'lost' : JSON.stringify(text)}`, [{ rank: 0, ...(text === undefined ? {} : { text }), finding: f }]]),
     [`${name}, saying a call, as an insight`, [{ rank: 0, text: 'Call your vet today.', finding: { ...f, priorityClass: 'insight' } }]] as [string, unknown],
     [`${name}, stored as a warning`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'safety' } }]] as [string, unknown],
   ]),

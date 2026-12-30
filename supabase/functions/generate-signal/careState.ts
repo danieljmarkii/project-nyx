@@ -921,7 +921,8 @@ function reasonOf(r: unknown): ReRaiseReason | null {
   return r === 'rate' || r === 'dense' || r === 'co_sign' || r === 'pair' ? r : null
 }
 
-const isThere = <T>(v: T): v is NonNullable<T> => v !== undefined && v !== null
+const CARE_STATES: Readonly<Record<CareStateValue, true>> = { raised: true, with_vet: true, recheck_booked: true, visit_booked: true, raised_again: true }
+const isCareState = (v: unknown): v is CareStateValue => typeof v === 'string' && Object.prototype.hasOwnProperty.call(CARE_STATES, v)
 
 /** The prior row's care state per sign, tolerant of any shape (a malformed entry reads as none). */
 export function readPriorCare(raw: unknown): Map<string, PriorCare> {
@@ -935,7 +936,11 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
     if (!f || typeof f !== 'object' || !CONCERN_TYPES.has(f.type as Finding['type']) || typeof f.symptomType !== 'string') continue
     // CUL-2662 adversarial X4: only a SAFETY concern speaks for a sign, as in `priorConcernSigns`;
     // a care fact or carry on any other card (none the engine writes) could vouch for one with none.
-    if (f.priorityClass !== 'safety') continue
+    // The engine writes no other class on one, so the sign's other lane does not speak for it either.
+    if (f.priorityClass !== 'safety') {
+      unread.add(f.symptomType)
+      continue
+    }
     const c = f.careState as Record<string, unknown> | undefined
     if (!c || typeof c !== 'object') {
       // CUL-2662: a run that skipped the step left a bare carry instead of a care fact. It vouches
@@ -956,7 +961,7 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
       continue
     }
     const state = c.state
-    if (state !== 'raised' && state !== 'with_vet' && state !== 'recheck_booked' && state !== 'visit_booked' && state !== 'raised_again') {
+    if (!isCareState(state)) {
       unread.add(f.symptomType)
       continue
     }
@@ -990,8 +995,8 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
  * marker first: the care state's `raisedAgainAt`, else a `raised_again` with no marker stands on
  * the row's generation time (`legacyMs`: no earlier than the true re-raise), else the bare
  * `raisedAgainLatch` a run that skipped the step stamped on the card. Then the latest across lanes
- * wins. A marker or latch that is there and cannot be read stands on the generation time too
- * (CUL-3538): forgotten, an answer from before the re-raise could quiet the concern again. Resolving per lane matters: a pooled marker read before the fallback let one lane's early
+ * wins. A care state, marker or latch that is there and cannot be read stands on the generation time
+ * too (CUL-3538): forgotten, an answer from before the re-raise could quiet the concern again. Resolving per lane matters: a pooled marker read before the fallback let one lane's early
  * marker outvote another lane's markerless `raised_again` (CUL-1600 residual 3).
  */
 export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: string | undefined): Map<string, ReRaiseMarker> {
@@ -1000,16 +1005,17 @@ export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: stri
   for (const e of raw) {
     const f = (e as { finding?: unknown } | null)?.finding as Record<string, unknown> | undefined
     if (!f || typeof f !== 'object' || !CONCERN_TYPES.has(f.type as Finding['type']) || typeof f.symptomType !== 'string') continue
-    const c = f.careState as Record<string, unknown> | undefined
-    const latch = f.raisedAgainLatch as Record<string, unknown> | undefined
+    // Where the row says there was, or may have been, a re-raise it cannot date.
+    const standIn = (reason: unknown): ReRaiseMarker | null => legacyMs === null ? null : { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: reasonOf(reason) }
     let lane: ReRaiseMarker | null = null
-    if (c && typeof c === 'object') {
-      lane = markerOf(c.raisedAgainAt, c.raisedAgainOn, tz, c.reason)
-      if (lane === null && (c.state === 'raised_again' || isThere(c.raisedAgainAt)) && legacyMs !== null) lane = { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: reasonOf(c.reason) }
+    if (f.careState !== undefined) {
+      const c = (f.careState && typeof f.careState === 'object' ? f.careState : {}) as Record<string, unknown>
+      const calm = isCareState(c.state) && c.state !== 'raised_again' && c.raisedAgainAt === undefined && c.raisedAgainOn === undefined
+      lane = markerOf(c.raisedAgainAt, c.raisedAgainOn, tz, c.reason) ?? (calm ? null : standIn(c.reason))
     }
-    if (isThere(latch)) {
-      const read = typeof latch === 'object' ? markerOf(latch.at, latch.on, tz) : null
-      lane = laterMarker(lane, read ?? (legacyMs === null ? null : { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: null }))
+    if (f.raisedAgainLatch !== undefined) {
+      const latch = (f.raisedAgainLatch && typeof f.raisedAgainLatch === 'object' ? f.raisedAgainLatch : {}) as Record<string, unknown>
+      lane = laterMarker(lane, markerOf(latch.at, latch.on, tz) ?? standIn(null))
     }
     if (lane === null) continue
     const pooled = laterMarker(out.get(f.symptomType) ?? null, lane)

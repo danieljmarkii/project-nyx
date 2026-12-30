@@ -1772,6 +1772,8 @@ Deno.test('CUL-3538: a lapse list that cannot be read never brings a lapsed answ
     const odd = [both[0], { rank: 1, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careState } }]
     assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: odd, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised', JSON.stringify(careState))
   }
+  // Nor does the good lane speak for one stored under another class.
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: [both[0], { rank: 1, finding: { ...both[1].finding, priorityClass: 'insight', careState: { state: 'raised', ackId: null, lapsed: ['a'] } } }], priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
   // A visit answer given after that row still stands: the owner is asked again, not for good.
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a, ack({ id: 'b', daysAgo: 0, source: 'visit_answer', createdAt: at(0, 13) })], priorFindings: both, priorGeneratedAtMs: NOW_MS - DAY }).state, 'with_vet')
 })
@@ -1787,6 +1789,17 @@ Deno.test('CUL-3538: a re-raise whose instant cannot be read stands on the row, 
     const s = withMarker({ raisedAgainAt: lost })
     assertEquals([s.state, s.raisedAgainAt], ['raised_again', new Date(NOW_MS - DAY).toISOString()], JSON.stringify(lost))
   }
+  // An answer given after the row, about a visit from before the re-raise, lapses nothing and answers
+  // nothing: only the marker keeps the concern back, whatever was lost beside it.
+  const oldVisit = ack({ id: 'v', daysAgo: 0, source: 'visit_answer', anchorOn: dayOf(12), createdAt: at(0, 13) })
+  const answered = (over: Record<string, unknown>) => stateOf({ symptoms: STABLE, acks: [oldVisit], priorFindings: damagedRow(over), priorGeneratedAtMs: NOW_MS - DAY }).state
+  assertStrictEquals(answered({ careState: { state: 'raised', ackId: null, lapsed: [] } }), 'with_vet')
+  assertStrictEquals(answered({ careState: { state: 'raised_again', ackId: null, lapsed: [], raisedAgainAt: at(5, 21), raisedAgainOn: dayOf(5) } }), 'raised_again')
+  for (const careState of [null, 'zz', 7, {}, [], { state: 'zz', lapsed: [] }, { state: 'with_vet', lapsed: [], raisedAgainOn: dayOf(5) }, { state: 'raised', lapsed: [], raisedAgainAt: null }]) {
+    assertStrictEquals(answered({ careState }), 'raised_again', JSON.stringify(careState))
+  }
+  assertStrictEquals(answered({ careCarry: { lapsed: [], reason: null } }), 'with_vet')
+  assertStrictEquals(answered({ careCarry: { lapsed: [], reason: null }, raisedAgainLatch: null }), 'raised_again')
   const withLatch = (raisedAgainLatch: unknown) => stateOf({ symptoms: STABLE, acks: [a], priorFindings: damagedRow({ careCarry: { lapsed: [], reason: null }, raisedAgainLatch }), priorGeneratedAtMs: NOW_MS - DAY }).state
   assertStrictEquals(withLatch(undefined), 'with_vet')
   for (const lost of ['zz', 5, {}, { at: 'zz', on: '2026-09-01' }]) assertStrictEquals(withLatch(lost), 'raised_again', JSON.stringify(lost))

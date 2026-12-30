@@ -99,6 +99,7 @@ import {
   buildBuildingText,
   canRenderCarried,
   curateFindings,
+  INTAKE_TRIGGERS,
   mendCarried,
   templateCarried,
   templateForFinding,
@@ -1349,15 +1350,16 @@ const CALL_WORDS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.inli
 /**
  * Whether an entry saved as one of the engine's insights is that insight. One that carries a call, or a
  * field only a warning has, may be a warning whose name and class were both lost, as Ask reads it; one
- * the phone cannot draw (`countsUnreadable`) it already calls unread. The saved words are only looked
+ * the phone cannot draw (a week with no readable count, a stand-down with no sentence) it already calls unread. The saved words are only looked
  * at here, never sent on.
  */
 function isPlainInsight(f: Record<string, unknown>, text: unknown): boolean {
   if (f.priorityClass !== 'insight' || typeof f.type !== 'string' || !Object.prototype.hasOwnProperty.call(NOT_WARNINGS, f.type)) return false
   if (f.tier === 'call_now' || f.tier === 'call_today' || f.tier === 'today') return false
   if (['lastGoodMealIso', 'noGoodMeal24h', 'incidentType', 'mostRecentFlaggedIso'].some((k) => k in f)) return false
-  if (typeof f.trigger === 'string' && ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal'].includes(f.trigger)) return false
+  if (typeof f.trigger === 'string' && Object.prototype.hasOwnProperty.call(INTAKE_TRIGGERS, f.trigger)) return false
   if (typeof text === 'string' && CALL_WORDS.some((w) => text.toLowerCase().includes(w))) return false
+  if (f.type === 'stood_down' && (typeof text !== 'string' || text === '')) return false
   return f.type !== 'reflection' || [f.currentCount, f.priorCount].every((n) => n === undefined || n === null || typeof n === 'number')
 }
 
