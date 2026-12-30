@@ -132,6 +132,7 @@ import {
   latchOf,
   priorCareCarry,
   followedSigns,
+  unreadRunMarkers,
   readPriorMarkers,
   storedInstant,
   type CareRecord,
@@ -1004,7 +1005,20 @@ export function runSignalPipeline(
   // answer about an old visit then quieted it. Each stamp needs a care fact, a latch or a carry on the
   // prior row, so an account whose rows never had one writes the row it always did.
   const keepsCareMemory = !careStepRuns && (en9On || !engineFlags.readOk)
-  const priorLatches = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
+  const priorMarkers = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
+  const recencyDaysFor = (sign: SymptomType) => chronicityFloorsFor(sign, rows.pet.species as Species, config.chronicity).ongoingRecencyDays
+  const priorLatches = priorMarkers && !engineFlags.readOk
+    ? unreadRunMarkers({
+      markers: priorMarkers,
+      prior: priorSignal?.findings ?? null,
+      priorGeneratedAtMs: priorMs(priorSignal),
+      findings: stepped.map((r) => r.finding),
+      record: { symptoms: symptomEvents, episodeGapHours: config.symptomEpisodeGapHours, recencyDaysFor },
+      wasChronicAt: chronicAsOf(input, config),
+      nowMs,
+      tz: timezone,
+    })
+    : priorMarkers
   const withLatch = (f: Finding): Finding => {
     const sign = priorLatches ? concernSignOf(f) : null
     const m = sign === null ? undefined : priorLatches?.get(sign)
@@ -1015,27 +1029,18 @@ export function runSignalPipeline(
   // sign. The next full run then reads continuity as intact instead of lapsing every answer. A
   // card carried from the prior row (below) gets none: this read did not see that concern.
   const priorCarry = keepsCareMemory
-    ? priorCareCarry(priorSignal?.findings ?? null, priorMs(priorSignal), args.priorReadFailed)
+    ? priorCareCarry(priorSignal?.findings ?? null, priorMs(priorSignal), args.priorReadFailed, !engineFlags.readOk)
     : null
-  // CUL-3569: a carry keeps answers alive, so with the flags unread it is given only where this run can
-  // show nothing was missed. Elsewhere the answers lapse and the card asks again, as before the carry.
-  //   • The concern stayed: this run detected on the default config, whose ④ fires sooner than EN-11's,
-  //     so EN-11's config has to hold the concern too.
-  //   • No return hides behind it: the cough and vomit pair's is not replayed for an answer that stands,
-  //     and a later run may be first to see it, so a whole read has to hold no log of the other sign at all.
-  // (The latch is louder, so it needs neither test.)
+  // CUL-3569: with the flags unread this run detected on the default config, whose ④ fires sooner than
+  // EN-11's. A concern only the default holds may have left the set, which lapses its answers, so the
+  // carry vouches only for one EN-11's config holds too. (The latch is louder, so it needs no such test.)
   if (priorCarry && priorCarry.size > 0 && !engineFlags.readOk) {
     const heldEitherWay = new Set(detectWith(en11Config).map((r) => concernSignOf(r.finding)))
-    const pairMayHaveTurned = (sign: SymptomType) => {
-      const other = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
-      return other !== null && (readIncomplete || symptomEvents.some((e) => e.type === other))
-    }
-    const vouchesUnread = (sign: SymptomType) => heldEitherWay.has(sign) && !pairMayHaveTurned(sign)
-    for (const sign of [...priorCarry.keys()]) if (!vouchesUnread(sign as SymptomType)) priorCarry.delete(sign)
+    for (const sign of [...priorCarry.keys()]) if (!heldEitherWay.has(sign as SymptomType)) priorCarry.delete(sign)
   }
   // CUL-3569: a sign the prior row followed and this one cannot vouch for keeps that much, as a null
-  // carry (`followedSigns`), and the next full run looks for the return it may hide. Once written it is
-  // handed on by every skipped run; nothing but a failed flag read starts one.
+  // carry (`followedSigns`): its answers lapse, and the next full run still looks for a return. Handed
+  // on by every skipped run; nothing but a failed flag read starts one.
   const followed = keepsCareMemory ? followedSigns(priorSignal?.findings ?? null, engineFlags.readOk) : null
   const withUnvouched = (f: Finding): Finding => {
     const sign = followed ? concernSignOf(f) : null
