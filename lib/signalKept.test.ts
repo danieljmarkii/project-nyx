@@ -100,6 +100,8 @@ describe('withWarningsBeside', () => {
     ['a call now with no read time is never dated, so a dated one never stands in for it', 'later', said('call_now', 2), { ...said('call_now', 5), tierReadIso: undefined }, ['other']],
     ['today’s photo with no call to read, over a call now from days ago', 'later', { ...photo, mostRecentFlaggedIso: iso(-2), flaggedIncidentCount: 2 }, said('call_now', 120), ['ours', 'other']],
     ['one call now, with a later call today in the newer card', 'later', { ...said('call_now', 120, []), laterCallTodayIso: iso(-2) }, said('call_now', 120), ['ours', 'other']],
+    ['a call today said since, which lifts the banner', 'later', { ...said('call_now', 120, []), callTodaySaidIso: iso(-2) }, { ...said('call_now', 120), callTodaySaidIso: iso(-50) }, ['ours', 'other']],
+    ['a newer photo in the newer card, which lost its flag', 'later', { ...said('call_now', 120, []), mostRecentFlaggedIso: iso(-1) }, said('call_now', 120), ['ours', 'other']],
     ['one more photo in the newer card, which lost its flag', 'later', { ...said('call_now', 2, []), flaggedIncidentCount: 2 }, said('call_now', 2), ['ours', 'other']],
     ['two photos that each name a flag the other does not', 'later', said('call_now', 2), { ...photo, flags: ['foreign_material'] }, ['ours', 'other']],
   ])('a card both hold: %s', (_name, order, ours, theirs, whose) => {
@@ -126,6 +128,13 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       const both = withWarningsBeside(withWarningsBeside(damaged, x, true, NOW), y, true, NOW);
       expect(both.findings.map((f) => f.text).sort()).toEqual(['at -2', 'ours']);
       expect(both.findings.find((f) => f.text === 'at -2')).toMatchObject({ builtAt: iso(-2), finding: second });
+    }
+  });
+
+  it('and one dated ahead of the clock is not the later one: at the same ask, the real build’s count stands', () => {
+    const [real, ahead] = [build(-1, { ...chronic, episodeCount: 9 }), build(0.1, { ...chronic, episodeCount: 3 })];
+    for (const [x, y] of [[real, ahead], [ahead, real]]) {
+      expect(withWarningsBeside(withWarningsBeside(damaged, x, true, NOW), y, true, NOW).findings.map((f) => f.text).sort()).toEqual(['at -1', 'ours']);
     }
   });
 
