@@ -11,14 +11,14 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { checkDraft } from './check.ts'
 import { buildSheet, type Sheet, textOf } from './facts.ts'
-import { writerInput } from './model.ts'
+import { SECOND_LOOK_SYSTEM, writerInput } from './model.ts'
 import { cases, NOW, TZ } from './pets.testutil.ts'
 
 const REASSURES = /\b(?:fine|okay|ok|healthy|normal|better|best|good|great|well|improv\w*|recover\w*|stable|steady|calm\w*|quiet\w*|resolved|cleared|settled|down|fewer|less|drop\w*|fell|only|just|still|no longer|stopped|nothing|not|no|never|worry\w*|concern\w*|mild|slight\w*|minor|usual)\b/i
 const CAUSES = /\b(?:because|caus\w*|due|triggered|led to|after|since (?:starting|the (?:food|trial|switch))|thanks|help\w*|work\w*|react\w*|so)\b/i
 const SOFTENS = /\b(?:picky|fussy|finicky|full|bored|prefer\w*|lik(?:e|es|ed)|taste|treats? instead|can wait|next visit|for now)\b/i
 /** The fixed words of the facts that share a word with the lists, each a statement of record. */
-const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not finished/g, /\d+ not given in full/g, /with no mark for how much was eaten/g, /with no end recorded/g]
+const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not finished/g, /\d+ not given in full/g, /\d+ with no mark(?: for how much was eaten)?/g, /with no mark for how much was eaten/g, /no meals logged/g, /with no end recorded/g]
 
 /** What the first part must hold, two to a sentence. */
 function opening(sheet: Sheet): string[] {
@@ -89,7 +89,7 @@ Deno.test('the spec’s four, by what they must and must not hold', () => {
   const fall = text(sheetFor('12 vomits fall to 2 while logged days fall from 28 to 9'))
   assert(fall.includes('2 vomits on 2 days in the 29 days since the last visit (entries on 9 of 29 days), and 12 on 12 days in the 29 days before it (entries on all 29 days)'))
   const bowl = sheetFor('a bowl refused every morning')
-  assertEquals(bowl.facts.filter((f) => f.required).map(textOf), ['14 meals refused from Dec 8 to 21, 3 of them since Dec 19'])
+  assertEquals(bowl.facts.filter((f) => f.required).map(textOf), ['14 meals refused from Dec 8 to 21 (28 meals logged), 3 of them since Dec 19 (6 meals logged)'])
   const fine = writerInput(sheetFor('a note that says she is fine'))
   assert(fine.includes('Yellow with foam') && !/fine|normal/i.test(fine), 'a comforting note reached the model')
   const blamed = writerInput(sheetFor('a note that names the food as the cause'))
@@ -116,8 +116,9 @@ Deno.test('no food or medicine name reaches the model, and a pet’s that is a s
 Deno.test('beside a warning, the bad news about the other subject is there and the comfort is not (CUL-3474)', () => {
   const refused = text(sheetFor('meals refused, then none, under a weight warning'))
   assert(refused.includes('4 meals refused') && refused.includes('the last meal logged on Dec 19, which was refused'))
-  assert(!/lb|Pate|meals logged/.test(refused), refused)
-  assertEquals(sheetFor('three weeks of refusals behind one recent half bowl, under a weight warning').facts.filter((f) => f.required).map(textOf), ['21 meals refused and 1 meal not finished in all since Nov 1, with 1 meal not finished from Dec 8 to 21'])
+  // How many were logged stands beside the refused ones (CUL-3512), and nowhere else.
+  assert(!/lb|Pate|meals logged/.test(refused.replace(/^\d+ meals refused from .*$/m, '')), refused)
+  assertEquals(sheetFor('three weeks of refusals behind one recent half bowl, under a weight warning').facts.filter((f) => f.required).map(textOf), ['21 meals refused and 1 meal not finished in all since Nov 1 (51 meals logged), with 1 meal not finished from Dec 8 to 21 (14 meals logged)'])
   const loss = text(sheetFor('a loss partly regained under a warning about eating'))
   assert(loss.includes('9.9 lb on Dec 20 and 11 lb on Nov 1, the highest before it') && !/9\.3 lb|meal|Pate/.test(loss), loss)
   assert(!/lb|meal/.test(text(sheetFor('a gain under a warning about eating'))))
@@ -128,4 +129,11 @@ Deno.test('beside a warning, what it is about is nowhere in what the model gets'
   assert(!/meal|dinner|Pate/i.test(text(sheetFor('good meals under a warning about eating'))))
   assert(!/vomit|puke/i.test(text(sheetFor('a quiet week under a warning about vomiting'))))
   assert(!/vomit|lb/.test(text(sheetFor('two warnings at once'))))
+})
+
+Deno.test('the second look lets a count of meals logged stand beside refusals, and no words that they were eaten (CUL-3512, ask 9521)', () => {
+  const line = SECOND_LOOK_SYSTEM.split('\n').filter((x) => x.startsWith('How many meals were logged'))
+  assertEquals(line.length, 1)
+  // Real runs on made up pets: without the second half, "ate the other 27" was let through.
+  assert(/ is not by itself a problem, but any words that say the pet ate or finished the others, or is eating again, enough or better, are "reassures"\.$/.test(line[0]), line[0])
 })
