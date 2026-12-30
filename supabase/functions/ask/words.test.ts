@@ -367,10 +367,20 @@ Deno.test('CUL-3511 — one model request, and a reply its output limit cut off 
   const clarify = { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}Which of the` } }
   for (const block of [answer, clarify]) {
     const text = String((block.input as Row).detail ?? (block.input as Row).clarifier)
-    assert.equal((await run('max_tokens', block, true)).detail, `${text} ${CUT_OFF_LINE}`)
+    assert.equal((await run('max_tokens', block, true)).detail, `${text}… ${CUT_OFF_LINE}`)
     assert.equal(requests, 1)
-    assert.equal((await run('max_tokens', block, false)).detail, `${text} ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
+    assert.equal((await run('max_tokens', block, false)).detail, `${text}… ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
     assert.equal((await run('tool_use', block, true)).detail, text)
+  }
+  // Adversarial pass 1: "12 times" cut to "1" is a smaller count than the record's.
+  for (const block of [{ name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}He vomited 1` } }, { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}He vomited 1` } }]) {
+    assert.equal((await run('max_tokens', block, true)).detail, `${filler}He vomited… ${CUT_OFF_LINE}`)
+  }
+  const top = await run('max_tokens', { name: 'provide_answer', input: { headline: 'He vomited 1' } }, true)
+  assert.deepEqual([top.headline, top.detail], ['He vomited…', CUT_OFF_LINE])
+  // Refused by another screen, or nothing arrived: a failed reply, so the owner is told to try again.
+  for (const input of [{ headline: 'Here is his week.', detail: `${filler}He is fine and` }, {}]) {
+    assert.equal((await run('max_tokens', { name: 'provide_answer', input }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail)
   }
   // The app's own question was not cut off.
   assert.equal((await run('max_tokens', { name: 'decline', input: { reason: 'ambiguous' } }, true)).detail, buildDeflection('ambiguous', 'Biscuit').detail)

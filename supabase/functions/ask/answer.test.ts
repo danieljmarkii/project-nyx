@@ -41,6 +41,7 @@ import {
   strayNumerals,
   validateAnswer,
   trimLongDetail,
+  closeCutOffText,
   careNamesFrom,
   screenProvenanceZero,
   planPhotoRead,
@@ -173,6 +174,13 @@ Deno.test('trimLongDetail: cuts nothing it cannot read as an offer (CUL-3511)', 
   // Never the whole reply.
   const only = 'I can show more meals. '.repeat(40).trim()
   assert.equal(trimLongDetail('x'.repeat(700), only), 'I can show more meals.')
+})
+
+Deno.test('closeCutOffText: a number at the cut goes, every word stays (CUL-3511)', () => {
+  for (const [cut, out] of [
+    ['He vomited 1', 'He vomited…'], ['She weighs 4.', 'She weighs…'], ['He finished 1 of 1', 'He finished 1 of…'], ['It was at 10:', 'It was at…'], ['Logged on 12/1', 'Logged on…'],
+    ['One of them had blood', 'One of them had blood…'], ['He has not eaten,', 'He has not eaten…'], ['Call your vet today.', 'Call your vet today.'], ['Which day?', 'Which day?'], ['1', ''], ['', ''],
+  ]) assert.equal(closeCutOffText(cut), out, cut)
 })
 
 Deno.test('validateAnswer: rejects an exclamation mark (nyx-voice)', () => {

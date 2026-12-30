@@ -149,12 +149,21 @@ export default function AskScreen() {
 
   // Keep the newest message in view as the conversation grows / a think starts.
   // Under Reduce Motion the view jumps (CUL-1123), read when the scroll fires.
+  // An answer is met at its top: its warning is drawn first, and the end of a long one would put that
+  // off the screen (CUL-3511). Once an answer, so a later relayout never moves a reader.
+  const answerPlaced = useRef<string | null>(null);
+  const placeAnswer = useCallback((id: string, y: number) => {
+    if (answerPlaced.current === id) return;
+    answerPlaced.current = id;
+    scrollRef.current?.scrollTo({ y, animated: !reducedMotionNow() });
+  }, []);
+  const answered = !thinking && messages[messages.length - 1]?.role === 'assistant';
   useEffect(() => {
-    if (messages.length > 0 || thinking) {
+    if (!answered && (messages.length > 0 || thinking)) {
       const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: !reducedMotionNow() }), 60);
       return () => clearTimeout(t);
     }
-  }, [messages.length, thinking]);
+  }, [messages.length, thinking, answered]);
 
   const send = useCallback(
     async (raw: string, mayQuoteNotes = false) => {
@@ -287,6 +296,7 @@ export default function AskScreen() {
               onAsk={send}
               onTapThrough={goTapThrough}
               thinking={thinking}
+              onAnswerLayout={placeAnswer}
             />
           )}
 
@@ -425,13 +435,17 @@ function Conversation({
   onAsk,
   onTapThrough,
   thinking,
+  onAnswerLayout,
 }: {
   petName: string;
   onAsk: (q: string, mayQuoteNotes: boolean) => void;
   onTapThrough: (nav: AskNav) => void;
   thinking: boolean;
+  /** Where the newest message landed, when it is an answer. */
+  onAnswerLayout: (id: string, y: number) => void;
 }) {
   const messages = useAskStore((s) => s.messages);
+  const last = messages[messages.length - 1];
   return (
     <View style={styles.convo}>
       {messages.map((m) =>
@@ -440,7 +454,7 @@ function Conversation({
             <Text style={styles.qText}>{m.text}</Text>
           </View>
         ) : (
-          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} onOpenVisitPage={openVisitPage} />
+          <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} onOpenVisitPage={openVisitPage} onLayout={m === last ? (e) => onAnswerLayout(m.id, e.nativeEvent.layout.y) : undefined} />
         ),
       )}
       {thinking ? <Thinking petName={petName} /> : null}

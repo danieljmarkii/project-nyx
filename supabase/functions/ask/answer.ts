@@ -1482,6 +1482,14 @@ export function trimLongDetail(headline: string, detail: string): string {
 /** Said under a reply the model's output limit cut off: its missing end may have held a warning. */
 export const CUT_OFF_LINE = 'This answer was cut off, so part of it may be missing.'
 
+/** The last words of a reply that was cut off. A number at the very end may be half of one ("12 times"
+ *  cut to "1"), so it goes, with or without a point after it (4 of 4.6). Every word stays: it may be the
+ *  sign. An unfinished sentence ends in "…", so it does not read as a finished one. */
+export function closeCutOffText(text: string): string {
+  const t = text.trim().replace(/[\s(~$#+-]*\d[\d.,:/-]*$/, '')
+  return t === '' || /[.?!]["'”’)]*$/.test(t) ? t : `${t.replace(/[\s,;:]+$/, '')}…`
+}
+
 // ── Numeral-subset machinery (D2/§5.4) ────────────────────────────────────────────
 
 const NUMERAL_RE = /\d+(?:\.\d+)?/g

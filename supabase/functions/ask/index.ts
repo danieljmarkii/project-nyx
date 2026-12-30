@@ -71,6 +71,7 @@ import {
   validateAnswer,
   trimLongDetail,
   CUT_OFF_LINE,
+  closeCutOffText,
   careNamesFrom,
   screenProvenanceZero,
   collectNumerals,
@@ -400,7 +401,8 @@ export async function runAskLoop(
       }
       if (terminal.name === 'decline') {
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
-        const asked = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
+        const wrote = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
+        const asked = wrote !== null && cutOff ? closeCutOffText(wrote) : wrote
         // CUL-3468: the same cut an answer gets. Nothing left means the app's own question is asked.
         const clarifier = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : asked
         const declined = buildDeflection(normalizeDeclineReason(reason), petName, clarifier)
@@ -520,8 +522,11 @@ function finalizeAnswer(
 ): AskAnswerBody {
   const petName = ctx.petName
   const input = terminal.input ?? {}
-  const headline = typeof input.headline === 'string' ? input.headline.trim() : ''
-  const detail = typeof input.detail === 'string' ? input.detail.trim() : ''
+  const wroteHeadline = typeof input.headline === 'string' ? input.headline.trim() : ''
+  const wroteDetail = typeof input.detail === 'string' ? input.detail.trim() : ''
+  // Before every screen, so what they read is what the owner would. The cut is in the last field written.
+  const detail = cutOff ? closeCutOffText(wroteDetail) : wroteDetail
+  const headline = cutOff && !wroteDetail ? closeCutOffText(wroteHeadline) : wroteHeadline
   const featureName = typeof input.feature_tool === 'string' ? (input.feature_tool as string) : null
   // Sanitize model-authored follow-up chips (A4 adversarial #5 — they were unguarded).
   const followups = sanitizeFollowups(input.followups).filter((f) => ctx.wordsAllowed === true || !asksAboutWords(f))
@@ -588,7 +593,9 @@ function finalizeAnswer(
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
     // included (§7.2 — safety leads, never dropped; the A4 adversarial #6 fix).
-    return withWarningsInHand(buildDeflection(isGeneral ? 'general' : 'unsupported', petName), opened, ctx, wordsUnread)
+    // A reply that was cut off was a failed one, so the owner is told to try again, not that the
+    // record can't answer it.
+    return withWarningsInHand(buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : 'unsupported', petName), opened, ctx, wordsUnread)
   }
 
   // After the gate, so the screens read the whole reply (CUL-3511).
@@ -636,7 +643,8 @@ function finalizeAnswer(
       outcome,
       substantive: isSubstantiveOutcome(outcome),
       headline: visitHeadline(visitResults, (visit?.quotes.length ?? 0) > 0, petName),
-      detail: '',
+      // The lines the model picked come last in its reply, so a cut can lose them.
+      detail: cutOff ? CUT_OFF_LINE : '',
       component: null,
       provenance: null,
       safetyLead: null,
