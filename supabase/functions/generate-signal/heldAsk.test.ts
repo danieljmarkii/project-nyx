@@ -43,6 +43,7 @@ function run(g: Given): { row: Entry[]; saved: Saved; signalText: string } {
 const THEN = Date.parse(DEC(29))
 const PART = ['incidentAnalyses']
 const NOTE = 'This is a read of your logs, not a diagnosis.'
+const EARLIER = "An earlier read of Rex's record, on December 29, showed a vomit read that called for your vet — call your vet now. Part of the record didn't load for this update, so it hasn't been checked again yet."
 const only = (r: { row: Entry[] }) => {
   assertStrictEquals(r.row.length, 1, JSON.stringify(r.row.map((e) => e.text)))
   return r.row[0]
@@ -190,10 +191,16 @@ Deno.test('CUL-3567 photo: the owner taking the call back lowers it, once every 
   assertStrictEquals(only(run({ photos: cleared, missed: ['meals'], prior: before.saved })).text, text)
   // With photo rows missing, another "now" may be among them, so the ask stands, as an earlier read's: the
   // December 28 read no longer says it, so no sentence here may put it there today.
-  const carried = "An earlier read of Rex's record, on December 29, showed a photo of vomiting showing possible blood — call your vet now. Part of the record didn't load for this update, so it hasn't been checked again yet."
-  assertStrictEquals(only(run({ photos: cleared, missed: PART, prior: before.saved })).text, carried)
-  // A call today said since then goes with it.
-  assertStrictEquals(only(run({ photos: [...cleared, photo(DEC(30), 'call_today')], missed: PART, prior: before.saved })).text, `${carried} A later read, on December 30, says to call your vet today.`)
+  const lead = "Photos you logged of Rex's vomiting have shown possible blood, most recently on"
+  assertStrictEquals(only(run({ photos: cleared, missed: PART, prior: before.saved })).text, `${lead} December 20. ${EARLIER} ${NOTE}`)
+  // This run's own later photo is named, and its call today said.
+  assertStrictEquals(
+    only(run({ photos: [...cleared, photo(DEC(30), 'call_today', { blood: true })], missed: PART, prior: before.saved })).text,
+    `${lead} December 30. ${EARLIER} A later read, on December 30, says to call your vet today. ${NOTE}`,
+  )
+  // So is one from before the earlier row, which that row's read had not reached.
+  const first = run({ photos: [photo(DEC(26), 'call_now')], now: THEN })
+  assertStrictEquals(only(run({ photos: [photo(DEC(26), 'logged'), photo(DEC(28), 'call_today')], missed: PART, prior: first.saved })).text, `${EARLIER} A later read, on December 28, says to call your vet today. ${NOTE}`)
   // Not read back at all is not an answer, though every photo row loaded.
   assertStrictEquals(only(run({ photos: [older], missed: ['unsent'], prior: before.saved })).finding.tier, 'call_now')
 })
@@ -206,8 +213,8 @@ Deno.test(`CUL-3567 photo: a held call lasts ${CARRY_MAX_DAYS} days from the rea
     const r = run({ photos: [old(now)], missed: PART, prior, now })
     const { finding } = only(r)
     assertStrictEquals(finding.tier, day <= CARRY_MAX_DAYS ? 'call_now' : 'call_today', `day ${day}`)
-    // Let go, it is the card this read would have written alone.
-    if (day > CARRY_MAX_DAYS) assertEquals(finding, only(run({ photos: [old(now)], missed: PART, now })).finding)
+    // Let go, it says what this read alone would.
+    if (day > CARRY_MAX_DAYS) assertStrictEquals(only(r).text, only(run({ photos: [old(now)], missed: PART, now })).text)
     prior = r.saved
   }
 })
@@ -226,7 +233,7 @@ Deno.test('CUL-3567 photo: a held card that is then carried lets the call go on 
 
 // ── A damaged earlier card holds the same way (CUL-3538) ─────────────────────
 
-Deno.test('CUL-3567 photo: a mended card holds its dated call; one with no readable date is carried instead', () => {
+Deno.test("CUL-3567 photo: a mended card holds its dated call; one with no readable date is said as an earlier read's", () => {
   const older = [photo(DEC(20), null, { blood: true })]
   const before = only(run({ photos: [photo(DEC(28), 'call_now')], now: THEN }))
   const after = (finding: unknown) => run({ photos: older, missed: PART, prior: { findings: [{ rank: 0, text: 'Saved.', finding }], generatedAt: DEC(29) } }).row
@@ -234,7 +241,7 @@ Deno.test('CUL-3567 photo: a mended card holds its dated call; one with no reada
   assertStrictEquals(after(damaged)[0].text, `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 20. A read on December 28 says to call your vet now. ${NOTE}`)
   for (const tierIso of [undefined, null, 'zz', 5]) {
     const [card, ...rest] = after({ ...before.finding, tierIso })
-    assertStrictEquals(card.text, "An earlier read of Rex's record, on December 29, showed a vomit read that called for your vet — call your vet now. Part of the record didn't load for this update, so it hasn't been checked again yet.")
+    assertStrictEquals(card.text, `Photos you logged of Rex's vomiting have shown possible blood, most recently on December 20. ${EARLIER} ${NOTE}`)
     assertStrictEquals(rest.length, 0)
   }
   // A row holding the card twice is still one card.
@@ -242,12 +249,28 @@ Deno.test('CUL-3567 photo: a mended card holds its dated call; one with no reada
   assertStrictEquals(only(twice).finding.tier, 'call_now')
 })
 
-Deno.test('CUL-3567 photo: a held mark that cannot be read never drops the call or the card', () => {
+Deno.test('CUL-3567 photo: remembered reads that cannot be read never drop the call or the card', () => {
   const before = only(run({ photos: [photo(DEC(28), 'call_now')], now: THEN })).finding
-  for (const heldCall of [null, 'zz', 7, {}, { from: 'zz', own: {} }, { from: DEC(29), own: null }, { from: DEC(29), own: { flags: 7 } }]) {
-    const r = run({ photos: [photo(DEC(20), null, { blood: true })], missed: PART, prior: { findings: [{ rank: 0, text: '', finding: { ...before, heldCall } }], generatedAt: DEC(29) } })
-    assertStrictEquals(only(r).finding.tier, 'call_now', JSON.stringify(heldCall))
+  const read = { id: null, at: DEC(28), call: 'call_now', said: DEC(28), flags: [], from: DEC(29) }
+  for (const photoReads of [null, 'zz', 7, {}, [], [null], ['zz'], [{}], [{ ...read, at: 'zz' }], [{ ...read, call: 'zz' }], [{ ...read, from: 'zz' }], [{ ...read, said: 7, flags: 'zz' }]]) {
+    for (const earlierCall of [undefined, null, 'zz']) {
+      for (const photos of [[photo(DEC(20), null, { blood: true })], []]) {
+        const r = run({ photos, missed: PART, prior: { findings: [{ rank: 0, text: '', finding: { ...before, photoReads, earlierCall } }], generatedAt: DEC(29) } })
+        assertStrictEquals(only(r).finding.tier, 'call_now', JSON.stringify([photoReads, earlierCall]))
+      }
+    }
   }
+})
+
+Deno.test('CUL-3567 photo: two missed calls and a call today said after both: every one counts once', () => {
+  const said = (p: Row, at: string): Row => ({ ...p, updated_at: at, call_said_at: at })
+  const [a, n, c] = [said(photo(DEC(28), 'call_now'), DEC(28)), said(photo(DEC(20), 'call_now'), DEC(20)), said(photo(DEC(27), 'call_today'), DEC(30, 10))]
+  const one = run({ photos: [a], missed: PART, now: THEN })
+  const two = run({ photos: [n], missed: PART, now: THEN + DAY / 2, prior: one.saved })
+  const three = only(run({ photos: [c], missed: PART, prior: two.saved }))
+  const whole = only(run({ photos: [a, n, c] }))
+  assertStrictEquals(three.text, whole.text)
+  assertStrictEquals(three.finding.flaggedIncidentCount, whole.finding.flaggedIncidentCount)
 })
 
 // ── Weight and eating ────────────────────────────────────────────────────────
@@ -291,4 +314,18 @@ Deno.test('CUL-3567 eating: a call today is not taken back by a softer card for 
   const later = [...usual, meal(DEC(28, 21), 'all', 'other'), ...refused, meal(DEC(30, 8), 'all', 'other')]
   assertStrictEquals(cardOf(run({ meals: later, missed: ['symptoms'], prior: early.saved })).finding.carriedFrom, undefined)
   assertStrictEquals(cardOf(run({ meals: later, missed: ['arrangements'], prior: early.saved })).text, carriedLine('turning down a food they usually eat', 'call your vet today'))
+})
+
+Deno.test('CUL-3567: when an earlier card\'s days end, the softer one it stood in for is still said', () => {
+  const w = (kg: number, occurredAt: string) => ({ kg, occurredAt, source: 'clinic' })
+  const soft = [w(4.4, '2026-06-20T09:00:00Z'), w(4.4, '2026-06-24T09:00:00Z'), w(4.05, DEC(10)), w(4.05, DEC(12))]
+  const first = run({ weights: [...soft, w(3.6, DEC(13)), w(3.6, DEC(14))], now: Date.parse(DEC(15)) })
+  const second = run({ weights: soft, missed: ['unsent'], now: Date.parse(DEC(27)), prior: first.saved })
+  assertStrictEquals(/, on December 15, .* worth booking a vet visit/.test(only(second).text), true)
+  // The weight read then fails, twice, past the first card's days.
+  let prior = run({ missed: ['weights'], now: Date.parse(DEC(28)), prior: second.saved }).saved
+  const third = run({ missed: ['weights'], now: Date.parse(DEC(30)), prior })
+  assertStrictEquals(only(third).text, carriedLine('a drop in weight between two weight readings', 'worth raising with your vet').replace('December 29', 'December 27'))
+  prior = third.saved
+  assertEquals(run({ missed: ['weights'], now: Date.parse(DEC(27)) + (CARRY_MAX_DAYS + 1) * DAY, prior }).row, [])
 })

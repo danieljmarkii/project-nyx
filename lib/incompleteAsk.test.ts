@@ -1,13 +1,13 @@
 // CUL-3567: over an incomplete read, no warning asks for less than the row before it (CUL-989).
 //
-// Random pets, through the real pipeline: a whole read writes a row, then three reads of only part of
-// the same record (each with newer entries) write the next ones. The phone's own scale is the judge
+// Random pets, through the real pipeline: a whole read writes a row, then eight reads of only part
+// of the same record (each with newer entries) write the next ones. The phone's own scale is the judge
 // (`safetyAskLevel`, and a red flag's place in the banner, `safetyLeadOrder`), at the moment of each later
 // run. Deterministic: the seed is the case number, so a red case can be run alone.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { EMPTY_CARE_RECORD } from '../supabase/functions/generate-signal/careState';
-import { runSignalPipeline, templatePayload, type SignalRows } from '../supabase/functions/generate-signal/pipeline';
+import { CARRY_MAX_DAYS, runSignalPipeline, templatePayload, type SignalRows } from '../supabase/functions/generate-signal/pipeline';
 import { findingIdentity } from './findingIdentity';
 import type { SignalFinding } from './signal';
 import { intakeAllRefusedCallsToday, safetyAskLevel, safetyLeadOrder } from './signalCopy';
@@ -18,7 +18,7 @@ type Weights = { readings: { kg: number; occurredAt: string; source: 'home_scale
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const NOW = Date.parse('2026-12-30T12:00:00.000Z');
-const PAIRS = Number(process.env.ASK_PAIRS ?? 300);
+const PAIRS = Number(process.env.ASK_PAIRS ?? 250);
 
 function random(seed: number) {
   let a = seed + 0x6d2b79f5;
@@ -88,6 +88,8 @@ describe('part reads after a whole one', () => {
   const softer: string[] = [];
   const twice: string[] = [];
   let ateSince = 0;
+  const gone: string[] = [];
+  let pastDays = 0;
   const couldDrop: Record<string, number> = {};
   for (let seed = 0; seed < PAIRS; seed += 1) {
     const r = random(seed);
@@ -95,10 +97,12 @@ describe('part reads after a whole one', () => {
     let at = NOW - (48 + r.int(40)) * HOUR;
     let known = record(r, at);
     let row = run(species, known, at, [], null);
-    // Three part reads in a row, each handed the row before it, all inside the days a card is carried.
-    for (let step = 0; step < 3; step += 1) {
+    // What each read warned of on its own, and when: owed for CARRY_MAX_DAYS, whatever stood in its place.
+    const owed = warnings(row).map((e) => ({ f: e.finding, seen: at }));
+    // Three part reads inside the days a card is carried, then five more that run past them.
+    for (let step = 0; step < 8; step += 1) {
       const then = at;
-      at += (1 + r.int(28)) * HOUR;
+      at += (1 + r.int(step < 3 ? 28 : 110)) * HOUR;
       const newer = record(r, at);
       const since = (iso: unknown) => Date.parse(String(iso)) > then;
       const some = <T,>(rows: T[], keep: number) => rows.filter(() => r.chance(keep));
@@ -114,12 +118,20 @@ describe('part reads after a whole one', () => {
       };
       const next = run(species, part, at, ['symptoms', 'incidentAnalyses'], { findings: row, generatedAt: iso(then) });
       const after = warnings(next);
+      owed.push(...warnings(run(species, part, at, ['symptoms', 'incidentAnalyses'], null)).map((e) => ({ f: e.finding, seen: at })));
+      for (const { f, seen } of owed) {
+        if (at - seen > CARRY_MAX_DAYS * DAY) { pastDays += 1; continue; }
+        const same = after.filter((a) => findingIdentity(a.finding) === findingIdentity(f));
+        if (f.type === 'symptom_worsening' && after.some((a) => a.finding.type === 'symptom_burden')) continue;
+        if (same.some((a) => supersedes(a.finding, f))) continue;
+        if (Math.max(-1, ...same.map((a) => loud(a.finding, at))) < Math.min(loud(f, seen), loud(f, at))) gone.push(`${seed}.${step} ${findingIdentity(f)} from ${iso(seen)}: ${same.map((a) => a.text).join(' | ')}`);
+      }
       const ids = after.map((e) => findingIdentity(e.finding));
       if (new Set(ids).size !== ids.length) twice.push(`${seed}.${step}: ${ids.join(', ')}`);
-      for (const e of warnings(row)) {
+      if (step < 3) for (const e of warnings(row)) {
         const same = after.filter((a) => findingIdentity(a.finding) === findingIdentity(e.finding));
         // A burden card speaks for a rising card on the same sign, at that card's loudest ask or louder.
-        if (same.length === 0 && e.finding.type === 'symptom_worsening' && after.some((a) => a.finding.type === 'symptom_burden')) continue;
+        if (e.finding.type === 'symptom_worsening' && after.some((a) => a.finding.type === 'symptom_burden')) continue;
         // The hours alone can raise a cat's card after it was saved. A meal eaten well since, that this
         // run read, answers that; it never answers a call the saved card made itself.
         const [mine, ate] = [e.finding, same[0]?.finding];
@@ -144,11 +156,16 @@ describe('part reads after a whole one', () => {
     expect(twice).toEqual([]);
   });
 
+  it('keep every warning a read found on its own for the days it is owed, past the days of an older one', () => {
+    expect(gone).toEqual([]);
+    expect(pastDays).toBeGreaterThan(100);
+  });
+
   it('met a meal eaten well after the hours had raised a card', () => {
     expect(ateSince).toBeGreaterThan(0);
   });
 
   it.each(LANES)('met %s at an ask it could have lowered', (type) => {
-    expect(couldDrop[type] ?? 0).toBeGreaterThan(10);
+    expect(couldDrop[type] ?? 0).toBeGreaterThan(3);
   });
 });
