@@ -1,10 +1,12 @@
 import { resolveRecordPetName, usePetStore, type Pet } from '../store/petStore';
 import type { Rundown } from './rundown';
-import { buildWorthRaising, type WorthRaising } from './getReady';
+import { buildWorthRaising, type WorthRaising, type WorthRaisingRow } from './getReady';
 import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
+import { withEveryKnownTrialWarning, withKnownTrialWarnings } from './trialWarningMemory';
+import { READ_EARLIER } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
   loadDietTrialFacts,
@@ -12,7 +14,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { isAnimalNotEating, resolveTrialStrip, trialResponseSoFarLine } from './dietTrialCard';
+import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine } from './dietTrialCard';
 import { readSignalCache } from './signal';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
@@ -89,7 +91,7 @@ export async function buildForAppointment(
 
   // One clock for every read and the build, so the two trial reads bound the same window.
   const nowMs = Date.now();
-  const [signalRow, trialInput, recheckRead, petDeclines] = await Promise.all([
+  const [signalRow, trialRead, recheckRead, petDeclines] = await Promise.all([
     answeredWithin(
       readSignalCache(subjectId)
         // `row ? row.findings : null` — NOT `row?.findings ?? []`, and the difference is
@@ -141,6 +143,10 @@ export async function buildForAppointment(
     return { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
   }
 
+  // CUL-3554: a refusal another screen already read stays on a page opened cold. Its row says it was
+  // read earlier (below), as a carried one does.
+  const trialInput = trialRead && pet ? withKnownTrialWarnings(pet.id, trialRead) : trialRead;
+
   // TS-8: the screen's model over the SAME input this page already read, for the same pet.
   // An unloadable trial is the screen's own `unreadable` state, which the recheck renders
   // nothing for, and the row falls back to the strip's, which is null too: no row.
@@ -168,18 +174,17 @@ export async function buildForAppointment(
     ? await loadMaskingRecord({ petId: subjectId, today, engineFlags: signalRow.engineFlags })
     : null;
   const counts = trialInput?.trialResponse ?? null;
-  // CUL-3545: the refusal lines come from the trial's feedings, foods, doses and bowls, which
-  // degrade together to no facts (`loadTrialPredicateFacts`), and the input then holds no
-  // exposures; the decline's ask comes from the trial's own eating check. Missing either, the
-  // row reads as a trial with nothing wrong, so nothing on this page may treat it as eating.
+  // CUL-3545, the shared rule since CUL-3554 (`trialEatingUnknown`): missing any part the refusal
+  // comes from, the row reads as a trial with nothing wrong, so nothing on this page may treat it
+  // as eating. No exposures with every part read is a trial whose days cannot be placed.
   const trialPartlyRead =
-    trialInput !== null && trialInput.trial !== null && (trialInput.exposures == null || trialInput.intakeDeclineUnknown === true);
+    trialInput !== null && trialInput.trial !== null && (trialEatingUnknown(trialInput) || trialInput.exposures == null);
   const trialUnread = trialInput === null || trialPartlyRead;
   // An ended trial has no row here (D3), so its unread facts leave no gap in this list to name.
   // The rest of the row's reads (the vomiting counts, the food's own note, the by-mouth doses) can
   // lose a rise or an exposure, so they name the gap too; they say nothing about eating.
   const trialFacts = recheckFactsState(recheckRead, trialInput?.trial?.id ?? null);
-  const linesUnread = trialInput?.linesUnread === true || trialFacts.status !== 'ready' || trialFacts.facts === null;
+  const linesUnread = (trialInput !== null && trialReadGap(trialInput)) || trialFacts.status !== 'ready' || trialFacts.facts === null;
   const trialUnavailable =
     trialInput === null || (trialInput.trial?.status === 'active' && (trialPartlyRead || linesUnread));
   const running = trialScreenModel && trialScreenModel.kind === 'trial' ? trialScreenModel : null;
@@ -191,7 +196,19 @@ export async function buildForAppointment(
   // CUL-2965: each with its floor; a decline only the trial input holds counts as met.
   // CUL-2982: with no pet too, so no decline reaches the page without its ask (species unknown
   // counts as not a dog: the floor).
-  const intakeDecline = visitDeclinesFor(petDeclines, trialInput, pet?.species ?? null, pet?.name ?? '');
+  // Today's read alone: a decline held from before is the trial row's to say, marked there. An ended
+  // trial has no row (D3), so there the page says it itself, marked below, unless the pet's own
+  // check answered.
+  // Each is handed over as a sentence with no flag behind it, so it asks for the call without the
+  // "in the last 24 hours" clause: nobody checked that (`intakeFloorOf`).
+  const ended =
+    petDeclines === null && pet && trialRead?.trial && trialRead.trial.status !== 'active'
+      ? withEveryKnownTrialWarning(pet.id, trialRead)
+      : null;
+  const heldDecline = ended?.keptWarnings?.includes('decline') ? (ended.intakeDeclineFacts ?? []) : [];
+  const intakeDecline = heldDecline.length > 0
+    ? heldDecline.flatMap((d) => visitDeclinesFor(null, { intakeDeclineHeadline: d.headline }, pet?.species ?? null, pet?.name ?? ''))
+    : visitDeclinesFor(petDeclines, trialRead, pet?.species ?? null, pet?.name ?? '');
   const maskedScreen =
     running && vomitMasking && counts
       ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }
@@ -201,15 +218,15 @@ export async function buildForAppointment(
   // beside "couldn't check how Mochi has been eating" (or beside the pet read's decline)
   // while the Signal's own falling pair was withheld (the adversarial pass, CUL-1972 #6).
   // The fall only: a rise or the trial-so-far count stays, as on Home.
-  // CUL-3545: with only the trial's own record unread, the comparison goes and the trial's COUNT
-  // stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
+  // CUL-3545, CUL-3554: where eating is only UNKNOWN (a failed check, or the trial's own record
+  // unread), the comparison goes and the trial's COUNT stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
   // in the 49 before is a rise in rate that a raw comparison calls a fall. A line already withheld
   // (masking, the strip) stays withheld.
   const mayFall = maskedScreen && maskedScreen.kind === 'trial' && maskedScreen.vomiting !== null && vomitLineMayReassure(counts);
   const trialScreen =
-    mayFall && (intakeUnavailable || intakeDecline.length > 0)
+    mayFall && intakeDecline.length > 0
       ? { ...maskedScreen, vomiting: null }
-      : mayFall && trialUnread
+      : mayFall && (trialUnread || intakeUnavailable)
         ? { ...maskedScreen, vomiting: counts ? trialResponseSoFarLine(counts) : null }
         : maskedScreen;
   // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
@@ -289,7 +306,20 @@ export async function buildForAppointment(
   // unread, so an empty list never passes for a quiet record.
   const signalUnavailable = raised.signalUnavailable || signalRow?.unreadable === true;
   const trialId = trialInput?.trial?.id;
-  const rows = trialId ? raised.rows.map((r) => (r.source === 'trial' ? { ...r, trialId, trialSafetyRead: !trialPartlyRead } : r)) : raised.rows;
+  const earlier = trialInput !== null && shownWarningIsEarlier(trialInput);
+  const marked = (r: WorthRaisingRow) =>
+    ({ fromBefore: true as const, sourceLabel: `${r.sourceLabel}${READ_EARLIER}` });
+  const rows = trialId
+    ? raised.rows.map((r) =>
+        heldDecline.length > 0 && r.source === 'intake' ? { ...r, ...marked(r) } :
+        r.source === 'trial'
+          ? {
+              ...r, trialId, trialSafetyRead: !trialPartlyRead,
+              ...(earlier && r.isSafety ? marked(r) : {}),
+            }
+          : r,
+      )
+    : raised.rows;
   return { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
 }
 

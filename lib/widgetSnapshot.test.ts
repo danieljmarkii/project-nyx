@@ -537,6 +537,7 @@ const TRIGGER: Record<TrialCardWithholding, Partial<TrialCardInput>> = {
   untracked_head: { untrackedDaysBeforeFirstLog: 12 },
   below_floor: { belowCoverageFloor: true },
   intake_unknown: { intakeDeclineUnknown: true },
+  trial_unread: { unreadParts: ['meals'] },
 };
 
 describe('widgetTrialCoverage (CUL-1580: Home\'s withholding list)', () => {

@@ -12,6 +12,7 @@ const mockDb = {
   /** A table name whose reads throw. */
   fails: [] as string[],
 };
+const mockList = { empty: false };
 const mockAllowed = {
   food_item_id: 'f1', role: 'primary_diet', food_label: 'Royal Canin Rabbit', allowed_from: '2026-07-03', allowed_until: null,
   brand: 'Royal Canin', product_name: 'Rabbit', primary_protein: 'rabbit', proteins: '["rabbit"]',
@@ -34,7 +35,7 @@ jest.mock('./db', () => ({
       return sql.includes('diet_trials') ? mockDb.trial : null; }),
     getAllAsync: jest.fn(async (sql: string) => {
       mockAsk(sql);
-      if (sql.includes('diet_trial_foods')) return [mockAllowed];
+      if (sql.includes('diet_trial_foods')) return mockList.empty ? [] : [mockAllowed];
       if (sql.includes('FROM meals m')) return mockDb.feedings;
       if (sql.includes('SELECT event_type, occurred_at FROM events')) return mockDb.events;
       return [];
@@ -64,6 +65,8 @@ import { buildForAppointment } from './getReadyBuild';
 import { carryUnanswered } from './worthRaisingCarry';
 import { readSignalCache } from './signal';
 import { getIntakeDecline } from './analytics';
+import { clearTrialWarnings } from './trialWarningMemory';
+import { loadDietTrialFacts } from './dietTrialFacts';
 import { loadTrialProteinContext } from './trialContaminant';
 import type { WorthRaising } from './getReady';
 import { rundownToPlainText, type Rundown } from './rundown';
@@ -80,6 +83,7 @@ const rundown = {
 } as unknown as Rundown;
 
 function seed(rating: string, id = 't1') {
+  mockList.empty = false;
   mockDb.fails = [];
   mockDb.events = mockEvents;
   mockDb.failSecondTrialRead = null;
@@ -98,6 +102,7 @@ const clock = { petName: 'Mochi', nowMs: NOW.getTime() };
 const said = (w: WorthRaising) => JSON.stringify(w.rows);
 
 beforeEach(() => {
+  clearTrialWarnings();
   (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
   jest.useFakeTimers({ now: NOW, doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'nextTick', 'queueMicrotask'] });
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -163,7 +168,7 @@ describe('the trial read, and what its refusal comes from did not', () => {
     // Before: "1 in the trial's 10 days · 10 in the 49 days before", over a cat refusing the food.
     expect(said(first)).not.toContain('before');
     const out = carryUnanswered(before, first, clock);
-    expect(trialRows(out).map((r) => [r.isSafety, r.sourceLabel])).toEqual([[true, EARLIER], [false, 'from the trial']]);
+    expect(trialRows(out).map((r) => [r.isSafety, r.sourceLabel])).toEqual([[true, EARLIER]]);
     expect(said(out)).toContain(CALL);
     expect(new Set(out.rows.map((r) => r.id)).size).toBe(out.rows.length);
   });
@@ -288,5 +293,77 @@ describe('a read that answered is the record', () => {
     const out = carryUnanswered(before, await build(), clock);
     expect(trialRows(out).map((r) => [r.trialId, r.isSafety])).toEqual([['t2', false]]);
     expect(out.trialUnavailable).toBe(true);
+  });
+});
+
+describe('the shared rule (CUL-3554)', () => {
+  it('the eating check failed: 9 vomits in 10 days against 10 in the 49 before keep their count', async () => {
+    seed('all');
+    mockDb.events = [
+      ...mockEvents.filter((e) => e.occurred_at < new Date(2026, 6, 3).toISOString() || e.event_type === 'meal'),
+      ...Array.from({ length: 9 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, 4 + i, 9).toISOString() })),
+    ];
+    (readSignalCache as jest.Mock).mockResolvedValue(null);
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+    const out = await build();
+    expect(said(out)).toContain('"Vomiting: 9 in the trial\'s 10 days."');
+    expect(said(out)).not.toContain('before');
+    expect(out).toMatchObject({ trialUnavailable: true, intakeUnavailable: true });
+  });
+
+  it('an empty food list: the refusal other meals now hide stays, the gap is named, no fall is raised', async () => {
+    seed('refused');
+    mockDb.feedings.push(...Array.from({ length: 30 }, (_, i) => ({
+      event_id: `t${i}`, occurred_at: new Date(2026, 6, 3 + Math.floor(i / 3), 10 + (i % 3)).toISOString(), food_item_id: 'f2',
+      brand: 'Tuna Co', product_name: 'Tuna', food_type: 'meal', proteins: '["tuna"]', intake_rating: 'all',
+    })));
+    const before = await build();
+    expect(said(before)).toContain(CALL);
+    mockList.empty = true;
+    const next = await build();
+    expect(next.trialUnavailable).toBe(true);
+    expect(said(next)).not.toContain('before');
+    expect(said(carryUnanswered(before, next, clock))).toContain(CALL);
+  });
+
+  it.each([...PARTS, ['an empty list', ''] as [string, string]])('opened cold after another screen read the refusal, %s: the refusal and its call are there, marked', async (_n, table) => {
+    seed('refused');
+    mockDb.feedings.push(...Array.from({ length: 30 }, (_, i) => ({
+      event_id: `t${i}`, occurred_at: new Date(2026, 6, 3 + Math.floor(i / 3), 10 + (i % 3)).toISOString(), food_item_id: 'f2',
+      brand: 'Tuna Co', product_name: 'Tuna', food_type: 'meal', proteins: '["tuna"]', intake_rating: 'all',
+    })));
+    await loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: NOW.getTime() });
+    if (table) mockDb.fails = [table]; else mockList.empty = true;
+    const out = await build();
+    expect(trialRows(out).map((r) => [r.isSafety, r.sourceLabel, r.fromBefore])).toEqual([[true, EARLIER, true]]);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).not.toContain('before the');
+    expect(rundownToPlainText(rundown, [], out)).toContain('marked “read earlier” may be out of date');
+  });
+
+  it('a decline another screen read, and both eating checks failing now: said once, by the trial row, marked', async () => {
+    seed('all');
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    await loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: NOW.getTime() });
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+    const out = await build();
+    expect(out.rows.map((r) => [r.source, r.isSafety, r.sourceLabel])).toEqual([['trial', true, EARLIER]]);
+    expect(out.intakeUnavailable).toBe(true);
+  });
+
+  // The refused trial food is the likeliest reason a trial ended (the second look on this change).
+  it.each(['all', 'refused'])('a decline another screen read, on a trial that has since ended, its food %s: said by the page itself, marked', async (rating) => {
+    seed(rating);
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    await loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: NOW.getTime() });
+    mockDb.trial = { ...mockDb.trial, status: 'completed', ended_at: '2026-07-12' };
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+    const out = await build();
+    expect(out.rows.map((r) => [r.source, r.isSafety, r.fromBefore])).toEqual([['intake', true, true]]);
+    expect(out.rows[0].sourceLabel).toContain(', read earlier');
+    // The call, and no claim about the last 24 hours: nobody checked them.
+    expect(out.rows[0].text).toBe('Mochi has eaten less than usual today. Call your vet today.');
+    // The next rebuild, failing too, says it once.
+    expect(carryUnanswered(out, await build(), clock).rows).toHaveLength(1);
   });
 });

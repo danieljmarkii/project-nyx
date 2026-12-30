@@ -321,6 +321,10 @@ function TrialBody({
         ) : null}
       </View>
 
+      {/* CUL-3554: above the milestone's decision and the record, so neither reads as whole. On a
+          safety face it follows the warning, which leads. */}
+      {!safety && model.gap !== null ? <GapLine text={model.gap} /> : null}
+
       {safety ? (
         <>
           {/* §3.2, S4: the card's register lines, first. A plain text block with a rose
@@ -354,6 +358,7 @@ function TrialBody({
               </View>
             ) : null}
           </View>
+          {model.gap !== null ? <GapLine text={model.gap} /> : null}
           {model.facts.length > 0 ? (
             <Card testID="trial-record-card" style={styles.recordCard}>
               <FactLines model={model} />
@@ -429,6 +434,11 @@ function TrialBody({
       )}
     </ScrollView>
   );
+}
+
+/** What could not be read, in the facts' own type. */
+function GapLine({ text }: { text: string }) {
+  return <ThemedText style={styles.fact} testID="trial-gap">{text}</ThemedText>;
 }
 
 /** The facts, in the card's order (§3.6); the vomiting line last at the strip's size with

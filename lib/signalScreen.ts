@@ -42,7 +42,8 @@ import { getDietTrialProgress } from './analytics';
 import { episodeDaysOf, type CompareWindowsModel, type WeeklyBucketsModel } from './chartModels';
 import { getDb } from './db';
 import { LOOK_EVENT_TYPE } from './monthReads';
-import { notEatingFact, resolveTrialStrip, trialIdentityLabel, type TrialCardTrial } from './dietTrialCard';
+import { withKnownTrialWarnings } from './trialWarningMemory';
+import { notEatingFact, resolveTrialStrip, trialGapLine, trialIdentityLabel, type TrialCardTrial } from './dietTrialCard';
 import { isTrialRunning } from './dietTrial';
 import { loadDietTrialFacts, loadTrialPredicateFacts, readIntakeDecline } from './dietTrialFacts';
 import { classifyEpisodeSet, collapseEpisodes, compareOnsets, DEFAULT_MEAL_TIMING_CONFIG, type OnsetConfidence } from './mealTiming';
@@ -205,6 +206,8 @@ export interface SignalScreenInput {
    * the one module that writes it — never a second trial compare over the screen's windows.
    */
   trialVomitingLine: string | null;
+  /** What of the trial could not be read (`trialGapLine`, CUL-3554). Absent or null with nothing missing. */
+  trialGap?: string | null;
   /** The trial read failed, so `trial` is null by ignorance, not by fact (C-12): a falling
    *  week line then withholds (CUL-1216 re-review, N1). */
   trialUnanswered: boolean;
@@ -752,6 +755,7 @@ export function whyLines(
     // the engine's, in its phone script (BRK-39).
     lines.push(input.trialVomitingLine);
   }
+  if (input.trial && input.trialGap && signalSymptomOf(finding) === 'vomit') lines.push(input.trialGap);
   if (reflection?.trialAdjacency) lines.push(reflection.trialAdjacency);
   lines.push(...medicationLines(input));
   if (input.trial) {
@@ -1547,7 +1551,7 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
           signalsV2: true,
           nowMs,
           rethrowUnreadable: true,
-        }).catch((e) => {
+        }).then((facts) => withKnownTrialWarnings(pet.id, facts)).catch((e) => {
           console.warn('[signal-screen] trial facts read failed:', e);
           return null;
         })
@@ -1660,6 +1664,7 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
     doses,
     notEating,
     trialVomitingLine,
+    trialGap: trialFacts ? trialGapLine(trialFacts) : null,
     // `trialFacts` is null only when the read threw (a trial-less pet answers the base input).
     trialUnanswered: pet != null && trialFacts == null,
     masking,

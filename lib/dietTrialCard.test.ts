@@ -4264,14 +4264,15 @@ describe('an eating check that did not answer (CUL-1972)', () => {
     );
   });
 
-  it('withholds a FALLING vomit line, keeps a rising one', () => {
+  // CUL-3554: the count stays, the comparison goes. Before, the whole line went.
+  it('keeps the count of a FALLING vomit line without its comparison, and a rising line whole', () => {
     const falling = counts(1, 9);
     const rising = counts(9, 1);
     // Control: the answered check draws the falling line.
     expect(card.resolveTrialStrip(activeInput({ trialResponse: falling }))?.trialResponseLine).toMatch(/^Vomiting: 1/);
     expect(
       card.resolveTrialStrip(activeInput({ trialResponse: falling, intakeDeclineUnknown: true }))?.trialResponseLine,
-    ).toBeNull();
+    ).toBe("Vomiting: 1 in the trial's 23 days.");
     expect(
       card.resolveTrialStrip(activeInput({ trialResponse: rising, intakeDeclineUnknown: true }))?.trialResponseLine,
     ).toMatch(/^Vomiting: 9/);

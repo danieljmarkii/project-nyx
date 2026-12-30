@@ -376,6 +376,24 @@ describe('loading, unreadable, no trial, unknown pet (S9)', () => {
     expect(view.queryByText('This pet isn’t in your account any more.')).toBeNull();
   });
 
+  // CUL-3554: once, before the record; and under a warning, never above it.
+  it('says what of the trial could not be read, on a quiet face and on a warning one', async () => {
+    mockTrial = { input: { ...running(), exposures: null, coverage: null, unreadParts: ['meals'] }, status: 'loaded', inputIsForPet: true };
+    const quiet = await renderRoute();
+    expect(quiet.getAllByTestId('trial-gap')).toHaveLength(1);
+    expect(quiet.getByText(/^I couldn’t read the meals for Mochi’s trial just now\./)).toBeTruthy();
+    quiet.unmount();
+    mockTrial = {
+      input: { ...running(), intakeDeclineUnknown: true, keptWarnings: ['decline'], intakeDeclineHeadline: 'Mochi has eaten less than usual today.' },
+      status: 'loaded', inputIsForPet: true,
+    };
+    const warned = await renderRoute();
+    expect(warned.getAllByTestId('trial-gap')).toHaveLength(1);
+    const ids = JSON.stringify(warned.toJSON());
+    expect(ids).toContain('"trial-safety"');
+    expect(ids.indexOf('"trial-safety"')).toBeLessThan(ids.indexOf('"trial-gap"'));
+  });
+
   it('a ledger read that failed says so where the ledger would be, and retries that read', async () => {
     mockFacts = { status: 'unreadable' };
     const view = await renderRoute();

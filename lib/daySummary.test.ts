@@ -900,6 +900,12 @@ describe('buildDaySummary — the rich single-pet recap end-to-end (§2)', () =>
     });
   });
 
+  // CUL-3554: "0 trial-diet meals" over meals nobody could read is a zero the app made up.
+  it('says it could not check, never a zero, when the trial’s meals were not read', () => {
+    const model = buildDaySummary({ pets: [{ ...trialDayPet(), trialItems: null, trialMealsUnread: true }], nowMs, timeZone: tz });
+    expect(model.trialStrip?.fact).toBe('Day 12 of 28 · couldn’t check which meals were the trial food');
+  });
+
   it('composes the lead, chips and forward line from the same day', () => {
     const model = buildDaySummary({ pets: [trialDayPet()], nowMs, timeZone: tz });
     expect(model.lead).toBe('Day 12 of the Whitefish trial — three meals in Biscuit’s record.');

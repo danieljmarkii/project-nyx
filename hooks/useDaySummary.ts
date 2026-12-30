@@ -127,6 +127,7 @@ export function useDaySummary(firedForMs?: number | null): DaySummaryState {
             ...perPet[0],
             trial: trialFacts?.trial ?? null,
             trialItems: trialFacts?.facts?.exposures.items ?? null,
+            ...(trialFacts?.unreadParts ? { trialMealsUnread: true as const } : {}),
             medInput,
           };
         }

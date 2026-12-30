@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { loadDietTrialFacts } from '../lib/dietTrialFacts';
 import type { TrialCardInput } from '../lib/dietTrialCard';
+import { withKnownTrialWarnings } from '../lib/trialWarningMemory';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 
@@ -101,7 +102,8 @@ export function useDietTrial(petId: string | null): {
     })
       .then((next) => {
         if (cancelled) return;
-        setInput(next);
+        // CUL-3554: a read that failed in part never takes down a refusal already shown.
+        setInput(withKnownTrialWarnings(resolvedId, next));
         setLoadedPetId(resolvedId);
         setFailedPetId(null);
       })

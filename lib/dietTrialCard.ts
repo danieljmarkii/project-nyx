@@ -337,6 +337,16 @@ export function mayImplyRecordClean(
   return verdict === 'supports';
 }
 
+/**
+ * A part of the trial's record the phone could not read (CUL-3554). `food_list_missing` is the
+ * read that answered with no trial food on it: a trial is always started with one, so the list
+ * has not arrived. A list that HAS a trial food no feeding matches is a different fact, fully
+ * read, and never listed here: it can last the whole trial.
+ */
+export type TrialUnreadPart =
+  | 'meals' | 'food_list' | 'food_list_missing' | 'medicines' | 'bowls' | 'record'
+  | 'vomiting' | 'ingredients';
+
 export interface TrialCardInput {
   /** null when this pet has no trial on record → state 0. */
   trial: TrialCardTrial | null;
@@ -356,6 +366,14 @@ export interface TrialCardInput {
    * the check answered, as every hand-built input in the card's tests assumes.
    */
   intakeDeclineUnknown?: boolean;
+  /** CUL-3554: the parts of the trial's record this phone does not have. Absent when every read
+   *  answered. Asked through `trialEatingUnknown` / `trialReadGap`, never read by a screen. */
+  unreadParts?: readonly TrialUnreadPart[];
+  /** Which warnings were held from an earlier read (`keepTrialWarnings`). Absent with none. Asked
+   *  through `shownWarningIsEarlier`: one held under a warning read today is not on screen. */
+  keptWarnings?: readonly ('decline' | 'refusal')[];
+  /** Beside `keptWarnings`: today's read ALSO says the pet is not eating, in weaker or older words. */
+  notEatingToday?: true;
   /**
    * EVERY live intake-decline flag the device holds, in the detector's order, each
    * with its own sentence — where `intakeDeclineHeadline` is the first one's sentence
@@ -892,7 +910,8 @@ export type TrialCardWithholding =
   | 'antigen_arm_dark'
   | 'untracked_head'
   | 'below_floor'
-  | 'intake_unknown';
+  | 'intake_unknown'
+  | 'trial_unread';
 
 export function withholdingReasons(input: TrialCardInput): TrialCardWithholding[] {
   const reasons: TrialCardWithholding[] = [];
@@ -942,6 +961,8 @@ export function withholdingReasons(input: TrialCardInput): TrialCardWithholding[
   // plainly beside (it has nowhere to say the check is missing), and NOT a not-eating
   // reason: it is ignorance, which withholds a reassurance but never raises an alarm.
   if (input.intakeDeclineUnknown && !input.intakeDeclineHeadline) reasons.push('intake_unknown');
+  // CUL-3554: the same ignorance, for the parts the refusal is worked out from.
+  if (eatingPartUnread(input)) reasons.push('trial_unread');
   return reasons;
 }
 
@@ -982,16 +1003,153 @@ export function isAnimalNotEating(input: TrialCardInput): boolean {
   return withholdingReasons(input).some((r) => NOT_EATING_WITHHOLDING.includes(r));
 }
 
+/** The refusal is worked out from every part but these two, which only cost a line of their own. */
+function eatingPartUnread(input: TrialCardInput): boolean {
+  return (input.unreadParts ?? []).some((p) => p !== 'vomiting' && p !== 'ingredients');
+}
+
+/**
+ * The one answer to "do we know whether this pet is eating?" (CUL-3554, ruled A): no, when the
+ * eating check or any part the refusal comes from did not answer. Every trial surface asks this,
+ * so a new one cannot read a failed read as "eating".
+ */
+export function trialEatingUnknown(input: TrialCardInput): boolean {
+  return input.intakeDeclineUnknown === true || eatingPartUnread(input);
+}
+
+/** Whether any part of the trial went unread, so the surface owes the owner a line saying so. */
+export function trialReadGap(input: TrialCardInput): boolean {
+  return input.intakeDeclineUnknown === true || (input.unreadParts ?? []).length > 0;
+}
+
+const UNREAD_WORDS: ReadonlyArray<[TrialUnreadPart, string]> = [
+  ['record', 'the record'], ['meals', 'the meals'], ['food_list', 'the food list'],
+  ['medicines', 'the medicines'], ['bowls', 'the bowls'], ['vomiting', 'the vomiting'],
+  ['ingredients', 'the trial food’s ingredients'],
+];
+
+/** Whether the eating warning on screen is one held from an earlier read. A decline outranks a
+ *  refusal, so one read today is today's, whatever is held beneath it. */
+export function shownWarningIsEarlier(input: TrialCardInput): boolean {
+  return (input.keptWarnings ?? []).includes(input.intakeDeclineHeadline ? 'decline' : 'refusal');
+}
+
+/** The gap in full, for a screen with room (the trial's own, the Signal's), or null with none. */
+export function trialGapLine(input: TrialCardInput): string | null {
+  if (!input.trial || !trialReadGap(input)) return null;
+  const { petName } = input;
+  const parts = input.unreadParts ?? [];
+  const lines: string[] = [];
+  if (input.intakeDeclineUnknown) lines.push(`I couldn’t check how ${petName} has been eating just now.`);
+  const words = UNREAD_WORDS.filter(([p]) => parts.includes(p)).map(([, w]) => w);
+  if (words.length > 0) {
+    const list = words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
+    lines.push(`I couldn’t read ${list} for ${petName}’s trial just now.`);
+  }
+  if (parts.includes('food_list_missing')) {
+    lines.push(`The food list for ${petName}’s trial isn’t on this phone yet, so I can’t tell which meals were the trial food.`);
+  }
+  if (shownWarningIsEarlier(input)) {
+    lines.push(`What this says about ${petName}’s eating is from the last time I could.`);
+  } else if (trialEatingUnknown(input) && !isAnimalNotEating(input)) {
+    lines.push(`If ${petName} has been leaving the trial food, it may not show here, so tell your vet.`);
+  }
+  return lines.join(' ');
+}
+
+/** The gap as one clause, for a row or card with a single line. Lower case: it follows a "·". */
+export function trialGapClause(input: TrialCardInput): string | null {
+  if (!input.trial || !trialReadGap(input)) return null;
+  const parts = input.unreadParts ?? [];
+  if (parts.length + (input.intakeDeclineUnknown ? 1 : 0) > 1) return 'couldn’t read all of the trial';
+  if (input.intakeDeclineUnknown) return 'couldn’t check eating';
+  if (parts[0] === 'food_list_missing') return 'food list not on this phone yet';
+  return `couldn’t read ${UNREAD_WORDS.find(([p]) => p === parts[0])?.[1] ?? 'all of the trial'}`;
+}
+
+/** Whether the ONLY reason to say this pet is not eating is a warning held from an earlier read.
+ *  Nothing read today says so, so the vomiting count is not a calm line under a live refusal. */
+function onlyKeptWarnings(input: TrialCardInput): boolean {
+  return (input.keptWarnings ?? []).length > 0 && input.notEatingToday !== true;
+}
+
+/** Whether this read holds a refusal in the present tense. */
+function refusalIsNow(input: TrialCardInput): boolean {
+  const refusal = liveRefusal(input);
+  return refusal !== null && !refusalIsPastTense(input, refusal);
+}
+
+/** Whether a refusal read today is the card's own present-tense register. */
+function refusalSpeaksToday(input: TrialCardInput): boolean {
+  return refusalIsNow(input) && planTrialCard(input).register === 'trial_refusal';
+}
+
+/** Which of two readings of the refusal warns more: today's, then the live range, then a past one. */
+function refusalRank(input: TrialCardInput): number {
+  if (input.trialDietRefusal) return 3;
+  if (liveRefusal(input)) return 2;
+  return input.rangeRefusal ? 1 : 0;
+}
+
+/**
+ * `next`, with the warnings an earlier read of this PET found and this one could not check
+ * (CUL-3554). A part that answered replaces its own warning, with nothing or otherwise. Only
+ * warnings come back, never a ratio, an all-matched line or a vomiting count (an old count would
+ * read as today's). A decline is about the pet, so it outlives a change of trial; the refusal and
+ * the trial food's note are one trial's. The refusal's fields move as one group: its counts are a
+ * ratio over one population.
+ *
+ * A held decline never covers a refusal read today: the card draws one register, the decline's
+ * first, and both carry the call. `forMemory` keeps it anyway, for the read after.
+ */
+export function keepTrialWarnings<T extends TrialCardInput>(
+  earlier: TrialCardInput | null,
+  next: T,
+  forMemory = false,
+): T {
+  if (!earlier || !next.trial || !trialReadGap(next)) return next;
+  const out: T = { ...next };
+  const sameTrial = earlier.trial?.id === next.trial.id;
+  const kept: ('decline' | 'refusal')[] = [];
+  if (
+    next.intakeDeclineUnknown && !next.intakeDeclineHeadline && earlier.intakeDeclineHeadline &&
+    (forMemory || !refusalSpeaksToday(next))
+  ) {
+    out.intakeDeclineHeadline = earlier.intakeDeclineHeadline;
+    out.intakeDeclineFacts = earlier.intakeDeclineFacts;
+    kept.push('decline');
+  }
+  if (sameTrial && eatingPartUnread(next) && refusalRank(earlier) > refusalRank(next)) {
+    out.trialDietRefusal = earlier.trialDietRefusal;
+    out.rangeRefusal = earlier.rangeRefusal;
+    out.rangeRefusalSpansEpisodes = earlier.rangeRefusalSpansEpisodes;
+    out.recentFinishedFeedings = earlier.recentFinishedFeedings;
+    out.recentRatedFeedings = earlier.recentRatedFeedings;
+    // Where today's read says it in the present tense too (an empty list counts every meal, so it
+    // finds a weaker one), the sharper words come back and are not called old. A past refusal in
+    // today's read confirms nothing about now, so the held one is.
+    if (!refusalIsNow(next)) kept.push('refusal');
+  }
+  if (kept.length > 0) {
+    out.keptWarnings = kept;
+    if (isAnimalNotEating(next) && !next.keptWarnings) out.notEatingToday = true;
+  }
+  // Over the pause note too, which the loader fills in without having read the ingredients.
+  if (sameTrial && next.unreadParts?.includes('ingredients') && earlier.standingNote) out.standingNote = earlier.standingNote;
+  return out;
+}
+
 /**
  * The not-eating register in THREE states (CUL-1972, C-12): true on a not-eating fact,
- * null when the eating check did not answer and nothing else says the animal is not
- * eating, false only when the check answered and found nothing. For a caller whose
+ * null when the eating check or a part the refusal comes from did not answer
+ * (`trialEatingUnknown`) and nothing else says the animal is not eating, false only when they
+ * all answered and found nothing. For a caller whose
  * reassurance must fail closed on ignorance (a withheld quiet run) while its alarm reads
  * `=== true` (the emergency door). A positive fact is never downgraded to unknown.
  */
 export function notEatingFact(input: TrialCardInput): boolean | null {
   if (isAnimalNotEating(input)) return true;
-  return input.intakeDeclineUnknown ? null : false;
+  return trialEatingUnknown(input) ? null : false;
 }
 
 /**
@@ -3312,6 +3470,16 @@ export function trialResponseSoFarLine(counts: TrialResponseCounts): string | nu
   return `Vomiting: ${counts.trialCount} in the trial's ${counts.trialDayNumber} ${days}.`;
 }
 
+/** The strip's vomiting line: none over a pet known today not to be eating, the count alone where
+ *  nobody could check and it fell, else the standing line. */
+function vomitingLineOf(input: TrialCardInput): string | null {
+  const counts = input.trialResponse;
+  if (!counts || (isAnimalNotEating(input) && !onlyKeptWarnings(input))) return null;
+  return trialEatingUnknown(input) && vomitLineMayReassure(counts)
+    ? trialResponseSoFarLine(counts)
+    : trialResponseStandingLine(counts);
+}
+
 /** Renders ONLY while a trial is active (§4.2) — Home gains nothing when there
  *  isn't one. Returns null in every other case, which is what the "renders only
  *  while a trial is active" acceptance criterion is asserted against. */
@@ -3350,7 +3518,12 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
     // A live safety flag suppresses the strip's record lines — the vomit-count line included (CUL-13):
     // a two-sided count next to "the pet stopped eating" is exactly the reassuring-summary composition
     // this branch exists to withhold. Header only; the record is one tap away on the Pet tab.
-    return { header, line: null, progressFraction: progress.fraction, trialResponseLine: null, cardLine: null };
+    // A gap is still said (CUL-3554): the decline may itself be the last one this phone read.
+    const gapOnly = trialGapClause(input);
+    return {
+      header, line: null, progressFraction: progress.fraction, trialResponseLine: vomitingLineOf(input),
+      cardLine: gapOnly ? gapOnly[0].toUpperCase() + gapOnly.slice(1) : null,
+    };
   }
 
   const parts: string[] = [];
@@ -3406,7 +3579,6 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
   // predicate the B-789 Signal card suppresses on (one definition, two surfaces), scoped to the
   // NOT-EATING reasons only: a broken off-diet comparator, a free-fed arrangement, or a thin record
   // does NOT make the vomit count dishonest, so those must not drop an otherwise-valid vomiting finding.
-  const animalNotEating = isAnimalNotEating(input);
   // CUL-1526 — the ruled one line reads the SAME withheld-or-not off-diet count as `line`
   // (one source, so the two can never disagree about the floor), and carries no ratio: the
   // withholding reasons above gate a number this line never states.
@@ -3431,12 +3603,16 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
     !ex ||
     !!input.antigenArmDark ||
     (stripOffDiet === 0 && ex.mayImplyRecordClean !== true);
+  // CUL-3554: what could not be read. After the off-diet clause, never in its place: a failed
+  // read of the medicines leaves the meals uncounted too, and only that clause says so.
+  const gap = trialGapClause(input);
   const cardLine =
     (overrunDays > 0 ? `Window ended ${endDate}` : `Ends ${endDate}`) +
     (stripOffDiet > 0
       ? ` · ${stripOffDiet} off-diet ${stripOffDiet === 1 ? 'feeding' : 'feedings'} logged`
       : '') +
-    (offDietUnknown ? ' · off-diet check incomplete' : '');
+    (offDietUnknown ? ' · off-diet check incomplete' : '') +
+    (gap ? ` · ${gap}` : '');
   // CUL-1818 — the legacy `line` owes the same clause. Get ready's trial row quotes it
   // verbatim (`lib/getReady.ts` `trialRow`), and with the ratio withheld above and the
   // count shown only above zero, a thin record rendered "Zignature Kangaroo Formula ·
@@ -3453,13 +3629,10 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
     // byte-identical off the flag. Withheld on a not-eating record (above) so it never reassures over a
     // refusing/anorexic cat; its own render rule (comparison vs trial-so-far vs nothing) lives in
     // `trialResponseStandingLine`.
-    // CUL-1972 — and its FALLING form on an eating check that did not answer: ignorance
-    // is not eating, but nothing louder leads, so a rise keeps its line.
-    trialResponseLine:
-      input.trialResponse &&
-      !animalNotEating &&
-      !(input.intakeDeclineUnknown && vomitLineMayReassure(input.trialResponse))
-        ? trialResponseStandingLine(input.trialResponse)
-        : null,
+    // CUL-1972 / CUL-3554 — where nobody knows if the pet is eating, a raw count that fell keeps
+    // the COUNT and loses the comparison: 9 in 10 days against 10 in 49 is a rise in rate that
+    // the raw counts call a fall.
+    // Beside a warning that is only held from an earlier read it does the same (`vomitingLineOf`).
+    trialResponseLine: vomitingLineOf(input),
   };
 }

@@ -29,6 +29,7 @@ import { useRecordReadingStore } from '../store/recordReadingStore';
 import { useRecordSummaryStore } from '../store/recordSummaryStore';
 import { useVisitSummaryStore } from '../store/visitSummaryStore';
 import { clearVisitSummaryHandoffs } from './visitSummaryHandoff';
+import { clearTrialWarnings } from './trialWarningMemory';
 import { clearTrialContextCache, clearTrialHeadsUpLedger } from './trialContaminant';
 import { clearCachedAppConfig } from './appConfig';
 import { clearBetaOptIns } from './betaFeatures';
@@ -347,6 +348,8 @@ export async function wipeLocalSession(options: WipeOptions): Promise<void> {
   // CUL-2576: the report-keep sets (in flight, answered, awaiting a dismissal) hold report ids of
   // this account. They reach nothing under the next one, and they go anyway.
   wipeStep('clearing the report-keep sets', () => clearKeepSessionState());
+  // CUL-3554: the last trial read per pet. After `notifySignedOut`, so a read still running adds none.
+  wipeStep('clearing the trial warnings', () => clearTrialWarnings());
   // CUL-1127 (rls-privacy-reviewer): realtime channels are account state too, and nothing
   // closed them. Each is a socket subscription joined under the signing-out owner's token
   // and filtered on one of their row ids, and its owner (a screen) is not guaranteed to
