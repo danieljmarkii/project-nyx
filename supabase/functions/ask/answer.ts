@@ -1482,12 +1482,26 @@ export function trimLongDetail(headline: string, detail: string): string {
 /** Said under a reply the model's output limit cut off: its missing end may have held a warning. */
 export const CUT_OFF_LINE = 'This answer was cut off, so part of it may be missing.'
 
-/** The last words of a reply that was cut off. A number at the very end may be half of one ("12 times"
- *  cut to "1"), so it goes, with or without a point after it (4 of 4.6). Every word stays: it may be the
- *  sign. An unfinished sentence ends in "…", so it does not read as a finished one. */
-export function closeCutOffText(text: string): string {
-  const t = text.trim().replace(/[\s(~$#+-]*\d[\d.,:/-]*$/, '')
+// A number at the very end may be half of one: "12 times" cut to "1", 4.6 to "4.", "sixteen" to "six". With
+// it goes the first half of its ratio, so no "0 of" is left standing.
+const CUT_NUMBER_RE =
+  /(?:[\s(~$#+-]*\d[\d.,:/-]*(?:\s+(?:out\s+)?of)?)*(?:[\s(~$#+-]*\d[\d.,:/-]*(?:\s+(?:out(?:\s+of)?|of))?|\s+(?:four|six|seven|eight|nine|(?:twen|thir|for|fif|six|seven|eigh|nine)ty))$/i
+
+/** Tidies the end of a field that was being written when the reply was cut off: `text` is what the screens
+ *  left of it, `wrote` the field as the model wrote it. If its unfinished end was screened out there is
+ *  nothing to tidy. A number at the end goes; every other word stays, since it may be the sign; and "…" marks
+ *  the sentence as unfinished. Call it AFTER the screens and screen the result again: a zero or a denial
+ *  is known by the very end this changes (CUL-3511, adversarial pass 2). */
+export function closeCutOffText(text: string, wrote: string): string {
+  const end = wrote.trim().split(/(?<=[.?!])\s+/).at(-1) ?? ''
+  if (end === '' || !text.endsWith(end)) return text
+  const t = text.replace(CUT_NUMBER_RE, '').trim()
   return t === '' || /[.?!]["'”’)]*$/.test(t) ? t : `${t.replace(/[\s,;:]+$/, '')}…`
+}
+
+/** The field the model was writing when it stopped: they arrive in the order they were written. */
+export function lastFieldWritten(input: Record<string, unknown> | undefined): string | null {
+  return Object.keys(input ?? {}).at(-1) ?? null
 }
 
 // ── Numeral-subset machinery (D2/§5.4) ────────────────────────────────────────────

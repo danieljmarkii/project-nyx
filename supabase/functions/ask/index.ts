@@ -72,6 +72,7 @@ import {
   trimLongDetail,
   CUT_OFF_LINE,
   closeCutOffText,
+  lastFieldWritten,
   careNamesFrom,
   screenProvenanceZero,
   collectNumerals,
@@ -401,11 +402,16 @@ export async function runAskLoop(
       }
       if (terminal.name === 'decline') {
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
-        const wrote = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
-        const asked = wrote !== null && cutOff ? closeCutOffText(wrote) : wrote
+        const asked = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
         // CUL-3468: the same cut an answer gets. Nothing left means the app's own question is asked.
-        const clarifier = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : asked
-        const declined = buildDeflection(normalizeDeclineReason(reason), petName, clarifier)
+        const left = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : (asked?.trim() ?? null)
+        // Screened as written, and again once its end is tidied (buildDeflection).
+        const clarifier = asked !== null && left !== null && cutOff && lastFieldWritten(terminal.input) === 'clarifier' && screenedClarifier(left) !== null
+          ? closeCutOffText(left, asked)
+          : left
+        // Cut off before it said why: a failed reply, not a question the record can't answer.
+        const why = cutOff && typeof terminal.input?.reason !== 'string' ? 'llm_unavailable' : normalizeDeclineReason(reason)
+        const declined = buildDeflection(why, petName, clarifier)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
         const asks = cutOff && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
@@ -522,11 +528,8 @@ function finalizeAnswer(
 ): AskAnswerBody {
   const petName = ctx.petName
   const input = terminal.input ?? {}
-  const wroteHeadline = typeof input.headline === 'string' ? input.headline.trim() : ''
-  const wroteDetail = typeof input.detail === 'string' ? input.detail.trim() : ''
-  // Before every screen, so what they read is what the owner would. The cut is in the last field written.
-  const detail = cutOff ? closeCutOffText(wroteDetail) : wroteDetail
-  const headline = cutOff && !wroteDetail ? closeCutOffText(wroteHeadline) : wroteHeadline
+  const headline = typeof input.headline === 'string' ? input.headline.trim() : ''
+  const detail = typeof input.detail === 'string' ? input.detail.trim() : ''
   const featureName = typeof input.feature_tool === 'string' ? (input.feature_tool as string) : null
   // Sanitize model-authored follow-up chips (A4 adversarial #5 — they were unguarded).
   const followups = sanitizeFollowups(input.followups).filter((f) => ctx.wordsAllowed === true || !asksAboutWords(f))
@@ -571,15 +574,17 @@ function finalizeAnswer(
     headlineOut = dropWordsDenials(headlineOut, detailOut !== '')
     if (!headlineOut && !detailOut) headlineOut = WORDS_UNREAD_HEADLINE
   }
-  const combined = `${headlineOut} ${detailOut}`.trim()
   const care = careNamesFrom(captured, { ...ctx, question })
-  const verdict = validateAnswer({
-    text: combined,
-    allowedNumerals,
-    mode,
-    safety: sawSafetyFinding,
-    care,
-  })
+  const judge = () => validateAnswer({ text: `${headlineOut} ${detailOut}`.trim(), allowedNumerals, mode, safety: sawSafetyFinding, care })
+  let verdict = judge()
+  // The reply as written must pass, and so must what the owner reads once its cut-off end is tidied.
+  if (cutOff && verdict.ok) {
+    const last = lastFieldWritten(input)
+    if (last === 'headline') headlineOut = closeCutOffText(headlineOut, headline)
+    if (last === 'detail') detailOut = closeCutOffText(detailOut, detail)
+    verdict = judge()
+  }
+  const combined = `${headlineOut} ${detailOut}`.trim()
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
   // Once a visit was read the prose may only point at it: no run of a line's words (headline,
   // detail or a chip) and no wellness or absence word (adversarial pass 1, B1).
@@ -616,7 +621,7 @@ function finalizeAnswer(
   // a filter over them either missed a "no blood in either one" or deleted a refused meal (CUL-2209).
   if (photo.warnings.length > 0) {
     const its = [headlineOut === SCRUBBED_READ_HEADLINE ? '' : headlineOut, detailOut].filter(Boolean)
-    detailOut = its.map((t, i) => (i < its.length - 1 && !/[.?:]$/.test(t) ? `${t}.` : t)).join(' ')
+    detailOut = its.map((t, i) => (i < its.length - 1 && !/[.?:…]$/.test(t) ? `${t}.` : t)).join(' ')
     // The card's "not from the record" label would cover the warning too, so it goes on the words it is
     // true of.
     if (isGeneral && detailOut) detailOut = `General guidance, not from ${petName}'s record: ${detailOut}`
