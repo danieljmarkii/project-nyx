@@ -406,6 +406,35 @@ describe('useSignal follows the row every screen shares', () => {
       expect(result.current.findings).toEqual([stoodDown]);
     });
 
+    it.each([
+      ['no row', null],
+      ['a row with nothing in it', built(5, [])],
+    ])('nor after Home was answered with %s, and another screen read the calm row since', async (_what, first) => {
+      server[PET_A.id] = says(first);
+      rebuild(failed);
+      const { result, focus } = await mount(useSignal);
+      expect(result.current).toMatchObject({ findings: [], answered: true });
+      await focus(false);
+      await anotherScreenReads(PET_A.id, built(1, [stoodDown]), none);
+      await focus(true);
+      expect(result.current).toMatchObject({ findings: [], isLoading: false });
+      await anotherScreenReads(PET_A.id, built(0, [warning]), none);
+      expect(result.current.findings).toEqual([warning]);
+    });
+
+    it('a slow read of the deleted row never lands over an empty answer', async () => {
+      let answer: (r: Reply) => void = () => {};
+      server[PET_A.id] = () => new Promise((r) => { answer = r; });
+      const { result, focus } = await mount(useSignal);
+      await focus(false);
+      server[PET_A.id] = none;
+      rebuild(failed);
+      await focus(true);
+      await act(async () => answer({ data: built(5, [stoodDown]), error: null }));
+      await settle();
+      expect(result.current.findings).toEqual([]);
+    });
+
     it('a pet Home has drawn keeps what it shows', async () => {
       server[PET_A.id] = says(built(1, [stoodDown]));
       const { result, focus } = await mount(useSignal);
