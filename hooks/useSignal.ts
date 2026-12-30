@@ -15,6 +15,7 @@ import {
   onSignalAnswered,
   type CachedFinding,
   type CoverageDiagnostic,
+  type SignalCacheRead,
   type SignalCacheRow,
 } from '../lib/signal';
 import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
@@ -70,8 +71,8 @@ export interface SignalState {
    * consumer needs when it would otherwise act on an empty `findings`: the Signal fold's
    * reconcile deletes any fold whose finding is absent from the set, so it must only ever
    * run against a set that was actually read (C-12: a read that hasn't answered is never
-   * an empty record). Also true when the read failed and the last row was held back for being
-   * calm (CUL-3467): `findings` then holds only its request to weigh again, if it had one.
+   * an empty record). Also true when the read failed, or the server had no row, and the last row
+   * was held back for being calm (CUL-3467, CUL-3490): `findings` then holds only its request to weigh again, if it had one.
    * Reset with the rest on a pet switch. */
   answered: boolean;
 }
@@ -162,7 +163,8 @@ function warns(row: SignalCacheRow): boolean {
 // call (spec §2 hard rule). Refetches on every focus so a regen that completed on
 // another screen (the debounced-after-log one) is picked up. When the cache is
 // missing/expired it kicks a background regen (daily-expiry) and updates when it
-// lands — the last cached set, or the building/stale state, shows meanwhile.
+// lands — the last cached set, or the building/stale state, shows meanwhile (a calm set the
+// server no longer has is held back for a pet not drawn yet, see `hold`).
 //
 // While its screen is in front it also draws the row every screen shares, at focus and as it
 // changes (CUL-3453): its own read can hang while another screen has read a newer warning.
@@ -198,11 +200,16 @@ export function useSignal(): SignalState {
   // and the findings this hook returns always describe the same pet" true by
   // construction, and every future consumer inherits that for free.
   const resetPetRef = useRef<string | null>(null);
-  // Whether a row has been drawn for that pet. Not `answered`, which a held row sets too.
+  // Whether a drawn finding is on screen for that pet. Not `answered`, which a held row sets too, and
+  // not an empty answer or a lone request to weigh again: each leaves the vet door up, and an old calm
+  // row may not take that down (CUL-3490).
   const drawnRef = useRef(false);
+  // The build the server last said it no longer has for that pet, kept past a failed read and a refocus.
+  const goneRef = useRef<SignalCacheRow | null>(null);
   if (petId !== resetPetRef.current) {
     resetPetRef.current = petId;
     drawnRef.current = false;
+    goneRef.current = null;
     setFindings([]);
     setCoverage([]);
     setSignalText(null);
@@ -223,13 +230,13 @@ export function useSignal(): SignalState {
       if (!petId) return;
       let cancelled = false;
 
-      // The row this focus's failed read held back; undefined while none has been.
+      // The row this focus held back: its read failed, or the server had no row. Undefined while none has been.
       let heldBack: SignalCacheRow | null | undefined;
 
       const draw = (row: SignalCacheRow | null) => {
         // A switch resets in render, a beat before this effect is torn down: never the old pet's row.
         if (cancelled || resetPetRef.current !== petId) return;
-        drawnRef.current = true;
+        drawnRef.current = row?.findings.some((f) => f?.finding?.type !== 'weight_recheck') ?? false;
         setFindings(row?.findings ?? []);
         setCoverage(row?.coverage ?? []);
         setSignalText(row?.signalText ?? null);
@@ -246,17 +253,34 @@ export function useSignal(): SignalState {
         setGeneratedAt(row?.generatedAt ?? null);
       };
       // The shared row is never older than the one drawn here (`keepAnswer`). For a pet not drawn yet
-      // it is held unless it warns, or landed after this focus's read failed: the server just gave it.
+      // it is held unless it warns, or landed after this focus's read was held: the server just gave it.
+      // Once the server has said "no row", the same build landing again is a slower read of the one it
+      // deleted, not its answer (CUL-3490).
       const drawShared = () => {
         const kept = lastAnsweredSignal(petId);
         if (!kept) return;
-        const landed = heldBack !== undefined && kept !== heldBack;
+        const gone = goneRef.current !== null && kept.generatedAt === goneRef.current.generatedAt;
+        const landed = heldBack !== undefined && kept !== heldBack && !gone;
         if (!drawnRef.current && !landed && !warns(kept)) {
           hold(kept);
           return;
         }
         draw(kept);
         if (!cancelled) setIsLoading(false);
+      };
+      // Every read here ends in this. With no answer, a failed read (CUL-3467) or no row and a rebuild
+      // that may never come (CUL-3490), a calm last row is held for a pet not drawn yet, never drawn.
+      const settle = (read: SignalCacheRead) => {
+        const { row } = read;
+        if ((read.fromLast || read.serverEmpty) && !drawnRef.current && !(row && warns(row))) {
+          heldBack = row;
+          if (read.serverEmpty && resetPetRef.current === petId) goneRef.current = row;
+          hold(row);
+          // No warning it could read stood in the last row, so one that lands next is an arrival, and spoken.
+          if (!cancelled && resetPetRef.current === petId) setAnswered(true);
+          return;
+        }
+        draw(row);
       };
       const unfollow = onSignalAnswered(drawShared);
       drawShared();
@@ -267,16 +291,10 @@ export function useSignal(): SignalState {
         try {
           // CUL-3333: a read that cannot reach the server answers with the last row any surface
           // read for this pet, so Home and Record, each with its own hook, never hold two answers.
-          const { row, fromLast, serverEmpty } = await readSignalCacheOrLast(petId);
+          const read = await readSignalCacheOrLast(petId);
           if (cancelled) return;
-          if (fromLast && !drawnRef.current && !(row && warns(row))) {
-            heldBack = row;
-            hold(row);
-            // No warning it could read stood in the last row, so one that lands next is an arrival, and spoken.
-            if (resetPetRef.current === petId) setAnswered(true);
-            return;
-          }
-          draw(row);
+          settle(read);
+          const { row, fromLast, serverEmpty } = read;
           if (fromLast) return; // no server to rebuild on
 
           // CUL-1105: a read this row may never have seen rebuilds it, as a log, once per
@@ -290,8 +308,8 @@ export function useSignal(): SignalState {
             // Daily-expiry regen — off the render path; re-read when it lands.
             (landedKey ? regenerateForLandedRead(petId, landedKey) : regenerateSignal(petId))
               .then(() => readSignalCacheOrLast(petId))
-              .then(({ row: fresh }) => {
-                if (fresh) draw(fresh);
+              .then((again) => {
+                if (again.row) settle(again);
               })
               .catch(() => {});
           }
