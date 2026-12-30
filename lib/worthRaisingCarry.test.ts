@@ -107,6 +107,10 @@ describe('carryUnanswered: the trial’s safety row (CUL-3545)', () => {
     const second = carryUnanswered(first, unread([]));
     expect(second.rows).toHaveLength(2);
     expect(new Set(second.rows.map((r) => r.id)).size).toBe(2);
+    // Nor when the second one threw: a shared key left the old row drawn after an answer.
+    const threw = allFromBefore(first);
+    expect(new Set(threw.rows.map((r) => r.id)).size).toBe(2);
+    expect(allFromBefore(threw).rows).toEqual(threw.rows);
   });
 
   it('a Signal or eating gap never carries it: only the trial’s own', () => {

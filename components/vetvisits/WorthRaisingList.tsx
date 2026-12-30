@@ -88,8 +88,9 @@ export const signalFromBeforeLine = (petName: string): string =>
  */
 export const trialUnreadLine = (petName: string, rows: WorthRaising['rows']): string => {
   const trial = rows.filter((r) => r.source === 'trial');
-  if (trial.some((r) => r.fromBefore)) {
-    return `${petName}’s diet trial couldn’t be read in full just now. The line from it marked “read earlier” may be out of date, and this list may be missing something it has flagged since.`;
+  const earlier = trial.filter((r) => r.fromBefore).length;
+  if (earlier > 0) {
+    return `${petName}’s diet trial couldn’t be read in full just now. The line${earlier > 1 ? 's' : ''} from it marked “read earlier” may be out of date, and this list may be missing something it has flagged since.`;
   }
   return trial.length > 0
     ? `${petName}’s diet trial couldn’t be read in full on this device, so this list may be missing something it has flagged. Tell your vet if ${petName} has been leaving the trial food.`
@@ -172,8 +173,8 @@ export function WorthRaisingList({
             says only that, without claiming which. An owner who cannot tell "nothing
             standing" from "we could not look" reads the first and walks into the room
             reassured, which is the one direction this page may not fail in.
-            Everything else here came from local SQLite, and each read of it that failed
-            has its own line below. */}
+            Everything else here came from local SQLite, where a failed eating check
+            or trial read has its own line below. */}
         {signalUnavailable ? (
           <View style={styles.gap}>
             <ThemedText style={styles.gapText}>

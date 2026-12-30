@@ -49,13 +49,14 @@ function flagLines(row: WorthRaisingRow): string[] {
  *
  * The row's `text` is only the trial's title, which a row read today without its facts prints
  * too, so "already said" is asked of its safety LINES, never of the title. A row about another
- * trial goes: that the trial changed is something the read did answer.
+ * trial goes: that the trial changed is something the read did answer. So does one beside a row
+ * whose safety lines were all read, when the unread part was another of its lines.
  */
 function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
   if (!next.trialUnavailable) return false;
   const now = next.rows.find((r) => r.source === 'trial');
   if (!now) return true;
-  if (now.trialId !== row.trialId) return false;
+  if (now.trialId !== row.trialId || now.trialSafetyRead === true) return false;
   const lines = flagLines(row);
   const said = new Set(flagLines(now));
   return !(lines.length > 0 && lines.every((l) => said.has(l)));
@@ -118,7 +119,7 @@ function changesAt(
 
 /** A rebuild that threw: every row of the last answer stays, each marked as read earlier. */
 export function allFromBefore(previous: WorthRaising, clock?: CarryClock): WorthRaising {
-  const rows = placedAgain(previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock)), clock);
+  const rows = withOwnIds(placedAgain(previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock)), clock));
   return { ...previous, rows, changesAtMs: changesAt(previous.changesAtMs, rows, clock) };
 }
 

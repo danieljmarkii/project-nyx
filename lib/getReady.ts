@@ -125,6 +125,11 @@ export interface WorthRaisingRow {
    * build (`lib/getReadyBuild.ts`) on that row only. Never drawn.
    */
   trialId?: string;
+  /**
+   * CUL-3545: true when everything this trial row's safety lines come from was read, so a row with
+   * none has none, and an earlier one is not kept beside it. Set with `trialId`. Never drawn.
+   */
+  trialSafetyRead?: boolean;
 }
 
 export interface WorthRaising {
@@ -146,9 +151,9 @@ export interface WorthRaising {
    */
   intakeUnavailable: boolean;
   /**
-   * True when the diet trial could not be read, or a running one was read without what its
-   * safety lines come from (CUL-3545): as distinct from a pet read and found to be on no trial.
-   * A refusal the trial would have stated may be missing, so like the two flags above it names a
+   * True when the diet trial could not be read, or a running one was read without part of
+   * what its row states (CUL-3545): as distinct from a pet read and found to be on no trial.
+   * A refusal or a rise the trial would have stated may be missing, so like the two flags above it names a
    * gap and the section can never render as the quiet record.
    */
   trialUnavailable: boolean;

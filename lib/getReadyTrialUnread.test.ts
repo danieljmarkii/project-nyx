@@ -6,6 +6,9 @@ jest.mock('./feedingArrangements', () => ({ getActiveArrangementsForPet: jest.fn
 const mockDb = {
   trial: null as Record<string, unknown> | null,
   feedings: [] as Array<Record<string, unknown>>,
+  events: [] as Array<Record<string, unknown>>,
+  /** Set: the second read of the trial row throws. */
+  failSecondTrialRead: null as { n: number } | null,
   /** A table name whose reads throw. */
   fails: [] as string[],
 };
@@ -24,12 +27,16 @@ const mockEvents = [
 ];
 jest.mock('./db', () => ({
   getDb: () => ({
-    getFirstAsync: jest.fn(async (sql: string) => { mockAsk(sql); return sql.includes('diet_trials') ? mockDb.trial : null; }),
+    getFirstAsync: jest.fn(async (sql: string) => {
+      mockAsk(sql);
+      const nth = sql.includes('FROM diet_trials') ? mockDb.failSecondTrialRead : null;
+      if (nth && ++nth.n === 2) throw new Error('database is locked');
+      return sql.includes('diet_trials') ? mockDb.trial : null; }),
     getAllAsync: jest.fn(async (sql: string) => {
       mockAsk(sql);
       if (sql.includes('diet_trial_foods')) return [mockAllowed];
       if (sql.includes('FROM meals m')) return mockDb.feedings;
-      if (sql.includes('SELECT event_type, occurred_at FROM events')) return mockEvents;
+      if (sql.includes('SELECT event_type, occurred_at FROM events')) return mockDb.events;
       return [];
     }),
   }),
@@ -41,7 +48,7 @@ jest.mock('./analytics', () => ({
   getIntakeDecline: jest.fn(async () => ({ status: 'none', flags: [] })),
 }));
 jest.mock('./trialContaminant', () => ({
-  loadTrialProteinContext: jest.fn().mockResolvedValue(null),
+  loadTrialProteinContext: jest.fn(async () => ({})),
   trialDietNote: jest.fn().mockReturnValue(null),
   antigenPausedNote: jest.fn(() => ({ title: 'paused', body: 'paused' })),
 }));
@@ -57,6 +64,7 @@ import { buildForAppointment } from './getReadyBuild';
 import { carryUnanswered } from './worthRaisingCarry';
 import { readSignalCache } from './signal';
 import { getIntakeDecline } from './analytics';
+import { loadTrialProteinContext } from './trialContaminant';
 import type { WorthRaising } from './getReady';
 import { rundownToPlainText, type Rundown } from './rundown';
 
@@ -73,6 +81,8 @@ const rundown = {
 
 function seed(rating: string, id = 't1') {
   mockDb.fails = [];
+  mockDb.events = mockEvents;
+  mockDb.failSecondTrialRead = null;
   mockDb.trial = {
     id, started_at: '2026-07-03', target_duration_days: 56, target_duration_days_initial: null, target_duration_set_at: null,
     status: 'active', ended_at: null, completed_at: null, stopped_reason: null, outcome: null, indication: 'gi',
@@ -184,6 +194,53 @@ describe('the trial read, and what its refusal comes from did not', () => {
     (getIntakeDecline as jest.Mock).mockResolvedValue(decline);
     mockDb.fails = ['FROM meals m'];
     expect(trialRows(carryUnanswered(before, await build(), clock))).toHaveLength(1);
+  });
+});
+
+// Adversarial pass 1: each of these fails alone and says nothing about eating, but loses a line.
+describe('another part of the trial’s row did not read', () => {
+  const COUNTS = 'SELECT event_type, occurred_at FROM events';
+  /** Seven vomits in the trial's ten days, none before. */
+  const rise = () => {
+    seed('all');
+    mockDb.events = [
+      ...mockEvents.filter((e) => e.event_type === 'meal'),
+      ...Array.from({ length: 7 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, 4 + i, 9).toISOString() })),
+    ];
+    (readSignalCache as jest.Mock).mockResolvedValue({ findings: [], generatedAt: NOW.toISOString(), engineFlags: null });
+  };
+
+  it.each([
+    ['the vomiting counts', () => { mockDb.fails = [COUNTS]; }],
+    ['the trial food’s own note', () => { 
+      // How the real one fails: it swallows the error and answers null.
+      (loadTrialProteinContext as jest.Mock).mockResolvedValueOnce(null);
+     }],
+  ])('%s: the gap is named', async (_name, fail) => {
+    rise();
+    const before = await build();
+    expect(before.trialUnavailable).toBe(false);
+    expect(said(before)).toContain('Vomiting: 7 in the trial');
+    fail();
+    expect((await build()).trialUnavailable).toBe(true);
+  });
+
+  it('the by-mouth doses, which are a second read of the trial: the gap is named', async () => {
+    rise();
+    const nth = { n: 0 };
+    mockDb.failSecondTrialRead = nth;
+    expect((await build()).trialUnavailable).toBe(true);
+    expect(nth.n).toBe(2);
+  });
+
+  it('an earlier refusal is not kept beside a row whose feedings answered', async () => {
+    seed('refused');
+    const before = await build();
+    seed('all');
+    mockDb.fails = [COUNTS];
+    const next = await build();
+    expect(next.trialUnavailable).toBe(true);
+    expect(carryUnanswered(before, next, clock)).toBe(next);
   });
 });
 

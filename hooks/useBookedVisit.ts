@@ -18,7 +18,7 @@ import { allFromBefore, atTheClock, carryUnanswered } from '../lib/worthRaisingC
 // WHAT THE RECORD RAISES IS GET READY'S BUILD, CALLED, NEVER COPIED (CV-12.2). The rows come
 // from `lib/getReadyBuild.ts`, the one builder Get ready uses, over the rundown of the
 // BOOKING's pet (C-9). It reads the Signal's cache directly and asks no model anything
-// (AC 4), and a Signal or an eating check that did not answer comes back as its own flag,
+// (AC 4), and a Signal, an eating check or a trial that did not answer comes back as its own flag,
 // which the list names (C-12).
 //
 // THREE STATES, NEVER TWO (C-12). `loading` while a build is out (the first, a retry, and

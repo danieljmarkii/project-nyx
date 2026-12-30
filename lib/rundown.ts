@@ -712,9 +712,10 @@ export function rundownToPlainText(
     }
     if (raised.trialUnavailable) {
       const trial = raised.rows.filter((r) => r.source === 'trial');
+      const earlier = trial.filter((r) => r.fromBefore).length;
       lines.push(
-        trial.some((r) => r.fromBefore)
-          ? `${rundown.petName}’s diet trial couldn’t be read in full when this was copied. The line from it marked “read earlier” may be out of date, and this list may be missing something it has flagged since.`
+        earlier > 0
+          ? `${rundown.petName}’s diet trial couldn’t be read in full when this was copied. The line${earlier > 1 ? 's' : ''} from it marked “read earlier” may be out of date, and this list may be missing something it has flagged since.`
           : trial.length > 0
             ? `${rundown.petName}’s diet trial couldn’t be read in full when this was copied, so this list may be missing something it has flagged. Tell the vet if ${rundown.petName} has been leaving the trial food.`
             : `This device couldn’t check for a diet trial when this was copied. If ${rundown.petName} is on one, anything it has flagged isn’t in this list, so tell the vet if ${rundown.petName} has been leaving the trial food.`,

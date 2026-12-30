@@ -176,7 +176,12 @@ export async function buildForAppointment(
     trialInput !== null && trialInput.trial !== null && (trialInput.exposures == null || trialInput.intakeDeclineUnknown === true);
   const trialUnread = trialInput === null || trialPartlyRead;
   // An ended trial has no row here (D3), so its unread facts leave no gap in this list to name.
-  const trialUnavailable = trialInput === null || (trialPartlyRead && trialInput.trial?.status === 'active');
+  // The rest of the row's reads (the vomiting counts, the food's own note, the by-mouth doses) can
+  // lose a rise or an exposure, so they name the gap too; they say nothing about eating.
+  const trialFacts = recheckFactsState(recheckRead, trialInput?.trial?.id ?? null);
+  const linesUnread = trialInput?.linesUnread === true || trialFacts.status !== 'ready' || trialFacts.facts === null;
+  const trialUnavailable =
+    trialInput === null || (trialInput.trial?.status === 'active' && (trialPartlyRead || linesUnread));
   const running = trialScreenModel && trialScreenModel.kind === 'trial' ? trialScreenModel : null;
   const vomitMasking = maskingFor(maskRecord, 'vomit', symptomWord('vomit'), today);
   // The pet's own read is the one that covers every pet, so ITS silence is the unknown:
@@ -256,7 +261,7 @@ export async function buildForAppointment(
     trialStrip: trialInput ? resolveTrialStrip(trialInput) : null,
     trialScreen,
     // Accepted only when it answered for the trial the input above is about.
-    trialFacts: recheckFactsState(recheckRead, trialInput?.trial?.id ?? null),
+    trialFacts,
     trialResponseCounts: trialInput?.trialResponse ?? null,
     // REQUIRED on the input type, never defaulted. `resolveTrialStrip` discards the
     // device's declines because on Home the Signal card above the strip owns the
@@ -277,7 +282,7 @@ export async function buildForAppointment(
   // unread, so an empty list never passes for a quiet record.
   const signalUnavailable = raised.signalUnavailable || signalRow?.unreadable === true;
   const trialId = trialInput?.trial?.id;
-  const rows = trialId ? raised.rows.map((r) => (r.source === 'trial' ? { ...r, trialId } : r)) : raised.rows;
+  const rows = trialId ? raised.rows.map((r) => (r.source === 'trial' ? { ...r, trialId, trialSafetyRead: !trialPartlyRead } : r)) : raised.rows;
   return { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
 }
 
