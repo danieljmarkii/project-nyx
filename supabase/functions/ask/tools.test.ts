@@ -15,6 +15,7 @@
 //   - G5 parity: counts match a History-style raw filter; rate/ranking/weight cores mirror
 //     lib/analytics.ts / lib/weight.ts on shared fixtures.
 
+import { findingsAt } from './answer.ts'
 import { strict as assert } from 'node:assert'
 import {
   ASK_FLOORS,
@@ -1208,7 +1209,8 @@ Deno.test('engineFindings — EN-9: a watched concern follows a raised one and r
     payload: { text: 'with your vet …', careState: { state: 'with_vet', ackId: 'a', reference: { episodes: 8 }, reason: null, text: 'with your vet …' } },
   }
   const raised = { type: 'symptom_worsening', priorityClass: 'safety', payload: { text: 'worth a word …', careState: { state: 'raised' } } }
-  const r = engineFindings([watched, { type: 'reflection', priorityClass: 'insight', payload: {} }, raised])
+  // In the order the judge gives them (`findingsAt`, answer.ts), from a cache that held them the other way.
+  const r = engineFindings(findingsAt([watched, { type: 'reflection', priorityClass: 'insight', payload: {} }, raised], 'Nyx', NOW_MS))
   assert.deepEqual(r.findings.map((f) => f.type), ['symptom_worsening', 'symptom_chronicity', 'reflection'])
   assert.deepEqual((r.findings[1].payload as { careState: unknown }).careState, { state: 'with_vet' })
   assert.equal((r.findings[1].payload as { text: string }).text, 'with your vet …', 'the engine\'s sentence is relayed whole')

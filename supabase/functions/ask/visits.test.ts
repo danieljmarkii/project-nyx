@@ -169,8 +169,10 @@ async function ask(world: World, script: Turn[], on = true) {
   const { client, reads } = fakeClient(world)
   const c = ctx()
   const r = await withModel(script, async () => {
-    const { body } = await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on, petId: PET }, () => Promise.resolve(true))
-    return withSafetyLead(body, c)
+    const loop = await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on, petId: PET }, () => Promise.resolve(true))
+    // Every word beside a visit is code's, so there is nothing of the model's to replace (CUL-3527).
+    if (loop.body.visit && loop.body.substantive) assert.equal(loop.ownWords, null)
+    return withSafetyLead(loop, c)
   })
   return { ...r, reads }
 }
@@ -271,7 +273,7 @@ Deno.test('FIXTURE — engine silent, "is her weight okay?": no wellness line re
   const { body, sent } = await withModel([
     { name: 'visit_summary', input: {} },
     { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '', visit_line_ids: ['v1.L1', 'v1.L2'] } },
-  ], async () => withSafetyLead((await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on: true, petId: PET }, () => Promise.resolve(true))).body, c))
+  ], async () => withSafetyLead(await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on: true, petId: PET }, () => Promise.resolve(true)), c))
   for (const req of sent) {
     assert.ok(!req.includes('holding steady'), 'wellness exam line sent')
     assert.ok(!req.includes('from her age'), 'mislabelled opinion sent')

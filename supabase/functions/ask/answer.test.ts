@@ -1075,7 +1075,7 @@ Deno.test('CUL-3519: the relay leads with the card the owner reads first, and ke
   // A safety type saved with no class reaches the model as the safety card the owner reads.
   assert.equal(relayAt([insight, { ...unfed(25), priorityClass: undefined }], NOW).findings[0].priorityClass, 'safety')
   // Silence stays silence, never an all clear.
-  for (const none of [null, [], [raw[0]]]) assert.deepEqual([relayAt(none, NOW).findings, relayAt(none, NOW).hasFindings], [[], false])
+  for (const none of [[], [raw[0]]]) assert.deepEqual([relayAt(none, NOW).findings, relayAt(none, NOW).hasFindings], [[], false])
 })
 
 Deno.test('buildDeflection: carries a null safetyLead (the handler sets it structurally)', () => {

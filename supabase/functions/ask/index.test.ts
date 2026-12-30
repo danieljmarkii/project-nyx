@@ -11,7 +11,7 @@ import { consentOffAnswer, mapEngineFindings, refusedRowsAnswer, refusedRowsClai
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const SAFETY = { rank: 1, text: 'Biscuit has had loose stool on 5 of the last 7 days — worth a word with your vet.', finding: { type: 'symptom_worsening', priorityClass: 'safety' } }
-const BENIGN = { rank: 2, text: 'Biscuit eats salmon most.', finding: { type: 'reflection', priorityClass: 'reflective' } }
+const BENIGN = { rank: 2, text: 'Biscuit eats salmon most.', finding: { type: 'reflection', priorityClass: 'insight' } }
 
 function fakeSignals(answer: () => { data: unknown; error: { message: string } | null }) {
   const tables: string[] = []
@@ -67,24 +67,24 @@ Deno.test('a cat whose 24 hours ran out after the Signal was saved leads with th
   const row = (hours: number) => ({ rank: 1, text: saved, finding: { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, noGoodMeal24h: false, lastGoodMealIso: new Date(Date.now() - hours * 3_600_000).toISOString() } })
   const leads = async (hours: number) => {
     const { client } = fakeSignals(() => ({ data: [{ findings: [row(hours)] }], error: null }))
-    const ctx = { engineFindingsRaw: mapEngineFindings([{ findings: [row(hours)] }]), petName: 'Luna' }
+    const ctx = { engineFindingsRaw: mapEngineFindings([{ findings: [row(hours)] }]), petName: 'Luna', nowMs: Date.now() }
     const body = await consentOffAnswer(client, 'pet-1', 'Luna')
-    return [body.safetyLead, (await refusedRowsAnswer(client, 'pet-1', 'Luna', false)).safetyLead, withSafetyLead(body, ctx).safetyLead]
+    return [body.safetyLead, (await refusedRowsAnswer(client, 'pet-1', 'Luna', false)).safetyLead, withSafetyLead({ body, ownWords: null }, ctx).safetyLead]
   }
   assert.deepEqual(await leads(20), [saved, saved, saved])
   for (const said of await leads(25)) assert.match(String(said), /24 hours — call your vet today\.$/)
 })
 
-Deno.test('mapEngineFindings — the relay shape, and nothing from a malformed row', () => {
+Deno.test('mapEngineFindings — the relay shape, every entry kept for the judge, and null for what is not a list', () => {
   assert.deepEqual(mapEngineFindings([{ findings: [SAFETY] }]), [
     { type: 'symptom_worsening', priorityClass: 'safety', payload: { text: SAFETY.text, type: 'symptom_worsening', priorityClass: 'safety' } },
   ])
-  assert.deepEqual(mapEngineFindings(null), [])
-  assert.deepEqual(mapEngineFindings([{ findings: 'x' }]), [])
-  assert.deepEqual(mapEngineFindings([{ findings: [{ text: 'no type' }] }]), [])
-  // One bad entry never costs the warning beside it, nor a safety card its place for want of a type.
-  assert.equal(mapEngineFindings([{ findings: [null, 7, SAFETY] }]).length, 1)
-  assert.deepEqual(mapEngineFindings([{ findings: [{ text: 'x', finding: { priorityClass: 'safety' } }] }]), [{ type: undefined, priorityClass: 'safety', payload: { text: 'x', priorityClass: 'safety' } }])
+  // No Signal built yet is the engine saying nothing. A row whose findings are not a list was not read.
+  assert.deepEqual(mapEngineFindings([]), [])
+  assert.deepEqual(mapEngineFindings([{ findings: [] }]), [])
+  for (const rows of [null, undefined, 'x', [null], [{}], [{ findings: null }], [{ findings: 'x' }], [{ findings: {} }]]) assert.equal(mapEngineFindings(rows), null)
+  // One bad entry never costs the warning beside it.
+  assert.equal(mapEngineFindings([{ findings: [null, 7, SAFETY] }])?.length, 3)
 })
 
 Deno.test('CUL-552 wiring — the consent gate runs for the verified uid before any unit, record read or model call', async () => {

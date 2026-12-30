@@ -1736,8 +1736,7 @@ export interface EngineFindingsResult {
 /** Relay the findings it is handed, safety-first, keeping their order inside each class. Pure shape
  *  pass-through — it does not and must not re-derive any finding (G5 / §7.2: one engine, one truth).
  *  The clock is read before this, in `findingsAt` (answer.ts), never here: that is the rule the
- *  safety line uses. It can change a warning's words, order and `noGoodMeal24h`, and count a safety
- *  type saved with no class as safety; it never changes whether there is a finding. */
+ *  safety line uses. Which entries are warnings, their order and their words are all settled there. */
 export function engineFindings(
   findings: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null | undefined,
 ): EngineFindingsResult {
@@ -1755,9 +1754,9 @@ export function engineFindings(
       priorityClass: f.priorityClass === 'safety' ? 'safety' : 'insight',
       payload: relayPayload(f.payload ?? f),
     }))
-  // EN-9 (PR-23, AC 7): a watched concern ("with your vet") follows every other safety finding,
-  // never dropped, never above a raised one.
-  relayed.sort((a, b) => rankPriority(a.priorityClass) - rankPriority(b.priorityClass) || watchedRank(a) - watchedRank(b))
+  // The sort is stable, so the warnings keep the order they were judged into (`safetyCardsAt`,
+  // answer.ts): a watched concern ("with your vet") after every raised one (EN-9, AC 7).
+  relayed.sort((a, b) => rankPriority(a.priorityClass) - rankPriority(b.priorityClass))
   return { kind: 'engine_findings', findings: relayed, hasFindings: relayed.length > 0, relayOnly: true }
 }
 
@@ -1775,14 +1774,6 @@ function relayPayload(payload: unknown): unknown {
   if (!('careState' in p)) return raisedAgainLatch === undefined && careCarry === undefined ? payload : p
   const state = (p.careState as { state?: unknown } | null)?.state
   return { ...p, careState: typeof state === 'string' ? { state } : null }
-}
-
-function watchedRank(f: RelayedFinding): number {
-  if (f.type !== 'symptom_chronicity' && f.type !== 'symptom_worsening') return 0
-  const state = ((f.payload as { careState?: { state?: unknown } } | null)?.careState)?.state
-  // CUL-2652: a booked visit quiets a chronicity card only (the engine's rule, ruling A).
-  if (state === 'visit_booked') return f.type === 'symptom_chronicity' ? 1 : 0
-  return state === 'with_vet' || state === 'recheck_booked' ? 1 : 0
 }
 
 function rankPriority(p: 'safety' | 'insight'): number {
