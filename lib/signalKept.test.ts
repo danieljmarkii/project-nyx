@@ -131,16 +131,37 @@ describe('a card put beside a row keeps the start of the build that said it', ()
     }
   });
 
-  it('and one dated ahead of the clock is not the later one: at the same ask, the real build’s count stands', () => {
+  it('and one dated ahead of the clock is not taken for the later one: at the same ask, the higher count stands', () => {
     const [real, ahead] = [build(-1, { ...chronic, episodeCount: 9 }), build(0.1, { ...chronic, episodeCount: 3 })];
     for (const [x, y] of [[real, ahead], [ahead, real]]) {
       expect(withWarningsBeside(withWarningsBeside(damaged, x, true, NOW), y, true, NOW).findings.map((f) => f.text).sort()).toEqual(['at -1', 'ours']);
     }
   });
 
-  it('and with no order, a row dated ahead of the clock never wins a tie', () => {
-    const [real, ahead] = [build(-1, { ...chronic, episodeCount: 9 }), build(0.1, { ...chronic, episodeCount: 3 })];
-    for (const [x, y] of [[real, ahead], [ahead, real]]) expect(withWarningsBeside(x, y, false, NOW).findings.map((f) => f.text)).toEqual(['at -1']);
+  // A slow phone clock makes every fresh build look dated ahead, so being ahead decides nothing: what
+  // the two cards say does (adversarial read of 153b1fcc9).
+  describe('with no order and the same ask, the card that says more stands, whichever is ahead or first', () => {
+    const floor = { ...refusal, trigger: 'sustained_refusal' };
+    it.each<[string, object, object]>([
+      ['more episodes', { ...chronic, episodeCount: 9 }, { ...chronic, episodeCount: 3 }],
+      ['a more recent one', { ...chronic, episodeCount: 3, daysSinceLastEpisode: 0 }, { ...chronic, episodeCount: 3, daysSinceLastEpisode: 5 }],
+      ['every meal refused, over eating less', { ...refusal, allRefused: true, daysBelowBaseline: 2 }, { ...refusal, daysBelowBaseline: 2 }],
+      ['more days of it', { ...refusal, daysBelowBaseline: 3 }, { ...refusal, daysBelowBaseline: 1 }],
+      ['more of the meals refused', { ...floor, sustainedRefusal: { meals: 6, refused: 6 } }, { ...floor, sustainedRefusal: { meals: 6, refused: 2 } }],
+      ['more vomits after a refusal', { ...refusal, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 3 } }, { ...refusal, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 1 } }],
+      ['more meals picked at, with none refused outright', { ...floor, sustainedRefusal: { meals: 7, refused: 0, picked: 6 } }, { ...floor, sustainedRefusal: { meals: 7, refused: 0, picked: 4 } }],
+      ['a higher count', { ...burden, count: 6 }, { ...burden, count: 3 }],
+      ['a longer run', { ...burden, runDays: 3 }, { ...burden, runDays: 2 }],
+      ['a higher week', { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 5, priorCount: 2 }, { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 3, priorCount: 2 }],
+      ['the bigger drop in weight', { type: 'weight_loss', priorityClass: 'safety', latest: { kg: 4.6 }, highBefore: { kg: 6 } }, { type: 'weight_loss', priorityClass: 'safety', latest: { kg: 5.5 }, highBefore: { kg: 6 } }],
+      ['more vomiting in the trial', { ...rise, pooledTrialCount: 7 }, { ...rise, pooledTrialCount: 4 }],
+      ['a shorter gap', { ...gap, latestGapHours: 20 }, { ...gap, latestGapHours: 40 }],
+    ])('%s', (_name, more, less) => {
+      for (const [moreAt, lessAt] of [[0.1, -1], [-1, 0.1], [0, 0]]) {
+        const [a, b] = [build(moreAt, more), build(lessAt, less)];
+        for (const [x, y] of [[a, b], [b, a]]) expect(withWarningsBeside(x, y, false, NOW).findings.map((f) => f.finding)).toEqual([more]);
+      }
+    });
   });
 });
 

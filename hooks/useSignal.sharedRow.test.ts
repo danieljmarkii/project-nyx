@@ -773,6 +773,23 @@ describe('the banner about another pet follows it too', () => {
     });
   });
 
+  it.each([1.5, 2, 5])('on a phone %s minutes slow, a slow older read never puts a milder card over the newest, on Home or in the banner', async (slow) => {
+    const now = Date.now();
+    const eating = (over: object) => ({ ...warning, finding: { ...warning.finding, lastGoodMealIso: new Date(now - 40 * HOUR).toISOString(), noGoodMeal24h: true, ...over } });
+    const answers: ((r: Reply) => void)[] = [];
+    server[PET_B.id] = () => new Promise((r) => { answers.push(r); });
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now - slow * 60_000);
+    const { result } = await mount(useCrossPetSafetyBanner);
+    void readSignalCache(PET_B.id).catch(() => null);
+    await act(async () => answers[0]({ data: { ...built(0, [eating({ allRefused: true })]), generated_at: new Date(now).toISOString() }, error: null }));
+    const newest = result.current?.text;
+    expect(newest).toMatch(/refused/i);
+    await act(async () => answers[1]({ data: { ...built(0, [eating({})]), generated_at: new Date(now - HOUR).toISOString() }, error: null }));
+    await settle();
+    expect(result.current?.text).toBe(newest);
+    clock.mockRestore();
+  });
+
   it('a sign-out takes it down with the rows', async () => {
     server[PET_B.id] = says(WARNED);
     const { result } = await mount(useCrossPetSafetyBanner);
