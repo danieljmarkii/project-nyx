@@ -909,12 +909,18 @@ export function storedInstant(v: unknown): number {
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? Date.parse(v) : NaN
 }
 
-/** A marker as a row stores it: the instant, and the day key when the row carries one. */
+/**
+ * A marker as a row stores it: the instant, and the day key when the row carries one. The stored day
+ * decides, since this run may read the owner's zone differently (CUL-1600), and a zone moves a day by
+ * one. A day further before its own instant than that is a damaged one, and an answer about an old
+ * visit would clear it, so the instant's own day stands (CUL-3569). A later day is louder and stays.
+ */
 function markerOf(at: unknown, on: unknown, tz: string | undefined, reason: unknown = null): ReRaiseMarker | null {
   const ms = storedInstant(at)
   if (!Number.isFinite(ms)) return null
   const day = typeof on === 'string' ? localDayIndexOf(on, tz) : null
-  return { ms, day: day ?? localDayIndex(ms, tz), dated: true, reason: reasonOf(reason) }
+  const own = localDayIndex(ms, tz)
+  return { ms, day: day === null || day < own - 1 ? own : day, dated: true, reason: reasonOf(reason) }
 }
 
 function reasonOf(r: unknown): ReRaiseReason | null {
@@ -1414,7 +1420,8 @@ export const EN9_CARE_STATE_STEP: CareStateStep = (findings, argsIn) => {
     // incomplete read, a failed flag or logging read, the flag-off engine), so it carried no lapse
     // list and cannot vouch that the concern never left (adversarial re-check of D4). Continuity
     // unknown is treated as broken: the louder reading, and the owner answers once more. A row
-    // that skipped the step with the key on stamps a `careCarry` instead (CUL-2662), which
+    // that skipped the step with the key not read as off stamps a `careCarry` instead (CUL-2662,
+    // CUL-3569) when its own prior vouched, which
     // `readPriorCare` reads as the care fact it stands in for, so this does not fire on it.
     if (priorSigns !== null && priorGen !== null && (!priorSigns.has(sign) || !prior.has(sign))) {
       for (const a of args.record.acknowledgements) {

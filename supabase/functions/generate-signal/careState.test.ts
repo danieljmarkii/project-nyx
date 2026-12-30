@@ -916,6 +916,30 @@ Deno.test('CUL-1600 residual 2: the marker\'s own day decides, not this run\'s r
   assertEquals([s.state, s.raisedAgainAt, s.raisedAgainOn], ['raised_again', marker, '2026-09-26'])
 })
 
+Deno.test('CUL-3569: a stored day far before its own instant never lets an old visit clear the return', () => {
+  // Proven by mutation: taking the stored day whenever it reads reds the first four rows, and always
+  // taking the instant's day reds the last two.
+  const marker = at(5, 21)
+  const answered = (on: string, visitDaysAgo: number, where: 'state' | 'latch') => {
+    const held = where === 'state'
+      ? { careState: { state: 'raised_again', lapsed: [], ackId: 'a', reason: 'rate', raisedAgainAt: marker, raisedAgainOn: on } }
+      : { careCarry: { lapsed: [], reason: 'rate' }, raisedAgainLatch: { at: marker, on } }
+    const row = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', ...held } }]
+    const v = ack({ id: 'v', daysAgo: 0, source: 'visit_answer', anchorOn: dayOf(visitDaysAgo), createdAt: at(0, 13) })
+    const s = stateOf({ symptoms: STABLE, acks: [ack({ id: 'a', daysAgo: 40 }), v], priorFindings: row, priorGeneratedAtMs: NOW_MS - DAY })
+    return [s.state, s.raisedAgainAt, s.raisedAgainOn]
+  }
+  for (const where of ['state', 'latch'] as const) {
+    assertEquals(answered('2026-01-01', 12, where), ['raised_again', marker, dayOf(5)], where)
+    assertEquals(answered(dayOf(7), 7, where), ['raised_again', marker, dayOf(5)], `${where}: two days before`)
+    // A visit from the day it came back still answers it.
+    assertEquals(answered('2026-01-01', 5, where)[0], 'with_vet', where)
+    // One day either way is the owner's zone, and a later day is louder: both stand as stored.
+    assertEquals(answered(dayOf(6), 6, where), ['with_vet', marker, dayOf(6)], `${where}: one day before`)
+    assertEquals(answered(dayOf(2), 4, where), ['raised_again', marker, dayOf(2)], `${where}: a later day`)
+  }
+})
+
 Deno.test('CUL-1600 residual 3: each lane resolves its own marker before the latest wins', () => {
   const gen = NOW_MS - DAY
   // The worsening lane carries an early marker; the chronicity lane says raised_again with none.
