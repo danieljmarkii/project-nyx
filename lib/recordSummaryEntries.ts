@@ -71,7 +71,7 @@ export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== n
 
 /** What an owner's note can say of blood, or of what looks like it (CUL-3585). */
 export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
-// "Bloodwork", "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
+// "Bloodwork" and "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
 const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
   ['blood', /bl+(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
   ['red', /\b(?:red(?:d?ish|ness|dened)?|pink(?:ish)?|maroon|burgundy|crimson|scarlet|rust(?:y|[\s-]colou?red)?|raspberry|wine[\s-]colou?red)\b/i],
@@ -238,19 +238,25 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
   });
 }
 
-/** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a later
- *  dose counts as this medicine's when it shares its library item under another name, and when it is new since
- *  the answer and no medicine on record then: this phone may not have been sent what it is. */
+/** The days of a meal or a medicine from the selector's first day on. A dose of the same library item under
+ *  another name is one of them. */
+export function daysOfLast(src: Src, entries: readonly Entry[], tz: string): string[] {
+  if (src.what === 'entry') return [];
+  const from = src.from;
+  const own = matching({ ...src, to: '9999-12-31' }, entries, tz);
+  const items = new Set(own.flatMap((e) => e.dose?.items ?? []));
+  const same = src.what !== 'doses' ? [] : entries.filter((e) => (e.dose?.items ?? []).some((i) => items.has(i)) && dayIn(e, tz).key >= from);
+  return [...own, ...same].map((e) => dayIn(e, tz).key);
+}
+
+/** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a dose new
+ *  since the answer, of no medicine on record then, counts as this one's: this phone may not know what it is. */
 export function lastStands(last: Last, entries: readonly (Entry & { touchedMs?: number })[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
-  if (last.src.what === 'entry') return false;
   const past = entries.filter((e) => e.ms <= at.nowMs);
-  const own = matching({ ...last.src, to: '9999-12-31' }, past, at.tz);
-  const days = own.map((e) => dayIn(e, at.tz).key);
+  const days = daysOfLast(last.src, past, at.tz);
   if (days.some((d) => d > last.day) || !days.includes(last.day)) return false;
   if (last.src.what !== 'doses') return true;
   const isNew = (e: Entry & { touchedMs?: number }) => e.ms > at.asOfMs || (e.touchedMs ?? 0) > at.asOfMs;
-  const items = new Set(own.flatMap((e) => e.dose!.items ?? []));
   const known = new Set(past.filter((e) => e.dose && e.dose.drug !== null && !isNew(e)).map((e) => e.dose!.drugKey));
-  return !past.some((e) => e.dose && dayIn(e, at.tz).key > last.day &&
-    ((e.dose.items ?? []).some((i) => items.has(i)) || (isNew(e) && !known.has(e.dose.drugKey))));
+  return !past.some((e) => e.dose && isNew(e) && !known.has(e.dose.drugKey) && dayIn(e, at.tz).key > last.day);
 }

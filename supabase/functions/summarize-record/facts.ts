@@ -37,7 +37,7 @@ import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/ut
 import { kgToLbs } from '../../../lib/weightUnits.ts'
 import { latestVisitBefore } from '../../../lib/visitWindow.ts'
 import { collapseSameMinute } from '../../../lib/sameMinuteDuplicates.ts'
-import { bloodNamed, contextOf, dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastMealOwed, lastStands, bloodIn, type BloodSign, isShort, type Last, matching, MIN_DAYS, MIN_ENTRIES, type NoteOf, noteOf, type RecordContext, type Span, type Src, takesDown, type Trial, type TrialDays, trialDays, visitedOn } from '../../../lib/recordSummaryEntries.ts'
+import { bloodNamed, contextOf, dayIn, drugKeyOf, type Entry, isMeal, isUneaten, daysOfLast, lastMealOwed, bloodIn, type BloodSign, isShort, type Last, matching, MIN_DAYS, MIN_ENTRIES, type NoteOf, noteOf, type RecordContext, type Span, type Src, takesDown, type Trial, type TrialDays, trialDays, visitedOn } from '../../../lib/recordSummaryEntries.ts'
 import { petNameOf, quotable, type Sex } from './words.ts'
 
 // Which entries a count names is `lib/recordSummaryEntries.ts`: the phone runs the same rule before
@@ -462,10 +462,11 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   })
   /** When the last one was, once a day has none: "21 doses logged since then" reads as still going. */
   const sinceThen = (k: string, first: number): Part => {
-    const src = doses(k, first, 'logged'), days = matching(src, entries, tz).map(dayOf), last = Math.max(...days)
-    const said: Last = { src, day: key(last) }
-    // Not where the same medicine under another name has a later one: that day would be untrue as written.
-    return days.length > 1 && last < todayIx && lastStands(said, entries, { asOfMs, nowMs: asOfMs, tz }) ? { t: ` since then, the last on ${say(last)}`, last: said } : { t: ' since then' }
+    const src = doses(k, first, 'logged'), many = n(src) > 1
+    // The later day where the same medicine has one under another name: this one's own would be untrue, and
+    // none at all would say it is still going.
+    const last = daysOfLast(src, entries, tz).reduce((a, b) => (a > b ? a : b))
+    return many && last < today ? { t: ` since then, the last on ${recordDay(last, today) ?? last}`, last: { src, day: last } } : { t: ' since then' }
   }
   const seen = new Map<number, number>()
   const shown = [...drugs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).filter(([k, d], i) => i < MAX_MEDICINES || missed(k, d).length > 0)

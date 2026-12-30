@@ -83,7 +83,8 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
     const course = a?.medication_id ? courses.get(a.medication_id) : undefined
     const item = first(a?.medication_items)
     const drug = course?.drug_name ?? (item?.created_by_user_id === who.uid ? item.generic_name : null) ?? null
-    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null, items: [a?.medication_item_id, course?.medication_item_id].filter((i) => typeof i === 'string') }
+    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null, // Compared within this pet's own doses, and never looked up or sent.
+      items: [a?.medication_item_id, course?.medication_item_id].filter((i) => typeof i === 'string') }
   } else if (r.event_type === 'weight_check') {
     const kg = Number(mine(r.weight_checks)?.weight_kg)
     if (Number.isFinite(kg) && kg > 0) e.kg = kg
@@ -100,7 +101,7 @@ export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
   // "No blood seen" is let go only where the blood field beside it says none too, and not where what follows it
   // turns: "No blood at first, now there is" (CUL-3600).
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
-  const said = (note: string | null) => (none ? note?.replace(/\b(?:no|without)(?: (?:visible|obvious|fresh|sign of|signs of|any))* (?:blood|bleeding)\b(?![^.!?\n]*\b(?:first|initially|earlier|before|until|now|then|later|afterwards|but|yesterday)\b|[^.!?\n]*[.!?\n]\s*(?:now|then|later|but)\b)/gi, ' ') ?? null : note)
+  const said = (note: string | null) => (none ? note?.replace(/\b(?:no|without)(?: (?:visible|obvious|fresh|sign of|signs of|any))* (?:blood|bleeding)\b(?![^.!?\n]*\b(?:first|initially|earlier|before|until|now|then|later|afterwards|but|yesterday)\b|[^.!?\n]*[.!?\n]\s*(?:now|then|later|but|yesterday|today|tonight|earlier)\b|[\s\S]*\b(?:some|just|a little|a bit|a few|a lot|lots)(?: (?:in|on|this|today|tonight|last|later|after|yesterday|appeared|came|showed|started|was|were)\b|\W*$))/gi, ' ') ?? null : note)
   const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodNamed({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
