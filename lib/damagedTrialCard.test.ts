@@ -64,6 +64,11 @@ describe('one lost number', () => {
     expect(verdict(trial({ comparisonDirection, trialDayNumber: null }))).toBe('set_aside');
   });
 
+  it('beside a running trial the title takes the phone’s own day', () => {
+    const running = { startDay: '2026-09-01', identity: 'Rabbit trial', dayCounter: 30, targetDays: 56, foodLabel: null };
+    for (const v of LOST) expect(signalTitle(trial({ trialDayNumber: v, targetDurationDays: v }), running)).toBe('Rabbit trial, day 30 of 56');
+  });
+
   it('a lost target leaves the day, and a lost day leaves the trial', () => {
     expect(signalTitle(trial(), null)).toBe('Diet trial, day 30 of 56');
     for (const v of LOST) {
@@ -112,7 +117,7 @@ describe('a calm card whose window was lost', () => {
   it('the screen names the drug that covers today, or says it could not read the card', () => {
     const f = fall({ trialDayNumber: null });
     const lines = (courses: MaskCourse[]) => { const m = masked(courses); return setAsideLines(m, 'Nyx', f, findingMaskVerdict(f, m, TODAY, TODAY)); };
-    expect(lines([ON_NOW])[0]).toBe('Cerenia from Jul 20 can hide vomiting.');
+    expect(lines([ON_NOW]).slice(0, 2)).toEqual(['Cerenia from Jul 20 can hide vomiting.', "Part of this couldn't be read, so it is set aside for now."]);
     expect(lines([LONG_AGO])).toEqual(["Part of this couldn't be read, so it is set aside for now.", "If you're worried about Nyx, your vet is the best call."]);
   });
 });

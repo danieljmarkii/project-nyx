@@ -70,6 +70,7 @@ import {
   type PhoneScriptMasking,
   type ScreenMasking,
 } from './screenMasking';
+import { trialNumberLost } from './trialNumbers';
 import { DENSITY_WITHHELD, evidenceText, hasBannedSignalVocabulary, incidentRedFlagSentenceAt, intakeSentenceAt, reflectionExpandedExtras, symptomWord, type PhoneScriptCounting } from './signalCopy';
 import { isFallingVomitPair, signalSaysNotEating, visibleFindings } from './signalVisible';
 import {
@@ -1753,8 +1754,9 @@ export function setAsideLines(m: ScreenMasking, petName: string, finding: Cached
     // zero beside it does not.
     return [...lead, riseKeptSentence(finding, m.signWord), vet];
   }
-  // No drug or visit is named only where a damaged card could not be placed beside one (CUL-3599).
-  if (!named) return [`Part of this couldn't be read, so it is set aside for now.`, vet];
+  // A damaged card is set aside because it MAY be a fall, so it never says there were fewer (CUL-3599).
+  // Nor is a drug or visit named where its days could not be placed beside one.
+  if (!named || (finding.type === 'trial_response' && trialNumberLost(finding))) return [...lead, `Part of this couldn't be read, so it is set aside for now.`, vet];
   const why =
     finding.type === 'stood_down'
       ? `A quiet stretch beside it isn't a sign ${petName}'s ${m.signWord} has settled, so this is set aside for now.`

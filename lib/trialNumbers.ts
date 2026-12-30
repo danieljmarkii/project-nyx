@@ -1,4 +1,5 @@
-// A trial card's own numbers, each checked before it is printed or placed on a calendar (CUL-3599).
+// A trial card's own numbers, checked before a screen that draws it prints one or places it on a calendar
+// (CUL-3599). `InsightCard`'s own face, which no screen draws, still prints some as saved.
 //
 // `ai_signals.findings` is a column its owner can write. A day count that is missing, text or huge
 // threw on the way to a date and took down the page holding the card, or printed as "day null".
@@ -28,6 +29,12 @@ export interface TrialNumbers {
 
 /** True for a card saved as a rise. Any other direction, a lost one included, may be a fall. */
 export const isTrialRise = (f: TrialResponseFinding): boolean => f.comparisonDirection === 'more_during_trial';
+
+/** True when a number the card compares by could not be read. */
+export function trialNumberLost(f: TrialResponseFinding): boolean {
+  const { day, baselineDays, trial, baseline } = trialNumbersOf(f);
+  return day === null || baselineDays === null || trial === null || baseline === null;
+}
 
 export function trialNumbersOf(f: TrialResponseFinding): TrialNumbers {
   const trial = episodesOf(f.pooledTrialCount);
