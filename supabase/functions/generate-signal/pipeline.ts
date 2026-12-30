@@ -133,7 +133,6 @@ import {
   priorCareCarry,
   followedSigns,
   readPriorMarkers,
-  unmarkedPairReturns,
   storedInstant,
   type CareRecord,
   type CareStateStep,
@@ -969,9 +968,6 @@ export function runSignalPipeline(
   //     quieter). Not without the logging facts either, for the same reason.
   const careFacts = args.careContextFacts
   const en9On = isEngineKeyOn(engineFlags, 'engines_v3_en9')
-  const recencyDaysFor = (sign: SymptomType) => chronicityFloorsFor(sign, rows.pet.species as Species, config.chronicity).ongoingRecencyDays
-  // Whether the row before ran under the key (its own stamp), so its skipped step looked for no return.
-  const priorUnderKey = Array.isArray(priorSignal?.engineFlags) && priorSignal.engineFlags.includes('engines_v3_en9')
   const careStepRuns = !readIncomplete && careFacts !== null && en9On
   const stepped =
     careStepRuns
@@ -987,11 +983,10 @@ export function runSignalPipeline(
         nowMs,
         petName,
         episodeGapHours: config.symptomEpisodeGapHours,
-        recencyDaysFor,
+        recencyDaysFor: (sign) => chronicityFloorsFor(sign, rows.pet.species as Species, config.chronicity).ongoingRecencyDays,
         priorFindings: priorSignal?.findings ?? null,
         priorGeneratedAtMs: priorMs(priorSignal),
         priorReadFailed: args.priorReadFailed,
-        priorUnderKey,
         wasChronicAt: chronicAsOf(input, config),
         // CUL-2898: a chronicity card whose sign is rising on its own stats keeps its ask past a booking.
         risingOnSign: (sign) => foldedWorsening(input, config, sign),
@@ -1009,20 +1004,7 @@ export function runSignalPipeline(
   // answer about an old visit then quieted it. Each stamp needs a care fact, a latch or a carry on the
   // prior row, so an account whose rows never had one writes the row it always did.
   const keepsCareMemory = !careStepRuns && (en9On || !engineFlags.readOk)
-  const priorMarkers = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
-  const priorLatches = priorMarkers && !engineFlags.readOk
-    ? unmarkedPairReturns({
-      markers: priorMarkers,
-      prior: priorSignal?.findings ?? null,
-      priorGeneratedAtMs: priorMs(priorSignal),
-      priorUnderKey,
-      only: followedSigns(priorSignal?.findings ?? null),
-      findings: stepped.map((r) => r.finding),
-      record: { symptoms: symptomEvents, episodeGapHours: config.symptomEpisodeGapHours, recencyDaysFor },
-      nowMs,
-      tz: timezone,
-    })
-    : priorMarkers
+  const priorLatches = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
   const withLatch = (f: Finding): Finding => {
     const sign = priorLatches ? concernSignOf(f) : null
     const m = sign === null ? undefined : priorLatches?.get(sign)
@@ -1052,12 +1034,12 @@ export function runSignalPipeline(
     for (const sign of [...priorCarry.keys()]) if (!vouchesUnread(sign as SymptomType)) priorCarry.delete(sign)
   }
   // CUL-3569: a sign the prior row followed and this one cannot vouch for keeps that much, as a null
-  // carry (`followedSigns`), so a return a LATER failed flag read is first to see is still marked. Once
-  // written it is handed on by every skipped run; nothing but a failed flag read starts one.
+  // carry (`followedSigns`), and the next full run looks for the return it may hide. Once written it is
+  // handed on by every skipped run; nothing but a failed flag read starts one.
   const followed = keepsCareMemory ? followedSigns(priorSignal?.findings ?? null, engineFlags.readOk) : null
   const withUnvouched = (f: Finding): Finding => {
     const sign = followed ? concernSignOf(f) : null
-    return sign !== null && followed?.has(sign) ? ({ ...f, careCarry: null } as unknown as Finding) : f
+    return sign !== null && followed?.has(sign) && !priorCarry?.has(sign) ? ({ ...f, careCarry: null } as unknown as Finding) : f
   }
   const withCarry = (f: Finding): Finding => {
     const sign = priorCarry ? concernSignOf(f) : null

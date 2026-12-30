@@ -9,9 +9,9 @@
 // pair, or a care history that did not load).
 // Proven by mutation: gating `keepsCareMemory` on `en9On` alone reds the model and the row test;
 // dropping `en9On` and `readOk` from it reds the key-off test; each half of `vouchesUnread` reds its
-// own; taking `unmarkedPairReturns` out of the failed run or out of the full run after it, dropping
-// `priorUnderKey`, each reds the walk of three histories;
-// not handing the null carry on reds the test of an incomplete read between two failed ones.
+// own; taking the pair replay off the full run after a failed one (`replayPair`) reds the walk of three
+// histories; not handing the null carry on, or not writing it on a carried card, reds its own test;
+// dating the replay from today reds the old answer's.
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { runSignalPipeline, templatePayload, type PriorSignal, type SignalRows } from './pipeline.ts'
@@ -143,12 +143,12 @@ const MARKER = { raisedAgainAt: new Date(NOW_MS - 5 * DAY).toISOString(), raised
 const PAIR_VOMITS = [-20, -16, -12, -9, -6]
 const PAIR_START = NOW_MS
 const pairDay = (d: number) => PAIR_START + d * DAY
-function pairGo(flags: EngineFlags, prior: PriorSignal | null, d: number, acks: AckFact[], turnedOn: number | null, incomplete = false, vomits = PAIR_VOMITS) {
+function pairGo(flags: EngineFlags, prior: PriorSignal | null, d: number, acks: AckFact[], turnedOn: number | null, incomplete = false, vomits = PAIR_VOMITS, coughsLoaded = true) {
   const nowMs = pairDay(d)
   const events = [
     ...Array.from({ length: 24 }, (_, i) => ({ type: 'cough', d: -49.2 + i * 3 })),
     ...[...vomits, ...(turnedOn === null ? [] : [turnedOn])].map((x) => ({ type: 'vomit', d: x })),
-  ].filter((e) => e.d <= d)
+  ].filter((e) => e.d <= d && (coughsLoaded || e.type !== 'cough'))
   const like = COURSE.symptoms[0]
   const symptoms = events.map((e, i) => ({ ...like, id: `s${i}`, event_type: e.type, occurred_at: new Date(pairDay(e.d)).toISOString() }))
   const read = flags.on.includes('engines_v3_en9')
@@ -178,7 +178,7 @@ Deno.test('CUL-3569 adversarial B1, B2: a return first seen by a failed read is 
       row = rowOf(calm, pairDay(1))
       for (const d of blinds) {
         const run = pairGo(UNREAD, row, d, [], 3)
-        assertEquals(coughOf(run).finding.raisedAgainLatch, { at: new Date(pairDay(3)).toISOString(), on: dayKey(pairDay(3)) })
+        assertStrictEquals(coughOf(run).finding.careCarry, null, 'remembered, and vouched for not at all')
         row = rowOf(run, pairDay(d))
       }
       assertStrictEquals(coughState(pairGo(ON, row, 5, [first, answer], 3)), blinds.length === 1 ? expected : 'raised', `${blinds.length} failed reads, ${answer.id}`)
@@ -223,6 +223,41 @@ Deno.test('CUL-3569: a sign whose partner was logged at all vouches for no answe
   const none = rowOf(pairGo(OFF, null, 0, [], null), pairDay(0))
   const untouched = coughOf(pairGo(UNREAD, none, 4, [], 3)).finding
   assertEquals(['raisedAgainLatch' in untouched, 'careCarry' in untouched], [false, false])
+})
+
+Deno.test('CUL-3569: a cough card carried over a failed read that missed the coughs still says it was followed', () => {
+  const first = about('first', 0, 0.1)
+  let row = rowOf(pairGo(ON, rowOf(pairGo(ON, null, 0, [], null), pairDay(0)), 1, [first], null), pairDay(1), ON)
+  const run = pairGo(UNREAD, row, 4, [], 3, true, PAIR_VOMITS, false)
+  assertEquals([coughOf(run).finding.careCarry, typeof coughOf(run).finding.carriedFrom], [null, 'string'])
+  row = rowOf(run, pairDay(4))
+  assertStrictEquals(coughState(pairGo(ON, row, 5, [first, about('old', -10, 4.1)], 3)), 'raised_again')
+})
+
+Deno.test('CUL-3569: a return is never made up: with both signs ongoing all along, a failed read adds no "Back since"', () => {
+  // Nothing turned after the answer, so an answer about an old visit is a first answer: no marker, and
+  // no date in front of the owner that names a return that never happened.
+  const vomits = [-28, -24, -20, -16, -12, -9, -6, -2, 2]
+  const first = about('first', 0, 0.1)
+  for (const middle of [[], [ON]]) {
+    let row = rowOf(pairGo(ON, rowOf(pairGo(ON, null, 0, [], null, false, vomits), pairDay(0)), 1, [first], null, false, vomits), pairDay(1), ON)
+    for (const flags of middle) row = rowOf(pairGo(flags, row, 2.5, [first], null, true, vomits), pairDay(2.5), ON)
+    row = rowOf(pairGo(UNREAD, row, 3, [], null, false, vomits), pairDay(3))
+    const cough = coughOf(pairGo(ON, row, 5, [first, about('old', -10, 4.1)], null, false, vomits))
+    assertEquals([/Back|back/.test(cough.text), (cough.finding.careState as Loose).raisedAgainAt], [false, undefined])
+  }
+})
+
+Deno.test('CUL-3569: the return is dated on the day the other sign turned, however old the answer', () => {
+  // Answered 40 days ago; the vomiting turned chronic on day 3 (three weeks from its first log).
+  const first = about('first', -40, -40)
+  const before = pairGo(ON, null, 1, [], null)
+  const row = withCare(rowOf(before, pairDay(1), ON), { state: 'with_vet', ackId: 'first' })
+  const failed = rowOf(pairGo(UNREAD, row, 8, [], 3), pairDay(8))
+  const cough = coughOf(pairGo(ON, failed, 9, [first, about('old', -10, 8.1)], 3))
+  const care = cough.finding.careState as Loose
+  assertEquals([care.state, care.raisedAgainOn], ['raised_again', dayKey(pairDay(3))])
+  assertStrictEquals(/^Back since Sep 13\./.test(cough.text), true, cough.text)
 })
 
 Deno.test('CUL-3569: an incomplete read between two failed ones hands on that the cough was followed', () => {
