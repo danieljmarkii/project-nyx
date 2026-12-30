@@ -753,30 +753,37 @@ const MAX_FOLLOWED_LEAD_US = 5 * 60 * 1_000_000
 // For a build on its server's clock, which may itself be slow by more than those five minutes. The
 // row was read just after a save was refused, and that save removed every row too far ahead by the
 // database's clock, so what is left is real. Past an hour it is no clock fault: an owner's own write.
-const MAX_FOLLOWED_LEAD_OWN_CLOCK_MS = 60 * 60 * 1000
+const MAX_FOLLOWED_LEAD_OWN_CLOCK_US = 60 * 60 * 1_000_000
 
 /**
  * A build's start: the database's answer, or this server's clock when there is none. `standingIso`
  * is the start of the row that beat this request's first build, else null.
  *
  * A database start needs no help against a row the database also started: it was asked for after that
- * row was saved. So it moves in one case alone, a row still ahead of it, which took its start from a
+ * row was saved. So it moves in one case alone, a row it is not past, which took its start from a
  * server's clock (or was written by the owner). Without that move a calm row from a fast clock would
  * refuse a warning until time caught up.
  */
 export function buildStartFrom(answer: string | null, ownNowMs: number, standingIso: string | null): BuildStart {
   const standing = startMicros(standingIso)
-  const afterStanding = standing === null ? null : Math.floor(standing / 1000) + 1
   const answered = startMicros(answer)
   if (answer !== null && answered !== null) {
-    const follow = standing !== null && standing > answered && standing - answered <= MAX_FOLLOWED_LEAD_US
-    return follow ? startAt(afterStanding!) : { iso: answer, ms: Math.floor(answered / 1000) }
+    const follow = standing !== null && standing >= answered && standing - answered <= MAX_FOLLOWED_LEAD_US
+    return follow ? startJustAfter(standing) : { iso: answer, ms: Math.floor(answered / 1000) }
   }
-  const follow = afterStanding !== null && afterStanding - 1 - ownNowMs <= MAX_FOLLOWED_LEAD_OWN_CLOCK_MS
-  return startAt(follow ? Math.max(ownNowMs, afterStanding) : ownNowMs)
+  const lead = standing === null ? -1 : standing - ownNowMs * 1000
+  return standing !== null && lead >= 0 && lead <= MAX_FOLLOWED_LEAD_OWN_CLOCK_US
+    ? startJustAfter(standing)
+    : { iso: new Date(ownNowMs).toISOString(), ms: ownNowMs }
 }
 
-const startAt = (ms: number): BuildStart => ({ iso: new Date(ms).toISOString(), ms })
+// By one microsecond, the least the database can tell apart. By a millisecond, an older build could
+// pass a newer one whose own database start falls later in the same millisecond, and replace it.
+function startJustAfter(standing: number): BuildStart {
+  const us = standing + 1
+  const ms = Math.floor(us / 1000)
+  return { iso: new Date(ms).toISOString().replace('Z', `${String(us - ms * 1000).padStart(3, '0')}Z`), ms }
+}
 
 // The latest start among the pet's saved rows, as stored, or null. Read just after a save was
 // refused. A failed read is null: the build then goes by its own start.

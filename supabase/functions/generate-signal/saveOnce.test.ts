@@ -48,6 +48,8 @@ const redFlag = (): Row => ({
 /** The database's time as PostgREST writes it: microseconds and an offset. */
 const pg = (ms: number, micros = '417') => new Date(ms).toISOString().replace('Z', `${micros}+00:00`)
 
+const justAfter = (ms: number) => new Date(ms).toISOString().replace('Z', '001Z')
+
 const server = (over: Partial<Server> = {}): Server => ({
   saves: ['saved'],
   tables: {
@@ -229,7 +231,8 @@ Deno.test('on its own clock, the second build is stamped after the row that beat
     assertEquals((await call(s)).status, 200)
     const [first, second] = s.saved.map((x) => Date.parse(x.body.p_generated_at as string))
     assert(first < ahead, 'the first build goes by its own clock')
-    assertEquals(second, ahead + 1)
+    assertEquals(second, ahead)
+    assertEquals(s.saved[1].body.p_generated_at, justAfter(ahead))
   }
   // A row behind the clock moves nothing, and one hours ahead is no clock's.
   for (const lead of [-30_000, 2 * HOUR]) {
@@ -274,13 +277,13 @@ Deno.test('each build asks for its own start', async () => {
   assertEquals(s.saved.map((x) => x.body.p_generated_at), [t1, t2], 'no stamp is moved past a row the clock is already past')
 })
 
-Deno.test('a row dated ahead of the database\'s clock is followed by one millisecond, up to five minutes', async () => {
+Deno.test('a row dated ahead of the database\'s clock is followed by one microsecond, up to five minutes', async () => {
   for (const [lead, follows] of [[30_000, true], [6 * 60_000, false]] as const) {
     const now = Date.now()
     const s = server({ saves: ['newer_kept', 'saved'], starts: [() => Response.json(pg(now))] })
     s.tables.ai_signals = [standing([CALM], now + lead)]
     await call(s)
-    assertEquals(s.saved.map((x) => x.body.p_generated_at), [pg(now), follows ? new Date(now + lead + 1).toISOString() : pg(now)])
+    assertEquals(s.saved.map((x) => x.body.p_generated_at), [pg(now), follows ? justAfter(now + lead) : pg(now)])
   }
 })
 

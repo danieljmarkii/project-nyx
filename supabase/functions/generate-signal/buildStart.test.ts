@@ -33,33 +33,43 @@ Deno.test('the database\'s time is used as it came, whatever this server\'s cloc
 Deno.test('it moves only past a row still ahead of it, and by no more than five minutes', () => {
   const db = at(T, '456')
   const same = { iso: db, ms: T }
-  const after = (ms: number) => ({ iso: new Date(ms).toISOString(), ms })
+  const after = (ms: number, micros: string) => ({ iso: new Date(ms).toISOString().replace('Z', `${micros}Z`), ms })
   const cases: [string, string | null, unknown][] = [
     ['a row behind', at(T - 10), same],
     // Inside one millisecond: compared any coarser, the stamp would go ahead of the clock.
     ['a microsecond behind', at(T, '455'), same],
-    ['the same microsecond', db, same],
-    ['a microsecond ahead', at(T, '457'), after(T + 1)],
-    ['30 s ahead', at(T + 30_000, '999'), after(T + 30_001)],
-    ['five minutes ahead', at(T + 5 * MIN, '456'), after(T + 5 * MIN + 1)],
+    ['the same microsecond', db, after(T, '457')],
+    ['a microsecond ahead', at(T, '457'), after(T, '458')],
+    ['30 s ahead', at(T + 30_000, '999'), after(T + 30_001, '000')],
+    ['five minutes ahead', at(T + 5 * MIN, '456'), after(T + 5 * MIN, '457')],
     ['past five minutes', at(T + 5 * MIN, '457'), same],
     ['unreadable', 'infinity', same],
   ]
   for (const [name, row, want] of cases) {
     const got = buildStartFrom(db, T, row)
     assertEquals(got, want, name)
-    if (got.iso !== db) assert(startMicros(got.iso)! > startMicros(row)!, `${name}: it is after the row`)
+    if (got.iso !== db) assertEquals(startMicros(got.iso)! - startMicros(row)!, 1, `${name}: just after the row`)
   }
+})
+
+Deno.test('an older build that follows a row never passes a newer one that did not need to', () => {
+  // Every microsecond around a row the database did not start: the first to ask is never the later.
+  const row = T * 1000 + 500
+  const stamp = (us: number) => at(Math.floor(us / 1000), String(us % 1000).padStart(3, '0'))
+  const started = Array.from({ length: 2_000 }, (_, i) => startMicros(buildStartFrom(stamp(row - 1_000 + i), T, stamp(row)).iso)!)
+  assertEquals(started.findIndex((us, i) => i > 0 && us < started[i - 1]), -1)
+  assert(started[999] > row && started[0] > row, 'and all of them are after the row')
 })
 
 Deno.test('with no answer it goes by its own clock, after the row that beat it, within an hour', () => {
   const ms = (row: string | null) => buildStartFrom(null, T, row)
   assertEquals(ms(null), { iso: new Date(T).toISOString(), ms: T })
   assertEquals(ms(at(T - MIN)).ms, T)
-  assertEquals(ms(at(T, '900')).ms, T + 1)
+  assertEquals(ms(at(T, '900')), { iso: new Date(T).toISOString().replace('Z', '901Z'), ms: T })
+  assertEquals(ms(at(T)).iso, new Date(T).toISOString().replace('Z', '001Z'), 'a row at the same instant')
   // A server slow by more than the save's five minutes.
   assertEquals(ms(at(T + 6 * MIN, '999')).ms, T + 6 * MIN + 1)
-  assertEquals(ms(at(T + 60 * MIN)).ms, T + 60 * MIN + 1)
-  assertEquals(ms(at(T + 61 * MIN)).ms, T)
+  assertEquals(ms(at(T + 60 * MIN)).ms, T + 60 * MIN)
+  assertEquals(ms(at(T + 60 * MIN, '001')).ms, T)
   assertEquals(buildStartFrom('5', T, null).ms, T)
 })
