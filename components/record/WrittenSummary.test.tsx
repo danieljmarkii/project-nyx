@@ -115,7 +115,8 @@ import { AccessibilityInfo, StyleSheet } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { RECORD_READING_COPY_VERSION } from '../../constants/aiConsentCopy';
-import { useWrittenByAi } from '../../hooks/useRecordSummary';
+import { recheckSummary, useWrittenByAi } from '../../hooks/useRecordSummary';
+import { TRIAL_OVERRUN_GRACE_DAYS } from '../../lib/dietTrial';
 import { applyColumnUpgrades, BASE_SCHEMA_SQL } from '../../lib/localSchema';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
@@ -497,6 +498,57 @@ describe('the last meal comes to be owed with nothing logged and nothing asked (
     await minuteAt(MIDNIGHT + 1000);
     await settle();
     expect([known(), has('record-summary')]).toEqual([true, true]);
+  });
+
+  describe('and the visit or trial it speaks from moves on (CUL-3504)', () => {
+    const visit = (id: string, day: string, channel: string) => run(`INSERT INTO vet_visits (id, pet_id, visited_at, channel, synced) VALUES (?, ?, ?, ?, 1)`, id, NYX.id, day, channel);
+    const trial = (target: number, ended: string | null = null) => run(`INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, ended_at, synced) VALUES ('t', ?, ?, ?, 'active', ?, 1)`, NYX.id, key(80), target, ended);
+    // Believed until this many days past its plan, so this one's last day is today.
+    const TODAY_IS_LAST = 81 - TRIAL_OVERRUN_GRACE_DAYS;
+    // Fed at noon today, so the last meal is owed by neither midnight below.
+    beforeEach(() => {
+      const id = event('meal', NOW.toISOString());
+      run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating, synced) VALUES (?, ?, ?, 'f1', 'all', 1)`, `m-${id}`, id, NYX.id);
+    });
+    it.each<[string, () => void, boolean]>([
+      ['nothing to move', () => {}, true],
+      ['a visit today', () => visit('now', key(0), 'in_clinic'), false],
+      ['a call today', () => visit('now', key(0), 'phone'), true],
+      ['a trial whose planned end passes', () => trial(TODAY_IS_LAST), false],
+      ['a trial with a day more', () => trial(TODAY_IS_LAST + 1), true],
+      ['a trial that was ended', () => trial(TODAY_IS_LAST, key(5)), true],
+    ])('left open past midnight with no connection: %s', async (_name, add, stays) => {
+      add();
+      await open();
+      await minuteAt(MIDNIGHT - 60_000);
+      expect(words()).toEqual(up);
+      mockRead = unreached;
+      await minuteAt(MIDNIGHT + 1000);
+      expect([known(), words()]).toEqual([true, stays ? up : down]);
+      await settle();
+      expect(words()).toEqual(stays ? up : down);
+    });
+
+    it('a visit moved and sent, and no connection since: the words go', async () => {
+      await open();
+      mockRead = unreached;
+      run(`UPDATE vet_visits SET visited_at = ? WHERE id = 'v'`, key(12));
+      await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+      await settle();
+      expect([known(), words()]).toEqual([true, down]);
+    });
+
+    it.each(['vet_visits', 'diet_trials'])('%s that can’t be read: the words go', async (table) => {
+      await open();
+      expect(words()).toEqual(up);
+      const said = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockRead = unreached;
+      mockRaw.exec(`ALTER TABLE ${table} RENAME TO away`);
+      await act(async () => { await recheckSummary(NYX.id); });
+      expect(useRecordSummaryStore.getState().slot).toBeNull();
+      expect(said).toHaveBeenCalled();
+      said.mockRestore();
+    });
   });
 
   it('three days old, by the clock alone', async () => {

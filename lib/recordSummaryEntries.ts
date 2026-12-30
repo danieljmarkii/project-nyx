@@ -8,7 +8,9 @@
 // Inside the Edge Functions' import closure (C-26): nothing here is owner-facing copy, and
 // nothing that only the phone needs belongs here.
 
-import { dayKeyFromIndex, localDayIndex } from './utils.ts';
+import { trialEffectiveEndDayIndex } from './dietTrial.ts';
+import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from './utils.ts';
+import { latestVisitBefore } from './visitWindow.ts';
 
 export interface Entry {
   id: string;
@@ -75,6 +77,39 @@ const FED_GAP_MS = 47 * 3_600_000;
  *  as its clock moves: an answer written before then never says it (CUL-3489). */
 export function lastMealOwed(lastMealMs: number, nowMs: number, tz: string): boolean {
   return nowMs - lastMealMs >= FED_GAP_MS || localDayIndex(nowMs, tz) - localDayIndex(lastMealMs, tz) >= FED_GAP_DAYS;
+}
+
+/** What a summary speaks from beside the entries. */
+export interface Trial { startedAt: string; endedAt: string | null; targetDurationDays: number | null }
+export interface RecordContext {
+  /** Exam days ('YYYY-MM-DD'): in the clinic only (`lib/visitWindow.ts`). */
+  exams: readonly string[];
+  trials: readonly Trial[];
+}
+
+export interface TrialDays { first: number; last: number | null; closed: boolean }
+
+/** The trials begun by `todayIx`, in days, oldest first. */
+export function trialDays(trials: readonly Trial[], todayIx: number): TrialDays[] {
+  const out: TrialDays[] = [];
+  for (const t of trials) {
+    const first = localDayIndexOf(t.startedAt);
+    if (first === null || first > todayIx) continue;
+    // An end after `today` had not happened yet when these facts were true.
+    const ended = t.endedAt ? localDayIndexOf(t.endedAt) : null;
+    const closed = ended !== null && ended <= todayIx;
+    const last = closed ? ended : trialEffectiveEndDayIndex(t);
+    if (last !== null && last < first) continue;
+    out.push({ first, last, closed });
+  }
+  return out.sort((a, b) => a.first - b.first);
+}
+
+/** The visit and trials an answer speaks from. "Since the last visit" is false after the next one.
+ *  A new day alone can move it, so the phone asks this too, as its clock moves (CUL-3504). */
+export function contextOf(c: RecordContext, ms: number, tz: string): string {
+  const todayIx = localDayIndex(ms, tz);
+  return JSON.stringify([latestVisitBefore(c.exams, dayKeyFromIndex(todayIx)), trialDays(c.trials, todayIx).map((t) => [t.first, t.closed ? t.last : null, t.last !== null && t.last < todayIx])]);
 }
 
 /** The phone raises an eating warning to "call today" by the clock alone, with no new finding

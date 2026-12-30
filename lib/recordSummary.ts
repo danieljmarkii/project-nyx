@@ -19,7 +19,7 @@ import { getDeviceTimezone } from './profile';
 import type { RecordChapter } from './recordChapters';
 import { spanDatesText } from './recordCounts';
 import { recordDay } from './recordDates';
-import { isMeal, lastMealOwed, matching, MAX_AGE_MS, MIN_DAYS, MIN_ENTRIES, takesDown, type Src } from './recordSummaryEntries';
+import { contextOf, isMeal, lastMealOwed, matching, MAX_AGE_MS, MIN_DAYS, MIN_ENTRIES, takesDown, type RecordContext, type Src } from './recordSummaryEntries';
 import type { SummaryEntry } from './recordSummaryReads';
 import type { RecordView } from './recordViews';
 import { supabase } from './supabase';
@@ -180,6 +180,8 @@ export interface Drawn {
   notes: { week: string; title: string; body: DrawnSeg[]; caveat: string | null; signs: readonly string[] }[];
   /** When the last meal was, if these words don't say it and would have to once it is owed. */
   unsaidMealMs: number | null;
+  /** This phone's visits and trials: a new day alone can make "since the last visit" untrue. */
+  context: RecordContext;
 }
 
 const isSign = (type: string): boolean => SYMPTOM_TYPES.has(type as EventTypeKey);
@@ -236,11 +238,12 @@ function stillSays(seg: Seg, e: SummaryEntry): boolean {
 
 /** Every entry a summary would have to answer for, as it stood when the server last vouched for the
  *  answer. An edit made since is told by this, not by the time on it: the phone's clock and the
- *  server's can be minutes apart. */
-export const vouchedOf = (entries: readonly SummaryEntry[]): ReadonlySet<string> =>
-  new Set(entries.filter((e) => takesDown(e, isSign)).map((e) => `${e.id} ${e.touchedMs}`));
-export const stillVouched = (then: ReadonlySet<string>, entries: readonly SummaryEntry[]): boolean =>
-  [...vouchedOf(entries)].every((k) => then.has(k));
+ *  server's can be minutes apart. The visit and trials it spoke from are in it too, as they stood at
+ *  the answer's own moment: the clock moving them is `ranOut`'s. */
+export const vouchedOf = (entries: readonly SummaryEntry[], context: RecordContext, s: { asOfMs: number; tz: string }): ReadonlySet<string> =>
+  new Set([...entries.filter((e) => takesDown(e, isSign)).map((e) => `${e.id} ${e.touchedMs}`), `context ${contextOf(context, s.asOfMs, s.tz)}`]);
+export const stillVouched = (s: { vouched: ReadonlySet<string>; asOfMs: number; tz: string }, entries: readonly SummaryEntry[], context: RecordContext): boolean =>
+  [...vouchedOf(entries, context, s)].every((k) => s.vouched.has(k));
 
 /** The line the server's `last_meal` fact opens with, wherever it stands in a sentence. */
 const LAST_MEAL = 'the last meal logged on ';
@@ -257,9 +260,11 @@ const latest = (es: readonly SummaryEntry[]): number | null => (es.length > 0 ? 
 
 /** Has the clock alone made these words untrue? Asked at every render (`useWrittenByAi`), so it needs
  *  no read, no sync and no connection. */
-export function ranOut(s: { asOfMs: number; tz: string; drawn: Pick<Drawn, 'unsaidMealMs'> }, nowMs: number): boolean {
-  const { unsaidMealMs } = s.drawn;
-  return nowMs - s.asOfMs > MAX_AGE_MS || (unsaidMealMs !== null && lastMealOwed(unsaidMealMs, nowMs, s.tz));
+export function ranOut(s: { asOfMs: number; tz: string; drawn: Pick<Drawn, 'unsaidMealMs' | 'context'> }, nowMs: number): boolean {
+  const { unsaidMealMs, context } = s.drawn;
+  // A clock behind the server's has not gone back to before the answer: no day has moved.
+  const movedOn = () => contextOf(context, Math.max(nowMs, s.asOfMs), s.tz) !== contextOf(context, s.asOfMs, s.tz);
+  return nowMs - s.asOfMs > MAX_AGE_MS || (unsaidMealMs !== null && lastMealOwed(unsaidMealMs, nowMs, s.tz)) || movedOn();
 }
 
 /** Is a live warning about eating itself? Then the server owes no last meal (`facts.ts` `domainsOf`,
@@ -272,7 +277,7 @@ export const eatingWarned = (findings: readonly { finding?: unknown }[]): boolea
  * had happened by the answer's own moment, in the zone it was counted in (`tz`), which is what its
  * numbers say: in another zone a late entry is another day's.
  */
-export function drawnOf(answer: Answer, asOfMs: number, entries: readonly SummaryEntry[], at: { nowMs: number; tz: string; today: string; eatingWarned: boolean }): Drawn | null {
+export function drawnOf(answer: Answer, asOfMs: number, entries: readonly SummaryEntry[], at: { nowMs: number; tz: string; today: string; eatingWarned: boolean; context: RecordContext }): Drawn | null {
   // Something it would now hide: after it was written, or logged or changed since and dated earlier.
   if (entries.some((e) => e.ms <= at.nowMs && (e.ms > asOfMs || e.touchedMs > asOfMs) && takesDown(e, isSign))) return null;
   const asOfDay = dayKeyFromIndex(localDayIndex(asOfMs, at.tz));
@@ -288,7 +293,7 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
   // One that may be a treat can't put off the last meal; with no other, the first of them stands.
   const fedMs = latest(meals.filter((e) => !e.mealUnsure)) ?? (meals.length > 0 ? Math.min(...meals.map((e) => e.ms)) : null);
   const unsaidMealMs = said === null && !at.eatingWarned ? fedMs : null;
-  if (ranOut({ asOfMs, tz: at.tz, drawn: { unsaidMealMs } }, at.nowMs)) return null;
+  if (ranOut({ asOfMs, tz: at.tz, drawn: { unsaidMealMs, context: at.context } }, at.nowMs)) return null;
   const then = entries.filter((e) => e.ms <= asOfMs);
   let holds = true;
   const line = (segs: readonly Seg[]): DrawnSeg[] =>
@@ -301,6 +306,7 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
   const drawn: Drawn = {
     asOfDay,
     unsaidMealMs,
+    context: at.context,
     summary: answer.summary.map(line),
     more: answer.more.map(line),
     chapters: answer.chapters,

@@ -15,9 +15,9 @@ jest.mock('./profile', () => ({ getDeviceTimezone: () => mockZone }));
 import { buildSheet, domainsOf, mealsBack, owesMore, type PetRecord, type Sheet, type Warning } from '../supabase/functions/summarize-record/facts';
 import { ANSWER_VERSION as SERVER_VERSION, checkDraft } from '../supabase/functions/summarize-record/check';
 import type { RecordView } from './recordViews';
-import { MAX_AGE_MS, type Entry } from './recordSummaryEntries';
+import { MAX_AGE_MS, type Entry, type RecordContext } from './recordSummaryEntries';
 import type { SummaryEntry } from './recordSummaryReads';
-import { ANSWER_VERSION, cellsOf, decodeAnswer, drawnOf, eatingWarned, enoughToWrite, namedChapters, notesOn, readSummary, isCauseLine, textOf, writeSummary, type Answer, type Drawn, type Seg } from './recordSummary';
+import { ANSWER_VERSION, cellsOf, decodeAnswer, drawnOf, eatingWarned, enoughToWrite, namedChapters, notesOn, readSummary, isCauseLine, stillVouched, textOf, vouchedOf, writeSummary, type Answer, type Drawn, type Seg } from './recordSummary';
 
 // By `require`: what it imports for types has none here.
 type Rating = { rating?: string | null; treat?: boolean };
@@ -30,6 +30,8 @@ interface Pet {
   signs(type: string, agos: readonly number[]): Pet;
   dose(ago: number): Pet;
   weigh(ago: number, kg: number): Pet;
+  exam(day: string): Pet;
+  trial(t: { startedAt: string; endedAt?: string | null; targetDurationDays?: number | null }): Pet;
 }
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { at, NOW, Pet, randomPet, TZ } = require('../supabase/functions/summarize-record/pets.testutil') as {
@@ -44,8 +46,8 @@ const sheetOf = (p: Pet): Sheet | null => {
 };
 /** Every fact on the sheet, each as its own line: wider than any answer the model could write. */
 const everyFact = (s: Sheet): Answer => ({ summary: s.facts.map((f) => f.parts.map((x): Seg => ({ ...x }))), more: [], chapters: [], notes: [] });
-const draw = (a: Answer, entries: readonly SummaryEntry[], over: { nowMs?: number; asOf?: number; tz?: string; eatingWarned?: boolean } = {}): Drawn | null =>
-  drawnOf(a, over.asOf ?? NOW, entries, { nowMs: over.nowMs ?? NOW, tz: over.tz ?? TZ, today: TODAY, eatingWarned: over.eatingWarned ?? false });
+const draw = (a: Answer, entries: readonly SummaryEntry[], over: { nowMs?: number; asOf?: number; tz?: string; eatingWarned?: boolean; context?: RecordContext } = {}): Drawn | null =>
+  drawnOf(a, over.asOf ?? NOW, entries, { nowMs: over.nowMs ?? NOW, tz: over.tz ?? TZ, today: TODAY, eatingWarned: over.eatingWarned ?? false, context: over.context ?? { exams: [], trials: [] } });
 
 describe('criterion 20: a number is exactly what it opens', () => {
   it('over 120 records and every fact they give', () => {
@@ -265,6 +267,73 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
   });
 });
 
+describe('the visit and trials it speaks from, moved by the clock (CUL-3504)', () => {
+  const HOUR = 3_600_000;
+  /** What the server's own facts say of the trials at a moment: its words, never its rule. */
+  const saysOf = (p: Pet, ms: number): string => {
+    const r = buildSheet(p.record(), { asOfMs: ms, tz: TZ }, []);
+    if (!r.ok) throw new Error(r.reason);
+    return r.sheet.facts.filter((f) => f.id.startsWith('trial_')).map((f) => f.parts.map((x) => x.t).join('')).join();
+  };
+  const pets: [string, (p: Pet) => Pet, number | null][] = [
+    // Hours from 9 pm on Dec 21 to the midnight that moves it, or null when none does.
+    ['no visit and no trial', (p) => p, null],
+    ['a visit a month ago', (p) => p.exam('2026-11-20'), null],
+    ['a visit today', (p) => p.exam('2026-11-20').exam('2026-12-21'), 3],
+    ['a first visit today', (p) => p.exam('2026-12-21'), 3],
+    ['a visit saved for tomorrow', (p) => p.exam('2026-11-20').exam('2026-12-22'), 27],
+    ['an open trial with weeks to go', (p) => p.trial({ startedAt: '2026-12-01' }), null],
+    ['a trial that ended', (p) => p.trial({ startedAt: '2026-11-01', endedAt: '2026-12-10' }), null],
+    ['a trial with no end planned', (p) => p.trial({ startedAt: '2026-11-22', targetDurationDays: null }), null],
+    ['a trial that starts tomorrow', (p) => p.trial({ startedAt: '2026-12-22' }), 3],
+  ];
+  it.each(pets)('%s', (_name, more, hour) => {
+    const p = more(new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [20, 9, 2]));
+    const answer = everyFact(sheetOf(p)!);
+    const context = p.record();
+    for (let h = 0; h <= 72; h++) {
+      const gone = draw(answer, phone(p), { nowMs: NOW + h * HOUR, eatingWarned: true, context }) === null;
+      expect([h, gone]).toEqual([h, hour !== null && h >= hour]);
+    }
+  });
+
+  it('a trial nobody closed goes on the very day the server first says it has no end recorded', () => {
+    let moved = 0;
+    for (let target = 20; target <= 35; target++) {
+      const p = new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [20, 9]).trial({ startedAt: '2026-10-01', targetDurationDays: target });
+      const answer = everyFact(sheetOf(p)!);
+      for (let h = 0; h <= 72; h += 3) {
+        const nowMs = NOW + h * HOUR;
+        const server = saysOf(p, nowMs).includes('no end recorded') !== saysOf(p, NOW).includes('no end recorded');
+        expect([target, h, draw(answer, phone(p), { nowMs, eatingWarned: true, context: p.record() }) === null]).toEqual([target, h, server]);
+        if (server) moved++;
+      }
+    }
+    expect(moved).toBeGreaterThan(10);
+  });
+
+  it('a phone clock behind the server’s has not moved a day back', () => {
+    // Written just after a midnight the phone has not reached, the day after a visit.
+    const asOf = at(0, 0) + 30_000;
+    const p = new Pet().meals(40, 1, undefined, { rating: 'all' }).signs('vomit', [20, 9]).exam('2026-12-20');
+    const r = buildSheet(p.record(), { asOfMs: asOf, tz: TZ }, []);
+    if (!r.ok) throw new Error(r.reason);
+    expect(draw(everyFact(r.sheet), phone(p), { asOf, nowMs: asOf - 60_000, context: p.record() })).not.toBeNull();
+  });
+
+  it('an edit is told from the clock: only what stood at the answer’s own moment is vouched for', () => {
+    const s = { asOfMs: NOW, tz: TZ };
+    const c = (exams: string[], trials: RecordContext['trials'] = []): RecordContext => ({ exams, trials });
+    const held = (context: RecordContext) => ({ ...s, vouched: vouchedOf([], context, s) });
+    const was = c(['2026-11-20'], [{ startedAt: '2026-11-22', endedAt: null, targetDurationDays: 56 }]);
+    expect(stillVouched(held(was), [], was)).toBe(true);
+    expect(stillVouched(held(was), [], c(['2026-11-25'], was.trials))).toBe(false);
+    expect(stillVouched(held(was), [], c([], was.trials))).toBe(false);
+    expect(stillVouched(held(was), [], c(was.exams as string[], [{ ...was.trials[0], endedAt: '2026-12-01' }]))).toBe(false);
+    expect(stillVouched(held(was), [], c(was.exams as string[]))).toBe(false);
+  });
+});
+
 describe('the decoder', () => {
   const good = () => {
     const s = sheetOf(new Pet().meals(40, 0).signs('vomit', [20, 19, 18, 9]))!;
@@ -326,7 +395,7 @@ it('there is enough to write about at ten entries over two weeks', () => {
 
 describe('names and notes', () => {
   const drawn: Drawn = {
-    asOfDay: '2026-12-19', unsaidMealMs: null, summary: [], more: [],
+    asOfDay: '2026-12-19', unsaidMealMs: null, context: { exams: [], trials: [] }, summary: [], more: [],
     chapters: [{ from: '2026-05-14', to: '2026-07-25', name: 'On the diet trial', caveat: 'It doesn’t show the trial was the cause.' }, { from: '2026-10-21', to: '2026-12-19', name: 'The diet trial', caveat: null }],
     notes: [
       { week: '2026-10-18', title: 'The most in any week', body: [{ t: '6 vomits' }], caveat: null, signs: ['vomit'] },

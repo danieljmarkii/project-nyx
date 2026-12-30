@@ -4,8 +4,8 @@ import { readRecordGaps } from '../lib/ask';
 import { getDeviceTimezone } from '../lib/profile';
 import type { RecordChapter } from '../lib/recordChapters';
 import { drawnOf, eatingWarned, enoughToWrite, namedChapters, NO_WRITE_AFTER, ranOut, readSummary, stillVouched, vouchedOf, writeSummary, type Drawn } from '../lib/recordSummary';
-import { agedOut } from '../lib/recordSummaryEntries';
-import { readSummaryEntries } from '../lib/recordSummaryReads';
+import { agedOut, type RecordContext } from '../lib/recordSummaryEntries';
+import { readSummaryContext, readSummaryEntries } from '../lib/recordSummaryReads';
 import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
 import { toLocalDayKey } from '../lib/utils';
 import { useAiConsentStore } from '../store/aiConsentState';
@@ -53,16 +53,17 @@ const signalKeyAt = (row: SignalRow, ms: number): string =>
   [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, ms))].join('|');
 const builtMsOf = (signalAt: string): number => Date.parse(signalAt.split('|')[0]);
 
-/** What a re-check is judged by: this moment, and the warnings this phone last read. */
-const judgedBy = (petId: string, tz: string, nowMs: number) =>
-  ({ nowMs, tz, today: toLocalDayKey(new Date(nowMs)), eatingWarned: eatingWarned(lastAnsweredSignal(petId)?.findings ?? []) });
+/** What a re-check is judged by: this moment, the warnings this phone last read, and its own visits
+ *  and trials. */
+const judgedBy = (petId: string, tz: string, nowMs: number, context: RecordContext) =>
+  ({ context, nowMs, tz, today: toLocalDayKey(new Date(nowMs)), eatingWarned: eatingWarned(lastAnsweredSignal(petId)?.findings ?? []) });
 
 /**
  * What AI wrote about this pet, or null for the plain page. The one gate the summary, the
  * chapters' names and the chart's notes all pass, asked again at every render: the flag, the yes,
  * warnings that are known (§9 criterion 15), the very Signal it was read beside, and the clock. A
- * new warning, or a last meal now owed (CUL-3489), therefore takes the words down before anything
- * is asked of the server.
+ * new warning, a last meal now owed (CUL-3489), or a visit or trial that has moved on (CUL-3504)
+ * therefore takes the words down before anything is asked of the server.
  */
 export function useWrittenByAi(petId: string): Drawn | null {
   const on = useAllowlistFlag('record_ai');
@@ -152,9 +153,9 @@ export async function recheckSummary(petId: string): Promise<void> {
   if (held === null || held.petId !== petId || held.drawn === null) return;
   let stands = false;
   try {
-    const entries = await readSummaryEntries(petId);
+    const [entries, context] = await Promise.all([readSummaryEntries(petId), readSummaryContext(petId)]);
     const nowMs = Date.now();
-    stands = stillVouched(held.vouched, entries) && drawnOf(held.answer, held.asOfMs, entries, judgedBy(petId, held.tz, nowMs)) !== null;
+    stands = stillVouched(held, entries, context) && drawnOf(held.answer, held.asOfMs, entries, judgedBy(petId, held.tz, nowMs, context)) !== null;
   } catch (e) {
     console.error('[record] the summary could not be checked:', e);
   }
@@ -172,7 +173,7 @@ interface Keep {
 
 async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep): Promise<void> {
   const tz = getDeviceTimezone();
-  const [entries, { unsentRows }] = await Promise.all([readSummaryEntries(petId), readRecordGaps()]);
+  const [entries, context, { unsentRows }] = await Promise.all([readSummaryEntries(petId), readSummaryContext(petId), readRecordGaps()]);
   if (!live()) return;
   const store = useRecordSummaryStore.getState();
   const nowMs = Date.now();
@@ -183,13 +184,13 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   if (!granted || signalAt === null) return;
 
   const drawFrom = (s: Omit<SummarySlot, 'drawn'>): Drawn | null =>
-    drawnOf(s.answer, s.asOfMs, entries, judgedBy(petId, s.tz, nowMs));
+    drawnOf(s.answer, s.asOfMs, entries, judgedBy(petId, s.tz, nowMs, context));
   const held = store.slot;
   if (held !== null && held.petId === petId) {
     // An edit can change a fact the answer never cited (a meal marked refused in a record that had
     // none), which only the server can find. So words an unsent change took down stay down until it
     // has answered.
-    const drawn = unsentRows || held.drawn === null || !stillVouched(held.vouched, entries) ? null : drawFrom(held);
+    const drawn = unsentRows || held.drawn === null || !stillVouched(held, entries, context) ? null : drawFrom(held);
     if (drawn === null && !unsentRows && held.drawn !== null) store.clear();
     else store.put({ ...held, drawn });
   }
@@ -212,7 +213,7 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
     return;
   }
   if (read.kind === 'answer') {
-    const slot = { petId, answer: read.answer, asOfMs: read.asOfMs, tz: read.tz, signalAt, vouched: vouchedOf(entries) };
+    const slot = { petId, answer: read.answer, asOfMs: read.asOfMs, tz: read.tz, signalAt, vouched: vouchedOf(entries, context, read) };
     const drawn = drawFrom(slot);
     if (drawn === null) store.clear();
     else store.put({ ...slot, drawn });
