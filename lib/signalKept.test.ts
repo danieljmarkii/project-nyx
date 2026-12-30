@@ -153,12 +153,16 @@ describe('a card put beside a row keeps the start of the build that said it', ()
 
     /** A detail that makes a card worse, the card without it, and a count that makes that one worse (CUL-3594). */
     const trial = (t: object) => ({ ...rise, pooledTrialCount: 5, pooledBaselineCount: 2, long: { trial: 3, baseline: 1 }, ...t });
+    const bands = (total: number, each: number) => ({ ...rise, pooledTrialCount: total, pooledBaselineCount: 1, rapid: { trial: each, baseline: 0 }, mid: { trial: each, baseline: 0 }, long: { trial: each, baseline: 1 } });
     const run = { ...burden, persistenceArm: true, runDays: 3, daysSinceRunEnd: 0 };
     const visit = (on: string) => ({ careState: { state: 'raised', bookedVisit: { on, appointmentId: 'a', passed: false } } });
     const weighed = (w: object) => ({ ...loss(5), ...w });
     const details: [string, object, object, object][] = [
       ['a refused meal before it, in the trial', trial({ longAfterRefusal: { trial: 2, baseline: 0 } }), trial({}), { pooledTrialCount: 9 }],
       ['a refused meal before it, before the trial', trial({ longAfterRefusal: { trial: 0, baseline: 1 } }), trial({}), { pooledTrialCount: 9 }],
+      ['more of the vomits hours after eating', trial({}), trial({ long: { trial: 1, baseline: 1 } }), { pooledTrialCount: 9 }],
+      ['more of them soon after eating', trial({ rapid: { trial: 3, baseline: 0 } }), trial({ rapid: { trial: 1, baseline: 0 } }), { pooledTrialCount: 9 }],
+      ['more of them in between', trial({ mid: { trial: 3, baseline: 0 } }), trial({ mid: { trial: 1, baseline: 0 } }), { pooledTrialCount: 9 }],
       ['going on since an earlier month', { ...chronic, firstOnsetIso: iso(-1500) }, { ...chronic, firstOnsetIso: iso(-800) }, { episodeCount: 9 }],
       ['more of it lately', { ...chronic, compare: { recentCount: 6 } }, { ...chronic, compare: { recentCount: 3 } }, { episodeCount: 9 }],
       ['back after the vet knew', { ...chronic, careState: { state: 'raised_again' } }, { ...chronic, careState: { state: 'raised' } }, { episodeCount: 9 }],
@@ -188,7 +192,6 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       ['why it came back', back('Back because of lethargy.'), back('Back because it comes more often.'), { episodeCount: 9 }],
       ['a row the vet knows about, with a new count', knows('Since December 1: 6 episodes.'), knows('Since December 1: 2 episodes.'), { episodeCount: 9 }],
       ['a recheck on another day', knows('Recheck on January 4.', 'recheck_booked'), knows('Recheck on January 9.', 'recheck_booked'), { episodeCount: 9 }],
-      ['when the vomits came', trial({}), trial({ long: { trial: 0, baseline: 0 } }), { pooledTrialCount: 9 }],
       ['what it was counted beside', context('Since the visit: 5.'), context('Since the visit: 4.'), { episodeCount: 9 }],
       ['which visit is booked', { ...chronic, ...visit('2027-01-02') }, { ...chronic, ...visit('2027-01-04') }, { episodeCount: 9 }],
       ['which food was turned down', { ...refusal, refusedFoodLabel: 'Salmon' }, { ...refusal, refusedFoodLabel: 'Duck' }, { daysBelowBaseline: 9 }],
@@ -261,6 +264,7 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       ['the bigger drop in weight', loss(4.6), loss(5.5)],
       ['more vomiting in the trial', { ...rise, pooledTrialCount: 7 }, { ...rise, pooledTrialCount: 4 }],
       ['the same in the trial, from less before it', { ...rise, pooledTrialCount: 7, pooledBaselineCount: 1 }, { ...rise, pooledTrialCount: 7, pooledBaselineCount: 6 }],
+      ['more vomiting in every part of the trial’s day', bands(9, 3), bands(3, 1)],
       ['a shorter gap', { ...gap, latestGapHours: 20 }, { ...gap, latestGapHours: 40 }],
       ...details.map(([name, more, less]): [string, object, object] => [name, more, less]),
     ])('the card that says more stands, whichever is ahead or first: %s', (_name, more, less) => {

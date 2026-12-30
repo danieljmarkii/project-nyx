@@ -135,7 +135,7 @@ function worse(f: SignalFinding): number[] {
     case 'trial_response':
       // The refused meals as their line says them: a part of the long row, never more than it.
       return [counted(f.pooledTrialCount, f), -num(f.pooledBaselineCount), Math.min(num(f.longAfterRefusal?.trial), num(f.long?.trial)),
-        Math.min(num(f.longAfterRefusal?.baseline), num(f.long?.baseline))];
+        Math.min(num(f.longAfterRefusal?.baseline), num(f.long?.baseline)), num(f.rapid?.trial), num(f.mid?.trial), num(f.long?.trial)];
     default:
       return [-num((f as { latestGapHours?: unknown }).latestGapHours)];
   }
@@ -153,7 +153,7 @@ function higher(x: readonly number[], y: readonly number[]): number {
 const worseMeals = (a: SignalFinding, b: SignalFinding): number => higher(worse(a).slice(0, INTAKE_COUNTS), worse(b).slice(0, INTAKE_COUNTS));
 
 /** What a card says that is neither better nor worse than another's, only different: why it came back,
- *  what a row the vet knows about counts, what it was counted beside, when the vomits came, which food, which visit, what a weigh-in asks or admits. */
+ *  what a row the vet knows about counts, what it was counted beside, which food, which visit, what a weigh-in asks or admits. */
 function words(f: SignalFinding): unknown[] {
   const care = careStateViewOf(f);
   const visit = bookedVisitOf(f);
@@ -161,7 +161,6 @@ function words(f: SignalFinding): unknown[] {
   // The row of a concern the vet knows about is this sentence, count or date included, and little else.
   if (care?.state === 'with_vet' || care?.state === 'recheck_booked') said.push(careStateBody(care));
   if (f.type === 'intake_decline') said.push(f.refusedFoodLabel);
-  if (f.type === 'trial_response') said.push([f.rapid, f.mid, f.long].map((band) => `${num(band?.trial)} was ${num(band?.baseline)}`).join());
   if (f.type === 'weight_loss') {
     said.push(f.latest?.confirmed === false && 'weigh again', f.planned === true && 'past the plan', f.latestEnteredDay, f.highBeforeEnteredDay && `earlier ${f.highBeforeEnteredDay}`);
   }
@@ -196,10 +195,10 @@ function place({ finding }: CachedFinding, nowMs: number): number {
  * later. With no order between them (`rowIsLater` false, or a start ahead of the clock), it is the one
  * that asks for more. Then, for two cards of a cat not eating whose calls will come at different hours,
  * the later build's, unless the earlier one's call comes sooner and it is the worse about the meals. Then
- * the one that says more in every way (`saysMore`), then the one that started later. Being ahead decides nothing by itself: to a phone
- * whose clock runs slow every fresh build is. A photo's card is about its own photo, and in a damaged row
- * may have lost what it saw, so there both are drawn unless one says all of the other
- * (`sharedFoldIdentities`). `row` itself when nothing is added.
+ * the one that says more in every way (`saysMore`), then the one that started later. Being
+ * ahead decides nothing by itself: to a phone whose clock runs slow every fresh build is. A photo's card
+ * is about its own photo, and in a damaged row may have lost what it saw, so there both are drawn unless
+ * one says all of the other (`sharedFoldIdentities`). `row` itself when nothing is added.
  */
 export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, rowIsLater = true, nowMs = Date.now()): SignalCacheRow {
   const built = (c: CachedFinding) => (c.builtAt === undefined ? row.generatedAt : c.builtAt);

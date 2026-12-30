@@ -105,6 +105,7 @@ const NOT_WORSE: Record<string, Record<string, string>> = {
     trialDayNumber: 'how far into the trial', targetDurationDays: 'how long the trial is', trialLoggedDays: 'how much was logged, not how bad', baselineLoggedDays: 'how much was logged, not how bad',
     baselineWindowDays: WINDOW, trialWindowDays: WINDOW, rapidWindowMinutes: WINDOW, longGapHours: WINDOW, densityComparable: 'how much was logged, not how bad', countIsFloor: FLOOR,
     comparisonDirection: 'a fall is no warning, and none is ever put beside a rise',
+    'rapid.baseline': 'a part of the count before the trial, which is read', 'mid.baseline': 'a part of the count before the trial, which is read',
     treatShare: 'what was fed', mealsPerDay: 'what was fed', medContext: 'a medicine given in those days',
   },
   incident_red_flag: {
