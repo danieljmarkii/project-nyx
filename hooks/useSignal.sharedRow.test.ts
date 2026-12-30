@@ -391,6 +391,21 @@ describe('useSignal follows the row every screen shares', () => {
       expect(result.current.findings).toEqual([stoodDown]);
     });
 
+    it.each([
+      ['the read after the rebuild failed', async () => {}],
+      ['Home was reopened with no connection', async (focus: (on: boolean) => Promise<void>) => { await focus(false); await focus(true); }],
+    ])('nor is it once %s', async (_when, then) => {
+      const row = built(5, [stoodDown]);
+      await anotherScreenReads(PET_A.id, row, none);
+      rebuild(failed, fails);
+      const { result, focus } = await mount(useSignal);
+      await then(focus);
+      await anotherScreenReads(PET_A.id, row, fails);
+      expect(result.current.findings).toEqual([]);
+      await anotherScreenReads(PET_A.id, built(0, [stoodDown]), fails);
+      expect(result.current.findings).toEqual([stoodDown]);
+    });
+
     it('a pet Home has drawn keeps what it shows', async () => {
       server[PET_A.id] = says(built(1, [stoodDown]));
       const { result, focus } = await mount(useSignal);
