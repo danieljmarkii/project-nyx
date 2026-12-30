@@ -7,7 +7,11 @@ jest.mock('../store/petStore', () => ({
   ...jest.requireActual('../store/petStore'),
   usePetStore: { getState: () => ({ pets: [] }) },
 }));
-jest.mock('./signal', () => ({ readSignalCache: jest.fn(async () => null) }));
+jest.mock('./signal', () => {
+  const readSignalCache = jest.fn(async () => null);
+  const readSignalCacheOrLast = async (id: string) => ({ row: await (readSignalCache as jest.Mock)(id), lastWord: true, fromLast: false });
+  return { ...jest.requireActual('./signal'), readSignalCache, readSignalCacheOrLast };
+});
 jest.mock('./dietTrialFacts', () => ({
   ...jest.requireActual('./dietTrialFacts'),
   loadDietTrialFacts: jest.fn(),
