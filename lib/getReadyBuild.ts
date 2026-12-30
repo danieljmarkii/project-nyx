@@ -1,12 +1,12 @@
 import { resolveRecordPetName, usePetStore, type Pet } from '../store/petStore';
 import type { Rundown } from './rundown';
-import { buildWorthRaising, type WorthRaising, type WorthRaisingRow } from './getReady';
+import { buildWorthRaising, type WorthRaising, type WorthRaisingInput, type WorthRaisingRow } from './getReady';
 import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
 import { withEveryKnownTrialWarning, withKnownTrialWarnings } from './trialWarningMemory';
-import { READ_EARLIER } from './worthRaisingCarry';
+import { carryUnanswered, READ_EARLIER } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
   loadDietTrialFacts,
@@ -15,7 +15,7 @@ import {
   type TrialPredicateFacts,
 } from './dietTrialFacts';
 import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine } from './dietTrialCard';
-import { lastAnsweredSignal, readSignalCache, type SignalCacheRow } from './signal';
+import { lastAnsweredSignal, readSignalCache, type CachedFinding, type SignalCacheRow } from './signal';
 import { withWarningsBeside } from './signalKept';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
@@ -72,13 +72,16 @@ function answeredWithin<T>(read: Promise<T | null>, ms: number): Promise<T | nul
 }
 
 /**
- * A reply that lost something, with the warnings of the row every screen shares beside it (CUL-3537):
- * what it lost may be one Home is still showing. Beside, never instead: each warning the reply holds
- * stays. One that could be read in full is used as it is, so no older row ever stands in for it.
+ * The warnings the row every screen shares holds and a damaged reply does not (CUL-3537): what the
+ * reply lost may be one Home is still showing. Null for a reply that could be read in full, so no older
+ * row ever joins one.
  */
-function withSharedWarnings(fresh: SignalCacheRow, petId: string, nowMs: number): SignalCacheRow {
+function warningsBeyond(fresh: SignalCacheRow, petId: string, nowMs: number): { findings: CachedFinding[]; generatedAt: string | null } | null {
   const shared = fresh.findingsUnreadable ? lastAnsweredSignal(petId)?.row : null;
-  return shared ? withWarningsBeside(fresh, shared, false, nowMs) : fresh;
+  if (!shared) return null;
+  const own = new Set(fresh.findings.map((c) => c.finding));
+  const findings = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
+  return findings.length > 0 ? { findings, generatedAt: shared.generatedAt } : null;
 }
 
 /**
@@ -119,8 +122,7 @@ export async function buildForAppointment(
         // `row.findings` is already `[]` when the engine ran and found nothing, so the
         // genuinely-quiet record still renders mock B1b. The row's `generated_at` rides with
         // them: it is half the trial anchor (CUL-1364).
-        .then((fresh) => (fresh ? withSharedWarnings(fresh, subjectId, nowMs) : null))
-        .then((row) => (row ? { findings: row.findings, unreadable: row.findingsUnreadable === true, generatedAt: row.generatedAt, engineFlags: row.engineFlags ?? null } : null))
+        .then((row) => (row ? { findings: row.findings, unreadable: row.findingsUnreadable === true, generatedAt: row.generatedAt, engineFlags: row.engineFlags ?? null, beyond: warningsBeyond(row, subjectId, nowMs) } : null))
         // A throw is the other unreadable case (offline, or a failed request).
         .catch(() => null),
       // And a read that has done neither by the bound is the third (F7).
@@ -248,16 +250,9 @@ export async function buildForAppointment(
   const generatedOn = signalRow?.generatedAt ? toLocalDayKey(new Date(signalRow.generatedAt)) : null;
   // A trial pair that ROSE over a masked baseline zero keeps its row in the Signal screen's own
   // words, never dropped (D2: a rise always shows; the third adversarial pass).
-  const masked = signalRow
-    ? maskSignalRows(
-        signalRow.findings,
-        maskRecord,
-        (f) => (f.type === 'trial_response' ? 'vomit' : signalSymptomOf(f)),
-        symptomWord,
-        today,
-        generatedOn,
-      )
-    : null;
+  const maskedAt = (rows: CachedFinding[], on: string | null) =>
+    maskSignalRows(rows, maskRecord, (f) => (f.type === 'trial_response' ? 'vomit' : signalSymptomOf(f)), symptomWord, today, on);
+  const masked = signalRow ? maskedAt(signalRow.findings, generatedOn) : null;
   // CUL-2680 (pass 2, B3): an intake row past D3 since the engine's run quotes the floor's
   // sentence, as Home and the Signal screen say it, never the stored conditional one.
   const findings = masked
@@ -274,7 +269,7 @@ export async function buildForAppointment(
     return { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
   }
 
-  const raised = buildWorthRaising({
+  const input: WorthRaisingInput = {
     findings,
     // CUL-1364: Home's trial anchor, for THIS pet's running trial (C-9), on the build's clock.
     signalAnchor: {
@@ -311,7 +306,8 @@ export async function buildForAppointment(
     intakeUnavailable,
     rundown: built,
     nowMs,
-  });
+  };
+  const raised = buildWorthRaising(input);
   // CUL-2954: when a page left open must rebuild, read over the findings BEFORE masking, so a
   // row masked now never hides the instant its wording would move.
   // A saved set read only in part (CUL-3471) keeps the rows it could read and is still said to be
@@ -321,13 +317,8 @@ export async function buildForAppointment(
   const earlier = trialInput !== null && shownWarningIsEarlier(trialInput);
   const marked = (r: WorthRaisingRow) =>
     ({ fromBefore: true as const, sourceLabel: `${r.sourceLabel}${READ_EARLIER}` });
-  // CUL-3537: a warning put beside a damaged reply is another build's, so its row says it was read
-  // earlier. Not an eating one while the phone's own check holds a decline: that one is current.
-  const fromShared = new Set((signalRow?.findings ?? []).flatMap((c) =>
-    c.builtAt !== undefined && !(c.finding.type === 'intake_decline' && intakeDecline.length > 0) ? [c.finding] : []));
-  const signalMarked = raised.rows.map((r) => (r.finding && fromShared.has(r.finding) ? { ...r, ...marked(r) } : r));
   const rows = trialId
-    ? signalMarked.map((r) =>
+    ? raised.rows.map((r) =>
         heldDecline.length > 0 && r.source === 'intake' ? { ...r, ...marked(r) } :
         r.source === 'trial'
           ? {
@@ -336,8 +327,25 @@ export async function buildForAppointment(
             }
           : r,
       )
-    : signalMarked;
-  return { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+    : raised.rows;
+  const page: WorthRaising = { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+  const beyond = signalRow?.beyond;
+  if (!beyond) return page;
+  // CUL-3537: the page above is the reply's, whole. The shared row's warnings are added to it the way a
+  // rebuild keeps an earlier warning, marked and placed by its ask, so none takes the place of a row the
+  // phone read now. A rise, which is no safety row, goes last: past the cap, never in it.
+  const on = beyond.generatedAt ? toLocalDayKey(new Date(beyond.generatedAt)) : null;
+  const added = buildWorthRaising({
+    ...input,
+    findings: maskedAt(beyond.findings, on),
+    signalAnchor: { generatedAt: beyond.generatedAt, trial: input.signalAnchor?.trial ?? null },
+    screenSentences: new Map(),
+    trialStrip: null, trialScreen: null, trialResponseCounts: null, intakeDecline: [], intakeUnavailable: false,
+  }).rows.filter((r) => r.source === 'signal');
+  const clock = { petName: resolveRecordPetName(pets, subjectId) ?? built.petName, nowMs };
+  const out = carryUnanswered({ ...page, rows: added }, page, clock);
+  const rises = added.filter((r) => !r.isSafety).map((r) => ({ ...r, ...marked(r), id: `beyond-${r.id}` }));
+  return { ...out, rows: [...out.rows, ...rises] };
 }
 
 /**
