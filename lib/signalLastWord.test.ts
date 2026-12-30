@@ -25,6 +25,7 @@ import { cancelPendingSignalRegens, lastAnsweredSignal, onSignalAnswered, readSi
 import { buildForAppointment } from './getReadyBuild';
 import type { Rundown } from './rundown';
 import { petHasOpenWarning } from './vetContactMoment';
+import { carryUnanswered } from './worthRaisingCarry';
 
 const HOUR = 3_600_000;
 const NOW = Date.now();
@@ -233,6 +234,19 @@ describe('Get ready', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  // The carry matches on words alone, on purpose: a rebuild that lost the device's eating check has
+  // the same finding without its "Call your vet today", and dropping the earlier row dropped the call.
+  it('a rebuild never takes a call it said before off the page: the earlier row stays, marked, though it repeats', async () => {
+    await read(built(1, [warning]));
+    const building = page();
+    answer(1, none);
+    const next = await building;
+    const [row] = next.rows;
+    const said = { ...next, rows: [{ ...row, text: `${row.text} Call your vet today.` }] };
+    const rows = carryUnanswered(said, next).rows;
+    expect(rows.map((r) => [r.text.includes('Call your vet today'), r.fromBefore === true])).toEqual(expect.arrayContaining([[true, true], [false, false]]));
   });
 
   it('control: the server’s own empty row is, and no row ever read is not', async () => {

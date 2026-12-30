@@ -68,20 +68,6 @@ describe('carryUnanswered', () => {
     expect(out.rows).toEqual([fresh]);
   });
 
-  it('one finding is not said twice in other words, unless the earlier one asked for more (CUL-3528)', () => {
-    const burden = (tier: string) => ({ type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier, count: 4 }) as unknown as WorthRaisingRow['finding'];
-    const was = (tier: string) => answer({ rows: [row({ text: 'the screen’s words', finding: burden(tier) })] });
-    const now = answer({ rows: [row({ text: 'the saved words', finding: burden('soon') })], signalUnavailable: true });
-    expect(carryUnanswered(was('soon'), now).rows).toEqual(now.rows);
-    expect(carryUnanswered(was('today'), now).rows.map((r) => r.text)).toEqual(['the screen’s words', 'the saved words']);
-    const photo = (tier: string) => ({ type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], tier, tierReadIso: new Date().toISOString() }) as unknown as WorthRaisingRow['finding'];
-    const today = answer({ rows: [row({ text: 'call today', finding: photo('call_today') })], signalUnavailable: true });
-    expect(carryUnanswered(answer({ rows: [row({ text: 'call now', finding: photo('call_now') })] }), today).rows).toHaveLength(2);
-    expect(carryUnanswered(answer({ rows: [row({ text: 'call today, said before', finding: photo('call_today') })] }), today).rows).toHaveLength(1);
-    const other = answer({ rows: [row({ text: 'another', finding: { ...burden('soon'), symptomType: 'cough' } as unknown as WorthRaisingRow['finding'] })] });
-    expect(carryUnanswered(other, now).rows).toHaveLength(2);
-  });
-
   it('a second failed rebuild carries the same rows again, marked once', () => {
     const first = carryUnanswered(answer({ rows: [row({})] }), answer({ signalUnavailable: true }));
     const second = carryUnanswered(first, answer({ signalUnavailable: true }));
