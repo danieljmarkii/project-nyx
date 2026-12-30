@@ -434,6 +434,17 @@ export function trialSafetyLines(card: TrialCardModel): string[] {
   return card.lines.filter((l) => l.role === 'flag').map((l) => l.text);
 }
 
+/** The Pet tab row's share of those lines (`lib/trialDoorRow.ts`): the fact that leads, and the ask (PM,
+ *  2026-09-27). A run of refusals leads with a second fact (CUL-57), so the ask is found by its
+ *  field, never by its place: the first two lines alone cut the call off the worst refusals
+ *  (CUL-3552). Every line that asks is kept; with none, the last line is. */
+export function trialDoorSafetyLines(card: TrialCardModel): string[] {
+  const [first, ...later] = card.lines.flatMap((l) => (l.role === 'flag' ? [l] : []));
+  if (!first) return [];
+  const asks = later.filter((l) => l.ask !== null);
+  return [first, ...(asks.length > 0 ? asks : later.slice(-1))].map((l) => l.text);
+}
+
 /**
  * §3.1's sub-line: `{food} · since {start} · ends {end}` on a running trial, through the
  * card's own date formatter. The end drops on the two safety faces and at the milestone,

@@ -33,9 +33,10 @@
 //
 // Lives in `lib/` rather than the namespace: it is a pure model, and the namespace draws.
 
-import { resolveTrialStrip, type TrialCardInput, type TrialCardModel } from './dietTrialCard';
+import { resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
 import {
   TRIAL_SCREEN_HEADER,
+  trialDoorSafetyLines,
   trialEndPart,
   trialSafetyLines,
   trialScreenCard,
@@ -47,7 +48,7 @@ export interface TrialDoorRowModel {
   /** The strip's header while active ("Rabbit trial · day 23 of 56"); the card's kicker on
    *  an ended trial ("Diet trial · finished"). */
   title: string;
-  /** Two of the screen's safety sentences (the leading fact, then the ask), verbatim, or null
+  /** The screen's leading safety sentence, then every one that asks, verbatim, or null
    *  when the screen shows none. */
   alert: string[] | null;
   /** DAY progress in [0, 1], or null where the row draws no bar. */
@@ -58,17 +59,6 @@ export interface TrialDoorRowModel {
   accessibilityLabel: string;
 }
 
-/** The row's share of the screen's safety sentences: the fact that leads, and the ask (PM,
- *  2026-09-27). A run of refusals leads with a second fact (CUL-57), so the ask is found by its
- *  field, never by its place: the first two lines alone cut the call off the worst refusals
- *  (CUL-3552). Every line that asks is kept; with none, the last line is. */
-function doorAlertLines(card: TrialCardModel): string[] {
-  const [first, ...later] = card.lines.flatMap((l) => (l.role === 'flag' ? [l] : []));
-  if (!first) return [];
-  const asks = later.filter((l) => l.ask !== null);
-  return [first, ...(asks.length > 0 ? asks : later.slice(-1))].map((l) => l.text);
-}
-
 /** Null when there is no trial to open (the start card stays), else the one row. */
 export function buildTrialDoorRow(input: TrialCardInput | null): TrialDoorRowModel | null {
   if (!input?.trial) return null;
@@ -76,7 +66,7 @@ export function buildTrialDoorRow(input: TrialCardInput | null): TrialDoorRowMod
   if (card.state === 'no_trial') return null;
   const strip = resolveTrialStrip(input);
   const safety = trialSafetyLines(card).length > 0;
-  const alert = safety ? doorAlertLines(card) : null;
+  const alert = safety ? trialDoorSafetyLines(card) : null;
 
   const title = strip?.header ?? card.kicker;
   const progressFraction = safety ? null : card.progressFraction;

@@ -4,9 +4,9 @@
 
 jest.mock('./supabase', () => ({ supabase: {} }));
 
-import { isAnimalNotEating, resolveTrialCard, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
+import { isAnimalNotEating, resolveTrialCard, resolveTrialStrip, type TrialCardInput, type TrialCardModel } from './dietTrialCard';
 import { buildTrialDoorRow, type TrialDoorRowModel } from './trialDoorRow';
-import { buildTrialScreenModel } from './trialScreenModel';
+import { buildTrialScreenModel, trialDoorSafetyLines } from './trialScreenModel';
 import { localDayIndex } from './utils';
 
 // Local noon on Jul 25, 2026: the trial started Jul 3, so today is day 23 of 56.
@@ -149,6 +149,16 @@ describe('the safety faces: the screen’s first sentence, no bar, no end date (
     const r = row(i);
     expect(r.alert).toEqual([all[0], all[2]]);
     expect(r.accessibilityLabel).toContain(ask);
+  });
+
+  it('every line that asks is kept, one whose ask is left out included; with none, the last line is', () => {
+    const lines = (...asks: Array<'call' | 'asks' | null | undefined>) =>
+      trialDoorSafetyLines({ lines: asks.map((ask, n) => ({ role: 'flag', text: `L${n}`, ask })) } as unknown as TrialCardModel);
+    expect(lines(null, null, undefined)).toEqual(['L0', 'L2']);
+    expect(lines(null, 'asks', 'call')).toEqual(['L0', 'L1', 'L2']);
+    expect(lines(null, null, null)).toEqual(['L0', 'L2']);
+    expect(lines(null)).toEqual(['L0']);
+    expect(lines()).toEqual([]);
   });
 
   it('an intake decline', () => {
