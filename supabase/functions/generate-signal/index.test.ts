@@ -270,7 +270,8 @@ Deno.test('EN-F wiring — the flag is read for the pet\'s owner, and the cache 
 // change landing early in a build slower than LANDED_READ_RACE_MS sorted as seen and Home kept the
 // old warning. CUL-3563: the instant is the database's, asked for beside the sign-in check, or this
 // server's when there is no answer. saveOnce.test.ts runs the handler over both; the order of every
-// read against it is pinned here on the source. The backstops' behaviour over a slow build is proven in lib/readCopy.test.ts and lib/vetVisits tests.
+// read against it is pinned here on the source. The backstops' behaviour over a slow build is
+// proven in lib/readCopy.test.ts and lib/vetVisits tests.
 Deno.test('CUL-2844 — generated_at is the instant taken before the build\'s first read', async () => {
   const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
   const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))

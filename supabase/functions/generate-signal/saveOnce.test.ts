@@ -21,6 +21,8 @@ interface Server {
   /** What each ask for the database's time gets, in order; the last repeats. Default: the true time. */
   starts?: ((n: number) => Response | Promise<Response>)[]
   asks: { auth: string | null; reads: number }[]
+  /** The asks the build gave up on. */
+  dropped: number
   /** Reads of the record so far. */
   reads: number
   badSignIn?: boolean
@@ -53,7 +55,7 @@ const server = (over: Partial<Server> = {}): Server => ({
     ai_consent: [{ user_id: UID, scope: 'ai_boundary', granted: true }],
     event_ai_analysis: [redFlag()],
   },
-  asks: [], reads: 0, saved: [], counted: 0, logged: [], model: 0, consentReads: 0, writes: [], ...over,
+  asks: [], dropped: 0, reads: 0, saved: [], counted: 0, logged: [], model: 0, consentReads: 0, writes: [], ...over,
 })
 
 async function call(s: Server, body: Row = {}): Promise<{ status: number; body: Row }> {
@@ -71,6 +73,7 @@ async function call(s: Server, body: Row = {}): Promise<{ status: number; body: 
     if (at === 'rpc/signal_build_start') {
       s.asks.push({ auth: req.headers.get('authorization'), reads: s.reads })
       const n = s.asks.length
+      req.signal.addEventListener('abort', () => { s.dropped++ })
       const answer = s.starts?.[Math.min(n, s.starts.length) - 1]
       return answer ? answer(n) : Response.json(pg(Date.now()))
     }
@@ -316,7 +319,7 @@ Deno.test('a call for the time that hangs is left after two seconds, twice', asy
     assertEquals((await call(s)).status, 200)
     const took = Date.now() - before
     assert(took >= 3_900 && took < 8_000, `took ${took} ms`)
-    assertEquals([s.asks.length, s.saved.length], [2, 1])
+    assertEquals([s.asks.length, s.dropped, s.saved.length], [2, 2, 1], 'neither call is left open')
     // Its clock is read after the wait: a change that landed during it is one this build does read.
     assert(Date.parse(s.saved[0].body.p_generated_at as string) >= before + 3_900)
   } finally {
