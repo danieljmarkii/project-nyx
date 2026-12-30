@@ -140,27 +140,53 @@ describe('a card put beside a row keeps the start of the build that said it', ()
 
   // A slow phone clock makes every fresh build look dated ahead, so being ahead decides nothing: what
   // the two cards say does (adversarial read of 153b1fcc9).
-  describe('with no order and the same ask, the card that says more stands, whichever is ahead or first', () => {
+  describe('with no order and the same ask', () => {
     const floor = { ...refusal, trigger: 'sustained_refusal' };
+    const ate = (r: object) => ({ ...floor, sustainedRefusal: { meals: 7, refused: 3, picked: 4, refusedRun: 0, ...r } });
+    const vomited = (v: object) => ({ ...refusal, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 1, dayCount: 1, ...v } });
+    const itch = (w: object) => ({ type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 3, currentDays: 2, priorCount: 2, priorDays: 2, ...w });
+    const loss = (kg: number) => ({ type: 'weight_loss', priorityClass: 'safety', latest: { kg }, highBefore: { kg: 6 } });
+    const said = (first: object, second: object, firstAt: number, secondAt: number) => {
+      const [a, b] = [build(firstAt, first), build(secondAt, second)];
+      return [withWarningsBeside(a, b, false, NOW), withWarningsBeside(b, a, false, NOW)].map((r) => r.findings.map((f) => f.finding));
+    };
+
     it.each<[string, object, object]>([
       ['more episodes', { ...chronic, episodeCount: 9 }, { ...chronic, episodeCount: 3 }],
-      ['a more recent one', { ...chronic, episodeCount: 3, daysSinceLastEpisode: 0 }, { ...chronic, episodeCount: 3, daysSinceLastEpisode: 5 }],
+      ['across more weeks', { ...chronic, episodeCount: 6, episodeWeeks: 6 }, { ...chronic, episodeCount: 6, episodeWeeks: 3 }],
+      ['a cough and vomiting together', { ...chronic, coughVomitAdjacent: true }, chronic],
+      ['a more recent one', { ...chronic, daysSinceLastEpisode: 0 }, { ...chronic, daysSinceLastEpisode: 5 }],
       ['every meal refused, over eating less', { ...refusal, allRefused: true, daysBelowBaseline: 2 }, { ...refusal, daysBelowBaseline: 2 }],
       ['more days of it', { ...refusal, daysBelowBaseline: 3 }, { ...refusal, daysBelowBaseline: 1 }],
-      ['more of the meals refused', { ...floor, sustainedRefusal: { meals: 6, refused: 6 } }, { ...floor, sustainedRefusal: { meals: 6, refused: 2 } }],
-      ['more vomits after a refusal', { ...refusal, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 3 } }, { ...refusal, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 1 } }],
-      ['more meals picked at, with none refused outright', { ...floor, sustainedRefusal: { meals: 7, refused: 0, picked: 6 } }, { ...floor, sustainedRefusal: { meals: 7, refused: 0, picked: 4 } }],
+      ['more meals refused', ate({ refused: 5 }), ate({})],
+      ['a greater share refused', ate({ meals: 4 }), ate({})],
+      ['the last ones refused in a row', ate({ refusedRun: 3 }), ate({})],
+      ['more picked at, with none refused outright', ate({ refused: 0, picked: 6 }), ate({ refused: 0 })],
+      ['more vomits after a refusal', vomited({ episodeCount: 3 }), vomited({})],
+      ['on more days after it', vomited({ dayCount: 2 }), vomited({})],
       ['a higher count', { ...burden, count: 6 }, { ...burden, count: 3 }],
+      ['on more days', { ...burden, days: 4 }, { ...burden, days: 2 }],
       ['a longer run', { ...burden, runDays: 3 }, { ...burden, runDays: 2 }],
-      ['a higher week', { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 5, priorCount: 2 }, { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 3, priorCount: 2 }],
-      ['the bigger drop in weight', { type: 'weight_loss', priorityClass: 'safety', latest: { kg: 4.6 }, highBefore: { kg: 6 } }, { type: 'weight_loss', priorityClass: 'safety', latest: { kg: 5.5 }, highBefore: { kg: 6 } }],
+      ['a higher week', itch({ currentCount: 5 }), itch({})],
+      ['on more days of the week', itch({ currentDays: 4 }), itch({})],
+      ['a week that began from fewer', itch({ priorCount: 0 }), itch({})],
+      ['and from fewer days', itch({ priorDays: 1 }), itch({})],
+      ['the bigger drop in weight', loss(4.6), loss(5.5)],
       ['more vomiting in the trial', { ...rise, pooledTrialCount: 7 }, { ...rise, pooledTrialCount: 4 }],
+      ['the same in the trial, from less before it', { ...rise, pooledTrialCount: 7, pooledBaselineCount: 1 }, { ...rise, pooledTrialCount: 7, pooledBaselineCount: 6 }],
       ['a shorter gap', { ...gap, latestGapHours: 20 }, { ...gap, latestGapHours: 40 }],
-    ])('%s', (_name, more, less) => {
-      for (const [moreAt, lessAt] of [[0.1, -1], [-1, 0.1], [0, 0]]) {
-        const [a, b] = [build(moreAt, more), build(lessAt, less)];
-        for (const [x, y] of [[a, b], [b, a]]) expect(withWarningsBeside(x, y, false, NOW).findings.map((f) => f.finding)).toEqual([more]);
-      }
+    ])('the card that says more stands, whichever is ahead or first: %s', (_name, more, less) => {
+      for (const [moreAt, lessAt] of [[0.1, -1], [-1, 0.1], [0, 0]]) expect(said(more, less, moreAt, lessAt)).toEqual([[more], [more]]);
+    });
+
+    it.each<[string, object, object]>([
+      ['refused the last four, over a greater share of fewer meals', ate({ refused: 4, picked: 3, refusedRun: 4 }), ate({ meals: 4, refused: 3, picked: 1 })],
+      ['more episodes, longer ago', { ...chronic, episodeCount: 6, daysSinceLastEpisode: 3 }, { ...chronic, episodeCount: 3, daysSinceLastEpisode: 0 }],
+      ['a rise from almost none, over a higher count from many', { ...rise, pooledTrialCount: 6, pooledBaselineCount: 1 }, { ...rise, pooledTrialCount: 7, pooledBaselineCount: 6 }],
+      ['the same words again', { ...chronic, firstOnsetIso: iso(-800) }, { ...chronic, firstOnsetIso: iso(-900) }],
+    ])('each worse in its own way, or neither: the later build’s stands, on a slow phone too: %s', (_name, newer, older) => {
+      expect(said(newer, older, 0.1, -1)).toEqual([[newer], [newer]]);
+      expect(said(older, newer, 0.1, -1)).toEqual([[older], [older]]);
     });
   });
 });

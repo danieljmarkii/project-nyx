@@ -77,19 +77,19 @@ function saysAllOf(a: IncidentRedFlagFinding, b: IncidentRedFlagFinding): boolea
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
-/** What a card says that makes its warning worse, the weightiest first. Read only between two forms of
- *  one warning that ask the same. */
-function weightOf(f: SignalFinding): number[] {
+/** Everything a card says that can make its warning worse, higher for worse. Not a ranking: the two are
+ *  compared field by field (`saysMore`), so a field added here can only ever stop a milder card. */
+function worse(f: SignalFinding): number[] {
   switch (f.type) {
     case 'intake_decline': {
       const [r, v] = [f.sustainedRefusal, f.refusedThenVomited];
-      return [f.allRefused === true ? 1 : 0, num(r?.refused) / Math.max(1, num(r?.meals)), num(r?.refused), num(r?.picked), num(r?.meals),
+      return [f.allRefused === true ? 1 : 0, num(r?.refused) / Math.max(1, num(r?.meals)), num(r?.refused), num(r?.refusedRun), num(r?.picked),
         num(v?.episodeCount), num(v?.dayCount), num(f.daysBelowBaseline)];
     }
     case 'symptom_burden':
-      return [num(f.count), num(f.runDays)];
+      return [num(f.count), num(f.days), num(f.runDays)];
     case 'symptom_chronicity':
-      return [num(f.episodeCount), -num(f.daysSinceLastEpisode)];
+      return [num(f.episodeCount), num(f.episodeWeeks ?? f.activeWeeks), f.coughVomitAdjacent ? 1 : 0, -num(f.daysSinceLastEpisode)];
     case 'symptom_worsening':
       return [num(f.currentCount), num(f.currentDays), -num(f.priorCount), -num(f.priorDays)];
     case 'weight_loss': {
@@ -97,17 +97,18 @@ function weightOf(f: SignalFinding): number[] {
       return [now > 0 && before > 0 ? 1 - now / before : 0];
     }
     case 'trial_response':
-      return [num(f.pooledTrialCount)];
+      return [num(f.pooledTrialCount), -num(f.pooledBaselineCount)];
     default:
       return [-num((f as { latestGapHours?: unknown }).latestGapHours)];
   }
 }
 
-/** Above 0 when `a` says more than `b`, below when less. */
+/** 1 when `a` is at least as bad as `b` in everything it says and worse in something, -1 the other way
+ *  round, and 0 when they say the same or each is worse in its own way: then neither is the milder. */
 function saysMore(a: SignalFinding, b: SignalFinding): number {
-  const [x, y] = [weightOf(a), weightOf(b)];
-  const at = x.findIndex((v, i) => v !== y[i]);
-  return at < 0 ? 0 : x[at] - y[at];
+  const [x, y] = [worse(a), worse(b)];
+  const [more, less] = [x.some((v, i) => v > y[i]), x.some((v, i) => v < y[i])];
+  return more === less ? 0 : more ? 1 : -1;
 }
 
 /** Warnings first, the most urgent ask leading, in the engine's order inside each. */
@@ -122,8 +123,8 @@ function place({ finding }: CachedFinding, nowMs: number): number {
  *
  * A warning both hold is the newer one: `row`'s own when `rowIsLater`, else the one whose build started
  * later. With no order between them (`rowIsLater` false, or a start ahead of the clock), it is the one
- * that asks for more, then the one that says more. Never the one that is not ahead: to a phone whose
- * clock runs slow every fresh build is. A photo's card is about its own photo, and in a damaged row
+ * that asks for more, then the one that says more in every way (`saysMore`), then the one that started
+ * later. Being ahead decides nothing by itself: to a phone whose clock runs slow every fresh build is. A photo's card is about its own photo, and in a damaged row
  * may have lost what it saw, so there both are drawn unless one says all of the other
  * (`sharedFoldIdentities`). `row` itself when nothing is added.
  */
@@ -134,12 +135,14 @@ export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, r
     if (!raises(a) || !raises(b)) return raises(a);
     if (a.finding.type === 'incident_red_flag' && b.finding.type === 'incident_red_flag') return saysAllOf(a.finding, b.finding);
     const sooner = askOf(b.finding, nowMs) - askOf(a.finding, nowMs);
+    const order = compareStarts(built(a), built(b));
     if (rowIsLater) {
       if (a.builtAt === undefined) return true;
-      const order = startsAhead(built(a), nowMs) || startsAhead(built(b), nowMs) ? 0 : compareStarts(built(a), built(b));
-      if (order !== 0) return order > 0;
+      if (order !== 0 && !startsAhead(built(a), nowMs) && !startsAhead(built(b), nowMs)) return order > 0;
     }
-    return sooner > 0 || (sooner === 0 && saysMore(a.finding, b.finding) >= 0);
+    if (sooner !== 0) return sooner > 0;
+    const more = saysMore(a.finding, b.finding);
+    return more !== 0 ? more > 0 : order >= 0;
   };
   let findings = row.findings;
   for (const theirs of readEntries(other.findings, nowMs).findings.filter(raises)) {

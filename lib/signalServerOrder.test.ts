@@ -43,10 +43,15 @@ function save(standing: Saved | null, next: Saved): Saved {
 const f = (n: number, finding: object): CachedFinding => ({ rank: 0, text: `build ${n}`, finding } as unknown as CachedFinding);
 /** A count that goes up and down from one build to the next. */
 const said = (n: number) => 1 + ((n * 5) % 7);
-const countOf = (c: CachedFinding) => { const g = c.finding as { episodeCount?: number; count?: number; daysBelowBaseline?: number }; return g.episodeCount ?? g.count ?? g.daysBelowBaseline ?? 0; };
+const countsOf = (c: CachedFinding) => {
+  const g = c.finding as { episodeCount?: number; episodeWeeks?: number; count?: number; days?: number; daysBelowBaseline?: number };
+  return [g.episodeCount, g.episodeWeeks, g.count, g.days, g.daysBelowBaseline].map((v) => v ?? 0);
+};
+/** Less in something and more in nothing. */
+const saysLess = (x: CachedFinding, w: CachedFinding) => countsOf(x).some((v, i) => v < countsOf(w)[i]) && countsOf(x).every((v, i) => v <= countsOf(w)[i]);
 const KINDS = [
-  (n: number) => f(n, { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'standard', episodeCount: said(n) }),
-  (n: number) => f(n, { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'today', count: said(n) }),
+  (n: number) => f(n, { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'standard', episodeCount: said(n), episodeWeeks: said(n + 3) }),
+  (n: number) => f(n, { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'today', count: said(n), days: said(n + 3) }),
   (n: number) => f(n, { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: [n % 2 ? 'blood' : 'foreign_material'], flaggedIncidentCount: 1 + (n % 2), mostRecentFlaggedIso: new Date(T0 - 180 * MIN).toISOString(),
     ...(n % 4 ? { tier: n % 3 ? 'call_today' : 'call_now', tierReadIso: new Date(T0 - (n % 5 ? 23.9 : 120) * 60 * MIN).toISOString() } : {}) }),
   (n: number) => f(n, { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: said(n), lastGoodMealIso: new Date(T0 - (n % 2 ? 2 : 30) * 60 * MIN).toISOString() }),
@@ -159,14 +164,14 @@ async function run(seed: number, world: World): Promise<string[]> {
     const lost = missing(owed, shown);
     if (lost.length > 0) say(`lost ${lost.map((w) => `${w.finding.type} of ${w.text}`).join()}`);
     // Of two forms of one warning the newer is up, whatever its count. Where the phone cannot put the
-    // starts in order (its clock, equal starts, a row dated ahead), one is never up that says less.
+    // starts in order (its clock, equal starts, a row dated ahead), an older one is never up that is milder.
     const startOf = (text: string) => saved.find((b) => text === `build ${b.n}`)!;
     const orders = !world.ahead && !world.ties && !world.phoneOff;
     const wrongForm = owed.filter((w) => w.finding.type !== 'incident_red_flag' && shown.some((x) => {
       if (x.finding.type !== w.finding.type || !raises(x)) return false;
       const older = (startOf(x.text).start - startOf(w.text).start || startOf(x.text).micros - startOf(w.text).micros) < 0;
       const sameAsk = places(x)[0] === places(w)[0];
-      return older && (orders || (sameAsk && countOf(x) < countOf(w)));
+      return older && (orders || (sameAsk && saysLess(x, w)));
     }));
     if (!(world.ahead && unsure) && wrongForm.length > 0) say(`an older card than ${wrongForm.map((w) => `${w.finding.type} of ${w.text}`).join()}`);
     // And it is that row exactly, once the server has answered. The loud ways to differ: a calm row stamped
