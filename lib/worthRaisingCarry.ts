@@ -1,6 +1,6 @@
 import { findingIdentity } from './findingIdentity';
 import { carriesFloorAsk, placeSafetyRows, sameSavedDecline, type WorthRaising, type WorthRaisingRow } from './getReady';
-import { intakeSentenceAt, isStoodDown, stoodDownExpired } from './signalCopy';
+import { intakeSentenceAt, isStoodDown, stoodDownExpired, WARNING_URGENCY, warningUrgency } from './signalCopy';
 import { withWarningsBeside } from './signalKept';
 import { worthRaisingChangesAtMs } from './visitClock';
 
@@ -130,7 +130,9 @@ function saidOf(before: WorthRaisingRow, now: WorthRaisingRow, clock: CarryClock
   if (b.type === 'intake_decline' && n.type === 'intake_decline' && !sameSavedDecline(b, n)) return { before: true, now: true };
   const oneCard = JSON.stringify(b) === JSON.stringify(n);
   const [bCalls, nCalls] = [carriesFloorAsk(carried(before, clock).text), carriesFloorAsk(now.text)];
-  if (bCalls && !nCalls) return { before: true, now: !oneCard };
+  // A call the card makes on its own is weighed with the rest of it, below.
+  const ownCall = warningUrgency(b, clock?.nowMs) === WARNING_URGENCY.call;
+  if (bCalls && !nCalls && !ownCall) return { before: true, now: !oneCard };
   if (oneCard && now.fromBefore && bCalls === nCalls) return { before: true, now: false };
   try {
     const rowOf = (text: string, finding: typeof b) =>

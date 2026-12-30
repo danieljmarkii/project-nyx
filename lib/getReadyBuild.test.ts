@@ -139,6 +139,19 @@ describe('a damaged reply, beside the row every screen shares', () => {
     expect(out.signalUnavailable).toBe(false);
   });
 
+  it('a second food only the shared row holds is not taken for the one the reply kept (CUL-3560)', async () => {
+    const refused = (food: string) => ({ type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_normal_food', refusedFoodLabel: food, lastGoodMealIso: ago(3) });
+    (readSignalCache as jest.Mock).mockImplementationOnce(async (id: string) => {
+      replies = [row(2, [null, card('Chicken.', refused('Chicken'), 1)])];
+      const mine = await realRead(id);
+      await homeReads(row(1, [card('Salmon.', refused('Salmon'))]));
+      return mine;
+    });
+    const out = lines(await build());
+    expect(out).toHaveLength(2);
+    expect(out).toEqual(expect.arrayContaining([['Chicken.', FROM, false], ['Salmon.', EARLIER, true]]));
+  });
+
   it('nothing shared: a damaged reply reads as it did', async () => {
     replies = [row(1, [null, card('Itching for weeks.', chronic, 1)])];
     expect(lines(await build())).toEqual([['Itching for weeks.', FROM, false]]);
@@ -394,6 +407,8 @@ describe('a damaged reply, beside the row every screen shares', () => {
     it.each([
       ['asks sooner', { ...burden, tier: 'today' }, { ...burden, count: 5 }, [['reply', EARLIER, true]]],
       ['turned down another food', { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', refusedFoodLabel: 'Salmon', lastGoodMealIso: ago(3) }, { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', refusedFoodLabel: 'Chicken', lastGoodMealIso: ago(3) }, [['later', FROM, false], ['reply', EARLIER, true]]],
+      ['turned down another food, and asks sooner,', { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_normal_food', refusedFoodLabel: 'Salmon', lastGoodMealIso: ago(30) }, { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'refused_normal_food', refusedFoodLabel: 'Chicken', lastGoodMealIso: ago(3) }, [['later', FROM, false], [expect.stringContaining('call your vet today'), EARLIER, true]]],
+      ['refused every meal, not a dip,', { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'consecutive_low', allRefused: true, lastGoodMealIso: ago(30) }, { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'consecutive_low', lastGoodMealIso: ago(3) }, [['later', FROM, false], ['reply', EARLIER, true]]],
     ])('the reply %s than the later Signal', async (_what, mine, theirs, said) => {
       const slow = later<unknown>();
       replies = [slow.held];

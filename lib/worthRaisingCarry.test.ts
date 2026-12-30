@@ -328,6 +328,12 @@ describe('one warning, carried and brought by the new build', () => {
     expect(after(row({ text: called, finding: low() }), row({ text: 'Nyx has eaten less than usual.', finding: low() }))).toEqual(expect.arrayContaining([called, 'Nyx has eaten less than usual.']));
   });
 
+  it('one refusal whose own clock makes the call is said once, by the row that asks for it', () => {
+    const refused = (hours: number) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel: 'Salmon', lastGoodMealIso: new Date(NOW - hours * 3_600_000).toISOString() }) as never;
+    const out = after(row({ text: 'was', finding: refused(30) }), row({ text: 'now', finding: refused(3), ...EARLIER }));
+    expect(out).toEqual([expect.stringContaining('call your vet today')]);
+  });
+
   it('the one that asks sooner stays, whichever it is', () => {
     expect(after(row({ text: 'today', finding: burden('today', 5) }), row({ text: 'soon', finding: burden('soon', 5), ...EARLIER }))).toEqual(['today']);
     expect(after(row({ text: 'soon', finding: burden('soon', 5) }), row({ text: 'today', finding: burden('today', 5), ...EARLIER }))).toEqual(['today']);

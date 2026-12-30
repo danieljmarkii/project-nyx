@@ -97,7 +97,8 @@ function warningsBeyond(fresh: SignalCacheRow, held: SignalInHand | undefined, n
   const shared = held && signalThatCounts(held);
   if (!shared) return null;
   const own = new Set(fresh.findings.map((c) => c.finding));
-  const findings = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
+  const beside = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
+  const findings = [...beside, ...otherRefusals(shared, [...fresh.findings, ...beside])];
   return findings.length > 0 ? { findings, generatedAt: shared.generatedAt } : null;
 }
 
@@ -137,11 +138,12 @@ function signalToDraw(reply: SignalCacheRow | null, petId: string, nowMs: number
     if (!held?.row || (held.lastWord && held.row === reply)) return { row: reply, beyond: null, ...both };
     const current = reply !== null && held.lastWord;
     const base = current ? held.row : signalThatCounts({ row: held.row, lastWord: false }) ?? held.row;
-    const all = reply ? withWarningsBeside(base, reply, false, nowMs) : base;
+    const { findings: met } = reply ? withWarningsBeside(base, reply, false, nowMs) : base;
+    const all = [...met, ...otherRefusals(base, met), ...(reply ? otherRefusals(reply, met) : [])];
     // A card with a `builtAt` was put there from another build, so it is not this one's word.
     const own = new Set(current ? base.findings.filter((c) => c.builtAt === undefined).map((c) => c.finding) : []);
-    const mine = all.findings.filter((c) => own.has(c.finding));
-    const others = [...all.findings.filter((c) => !own.has(c.finding) && raises(c)), ...otherRefusals(reply, all.findings)];
+    const mine = all.filter((c) => own.has(c.finding));
+    const others = all.filter((c) => !own.has(c.finding) && raises(c));
     return {
       row: current ? { ...base, findings: mine } : null,
       beyond: others.length > 0 ? { findings: others, generatedAt: base.generatedAt } : null,
@@ -154,12 +156,13 @@ function signalToDraw(reply: SignalCacheRow | null, petId: string, nowMs: number
   }
 }
 
-/** The reply's refusals of a food no card in hand names: saved under one trigger, one took the other's place. */
-function otherRefusals(reply: SignalCacheRow | null, inHand: CachedFinding[]): CachedFinding[] {
-  return (reply?.findings ?? []).flatMap((c) => {
+/** A row's declines that none in hand states: saved under one trigger, a refusal of another food took their
+ *  place, whichever of the two rows asked sooner. */
+function otherRefusals(row: SignalCacheRow, inHand: CachedFinding[]): CachedFinding[] {
+  return row.findings.flatMap((c) => {
     const f = c.finding;
     if (f.type !== 'intake_decline' || inHand.some(({ finding: h }) => h.type === 'intake_decline' && sameSavedDecline(f, h))) return [];
-    return [{ ...c, builtAt: c.builtAt ?? reply?.generatedAt }];
+    return [{ ...c, builtAt: c.builtAt === undefined ? row.generatedAt : c.builtAt }];
   });
 }
 
