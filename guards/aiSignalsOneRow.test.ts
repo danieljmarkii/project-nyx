@@ -28,12 +28,16 @@ import { stripSqlComments } from './sqlComments';
 // changed expires_at default (the save writes its own 24 hours). Nor a second unique rule on
 // ai_signals: the save steps aside for any of them, so it would end in its own error. Nor a drop of
 // pets or of the schema, a grant of one role to another, or a name spelled in Unicode escapes.
+//
+// 140's header is loose in one clause, on its clock set back: a row then dated up to five minutes
+// ahead refuses a later build (138); further ahead, the next save replaces it, and one that no save
+// replaces starts to refuse once it is inside the five minutes.
 
 const DIR = join(__dirname, '..', 'supabase', 'migrations');
 /** `value` is one inside a body: a hash that skipped bodies would miss it. */
 const PROVEN: Record<number, { file: string; hash: string; value: string }> = {
   138: { file: '138_ai_signals_one_row.sql', hash: 'ce4691052e874488dbdae34f4a563cf393a9aaac953f762189194db663c65d15', value: '5 minutes' },
-  139: { file: '139_ai_signals_one_per_pet.sql', hash: 'ba9b31a79fcd5717543c2706a39d6288a775c761fb1e8c7058f99efe88a48816', value: '5 minutes' },
+  139: { file: '139_ai_signals_one_per_pet.sql', hash: 'ba9b31a79fcd5717543c2706a39d6288a775c761fb1e8c7058f99efe88a48816', value: 'IN 1..5 LOOP' },
   140: { file: '140_signal_build_start.sql', hash: '31183c842bfa654d197c0229fe416704747f953f6c67bea9e546ab108f001e6c', value: 'clock_timestamp' },
 };
 const PINNED = Object.keys(PROVEN).map(Number);
