@@ -15,7 +15,7 @@ import {
   type TrialPredicateFacts,
 } from './dietTrialFacts';
 import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine } from './dietTrialCard';
-import { lastAnsweredSignal, readSignalCache, type CachedFinding, type SignalCacheRow } from './signal';
+import { lastAnsweredSignal, readSignalCache, signalThatCounts, type CachedFinding, type SignalCacheRow } from './signal';
 import { withWarningsBeside } from './signalKept';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
@@ -77,7 +77,8 @@ function answeredWithin<T>(read: Promise<T | null>, ms: number): Promise<T | nul
  * row ever joins one.
  */
 function warningsBeyond(fresh: SignalCacheRow, petId: string, nowMs: number): { findings: CachedFinding[]; generatedAt: string | null } | null {
-  const shared = fresh.findingsUnreadable ? lastAnsweredSignal(petId)?.row : null;
+  const held = fresh.findingsUnreadable ? lastAnsweredSignal(petId) : undefined;
+  const shared = held && signalThatCounts(held);
   if (!shared) return null;
   const own = new Set(fresh.findings.map((c) => c.finding));
   const findings = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));

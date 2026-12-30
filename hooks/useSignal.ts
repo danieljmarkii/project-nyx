@@ -363,7 +363,7 @@ function sameBanner(a: CrossPetBanner | null, b: CrossPetBanner | null): boolean
 // (`lib/signal.ts`), so this banner, Home and Record never disagree about a pet.
 //
 // A pet whose shared row lost something that may have been a warning says so, when no pet has a
-// warning that can be worded (CUL-3537). A pet with no row, or whose read is out or failed, does not.
+// warning that can be worded (CUL-3537). A pet with no row in hand does not, whatever its read is doing.
 //
 // And on the minute (CUL-3505): a cat's 24 hours without a good meal can run out while Home sits
 // open, which changes both the words and which pet leads. That redraw reads only the rows in hand,
