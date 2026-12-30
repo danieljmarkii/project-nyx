@@ -40,7 +40,7 @@ jest.mock('./trialContaminant', () => ({
 }));
 
 import { getIntakeDecline } from './analytics';
-import { isAnimalNotEating, notEatingFact, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
+import { isAnimalNotEating, notEatingFact, resolveTrialStrip, trialGapLine, type TrialCardInput } from './dietTrialCard';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
 import { notifySignedOut } from './signOutEpoch';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
@@ -230,9 +230,24 @@ describe('a food list with nothing usable on it (CUL-3553)', () => {
     expect(input.trialDietRefusal).not.toBeNull();
     const weaker = { ...input, trialDietRefusal: null, unreadParts: ['food_list_missing' as const] };
     expect(weaker.rangeRefusal).not.toBeNull();
+    // Today's says it in the present tense: the span guard met, nothing eaten since.
+    Object.assign(weaker, { rangeRefusalSpansEpisodes: true, recentRatedFeedings: 0, recentFinishedFeedings: 0 });
     const out = withKnownTrialWarnings('pet-1', weaker);
     expect(out.trialDietRefusal).toEqual(input.trialDietRefusal);
     expect(out.keptWarnings).toBeUndefined();
+    expect(resolveTrialStrip(out)?.trialResponseLine).toBeNull();
+  });
+
+  it('a refusal held over one today’s read only finds in the past is called an earlier one', async () => {
+    tuna();
+    const input = (await draw()).input;
+    const past = {
+      ...input, trialDietRefusal: null, rangeRefusalSpansEpisodes: false, unreadParts: ['food_list_missing' as const],
+    };
+    const out = withKnownTrialWarnings('pet-1', past);
+    expect(out.trialDietRefusal).toEqual(input.trialDietRefusal);
+    expect(trialGapLine(out)).toContain('from the last time I could');
+    // Today's read says not eating too, so no vomiting line, as on main.
     expect(resolveTrialStrip(out)?.trialResponseLine).toBeNull();
   });
 

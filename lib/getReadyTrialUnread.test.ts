@@ -351,8 +351,9 @@ describe('the shared rule (CUL-3554)', () => {
     expect(out.intakeUnavailable).toBe(true);
   });
 
-  it('a decline another screen read, on a trial that has since ended: said by the page itself, marked', async () => {
-    seed('all');
+  // The refused trial food is the likeliest reason a trial ended (the second look on this change).
+  it.each(['all', 'refused'])('a decline another screen read, on a trial that has since ended, its food %s: said by the page itself, marked', async (rating) => {
+    seed(rating);
     (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
     await loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: NOW.getTime() });
     mockDb.trial = { ...mockDb.trial, status: 'completed', ended_at: '2026-07-12' };
@@ -360,6 +361,8 @@ describe('the shared rule (CUL-3554)', () => {
     const out = await build();
     expect(out.rows.map((r) => [r.source, r.isSafety, r.fromBefore])).toEqual([['intake', true, true]]);
     expect(out.rows[0].sourceLabel).toContain(', read earlier');
+    // The call, and no claim about the last 24 hours: nobody checked them.
+    expect(out.rows[0].text).toBe('Mochi has eaten less than usual today. Call your vet today.');
     // The next rebuild, failing too, says it once.
     expect(carryUnanswered(out, await build(), clock).rows).toHaveLength(1);
   });

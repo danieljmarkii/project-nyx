@@ -38,6 +38,12 @@ export function withKnownTrialWarnings(petId: string, input: TrialCardInput): Tr
   return keepTrialWarnings(lastRead.get(petId)?.input ?? null, input);
 }
 
+/** The same, with a held decline kept even under a refusal read today. For a page that does not draw
+ *  the refusal (an ended trial has no row on the page before a visit), so neither goes missing. */
+export function withEveryKnownTrialWarning(petId: string, input: TrialCardInput): TrialCardInput {
+  return keepTrialWarnings(lastRead.get(petId)?.input ?? null, input, true);
+}
+
 /** Sign-out teardown, wired into `wipeLocalSession`. */
 export function clearTrialWarnings(): void {
   lastRead.clear();

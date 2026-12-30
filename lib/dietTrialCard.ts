@@ -372,6 +372,8 @@ export interface TrialCardInput {
   /** Which warnings were held from an earlier read (`keepTrialWarnings`). Absent with none. Asked
    *  through `shownWarningIsEarlier`: one held under a warning read today is not on screen. */
   keptWarnings?: readonly ('decline' | 'refusal')[];
+  /** Beside `keptWarnings`: today's read ALSO says the pet is not eating, in weaker or older words. */
+  notEatingToday?: true;
   /**
    * EVERY live intake-decline flag the device holds, in the detector's order, each
    * with its own sentence — where `intakeDeclineHeadline` is the first one's sentence
@@ -1068,18 +1070,18 @@ export function trialGapClause(input: TrialCardInput): string | null {
 /** Whether the ONLY reason to say this pet is not eating is a warning held from an earlier read.
  *  Nothing read today says so, so the vomiting count is not a calm line under a live refusal. */
 function onlyKeptWarnings(input: TrialCardInput): boolean {
-  const kept = input.keptWarnings ?? [];
-  return (
-    kept.length > 0 &&
-    (!input.intakeDeclineHeadline || kept.includes('decline')) &&
-    ((!input.trialDietRefusal && !input.rangeRefusal) || kept.includes('refusal'))
-  );
+  return (input.keptWarnings ?? []).length > 0 && input.notEatingToday !== true;
+}
+
+/** Whether this read holds a refusal in the present tense. */
+function refusalIsNow(input: TrialCardInput): boolean {
+  const refusal = liveRefusal(input);
+  return refusal !== null && !refusalIsPastTense(input, refusal);
 }
 
 /** Whether a refusal read today is the card's own present-tense register. */
 function refusalSpeaksToday(input: TrialCardInput): boolean {
-  const refusal = liveRefusal(input);
-  return refusal !== null && !refusalIsPastTense(input, refusal) && planTrialCard(input).register === 'trial_refusal';
+  return refusalIsNow(input) && planTrialCard(input).register === 'trial_refusal';
 }
 
 /** Which of two readings of the refusal warns more: today's, then the live range, then a past one. */
@@ -1123,11 +1125,15 @@ export function keepTrialWarnings<T extends TrialCardInput>(
     out.rangeRefusalSpansEpisodes = earlier.rangeRefusalSpansEpisodes;
     out.recentFinishedFeedings = earlier.recentFinishedFeedings;
     out.recentRatedFeedings = earlier.recentRatedFeedings;
-    // Today's read found one as well (an empty list counts every meal, so it can only find a weaker
-    // one): the sharper words come back, and nothing calls a warning today confirms an old one.
-    if (refusalRank(next) === 0) kept.push('refusal');
+    // Where today's read says it in the present tense too (an empty list counts every meal, so it
+    // finds a weaker one), the sharper words come back and are not called old. A past refusal in
+    // today's read confirms nothing about now, so the held one is.
+    if (!refusalIsNow(next)) kept.push('refusal');
   }
-  if (kept.length > 0) out.keptWarnings = kept;
+  if (kept.length > 0) {
+    out.keptWarnings = kept;
+    if (isAnimalNotEating(next) && !next.keptWarnings) out.notEatingToday = true;
+  }
   // Over the pause note too, which the loader fills in without having read the ingredients.
   if (sameTrial && next.unreadParts?.includes('ingredients') && earlier.standingNote) out.standingNote = earlier.standingNote;
   return out;

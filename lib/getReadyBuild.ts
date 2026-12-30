@@ -5,7 +5,7 @@ import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
-import { withKnownTrialWarnings } from './trialWarningMemory';
+import { withEveryKnownTrialWarning, withKnownTrialWarnings } from './trialWarningMemory';
 import { READ_EARLIER } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
@@ -199,10 +199,16 @@ export async function buildForAppointment(
   // Today's read alone: a decline held from before is the trial row's to say, marked there. An ended
   // trial has no row (D3), so there the page says it itself, marked below, unless the pet's own
   // check answered.
-  const heldDecline =
-    petDeclines === null && trialInput?.trial != null && trialInput.trial.status !== 'active' &&
-    !!trialInput.intakeDeclineHeadline && shownWarningIsEarlier(trialInput);
-  const intakeDecline = visitDeclinesFor(petDeclines, heldDecline ? trialInput : trialRead, pet?.species ?? null, pet?.name ?? '');
+  // Each is handed over as a sentence with no flag behind it, so it asks for the call without the
+  // "in the last 24 hours" clause: nobody checked that (`intakeFloorOf`).
+  const ended =
+    petDeclines === null && pet && trialRead?.trial && trialRead.trial.status !== 'active'
+      ? withEveryKnownTrialWarning(pet.id, trialRead)
+      : null;
+  const heldDecline = ended?.keptWarnings?.includes('decline') ? (ended.intakeDeclineFacts ?? []) : [];
+  const intakeDecline = heldDecline.length > 0
+    ? heldDecline.flatMap((d) => visitDeclinesFor(null, { intakeDeclineHeadline: d.headline }, pet?.species ?? null, pet?.name ?? ''))
+    : visitDeclinesFor(petDeclines, trialRead, pet?.species ?? null, pet?.name ?? '');
   const maskedScreen =
     running && vomitMasking && counts
       ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }
@@ -305,7 +311,7 @@ export async function buildForAppointment(
     ({ fromBefore: true as const, sourceLabel: `${r.sourceLabel}${READ_EARLIER}` });
   const rows = trialId
     ? raised.rows.map((r) =>
-        heldDecline && r.source === 'intake' ? { ...r, ...marked(r) } :
+        heldDecline.length > 0 && r.source === 'intake' ? { ...r, ...marked(r) } :
         r.source === 'trial'
           ? {
               ...r, trialId, trialSafetyRead: !trialPartlyRead,
