@@ -12,6 +12,7 @@ const mockDb = {
   /** A table name whose reads throw. */
   fails: [] as string[],
 };
+const mockList = { empty: false };
 const mockAllowed = {
   food_item_id: 'f1', role: 'primary_diet', food_label: 'Royal Canin Rabbit', allowed_from: '2026-07-03', allowed_until: null,
   brand: 'Royal Canin', product_name: 'Rabbit', primary_protein: 'rabbit', proteins: '["rabbit"]',
@@ -34,7 +35,7 @@ jest.mock('./db', () => ({
       return sql.includes('diet_trials') ? mockDb.trial : null; }),
     getAllAsync: jest.fn(async (sql: string) => {
       mockAsk(sql);
-      if (sql.includes('diet_trial_foods')) return [mockAllowed];
+      if (sql.includes('diet_trial_foods')) return mockList.empty ? [] : [mockAllowed];
       if (sql.includes('FROM meals m')) return mockDb.feedings;
       if (sql.includes('SELECT event_type, occurred_at FROM events')) return mockDb.events;
       return [];
@@ -80,6 +81,7 @@ const rundown = {
 } as unknown as Rundown;
 
 function seed(rating: string, id = 't1') {
+  mockList.empty = false;
   mockDb.fails = [];
   mockDb.events = mockEvents;
   mockDb.failSecondTrialRead = null;
@@ -288,5 +290,36 @@ describe('a read that answered is the record', () => {
     const out = carryUnanswered(before, await build(), clock);
     expect(trialRows(out).map((r) => [r.trialId, r.isSafety])).toEqual([['t2', false]]);
     expect(out.trialUnavailable).toBe(true);
+  });
+});
+
+describe('the shared rule (CUL-3554)', () => {
+  it('the eating check failed: 9 vomits in 10 days against 10 in the 49 before keep their count', async () => {
+    seed('all');
+    mockDb.events = [
+      ...mockEvents.filter((e) => e.occurred_at < new Date(2026, 6, 3).toISOString() || e.event_type === 'meal'),
+      ...Array.from({ length: 9 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, 4 + i, 9).toISOString() })),
+    ];
+    (readSignalCache as jest.Mock).mockResolvedValue(null);
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+    const out = await build();
+    expect(said(out)).toContain('"Vomiting: 9 in the trial\'s 10 days."');
+    expect(said(out)).not.toContain('before');
+    expect(out).toMatchObject({ trialUnavailable: true, intakeUnavailable: true });
+  });
+
+  it('an empty food list: the refusal other meals now hide stays, the gap is named, no fall is raised', async () => {
+    seed('refused');
+    mockDb.feedings.push(...Array.from({ length: 30 }, (_, i) => ({
+      event_id: `t${i}`, occurred_at: new Date(2026, 6, 3 + Math.floor(i / 3), 10 + (i % 3)).toISOString(), food_item_id: 'f2',
+      brand: 'Tuna Co', product_name: 'Tuna', food_type: 'meal', proteins: '["tuna"]', intake_rating: 'all',
+    })));
+    const before = await build();
+    expect(said(before)).toContain(CALL);
+    mockList.empty = true;
+    const next = await build();
+    expect(next.trialUnavailable).toBe(true);
+    expect(said(next)).not.toContain('before');
+    expect(said(carryUnanswered(before, next, clock))).toContain(CALL);
   });
 });

@@ -161,6 +161,18 @@ describe('the trial register is three-state on an unanswered check (CUL-1972, ru
   });
 });
 
+// CUL-3554: a trial read in part is not evidence of eating, whatever the phone's own check says.
+describe('a trial read in part', () => {
+  it.each(['meals', 'food_list', 'food_list_missing', 'medicines', 'bowls'])('%s missing: the falling pair is withheld and the register is null', async (part) => {
+    mockDietTrial.current = { input: { ...NO_TRIAL, unreadParts: [part] }, inputIsForPet: true, loadedPetId: 'p1' };
+    mockDecline.current = async () => [];
+    render(<HomeScreen />);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(withhold()).toBe(true);
+    expect(mockZoneProps.current?.trialNotEating).toBeNull();
+  });
+});
+
 describe('the trial strip’s vomit line takes the same check (CUL-1975)', () => {
   const TRIAL_INPUT = {
     ...NO_TRIAL,
@@ -196,14 +208,23 @@ describe('the trial strip’s vomit line takes the same check (CUL-1975)', () =>
     );
   });
 
-  it('drops the strip’s vomit line when the check did not answer', async () => {
+  // CUL-3554: the comparison goes, the count stays.
+  it('keeps the count without its comparison when the check did not answer', async () => {
     mockDietTrial.current = { input: TRIAL_INPUT, inputIsForPet: true, loadedPetId: 'p1' };
     mockDecline.current = async () => null;
     render(<HomeScreen />);
     await new Promise((r) => setTimeout(r, 0));
     const model = mockStripProps.current?.model as { trialResponseLine: string | null } | null;
-    expect(model).not.toBeNull();
-    expect(model?.trialResponseLine).toBeNull();
+    expect(model?.trialResponseLine).toBe("Vomiting: 1 in the trial's 21 days.");
+  });
+
+  it('drops the line when the check found a decline', async () => {
+    mockDietTrial.current = { input: TRIAL_INPUT, inputIsForPet: true, loadedPetId: 'p1' };
+    mockDecline.current = async () => [LOW];
+    render(<HomeScreen />);
+    await waitFor(() =>
+      expect((mockStripProps.current?.model as { trialResponseLine: string | null } | null)?.trialResponseLine).toBeNull(),
+    );
   });
 
   // The adversarial pass, #7: nothing louder leads Home on a merely unanswered check, so a

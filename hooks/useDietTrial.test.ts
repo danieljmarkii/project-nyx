@@ -14,6 +14,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useDietTrial } from './useDietTrial';
 import { loadDietTrialFacts } from '../lib/dietTrialFacts';
+import { clearTrialWarnings, rememberTrialWarnings } from '../lib/trialWarningMemory';
+import { currentSignOutEpoch } from '../lib/signOutEpoch';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 
@@ -282,5 +284,17 @@ describe('useDietTrial', () => {
       await waitFor(() => expect(result.current.status).toBe('loaded'));
       expect(result.current.input).toBe(FACTS_B);
     });
+  });
+
+  // CUL-3554: the wiring; the rule is `lib/trialUnread.test.ts`.
+  it('a re-read that failed in part keeps the refusal it was showing', async () => {
+    const refusal = { refusedFeedings: 9, ratedFeedings: 9, days: 9, population: 'trial_diet' };
+    const base = { trial: { id: 't1' }, petName: 'Pixel', nowMs: 0 };
+    rememberTrialWarnings('pet-1', { ...base, trialDietRefusal: refusal } as never, currentSignOutEpoch());
+    mockedLoad.mockReset();
+    mockedLoad.mockResolvedValue({ ...base, trialDietRefusal: null, unreadParts: ['meals'] });
+    const { result } = renderHook(() => useDietTrial('pet-1'));
+    await waitFor(() => expect(result.current.input).toMatchObject({ trialDietRefusal: refusal, warningFromEarlier: true }));
+    clearTrialWarnings();
   });
 });

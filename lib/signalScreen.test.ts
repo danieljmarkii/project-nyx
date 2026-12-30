@@ -1497,6 +1497,14 @@ describe('CUL-1216 — a falling pair on the screen carries its gates', () => {
     expect(off.why.join(' ')).not.toMatch(/days before|Two windows|Vomiting:/);
   });
 
+  it('says what of the trial could not be read, under the vomiting sentence, and never on a cough (CUL-3554)', () => {
+    const trialGap = 'I couldn’t read the meals for Nyx’s trial just now.';
+    const cached = cachedOf(postprandial());
+    expect(buildSignalScreenModel(mockInput({ cached, trialGap })).why).toContain(trialGap);
+    const cough = cachedOf({ ...(postprandial() as object), symptomType: 'cough' } as CachedFinding['finding']);
+    expect(buildSignalScreenModel(mockInput({ cached: cough, trialGap })).why).not.toContain(trialGap);
+  });
+
   it('the strip’s vomiting sentence is a vomiting sentence: never on a cough screen, never on a safety screen', () => {
     const line = "Vomiting: 3 in the trial's 42 days.";
     const cough = buildSignalScreenModel(mockInput({ cached: cachedOf({ ...(postprandial() as object), symptomType: 'cough' } as CachedFinding['finding']), trialVomitingLine: line }));
@@ -1676,6 +1684,13 @@ describe('CUL-1216 — the loader reads the not-eating register for the ROUTE’
     it('a trial facts read that fails never draws the falling pair and never calls it gone: the load rejects', async () => {
       mockReadSignalCache.mockResolvedValue({ findings: [trialPair('fewer_during_trial')] });
       mockLoadDietTrialFacts.mockRejectedValue(new Error('sqlite'));
+      await expect(loadSignalScreen('pet-1', 'trial_response')).rejects.toThrow(/not answered/);
+    });
+
+    // CUL-3554: the trial row read, and what its refusal comes from did not.
+    it.each(['meals', 'food_list_missing'] as const)('a trial read without its %s never draws the falling pair', async (part) => {
+      mockReadSignalCache.mockResolvedValue({ findings: [trialPair('fewer_during_trial')] });
+      mockLoadDietTrialFacts.mockResolvedValue({ ...eating(), unreadParts: [part] });
       await expect(loadSignalScreen('pet-1', 'trial_response')).rejects.toThrow(/not answered/);
     });
 

@@ -86,3 +86,17 @@ describe('useDaySummary — a log saved from the sheet over the summary', () => 
     expect(mockedTimeline).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('useDaySummary — a trial read in part (CUL-3554)', () => {
+  it('hands the summary the gap, so its strip prints no zero', async () => {
+    mockedTimeline.mockResolvedValue([justLogged('ev-1')]);
+    const { loadTrialPredicateFacts } = jest.requireMock('../lib/dietTrialFacts');
+    loadTrialPredicateFacts.mockResolvedValue({
+      trial: { id: 't1', status: 'active', startedAt: new Date(Date.now() - 5 * 86_400_000).toISOString(), endedAt: null, targetDurationDays: 56, foodLabel: 'Rabbit' },
+      stoppedForRefusal: false, facts: null, unreadParts: ['meals'],
+    });
+    const { result } = renderHook(() => useDaySummary());
+    await waitFor(() => expect(result.current.model?.trialStrip?.fact).toContain('couldn’t check which meals were the trial food'));
+    loadTrialPredicateFacts.mockResolvedValue(null);
+  });
+});
