@@ -63,6 +63,7 @@ it('the ask names both features, who gets it, and every kind of thing the two fu
     expect(words).not.toMatch(/food and medicine names|trial's name/i);
     expect(words).toMatch(/diet trial's dates, and the dates of vet visits/);
   }
+  expect(copy.sent[0].body).not.toMatch(/\bfoods?\b|medicine names?/i);
   expect(policy).toContain('its words, with any food or medicine name taken out;');
   // Ask still sends them, so the line that covers both features keeps them.
   expect(recordReadingSettingsBody('Nyx')).toContain('food and medicine names');

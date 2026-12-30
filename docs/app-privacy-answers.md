@@ -196,7 +196,7 @@ Both need the `ai_boundary` yes **and** the `record_reading` yes under today's w
 | `<warning>`: the live warnings' words, with any food or medicine they name replaced by plain words (second look only) | "when a warning about your pet is showing, its words, with any food or medicine name taken out" |
 | `<draft>`, `<broken_rules>`, `<lines>` | "the AI's own draft" |
 
-**No food, medicine or trial protein is named in either request since CUL-3445 (2026-12-29).** The stored summary still keys each dose it counts by its medicine's name, in lower case, and goes back to the owner's own phone with it. Policy §3 and the consent wording say so too since CUL-3529 (2026-12-30).
+**No food, medicine or trial protein is named in either request since CUL-3445 (2026-12-29).** The stored summary still keys each dose it counts by its medicine's name, in lower case, and goes back to the owner's own phone with it. Policy §3's summary list and the consent sheet's summary paragraph no longer list them since CUL-3529 (2026-12-30); the Settings line still does, for Ask.
 
 Never in it: a food's, medicine's or protein's name, a photo, a Noticed answer (`check_in` is excluded in the query), a note on a meal, dose, weigh-in or visit, an id, the owner's name or email, a clinic or vet's name.
 
