@@ -170,9 +170,8 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   // CUL-3554: the last trial read per pet is the previous owner's record resting in memory.
   it('empties the trial warnings synchronously', () => {
     const memory = jest.requireActual('./trialWarningMemory') as typeof import('./trialWarningMemory');
-    const { currentSignOutEpoch } = jest.requireActual('./signOutEpoch') as typeof import('./signOutEpoch');
     const input = { trial: { id: 't1' }, petName: 'Mochi', nowMs: 0, intakeDeclineHeadline: 'Mochi has eaten less than usual today.' } as never;
-    memory.rememberTrialWarnings('p1', input, currentSignOutEpoch());
+    memory.rememberTrialWarnings('p1', input, memory.beginTrialRead());
     const later = { trial: { id: 't1' }, petName: 'Mochi', nowMs: 0, intakeDeclineUnknown: true } as never;
     expect(memory.withKnownTrialWarnings('p1', later).intakeDeclineHeadline).toBeTruthy();
     const done = wipeLocalSession({ clips: { kind: 'purge' } });

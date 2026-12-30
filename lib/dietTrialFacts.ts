@@ -72,8 +72,7 @@ import {
   TRIAL_RESPONSE_COUNTS_DEFAULTS,
   type TrialResponseCounts,
 } from './trialResponseCounts';
-import { forgetTrialWarnings, rememberTrialWarnings } from './trialWarningMemory';
-import { currentSignOutEpoch } from './signOutEpoch';
+import { beginTrialRead, rememberTrialWarnings } from './trialWarningMemory';
 import { antigenPausedNote, loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { offendingFoodLabel } from './trialExposuresScreen';
 import { trialTargetProtein } from './trialProtein';
@@ -471,7 +470,7 @@ export async function loadDietTrialFacts(args: {
   rethrowUnreadable?: boolean;
 }): Promise<TrialCardInput> {
   const { pet } = args;
-  const epoch = currentSignOutEpoch();
+  const began = beginTrialRead();
   const nowMs = args.nowMs ?? Date.now();
 
   const base: TrialCardInput = {
@@ -492,10 +491,7 @@ export async function loadDietTrialFacts(args: {
     if (args.rethrowUnreadable) throw e;
     return base;
   }
-  if (!core) {
-    forgetTrialWarnings(pet.id);
-    return base;
-  }
+  if (!core) return base;
   const { trial, facts } = core;
 
   // THE TWO INDEPENDENT LANES RUN AFTER THE TRIAL IS KNOWN TO EXIST, not beside
@@ -691,7 +687,7 @@ export async function loadDietTrialFacts(args: {
   };
   // Noted for every caller, so a refusal the phone read behind one screen is known to the next.
   // The input itself is returned as read: a screen that keeps warnings asks for them.
-  rememberTrialWarnings(pet.id, input, epoch);
+  rememberTrialWarnings(pet.id, input, began);
   return input;
 }
 

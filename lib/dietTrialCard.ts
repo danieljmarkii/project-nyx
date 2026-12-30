@@ -369,9 +369,9 @@ export interface TrialCardInput {
   /** CUL-3554: the parts of the trial's record this phone does not have. Absent when every read
    *  answered. Asked through `trialEatingUnknown` / `trialReadGap`, never read by a screen. */
   unreadParts?: readonly TrialUnreadPart[];
-  /** A refusal or decline held from an earlier read (`keepTrialWarnings`), so the screen can
-   *  say it was. Present only when true. */
-  warningFromEarlier?: true;
+  /** Which warnings were held from an earlier read (`keepTrialWarnings`). Absent with none. Asked
+   *  through `shownWarningIsEarlier`: one held under a warning read today is not on screen. */
+  keptWarnings?: readonly ('decline' | 'refusal')[];
   /**
    * EVERY live intake-decline flag the device holds, in the detector's order, each
    * with its own sentence — where `intakeDeclineHeadline` is the first one's sentence
@@ -1026,6 +1026,12 @@ const UNREAD_WORDS: ReadonlyArray<[TrialUnreadPart, string]> = [
   ['ingredients', 'the trial food’s ingredients'],
 ];
 
+/** Whether the eating warning on screen is one held from an earlier read. A decline outranks a
+ *  refusal, so one read today is today's, whatever is held beneath it. */
+export function shownWarningIsEarlier(input: TrialCardInput): boolean {
+  return (input.keptWarnings ?? []).includes(input.intakeDeclineHeadline ? 'decline' : 'refusal');
+}
+
 /** The gap in full, for a screen with room (the trial's own, the Signal's), or null with none. */
 export function trialGapLine(input: TrialCardInput): string | null {
   if (!input.trial || !trialReadGap(input)) return null;
@@ -1041,7 +1047,7 @@ export function trialGapLine(input: TrialCardInput): string | null {
   if (parts.includes('food_list_missing')) {
     lines.push(`The food list for ${petName}’s trial isn’t on this phone yet, so I can’t tell which meals were the trial food.`);
   }
-  if (input.warningFromEarlier) {
+  if (shownWarningIsEarlier(input)) {
     lines.push(`What this says about ${petName}’s eating is from the last time I could.`);
   } else if (trialEatingUnknown(input) && !isAnimalNotEating(input)) {
     lines.push(`If ${petName} has been leaving the trial food, it may not show here, so tell your vet.`);
@@ -1067,32 +1073,33 @@ function refusalRank(input: TrialCardInput): number {
 }
 
 /**
- * `next`, with the warnings an earlier read of the SAME trial found and this one could not check
+ * `next`, with the warnings an earlier read of this PET found and this one could not check
  * (CUL-3554). A part that answered replaces its own warning, with nothing or otherwise. Only
- * warnings come back, never a ratio or an all-matched line. The refusal's fields move as one
- * group: its counts are a ratio over one population.
+ * warnings come back, never a ratio, an all-matched line or a vomiting count (an old count would
+ * read as today's). A decline is about the pet, so it outlives a change of trial; the refusal and
+ * the trial food's note are one trial's. The refusal's fields move as one group: its counts are a
+ * ratio over one population.
  */
 export function keepTrialWarnings<T extends TrialCardInput>(earlier: TrialCardInput | null, next: T): T {
-  if (!earlier?.trial || !next.trial || earlier.trial.id !== next.trial.id || !trialReadGap(next)) return next;
+  if (!earlier || !next.trial || !trialReadGap(next)) return next;
   const out: T = { ...next };
-  const unread = next.unreadParts ?? [];
+  const sameTrial = earlier.trial?.id === next.trial.id;
+  const kept: ('decline' | 'refusal')[] = [];
   if (next.intakeDeclineUnknown && !next.intakeDeclineHeadline && earlier.intakeDeclineHeadline) {
     out.intakeDeclineHeadline = earlier.intakeDeclineHeadline;
     out.intakeDeclineFacts = earlier.intakeDeclineFacts;
-    out.warningFromEarlier = true;
+    kept.push('decline');
   }
-  if (eatingPartUnread(next) && refusalRank(earlier) > refusalRank(next)) {
+  if (sameTrial && eatingPartUnread(next) && refusalRank(earlier) > refusalRank(next)) {
     out.trialDietRefusal = earlier.trialDietRefusal;
     out.rangeRefusal = earlier.rangeRefusal;
     out.rangeRefusalSpansEpisodes = earlier.rangeRefusalSpansEpisodes;
     out.recentFinishedFeedings = earlier.recentFinishedFeedings;
     out.recentRatedFeedings = earlier.recentRatedFeedings;
-    out.warningFromEarlier = true;
+    kept.push('refusal');
   }
-  // Episodes already counted stay counted: the earlier number is a floor for today's. The strip
-  // never compares it (`resolveTrialStrip`).
-  if (unread.includes('vomiting') && !next.trialResponse) out.trialResponse = earlier.trialResponse;
-  if (unread.includes('ingredients') && !next.standingNote) out.standingNote = earlier.standingNote;
+  if (kept.length > 0) out.keptWarnings = kept;
+  if (sameTrial && next.unreadParts?.includes('ingredients') && !next.standingNote) out.standingNote = earlier.standingNote;
   return out;
 }
 
@@ -3579,12 +3586,11 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
     // `trialResponseStandingLine`.
     // CUL-1972 / CUL-3554 — where nobody knows if the pet is eating, a raw count that fell keeps
     // the COUNT and loses the comparison: 9 in 10 days against 10 in 49 is a rise in rate that
-    // the raw counts call a fall. A count held from an earlier read is never compared either.
+    // the raw counts call a fall.
     trialResponseLine:
       !input.trialResponse || animalNotEating
         ? null
-        : (trialEatingUnknown(input) || input.unreadParts?.includes('vomiting')) &&
-            vomitLineMayReassure(input.trialResponse)
+        : trialEatingUnknown(input) && vomitLineMayReassure(input.trialResponse)
           ? trialResponseSoFarLine(input.trialResponse)
           : trialResponseStandingLine(input.trialResponse),
   };

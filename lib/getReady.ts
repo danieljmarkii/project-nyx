@@ -96,7 +96,8 @@ export interface WorthRaisingRow {
   recheck?: TrialRecheck;
   /**
    * The row is the last build's, kept because the read behind it did not answer this time
-   * (CUL-2952; `lib/worthRaisingCarry.ts`). Its `sourceLabel` says so. Never set by a build.
+   * (CUL-2952; `lib/worthRaisingCarry.ts`). Its `sourceLabel` says so. A build sets it only
+   * on a trial row whose warning is held from an earlier read (CUL-3554).
    */
   fromBefore?: boolean;
   /**

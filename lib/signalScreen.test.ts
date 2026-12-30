@@ -57,6 +57,7 @@ beforeEach(() => {
 /** The strip loader's trial-less answer — the card's state 0 (`loadDietTrialFacts`' `base`). */
 const trialLessFacts = { trial: null, nowMs: Date.now(), petName: 'Nyx', species: 'cat', petObjectPronoun: 'her', otherPetNames: [] };
 
+import { beginTrialRead, clearTrialWarnings, rememberTrialWarnings } from './trialWarningMemory';
 import {
   boutMembers,
   buildSignalScreenModel,
@@ -1692,6 +1693,22 @@ describe('CUL-1216 — the loader reads the not-eating register for the ROUTE’
       mockReadSignalCache.mockResolvedValue({ findings: [trialPair('fewer_during_trial')] });
       mockLoadDietTrialFacts.mockResolvedValue({ ...eating(), unreadParts: [part] });
       await expect(loadSignalScreen('pet-1', 'trial_response')).rejects.toThrow(/not answered/);
+    });
+
+    it('a rise is still drawn over a trial read in part, and the screen says what is missing', async () => {
+      mockReadSignalCache.mockResolvedValue({ findings: [trialPair('more_during_trial')] });
+      mockLoadDietTrialFacts.mockResolvedValue({ ...eating(), unreadParts: ['meals'] });
+      const load = await loadSignalScreen('pet-1', 'trial_response');
+      expect(load.status).toBe('ready');
+      if (load.status === 'ready') expect(load.model.why.join(' ')).toContain('I couldn’t read the meals for');
+    });
+
+    it('a refusal already read is known here too: the pair is set aside with its reason, not a failed read', async () => {
+      mockReadSignalCache.mockResolvedValue({ findings: [trialPair('fewer_during_trial')] });
+      rememberTrialWarnings('pet-1', refusing(), beginTrialRead());
+      mockLoadDietTrialFacts.mockResolvedValue({ ...eating(), unreadParts: ['meals'] });
+      expect((await loadSignalScreen('pet-1', 'trial_response')).status).toBe('withheld');
+      clearTrialWarnings();
     });
 
     it('a cold start before the pet list loads rejects the same way (the screen re-runs when pets arrive)', async () => {

@@ -42,12 +42,12 @@ jest.mock('./trialContaminant', () => ({
 import { getIntakeDecline } from './analytics';
 import { isAnimalNotEating, notEatingFact, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
-import { currentSignOutEpoch, notifySignedOut } from './signOutEpoch';
+import { notifySignedOut } from './signOutEpoch';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { buildTrialDoorRow } from './trialDoorRow';
 import { buildTrialScreenModel, type TrialScreenTrial } from './trialScreenModel';
-import { clearTrialWarnings, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
+import { beginTrialRead, clearTrialWarnings, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
 
 const NOW = new Date(2026, 6, 12, 20).getTime();
 const MEALS = 'FROM meals m';
@@ -164,7 +164,7 @@ describe('one part of a running trial could not be read', () => {
     expect(row?.alert?.join(' ')).toContain(ask);
     if (_n !== 'an empty food list') expect(screen.safety).toEqual(before.screen.safety);
     expect(screen.vomiting).toBeNull();
-    const kept = input.warningFromEarlier === true;
+    const kept = input.keptWarnings !== undefined;
     // The eating check is not where this refusal comes from, so today's read found it again.
     // So does the meal record, while every meal logged was refused.
     expect(kept).toBe(!['the eating check', 'an empty food list'].includes(_n));
@@ -242,13 +242,13 @@ describe('a food list with nothing usable on it (CUL-3553)', () => {
 });
 
 describe('a part that says nothing about eating', () => {
-  it('the vomiting count: the last one stays, uncompared, and the gap is said', async () => {
+  it('the vomiting count: the gap is said, and an old count never stands in for today’s', async () => {
     seed('all');
     await draw();
     mockDb.fails = [COUNTS];
     const { screen, input } = await draw();
     expect(notEatingFact(input)).toBe(false);
-    expect(screen.vomiting).toBe("Vomiting: 1 in the trial's 10 days.");
+    expect(screen.vomiting).toBeNull();
     expect(screen.gap).toBe('I couldn’t read the vomiting for Mochi’s trial just now.');
   });
 
@@ -291,16 +291,13 @@ describe('a trial that is not running', () => {
     expect(screen.gap).toBeNull();
   });
 
-  it('no trial: nothing to say, and nothing kept', async () => {
+  it('no trial: nothing to say', async () => {
     seed('refused');
-    const known = (await draw()).input;
+    await draw();
     mockDb.trial = null;
     const none = await loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, nowMs: NOW });
-    expect(none).toMatchObject({ trial: null });
-    seed('all');
-    mockDb.fails = [MEALS];
-    expect(known.trialDietRefusal).not.toBeNull();
-    expect((await draw()).screen.safety).toBeNull();
+    expect(withKnownTrialWarnings('pet-1', none)).toEqual(none);
+    expect(none.trial).toBeNull();
   });
 });
 
@@ -320,13 +317,49 @@ describe('what is remembered', () => {
     await draw();
     expect(withKnownTrialWarnings('pet-2', await partial()).trialDietRefusal).toBeNull();
   });
+  const LOW = { status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] };
+
+  it('a decline is the pet’s: it stays when the trial is replaced', async () => {
+    seed('all');
+    (getIntakeDecline as jest.Mock).mockResolvedValue(LOW);
+    const before = await draw();
+    seed('all', { id: 't2' });
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+    const input = (await draw()).input;
+    expect(input.intakeDeclineHeadline).toBe(before.input.intakeDeclineHeadline);
+    expect(input.keptWarnings).toEqual(['decline']);
+  });
+
+  it('a decline read today is never called an earlier one, whatever is held beneath it', async () => {
+    seed('refused');
+    await draw();
+    (getIntakeDecline as jest.Mock).mockResolvedValue(LOW);
+    mockDb.fails = [MEALS];
+    const { input, screen } = await draw();
+    expect(input.keptWarnings).toEqual(['refusal']);
+    expect(screen.safety?.join(' ')).toContain('has eaten less than usual today');
+    expect(screen.gap).toBe('I couldn’t read the meals for Mochi’s trial just now.');
+  });
+
+  it('a read that began first and finished last does not replace a newer one', async () => {
+    seed('all');
+    const calm = (await draw('cat', false)).input;
+    seed('refused');
+    const refusing = (await draw('cat', false)).input;
+    clearTrialWarnings();
+    const [older, newer] = [beginTrialRead(), beginTrialRead()];
+    rememberTrialWarnings('pet-1', refusing, newer);
+    rememberTrialWarnings('pet-1', calm, older);
+    expect(withKnownTrialWarnings('pet-1', { ...calm, unreadParts: ['meals'] }).trialDietRefusal).not.toBeNull();
+  });
+
   it('goes at sign-out, and a read still running then adds nothing', async () => {
     seed('refused');
     const { input } = await draw();
-    const epoch = currentSignOutEpoch();
+    const began = beginTrialRead();
     notifySignedOut();
     clearTrialWarnings();
-    rememberTrialWarnings('pet-1', input, epoch);
+    rememberTrialWarnings('pet-1', input, began);
     expect(withKnownTrialWarnings('pet-1', await partial()).trialDietRefusal).toBeNull();
   });
 });

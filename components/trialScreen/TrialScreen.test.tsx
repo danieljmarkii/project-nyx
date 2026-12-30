@@ -384,12 +384,13 @@ describe('loading, unreadable, no trial, unknown pet (S9)', () => {
     expect(quiet.getByText(/^I couldn’t read the meals for Mochi’s trial just now\./)).toBeTruthy();
     quiet.unmount();
     mockTrial = {
-      input: { ...running(), intakeDeclineUnknown: true, warningFromEarlier: true, intakeDeclineHeadline: 'Mochi has eaten less than usual today.' },
+      input: { ...running(), intakeDeclineUnknown: true, keptWarnings: ['decline'], intakeDeclineHeadline: 'Mochi has eaten less than usual today.' },
       status: 'loaded', inputIsForPet: true,
     };
     const warned = await renderRoute();
     expect(warned.getAllByTestId('trial-gap')).toHaveLength(1);
     const ids = JSON.stringify(warned.toJSON());
+    expect(ids).toContain('"trial-safety"');
     expect(ids.indexOf('"trial-safety"')).toBeLessThan(ids.indexOf('"trial-gap"'));
   });
 

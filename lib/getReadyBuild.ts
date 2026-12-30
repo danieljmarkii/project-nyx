@@ -5,6 +5,8 @@ import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
+import { withKnownTrialWarnings } from './trialWarningMemory';
+import { READ_EARLIER } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
   loadDietTrialFacts,
@@ -12,7 +14,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { isAnimalNotEating, resolveTrialStrip, trialEatingUnknown, trialReadGap, trialResponseSoFarLine } from './dietTrialCard';
+import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine } from './dietTrialCard';
 import { readSignalCache } from './signal';
 import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
@@ -89,7 +91,7 @@ export async function buildForAppointment(
 
   // One clock for every read and the build, so the two trial reads bound the same window.
   const nowMs = Date.now();
-  const [signalRow, trialInput, recheckRead, petDeclines] = await Promise.all([
+  const [signalRow, trialRead, recheckRead, petDeclines] = await Promise.all([
     answeredWithin(
       readSignalCache(subjectId)
         // `row ? row.findings : null` — NOT `row?.findings ?? []`, and the difference is
@@ -141,6 +143,10 @@ export async function buildForAppointment(
     return { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };
   }
 
+  // CUL-3554: a refusal another screen already read stays on a page opened cold. Its row says it was
+  // read earlier (below), as a carried one does.
+  const trialInput = trialRead && pet ? withKnownTrialWarnings(pet.id, trialRead) : trialRead;
+
   // TS-8: the screen's model over the SAME input this page already read, for the same pet.
   // An unloadable trial is the screen's own `unreadable` state, which the recheck renders
   // nothing for, and the row falls back to the strip's, which is null too: no row.
@@ -190,7 +196,8 @@ export async function buildForAppointment(
   // CUL-2965: each with its floor; a decline only the trial input holds counts as met.
   // CUL-2982: with no pet too, so no decline reaches the page without its ask (species unknown
   // counts as not a dog: the floor).
-  const intakeDecline = visitDeclinesFor(petDeclines, trialInput, pet?.species ?? null, pet?.name ?? '');
+  // Today's read alone: a decline held from before is the trial row's to say, marked there.
+  const intakeDecline = visitDeclinesFor(petDeclines, trialRead, pet?.species ?? null, pet?.name ?? '');
   const maskedScreen =
     running && vomitMasking && counts
       ? { ...running, vomiting: maskedTrialSentence(vomitMasking, counts, running.vomiting, today) }
@@ -288,7 +295,17 @@ export async function buildForAppointment(
   // unread, so an empty list never passes for a quiet record.
   const signalUnavailable = raised.signalUnavailable || signalRow?.unreadable === true;
   const trialId = trialInput?.trial?.id;
-  const rows = trialId ? raised.rows.map((r) => (r.source === 'trial' ? { ...r, trialId, trialSafetyRead: !trialPartlyRead } : r)) : raised.rows;
+  const earlier = trialInput !== null && shownWarningIsEarlier(trialInput);
+  const rows = trialId
+    ? raised.rows.map((r) =>
+        r.source === 'trial'
+          ? {
+              ...r, trialId, trialSafetyRead: !trialPartlyRead,
+              ...(earlier && r.isSafety ? { fromBefore: true as const, sourceLabel: `${r.sourceLabel}${READ_EARLIER}` } : {}),
+            }
+          : r,
+      )
+    : raised.rows;
   return { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
 }
 
