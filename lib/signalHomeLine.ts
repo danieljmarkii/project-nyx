@@ -356,7 +356,7 @@ export function signalHomeLabel(line: SignalHomeLine): string {
 /**
  * A trial card's trial-so-far count, the first clause of the screen's `riseKeptSentence`
  * ("5 episodes of vomiting in the trial's 20 days"), verbatim. Null for any other finding.
- * Also what a RISING trial card keeps when its screen read does not answer (the third
+ * Also what a trial card that lost a number says on Home (CUL-3599), and what a RISING one keeps when its screen read does not answer (the third
  * adversarial pass on #1053): the masking rule keeps a rise even over an unreadable record,
  * so the accusing count is never the one a failed read drops (C-37). Never the engine's pair,
  * whose earlier window may be a masked zero.

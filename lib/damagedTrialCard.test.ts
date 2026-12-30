@@ -90,6 +90,13 @@ describe('one lost number', () => {
     expect(signalHomeLine(f, null)?.count).toBe(words);
   });
 
+  // The second look: a wrong number, not a lost one.
+  it('a card saved as a fall, its count lost and its earlier count a wrong 0, is still a fall', () => {
+    const f = fall({ pooledTrialCount: null, pooledBaselineCount: 0 });
+    expect(verdict(f)).toBe('set_aside');
+    expect(signalHomeLine(f, null)?.count).toBeNull();
+  });
+
   it('a card saved as a fall with more in a longer trial stays set aside', () => {
     expect(verdict(fall({ pooledTrialCount: 9, pooledBaselineCount: 3, trialDayNumber: null }))).toBe('set_aside');
   });

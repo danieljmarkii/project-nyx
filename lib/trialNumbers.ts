@@ -35,8 +35,11 @@ export interface TrialNumbers {
  */
 export function damagedTrialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' {
   const [trial, baseline] = [episodesOf(f.pooledTrialCount), episodesOf(f.pooledBaselineCount)];
-  if (savedAsRise(f) || (baseline === 0 && trial !== 0)) return 'rise';
-  return f.comparisonDirection === 'fewer_during_trial' || trial === 0 ? 'fall' : 'unknown';
+  const savedAsFall = f.comparisonDirection === 'fewer_during_trial';
+  // Nothing falls from none: under a saved fall whose own count was lost, that none is damage and proves nothing.
+  const overNone = baseline === 0 && (trial === null ? !savedAsFall : trial > 0);
+  if (savedAsRise(f) || overNone) return 'rise';
+  return savedAsFall || trial === 0 ? 'fall' : 'unknown';
 }
 
 /** True when a number the card compares by could not be read. */

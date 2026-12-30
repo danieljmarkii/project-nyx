@@ -391,8 +391,9 @@ export function keyMinus(key: string, days: number): string {
 /** What a finding's own sentence may do beside a masking span, and the window it counted. */
 export interface FindingMaskVerdict {
   /** `show`: untouched. `set_aside`: a zero or a fall in a window a span touches. `rise_kept`: a
-   *  trial pair that ROSE, or that lost what would say (CUL-3599), over a baseline zero a span touches, whose trial count must still reach
-   *  the reader (D2: a rise always shows) without the zero beside it. */
+   *  trial pair that ROSE over a baseline zero a span touches, whose trial count must still reach
+   *  the reader (D2: a rise always shows) without the zero beside it; or one that lost what would
+   *  say which way it went, over any earlier count (CUL-3599). */
   mode: 'show' | 'set_aside' | 'rise_kept';
   /** The days the finding's sentence counted, earliest to today: what the set-aside names. Where a
    *  damaged card's days cannot be placed, only the ones that can be: today, or the trial's own. */
@@ -505,7 +506,7 @@ export function findingWithheldByMask(
   return findingMaskVerdict(finding, m, todayKey, generatedOn).mode !== 'show';
 }
 
-/** A trial pair that ROSE over a masked baseline zero, said without the zero (D2): "6 episodes
+/** A trial pair that ROSE over a masked baseline zero, or that nobody can judge, said without the pair (D2): "6 episodes
  *  of vomiting in the trial's 30 days. The weeks before the trial aren't compared here." The
  *  Signal screen's set-aside state and Get ready's row both say it in these words. A number that
  *  cannot be read is left out, never the rise (CUL-3599). */
