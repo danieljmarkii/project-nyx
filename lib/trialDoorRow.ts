@@ -36,6 +36,7 @@
 import { resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
 import {
   TRIAL_SCREEN_HEADER,
+  trialDoorSafetyLines,
   trialEndPart,
   trialSafetyLines,
   trialScreenCard,
@@ -47,7 +48,7 @@ export interface TrialDoorRowModel {
   /** The strip's header while active ("Rabbit trial · day 23 of 56"); the card's kicker on
    *  an ended trial ("Diet trial · finished"). */
   title: string;
-  /** The screen's first two safety sentences (the fact, then the ask), verbatim, or null
+  /** The screen's leading safety sentence, then every one that asks, verbatim, or null
    *  when the screen shows none. */
   alert: string[] | null;
   /** DAY progress in [0, 1], or null where the row draws no bar. */
@@ -58,20 +59,14 @@ export interface TrialDoorRowModel {
   accessibilityLabel: string;
 }
 
-/** How many of the screen's safety sentences the row carries: both, the fact and the ask
- *  (PM, 2026-09-27). The registers write two; a third, were one ever added, stays on the
- *  screen. */
-const DOOR_ALERT_LINES = 2;
-
 /** Null when there is no trial to open (the start card stays), else the one row. */
 export function buildTrialDoorRow(input: TrialCardInput | null): TrialDoorRowModel | null {
   if (!input?.trial) return null;
   const card = trialScreenCard(input);
   if (card.state === 'no_trial') return null;
   const strip = resolveTrialStrip(input);
-  const safetyLines = trialSafetyLines(card);
-  const safety = safetyLines.length > 0;
-  const alert = safety ? safetyLines.slice(0, DOOR_ALERT_LINES) : null;
+  const safety = trialSafetyLines(card).length > 0;
+  const alert = safety ? trialDoorSafetyLines(card) : null;
 
   const title = strip?.header ?? card.kicker;
   const progressFraction = safety ? null : card.progressFraction;

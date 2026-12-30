@@ -4,9 +4,10 @@
 
 jest.mock('./supabase', () => ({ supabase: {} }));
 
-import { isAnimalNotEating, resolveTrialCard, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
+import { isAnimalNotEating, resolveTrialCard, resolveTrialStrip, type TrialCardInput, type TrialCardModel } from './dietTrialCard';
 import { buildTrialDoorRow, type TrialDoorRowModel } from './trialDoorRow';
-import { buildTrialScreenModel } from './trialScreenModel';
+import { buildTrialScreenModel, trialDoorSafetyLines } from './trialScreenModel';
+import { localDayIndex } from './utils';
 
 // Local noon on Jul 25, 2026: the trial started Jul 3, so today is day 23 of 56.
 const NOW = new Date(2026, 6, 25, 12, 0).getTime();
@@ -127,6 +128,37 @@ describe('the safety faces: the screen’s first sentence, no bar, no end date (
     expect(r.accessibilityLabel).toBe(
       'Diet trial · day 23 of 56. 4 feedings of the 5 trial-diet feedings you’ve rated were left unfinished, across 2 days. A diet Mochi isn’t eating can’t answer the question the trial was started for — and a cat that isn’t eating what’s put down needs a call today, whatever the trial is doing. Culprit isn’t reading these days as a clean run while this is going on. Royal Canin Rabbit. Open the diet trial.',
     );
+  });
+
+  // CUL-3552: a run of refusals leads with a second fact, which pushed the ask off the row.
+  it.each([
+    ['cat', 'a cat that isn’t eating what’s put down needs a call today'],
+    ['other', 'a pet that isn’t eating what’s put down needs a call today'],
+    ['dog', 'it’s worth a call to your vet'],
+  ] as const)('a run of refusals on a %s keeps the ask, under the fact that leads', (species, ask) => {
+    const start = new Date(2026, 6, 16, 8, 0);
+    const i = input({
+      species,
+      trialDietRefusal: { refusedFeedings: 10, ratedFeedings: 10, days: 10, population: 'trial_diet', run: { feedings: 10, startedAt: start.toISOString(), startDayIndex: localDayIndex(start.getTime()) } },
+    });
+    const all = screenFor(i).safety!;
+    // The premise: the screen says three things, and the ask is the third.
+    expect(all).toHaveLength(3);
+    expect(all[0]).toMatch(/^The last 10 trial-diet feedings you rated/);
+    expect(all[2]).toContain(ask);
+    const r = row(i);
+    expect(r.alert).toEqual([all[0], all[2]]);
+    expect(r.accessibilityLabel).toContain(ask);
+  });
+
+  it('every line that asks is kept, one whose ask is left out included; with none, the last line is', () => {
+    const lines = (...asks: Array<'call' | 'asks' | null | undefined>) =>
+      trialDoorSafetyLines({ lines: asks.map((ask, n) => ({ role: 'flag', text: `L${n}`, ask })) } as unknown as TrialCardModel);
+    expect(lines(null, null, undefined)).toEqual(['L0', 'L2']);
+    expect(lines(null, 'asks', 'call')).toEqual(['L0', 'L1', 'L2']);
+    expect(lines(null, null, null)).toEqual(['L0', 'L2']);
+    expect(lines(null)).toEqual(['L0']);
+    expect(lines()).toEqual([]);
   });
 
   it('an intake decline', () => {

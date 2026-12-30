@@ -54,6 +54,7 @@ import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
 import { BLIND_SPOT_QUALIFIER, loudestAsk, resolveTrialStrip, type TrialCardInput, type TrialCardLine } from './dietTrialCard';
 import { loadTrialAllowedSet, type TrialAllowedSet } from './trialAllowedSet';
 import type { TrialResponseCounts } from './trialResponseCounts';
+import { placeSafetyRows, type WorthRaisingRow } from './getReady';
 import { doseTotalLine, rundownToPlainText, type Rundown, type RundownTile } from './rundown';
 import { localDayIndex } from './utils';
 import {
@@ -901,7 +902,7 @@ describe('Copy as text says everything the recheck draws (CUL-2950)', () => {
 
 // CUL-3515: the ask that places the row is a field, so it is held to the words it stands beside.
 describe('the trial row’s ask matches the words it carries', () => {
-  const SPECIES = ['cat', 'dog', 'other'] as const;
+  const SPECIES = ['cat', 'dog', 'other', undefined] as const;
   const CALLS = /needs a call today/;
 
   it.each(SPECIES)('%s: a refusal, now and past, and a decline', async (species) => {
@@ -929,12 +930,28 @@ describe('the trial row’s ask matches the words it carries', () => {
     }
   });
 
-  it('a cat calls, a dog does not, and a trial with no safety line asks nothing', async () => {
+  it('every species but a dog calls, and a trial with no safety line asks nothing', async () => {
     const l = await load(REFUSING);
-    expect(recheckFor(l, { ...l.input, species: 'cat' }).recheck!.ask).toBe('call');
+    for (const species of ['cat', 'other', undefined] as const) {
+      expect([species, recheckFor(l, { ...l.input, species }).recheck!.ask]).toEqual([species, 'call']);
+    }
     expect(recheckFor(l, { ...l.input, species: 'dog' }).recheck!.ask).toBe('asks');
     const clean = await load(MOCHI_DAY_23);
     expect(recheckFor(clean, clean.input).recheck!.ask).toBeNull();
+  });
+
+  // CUL-3546: the order Get ready draws, from the card's own ask, over a card that only books a visit.
+  it.each([['cat', true], ['other', true], [undefined, true], ['dog', false]] as const)('%s: a refusal leads a card that books: %s', async (species, leads) => {
+    const l = await load(REFUSING);
+    const books = {
+      id: 'books', text: 'BOOKS', detail: null, source: 'signal', sourceLabel: 'from the Signal', isSafety: true,
+      finding: { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, countArm: true, persistenceArm: true, tier: 'soon', windowDays: 7 },
+    } as unknown as WorthRaisingRow;
+    const trial = {
+      id: 'trial', text: 'TRIAL', detail: null, source: 'trial', sourceLabel: 'from the trial', isSafety: true,
+      recheck: recheckFor(l, { ...l.input, species }).recheck!,
+    } as WorthRaisingRow;
+    expect(placeSafetyRows([books, trial], l.nowMs).map((r) => r.text)).toEqual(leads ? ['TRIAL', 'BOOKS'] : ['BOOKS', 'TRIAL']);
   });
 
   it('a safety line whose ask is left out counts as a call; one that states a fact does not raise a softer line', () => {

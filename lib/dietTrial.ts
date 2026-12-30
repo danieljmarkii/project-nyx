@@ -4563,7 +4563,9 @@ export function trialViabilityHeadline(refusal: TrialDietRefusal): string {
  * canonical fixture (a cat 12 days into refusing its hydrolysate) is many times
  * past that window, so "soon" was the quieter word on the more urgent case. For a
  * safety lane the safe error direction is toward firing, and toward the sooner
- * word. The dog register does not borrow the feline clock.
+ * word. The dog register does not borrow the feline clock. EVERY OTHER PET DOES
+ * (CUL-3546): the eating floor covers any species but a dog, an unknown one
+ * included (`trialDeclineVet`), so only a dog gets the softer ask.
  *
  * WHAT IT MAY NOT SAY, and the trap the design-locked mock walked into: "a cat
  * eating this little". The record here is about the TRIAL DIET going unfinished —
@@ -4605,9 +4607,9 @@ export function trialViabilityNote(
   population: TrialRefusalPopulation = 'trial_diet',
 ): string {
   const call =
-    species === 'cat'
-      ? `a cat that isn’t eating what’s put down needs a call today`
-      : `it’s worth a call to your vet`;
+    species === 'dog'
+      ? `it’s worth a call to your vet`
+      : `a ${species === 'cat' ? 'cat' : 'pet'} that isn’t eating what’s put down needs a call today`;
   // THE WIDE POPULATION MAY NOT NAME THE DIET, AND MUST SAY WHY IT CAN'T. The
   // escalation is identical — the pet is not eating what is put down, which is the
   // clinical fact and is fully on the record either way — but the ATTRIBUTION is

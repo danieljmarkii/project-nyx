@@ -3107,6 +3107,16 @@ describe('state 10 — the trial-diet refusal register', () => {
       .toContain('it’s worth a call to your vet');
   });
 
+  // CUL-3546: the eating floor covers any species but a dog, so only the noun differs from a cat's.
+  it.each([['other', 'other' as const], ['unknown', undefined]])('a pet of %s species gets the call, never the dog’s words', (_name, species) => {
+    expect(textOf(resolveTrialCard(refusing({ species, petName: 'Pip' })), 'flag')[1]).toBe(
+      'A diet Pip isn’t eating can’t answer the question the trial was started for ' +
+      '— and a pet that isn’t eating what’s put down needs a call today, whatever the ' +
+      'trial is doing. Culprit isn’t reading these days as a clean run while this is ' +
+      'going on.',
+    );
+  });
+
   // NOR MAY IT SAY "won't eat". That is a VOLITIONAL frame — it locates the cause
   // in the animal's choice, one short step from "picky" on the lane whose first
   // rule is that it never softens toward preference. "Isn't eating" reports the
@@ -3992,6 +4002,17 @@ describe('R2 · CUL-54(a) — stale refusals speak in the dated past tense', () 
       'If Rex still isn’t eating it, it’s worth a call to your vet. Rating the next few meals ' +
         'tells Culprit. Culprit isn’t reading this trial as a clean run.',
     );
+  });
+
+  it.each([['other', 'other' as const], ['unknown', undefined]])('a pet of %s species gets the call, as "a pet" (CUL-3546)', (_name, species) => {
+    const note = (population: 'trial_diet' | 'meal_record') =>
+      textOf(resolveTrialCard(stale({ species, petName: 'Pip' }, STALE_HISTORY, population)), 'flag')[1];
+    expect(note('trial_diet')).toBe(
+      'If Pip still isn’t eating it, a pet that isn’t eating needs a call today, whatever the ' +
+        'trial is doing. Rating the next few meals tells Culprit. Culprit isn’t reading this trial ' +
+        'as a clean run.',
+    );
+    expect(note('meal_record')).toContain('If Pip still isn’t eating, a pet that isn’t eating needs a call today');
   });
 
   it('names no diet under the meal record', () => {
