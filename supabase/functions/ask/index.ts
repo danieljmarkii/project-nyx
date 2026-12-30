@@ -124,7 +124,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { illnessContextFrom, vetCallIn } from './illness.ts'
+import { dangerIn, illnessContextFrom, vetCallIn } from './illness.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
@@ -619,10 +619,16 @@ function finalizeAnswer(
     // included (§7.2 — safety leads, never dropped; the A4 adversarial #6 fix).
     // A reply that was cut off was a failed one, so the owner is told to try again, not that the
     // record can't answer it.
-    const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : 'unsupported', petName)
-    // CUL-3510: the illness goes and the reply's own vet call stays, in the app's words.
-    const call = !verdict.ok && verdict.reason === 'diagnosis' ? vetCallIn([headlineOut, detailOut]) : null
-    return withWarningsInHand(call ? { ...refusal, headline: call, detail: `${refusal.headline} ${refusal.detail}` } : refusal, opened, ctx, wordsUnread)
+    // CUL-3510: an illness is the vet's to name, so outside general mode the reply says so. Every refused reply keeps the vet
+    // call it made, in the app's words, and a stated danger ("lilies are toxic to cats") stays.
+    const named = !verdict.ok && verdict.reason === 'diagnosis'
+    const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : named ? 'clinical_judgment' : 'unsupported', petName)
+    const call = vetCallIn([headlineOut, detailOut])
+    const danger = named && isGeneral ? dangerIn([headlineOut, detailOut]).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
+    const said = call || danger.length > 0
+      ? { ...refusal, headline: call ?? danger[0], detail: [...(call ? danger : danger.slice(1)), refusal.headline, refusal.detail].join(' ') }
+      : refusal
+    return withWarningsInHand(said, opened, ctx, wordsUnread)
   }
 
   // After the gate, so the screens read the whole reply (CUL-3511).
