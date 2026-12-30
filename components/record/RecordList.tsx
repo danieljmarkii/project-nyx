@@ -431,10 +431,18 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
   // A list that is waiting, or failed, keeps its place on the page: only the entries wait.
   const waiting = listFailed ? <EntriesFailed onRetry={retry} /> : <EntriesWaiting />;
   if (list === null && !onePage) {
-    return listFailed ? <StateScroll>{waiting}</StateScroll> : <View style={styles.list}>{waiting}</View>;
+    return (
+      <>
+        <BehindLines lines={page.short} />
+        {listFailed ? <StateScroll>{waiting}</StateScroll> : <View style={styles.list}>{waiting}</View>}
+      </>
+    );
   }
   const start = facts.firsts.record;
   return (
+    <>
+    {/* Over the entries and not among them: a list opened on an older day has no head to say it in. */}
+    {onePage ? null : <BehindLines lines={page.short} />}
     <SpineSettingContext.Provider value={onePage ? 'stacked' : 'open'}>
       <RunRevealContext.Provider value={reveal.request}>
         <SectionList<RecordSection, ListSection>
@@ -474,7 +482,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
             onePage || list?.atNewest ? (
               <>
                 {top}
-                <BehindLines lines={page.short} />
+                {onePage ? <BehindLines lines={page.short} /> : null}
                 {asking && view.found === undefined ? null : view.found === undefined ? (
                   <>
                     {view.kind === 'all' && !onePage ? <SummaryBelow petId={data.petId} /> : null}
@@ -525,6 +533,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
         />
       </RunRevealContext.Provider>
     </SpineSettingContext.Provider>
+    </>
   );
 }
 

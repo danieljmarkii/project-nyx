@@ -539,8 +539,7 @@ export function useRecordPage(pet: Pet): RecordPage {
   }, [reload]);
 
   // Everything drawn is told at once, the chart's caption included. Reads go on over the page as it is.
-  const short = useBehindWarnings(petId, page?.data.facts.population ?? null);
-  const behindWarning = short.length > 0;
+  const { behind: behindWarning, lines: short } = useBehindWarnings(petId, page?.data.facts.population ?? null);
   const read = page?.data ?? null;
   const on = page?.view ?? null;
   const drawn = useMemo(() => (read !== null && behindWarning ? { ...read, views: read.views.map(marked) } : read), [read, behindWarning]);

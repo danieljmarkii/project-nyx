@@ -10,6 +10,7 @@ import { router } from 'expo-router';
 import { theme } from '../../constants/theme';
 import { formatCount } from '../../lib/historyDays';
 import { timingBandLabel, timingNoneTimeableLine, timingSampleLine, timingUntimedLine, type TimingPanelModel } from '../../lib/patternsTiming';
+import { hereWords, type RecordView } from '../../lib/recordViews';
 import { trialPhenotypeRefusalLine } from '../../lib/patternsTrial';
 import { TimingDistribution } from '../dashboard/TimingDistribution';
 import { ThemedText } from '../ui/ThemedText';
@@ -17,7 +18,7 @@ import { CardNote, RecordCard } from './RecordCard';
 import { EPISODES_NOTE, TIME_SINCE_FOOD, spoken } from './cardWords';
 
 /** `entries` is how many vomits the view counts: the lane counts episodes, and says so. */
-export function TimeSinceFoodCard({ model, petName, entries }: { model: TimingPanelModel; petName: string; entries: number }) {
+export function TimeSinceFoodCard({ model, view, petName, entries }: { model: TimingPanelModel; view: RecordView; petName: string; entries: number }) {
   const some = model.eligibleCount > 0;
   const bands = some ? model.bandRows.map((b) => ({ band: b.band, name: timingBandLabel(b.band, model.config), count: b.count })) : [];
   const notes = [
@@ -25,7 +26,7 @@ export function TimeSinceFoodCard({ model, petName, entries }: { model: TimingPa
     trialPhenotypeRefusalLine(model, model.config),
     some ? timingUntimedLine(model) : null,
     entries > model.totalCount ? EPISODES_NOTE : null,
-  ].filter((n) => n !== null);
+  ].filter((n) => n !== null).map((n) => hereWords(view, n));
   return (
     <RecordCard
       title={TIME_SINCE_FOOD}

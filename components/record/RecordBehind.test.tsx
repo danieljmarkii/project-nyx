@@ -103,9 +103,7 @@ function said(): string[] {
   return out;
 }
 const DENIES = /\b(no|none|nothing)\b[^.,]*\blogged\b|when you log one|every one logged|first log\b|not weighed|starts here/i;
-// The timing card lists why a vomit could not be timed ("... or with no meal logged in the day before"):
-// a reason that may hold, about vomits that are here.
-const denials = () => said().filter((s) => DENIES.test(s) && !s.includes('could be timed against a meal'));
+const denials = () => said().filter((s) => DENIES.test(s));
 
 const settle = () => act(async () => {
   for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0));
@@ -181,6 +179,25 @@ it('goes by itself once they arrive, and the page is then the one a phone holdin
   expect(screen.queryByTestId('record-warning')).toBeNull();
   expect(after).toEqual(said());
   expect(denials().length).toBeGreaterThan(0);
+});
+
+it('stands over a list opened on an older day, and keeps its words while the record is read again', async () => {
+  others();
+  coughs(2);
+  await open();
+  act(() => useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'all' }, window: { kind: 'all' }, landOn: shiftDay(TODAY, -60) }));
+  await settle();
+  await settle();
+  expect(screen.queryByTestId(`record-day-${TODAY}`)).toBeNull();
+  expect(screen.getByTestId('record-short')).toHaveTextContent(LINE);
+  expect(denials()).toEqual([]);
+  const seen = new Set<string>();
+  act(() => useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })));
+  for (let i = 0; i < 60; i++) {
+    await act(async () => void (await new Promise((r) => setTimeout(r, 2))));
+    seen.add(screen.queryByTestId('record-short') === null ? 'gone' : said().filter((s) => s.startsWith('The warning above')).join());
+  }
+  expect([...seen]).toEqual([LINE]);
 });
 
 it('a weight warning over a profile weight and no weigh-in here', async () => {
