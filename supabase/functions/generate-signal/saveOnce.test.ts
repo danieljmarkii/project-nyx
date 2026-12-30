@@ -1,0 +1,167 @@
+// CUL-3500: the handler itself, end to end over a fake server (Auth, the reads, the save, the model).
+// What it proves: a dropped build writes and logs nothing, builds once more and only once, never
+// counts or phrases that second build, and never answers a phone with a success it did not earn.
+// The save's own ordering is Postgres's: scripts/probes/ai-signals-one-row-138/overlap.sh runs
+// this same handler against the real function.
+
+import { assert, assertEquals, assertNotEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts'
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { handler, saveSignal, type SignalRow } from './index.ts'
+
+const PET = '1a1a1a1a-0000-4000-8000-000000000001'
+const UID = '0a0a0a0a-0000-4000-8000-000000000001'
+const USER_JWT = 'Bearer the-owners-token'
+
+type Row = Record<string, unknown>
+interface Server {
+  /** The save's answers, in order; the last repeats. */
+  saves: unknown[]
+  saveError?: boolean
+  tables: Record<string, Row[]>
+  /** Runs as each save arrives, before its answer: what lands while the build was out. */
+  onSave?: (n: number) => void
+  saved: { body: Row; auth: string | null }[]
+  counted: number
+  logged: Row[]
+  model: number
+  consentReads: number
+  writes: string[]
+}
+
+const redFlag = (): Row => ({
+  event_id: 'e1', incident_type: 'vomit', status: 'completed', blood_present: 'fresh_red', stool_blood_present: null,
+  foreign_material_present: null, contents: null, bile_present: null, recommendation: null, tier: null, engine_flags: null,
+  updated_at: new Date().toISOString(), call_said_at: null, events: { occurred_at: new Date(Date.now() - 3_600_000).toISOString() },
+})
+
+const server = (over: Partial<Server> = {}): Server => ({
+  saves: ['saved'],
+  tables: {
+    pets: [{ id: PET, name: 'Nyx', species: 'cat', user_id: UID }],
+    ai_consent: [{ user_id: UID, scope: 'ai_boundary', granted: true }],
+    event_ai_analysis: [redFlag()],
+  },
+  saved: [], counted: 0, logged: [], model: 0, consentReads: 0, writes: [], ...over,
+})
+
+async function call(s: Server, body: Row = {}): Promise<{ status: number; body: Row }> {
+  const realFetch = globalThis.fetch
+  const realGet = Deno.env.get
+  Deno.env.get = (k: string) => (k === 'SUPABASE_URL' ? 'https://fake.test' : `${k}-value`)
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input as RequestInfo, init)
+    const url = new URL(req.url)
+    if (url.host === 'api.anthropic.com') { s.model++; return Response.json({}, { status: 400 }) }
+    if (url.pathname === '/auth/v1/user') return Response.json({ id: UID, aud: 'authenticated' })
+    const at = url.pathname.replace('/rest/v1/', '')
+    if (at === 'rpc/record_ai_usage') { s.counted++; return Response.json([{ day_count: 1, month_count: 1 }]) }
+    if (at === 'rpc/save_ai_signal') {
+      s.saved.push({ body: await req.json(), auth: req.headers.get('authorization') })
+      const n = s.saved.length
+      s.onSave?.(n)
+      if (s.saveError) return Response.json({ code: '42501', message: 'save_ai_signal: no such pet' }, { status: 403 })
+      return Response.json(s.saves[Math.min(n, s.saves.length) - 1])
+    }
+    if (req.method !== 'GET') {
+      s.writes.push(`${req.method} ${at}`)
+      if (at === 'signal_shown_log') s.logged.push(...(await req.json()))
+      return new Response(null, { status: 201 })
+    }
+    if (at === 'ai_consent') s.consentReads++
+    const rows = s.tables[at] ?? []
+    return Response.json(rows, { headers: { 'content-range': rows.length ? `0-${rows.length - 1}/${rows.length}` : '*/0' } })
+  }
+  try {
+    const res = await handler(new Request('https://fn.test', { method: 'POST', headers: { Authorization: USER_JWT }, body: JSON.stringify({ petId: PET, ...body }) }))
+    return { status: res.status, body: await res.json() }
+  } finally {
+    globalThis.fetch = realFetch
+    Deno.env.get = realGet
+  }
+}
+
+const HOUR = 3_600_000
+const life = (b: Row) => Date.parse(b.p_expires_at as string) - Date.parse(b.p_generated_at as string)
+
+Deno.test('a saved build: one save by the owner\'s client, its own values, then its log', async () => {
+  const before = Date.now()
+  const s = server()
+  const r = await call(s)
+  assertEquals(r.status, 200)
+  assertEquals(s.saved.length, 1)
+  assertEquals(s.saved[0].auth, USER_JWT, 'the save runs as the owner, never the service role')
+  const b = s.saved[0].body
+  assertEquals(b.p_pet_id, PET)
+  assert(Date.parse(b.p_generated_at as string) >= before)
+  assertEquals([b.p_signal_text, b.p_is_building, b.p_findings, b.p_coverage, b.p_summary], [r.body.signal_text, r.body.is_building, r.body.findings, r.body.coverage, r.body.summary])
+  assertEquals(b.p_engine_flags, [])
+  assertEquals((b.p_engine_fingerprint as string).length, 64)
+  assertEquals(b.p_expires_at, null, 'nothing shortens it: the column\'s 24 hours')
+  // Non-vacuity: the fixture holds a warning, and the log says what was shown.
+  assertEquals((b.p_findings as { finding: { type: string } }[])[0].finding.type, 'incident_red_flag')
+  assertEquals(s.logged.map((l) => [l.finding_type, l.generated_at]), [['incident_red_flag', b.p_generated_at]])
+  assertEquals(s.writes, ['POST signal_shown_log'], 'no direct write to ai_signals is left')
+  assertEquals(s.counted, 1)
+})
+
+Deno.test('an incomplete read still saves the one hour expiry', async () => {
+  const s = server()
+  await call(s, { unsentRows: true })
+  assertEquals(life(s.saved[0].body), HOUR)
+})
+
+Deno.test('a dropped build writes nothing and builds once more, over everything that landed since', async () => {
+  const s = server({ saves: ['newer_kept', 'saved'] })
+  s.tables.event_ai_analysis = []
+  s.onSave = (n) => { if (n === 1) s.tables.event_ai_analysis = [redFlag()] }
+  const r = await call(s, { unsentRows: true })
+  assertEquals(r.status, 200)
+  assertEquals(s.saved.length, 2)
+  const [dropped, kept] = s.saved.map((x) => x.body)
+  assertEquals(dropped.p_findings, [])
+  assertEquals((kept.p_findings as unknown[]).length, 1, 'the second build read the record again')
+  assert(Date.parse(kept.p_generated_at as string) >= Date.parse(dropped.p_generated_at as string))
+  assertEquals(life(kept), HOUR, 'what the phone said it had not sent holds for the second build too')
+  assertEquals(r.body.findings, kept.p_findings, 'the answer is the saved build')
+  assertEquals(s.logged.map((l) => l.generated_at), [kept.p_generated_at], 'only the saved build is logged')
+})
+
+Deno.test('the second build is not counted, and its phrasing gate is shut', async () => {
+  // Every finding type is worded from its template today, so no model request can show the gate.
+  // The yes is read again only when the gate is open (CUL-2900), so the reads of it can.
+  const reads = async (saves: unknown[]) => {
+    const s = server({ saves })
+    await call(s)
+    return { counted: s.counted, consent: s.consentReads, model: s.model }
+  }
+  assertEquals(await reads(['saved']), { counted: 1, consent: 2, model: 0 })
+  assertEquals(await reads(['newer_kept', 'saved']), { counted: 1, consent: 3, model: 0 })
+})
+
+Deno.test('beaten twice: it stops, logs nothing, and answers no success', async () => {
+  for (const reason of ['log', 'refresh']) {
+    const s = server({ saves: ['newer_kept'] })
+    const r = await call(s, { reason })
+    assertEquals(s.saved.length, 2, 'two builds at most')
+    assertEquals(r.status, 409)
+    assertEquals(Object.keys(r.body), ['error'], 'no findings, no is_building, no cap_reached')
+    assertEquals(s.logged, [])
+    assertEquals(s.counted, 1)
+  }
+})
+
+Deno.test('a refused save is a failure, on the first build and never retried', async () => {
+  const s = server({ saveError: true })
+  const r = await call(s)
+  assertEquals([r.status, s.saved.length, s.logged.length], [500, 1, 0])
+  assertEquals(r.body.detail, 'ai_signals write failed: save_ai_signal: no such pet', 'the refusal itself is what is reported')
+})
+
+Deno.test('an answer the save does not know is thrown, never taken for saved', async () => {
+  const row = { pet_id: PET, stamps: { engine_flags: [], engine_fingerprint: 'f' }, expiry: {} } as unknown as SignalRow
+  for (const data of [null, '', 'SAVED', true, ['saved']]) {
+    const client = { rpc: () => Promise.resolve({ data, error: null }) } as unknown as SupabaseClient
+    await assertRejects(() => saveSignal(client, row), Error, 'unknown answer')
+  }
+  assertNotEquals(await saveSignal({ rpc: () => Promise.resolve({ data: 'newer_kept', error: null }) } as unknown as SupabaseClient, row), 'saved')
+})

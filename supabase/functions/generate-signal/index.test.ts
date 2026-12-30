@@ -260,8 +260,8 @@ Deno.test('EN-F wiring — the flag is read for the pet\'s owner, and the cache 
   const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
   const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
   assertStrictEquals(/readEngineFlags\(supabase,[^)]*pet\.user_id/.test(src), true, 'the flag is not read for the pet\'s owner')
-  const insert = src.slice(src.indexOf(".from('ai_signals').insert("))
-  assertStrictEquals(/\.\.\.signalStampValues\(engineFlags, fingerprint\)/.test(insert.slice(0, insert.indexOf('})'))), true, 'the cache row lost its stamps')
+  const save = src.slice(src.indexOf('await saveSignal(supabase, {'))
+  assertStrictEquals(/\bstamps: signalStampValues\(engineFlags, fingerprint\)/.test(save.slice(0, save.indexOf('})'))), true, 'the cache row lost its stamps')
 })
 
 // ── CUL-2844: the row is stamped when the build starts reading ───────────────────────────
@@ -273,10 +273,10 @@ Deno.test('EN-F wiring — the flag is read for the pet\'s owner, and the cache 
 Deno.test('CUL-2844 — generated_at is the instant taken before the build\'s first read', async () => {
   const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
   const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
-  const insert = src.slice(src.indexOf(".from('ai_signals').insert("))
-  const fields = insert.slice(0, insert.indexOf('})'))
+  const save = src.slice(src.indexOf('await saveSignal(supabase, {'))
+  const fields = save.slice(0, save.indexOf('})'))
   assertStrictEquals(/\bgenerated_at:\s*new Date\(nowMs\)\.toISOString\(\),/.test(fields), true, 'the cache row is no longer stamped with the build\'s start')
-  const handler = src.slice(src.indexOf('const handler = async (req'))
+  const handler = src.slice(src.indexOf('async function buildSignal('))
   const stamp = handler.indexOf('const nowMs = Date.now()')
   assertStrictEquals(stamp > 0, true, 'the handler no longer takes nowMs')
   assertStrictEquals((handler.match(/\bconst nowMs\b|\bnowMs = /g) ?? []).length, 1, 'nowMs is taken or reassigned more than once')

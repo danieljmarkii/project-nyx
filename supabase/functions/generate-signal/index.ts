@@ -657,9 +657,48 @@ function serviceClient(): SupabaseClient {
   return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 }
 
+// ── The save (CUL-3500) ───────────────────────────────────────────────────────
+
+export type SaveOutcome = 'saved' | 'newer_kept'
+
+export interface SignalRow {
+  pet_id: string
+  generated_at: string
+  signal_text: string | null
+  is_building: boolean
+  findings: unknown
+  coverage: unknown
+  summary: unknown
+  stamps: ReturnType<typeof signalStampValues>
+  expiry: ReturnType<typeof signalExpiry>
+}
+
+// Swap the pet's saved Signal in one transaction (migration 138), unless a build that started
+// later is already saved. A reader finds the old row or the new one, never neither. The caller's
+// client: the function is SECURITY INVOKER, and the service role may not call it. Throws on an
+// error and on an answer it does not know, so nothing unsaved is ever taken for saved.
+export async function saveSignal(client: SupabaseClient, row: SignalRow): Promise<SaveOutcome> {
+  const { data, error } = await client.rpc('save_ai_signal', {
+    p_pet_id: row.pet_id,
+    p_generated_at: row.generated_at,
+    p_signal_text: row.signal_text,
+    p_is_building: row.is_building,
+    p_findings: row.findings,
+    p_coverage: row.coverage,
+    p_summary: row.summary,
+    p_engine_flags: row.stamps.engine_flags,
+    p_engine_fingerprint: row.stamps.engine_fingerprint,
+    // Null takes the 24 hours the column defaults to.
+    p_expires_at: 'expires_at' in row.expiry ? row.expiry.expires_at : null,
+  })
+  if (error) throw new Error(`ai_signals write failed: ${error.message}`)
+  if (data !== 'saved' && data !== 'newer_kept') throw new Error('ai_signals write failed: unknown answer')
+  return data
+}
+
 // ── Handler ───────────────────────────────────────────────────────────────────
 
-const handler = async (req: Request): Promise<Response> => {
+export const handler = async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: CORS_HEADERS })
   }
@@ -692,6 +731,35 @@ const handler = async (req: Request): Promise<Response> => {
     { global: { headers: { Authorization: authHeader } } },
   )
 
+  // CUL-3500: a build that a later one beat to the save is dropped, and may have read a change the
+  // later one missed. So the request builds once more, from a new start. Twice at most, by
+  // construction: two calls, no loop.
+  const ask: SignalAsk = { supabase, petId, unsentRows, refusedRows, regenReason }
+  const first = await buildSignal(ask, 'first')
+  if (first !== 'newer_kept') return first
+  console.warn('generate-signal: a newer Signal was already saved; building once more:', petId)
+  const second = await buildSignal(ask, 'after_drop')
+  if (second !== 'newer_kept') return second
+  // Beaten twice: the newest row stands. Never a 200, which every phone takes as "my change was
+  // seen" (`runRegen`, lib/signal.ts): on an error it keeps owing its rebuild.
+  console.warn('generate-signal: a newer Signal was saved again; this request saved nothing:', petId)
+  return Response.json({ error: 'A newer Signal was already saved' }, { status: 409, headers: CORS_HEADERS })
+}
+
+interface SignalAsk {
+  supabase: SupabaseClient
+  petId: string
+  unsentRows: unknown
+  refusedRows: unknown
+  regenReason: RegenReason
+}
+
+// One whole build: every read, the detection, the phrasing and the save. 'newer_kept' means a build
+// that started later is saved, and this one wrote and logged nothing.
+async function buildSignal(
+  { supabase, petId, unsentRows, refusedRows, regenReason }: SignalAsk,
+  attempt: 'first' | 'after_drop',
+): Promise<Response | 'newer_kept'> {
   try {
     const nowMs = Date.now()
     const lookbackIso = new Date(nowMs - LOOKBACK_DAYS * MS_PER_DAY).toISOString()
@@ -722,7 +790,11 @@ const handler = async (req: Request): Promise<Response> => {
     // on templates only (no model call, so the cost the cap guards is not spent) and is not
     // counted. A refused entry holds every Signal at the 1-hour expiry (CUL-2037), which is
     // what made the cap reachable by ordinary Home opens.
-    let capRoute = resolveCapRoute(await readUsage(supabase, petId, nowMs), caps, regenReason)
+    // CUL-3500: the rebuild after a dropped build runs as a log over the cap does, on templates and
+    // uncounted, so one request never counts twice or pays for the model twice.
+    let capRoute: CapRoute = attempt === 'after_drop'
+      ? { kind: 'log_over_cap' }
+      : resolveCapRoute(await readUsage(supabase, petId, nowMs), caps, regenReason)
     // CUL-2394: a cat's not-eating card is due, so this rebuild runs as a log over the cap does: on
     // templates, uncounted. The row it writes has its own expiry, so it cannot repeat.
     if (capRoute.kind === 'turn_away' && (await rowEndedAtFloorCrossing(supabase, petId, nowMs))) capRoute = { kind: 'log_over_cap' }
@@ -1063,31 +1135,30 @@ const handler = async (req: Request): Promise<Response> => {
     const { signalText, isBuilding, coverage } = payload
     const cachedEntries: CachedEntry[] = payload.findings
 
-    // Replace the pet's cached signal (last-write-wins; keeps row count bounded
-    // without a unique constraint, matching the project's sync philosophy).
-    await supabase.from('ai_signals').delete().eq('pet_id', petId)
-    const { error: insertError } = await supabase.from('ai_signals').insert({
+    const saved = await saveSignal(supabase, {
       pet_id: petId,
       // CUL-2844: stamped with the instant taken BEFORE the build's first read, never the column's
-      // NOW() at this insert. Home's backstops (`landedReadRebuildKey`, `visitMovedNearBuild`,
+      // NOW() at the save. Home's backstops (`landedReadRebuildKey`, `visitMovedNearBuild`,
       // `petHasOpenWarning`) treat a change at or after this stamp as unseen; an end-of-build
       // stamp let a change landing early in a slow build (over LANDED_READ_RACE_MS) sort as seen.
-      // It is also the instant the pipeline counted at (`nowMs`), which every other reader means.
+      // It is also the instant the pipeline counted at (`nowMs`), which every other reader means,
+      // and what the save orders two builds by.
       generated_at: new Date(nowMs).toISOString(),
       signal_text: signalText,
       is_building: isBuilding,
       findings: cachedEntries,
       coverage,
       summary,
+      stamps: signalStampValues(engineFlags, fingerprint),
       // CUL-989: a row computed from an incomplete read expires in an hour, not the column's
       // 24h default, so the next open retries the read instead of serving the withheld state
       // (and its disclosure) for a day. Q14: unsent rows on the device count (CUL-772).
-      ...signalStampValues(engineFlags, fingerprint),
       // CUL-2394: and it ends the moment a cat's not-eating floor starts to hold, so the next open
       // meets the card then rather than up to a day later.
-      ...signalExpiry(incompletePulls, nowMs, intakeFloorCrossingMs(result.input, signalDetectionConfig(engineFlags))),
+      expiry: signalExpiry(incompletePulls, nowMs, intakeFloorCrossingMs(result.input, signalDetectionConfig(engineFlags))),
     })
-    if (insertError) throw new Error(`ai_signals write failed: ${insertError.message}`)
+    // Not saved, so not shown: before the log and before any answer that carries this build.
+    if (saved === 'newer_kept') return 'newer_kept'
 
     // 6. What the Signal showed (MFU-3): one row per served entry, identity + tier + a hash
     //    of the text. Service role, keyed on the id the RLS-scoped pets read returned (the
