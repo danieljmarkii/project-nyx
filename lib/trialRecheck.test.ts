@@ -51,7 +51,7 @@ import type { TrialPredicateFacts } from './dietTrialFacts';
 import type { TrialFactsState } from '../hooks/useTrialFacts';
 import { TRIAL_EXPOSURES_GROUP_ORAL, buildTrialExposuresScreen } from './trialExposuresScreen';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
-import { BLIND_SPOT_QUALIFIER, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
+import { BLIND_SPOT_QUALIFIER, loudestAsk, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
 import { loadTrialAllowedSet, type TrialAllowedSet } from './trialAllowedSet';
 import type { TrialResponseCounts } from './trialResponseCounts';
 import { doseTotalLine, rundownToPlainText, type Rundown, type RundownTile } from './rundown';
@@ -896,5 +896,53 @@ describe('Copy as text says everything the recheck draws (CUL-2950)', () => {
         else expect(text).not.toContain('The newest are listed here');
       }
     }
+  });
+});
+
+// CUL-3515: the ask that places the row is a field, so it is held to the words it stands beside.
+describe('the trial row’s ask matches the words it carries', () => {
+  const SPECIES = ['cat', 'dog', 'other'] as const;
+  const CALLS = /needs a call today/;
+
+  it.each(SPECIES)('%s: a refusal, now and past, and a decline', async (species) => {
+    const l = await load(REFUSING);
+    const refusal = l.input.trialDietRefusal!;
+    expect(refusal).not.toBeNull();
+    const past = {
+      ...l.input, trialDietRefusal: null, rangeRefusalSpansEpisodes: true, recentRatedFeedings: 0, recentFinishedFeedings: 0,
+      rangeRefusal: {
+        ...refusal,
+        history: { firstUnfinishedDayIndex: 1, lastUnfinishedDayIndex: 9, ratedSinceLastUnfinished: 0, unfinishedInRecentWindow: false, unfinishedSinceElsewhere: false },
+      },
+    } as unknown as TrialCardInput;
+    const inputs: Array<[string, TrialCardInput]> = [
+      ['now', l.input],
+      ['now, over the meal record', { ...l.input, trialDietRefusal: { ...refusal, population: 'meal_record' } } as TrialCardInput],
+      ['past', past],
+      ['decline', { ...l.input, intakeDeclineHeadline: DECLINE }],
+    ];
+    for (const [name, base] of inputs) {
+      const { recheck } = recheckFor(l, { ...base, species });
+      const flags = recheck!.questions.find((q) => q.key === 'eating')!.answers.filter((a) => a.role === 'flag').map((a) => a.text);
+      if (name === 'past') expect(flags.join(' ')).toMatch(/still isn’t eating it/);
+      expect([name, recheck!.ask]).toEqual([name, flags.some((t) => CALLS.test(t)) ? 'call' : 'asks']);
+    }
+  });
+
+  it('a cat calls, a dog does not, and a trial with no safety line asks nothing', async () => {
+    const l = await load(REFUSING);
+    expect(recheckFor(l, { ...l.input, species: 'cat' }).recheck!.ask).toBe('call');
+    expect(recheckFor(l, { ...l.input, species: 'dog' }).recheck!.ask).toBe('asks');
+    const clean = await load(MOCHI_DAY_23);
+    expect(recheckFor(clean, clean.input).recheck!.ask).toBeNull();
+  });
+
+  it('a safety line whose ask is left out counts as a call; one that states a fact does not raise a softer line', () => {
+    const flag = (ask?: 'call' | 'asks' | null) => ({ role: 'flag' as const, text: 'x', ...(ask === undefined ? {} : { ask }) });
+    expect(loudestAsk([flag(null), flag('asks')])).toBe('asks');
+    expect(loudestAsk([flag('asks'), flag()])).toBe('call');
+    expect(loudestAsk([flag('asks'), flag('call')])).toBe('call');
+    expect(loudestAsk([flag(null)])).toBe('call');
+    expect(loudestAsk([{ role: 'note', text: 'x' }])).toBeNull();
   });
 });

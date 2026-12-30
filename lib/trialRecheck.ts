@@ -50,6 +50,7 @@ import type { TrialScreenModel, TrialScreenTrial } from './trialScreenModel';
 import type { Rundown } from './rundown';
 import type { TrialFactsState } from '../hooks/useTrialFacts';
 import type { TrialPredicateFacts } from './dietTrialFacts';
+import type { TrialVetAsk } from './dietTrialCompletion';
 import { BLIND_SPOT_QUALIFIER } from './dietTrialCard';
 import { oralRouteRows } from './trialExposuresScreen';
 
@@ -171,6 +172,9 @@ export interface TrialRecheck {
   /** True when *Is she eating it?* carries a safety register line. The row then leads
    *  the list above the cap, like every other safety row (Principle 3). */
   isSafety: boolean;
+  /** What those lines ask, which places the row among the safety rows (`placeSafetyRows`,
+   *  CUL-3515). Null on a row with none. Never drawn. */
+  ask: TrialVetAsk | null;
 }
 
 export interface TrialRecheckArgs {
@@ -304,6 +308,7 @@ export function buildTrialRecheck(args: TrialRecheckArgs): TrialRecheck | null {
     weight: weightAnswers(args.rundown, args.weight),
   };
 
+  const isSafety = eating.some((a) => a.role === 'flag');
   return {
     title: screen.title,
     subline: screen.subline,
@@ -317,7 +322,9 @@ export function buildTrialRecheck(args: TrialRecheckArgs): TrialRecheck | null {
           }]
         : [],
     ),
-    isSafety: eating.some((a) => a.role === 'flag'),
+    isSafety,
+    // A dropped headline (`stated`) is a fact, so the card's ask is this row's.
+    ask: isSafety ? (screen.safetyAsk ?? 'call') : null,
   };
 }
 

@@ -30,6 +30,7 @@ import { allowedFoodsOn } from './dietTrial';
 import {
   BLIND_SPOT_QUALIFIER,
   formatTrialDate,
+  loudestAsk,
   notEatingFact,
   planTrialCard,
   resolveTrialCard,
@@ -42,6 +43,7 @@ import {
   type TrialCardModel,
   type TrialCardState,
 } from './dietTrialCard';
+import type { TrialVetAsk } from './dietTrialCompletion';
 import { buildForTheCall, type ForTheCall } from './trialForTheCall';
 import { buildTrialLedger, type TrialLedger } from './trialLedger';
 import { oralRouteRows } from './trialExposuresScreen';
@@ -114,6 +116,9 @@ export interface TrialScreenTrial {
   subline: string | null;
   /** §3.2 — the card's register lines, in the card's order. First line is the fact. */
   safety: string[] | null;
+  /** What those lines ask at their loudest (`loudestAsk`), null with none. Get ready places its
+   *  trial row by it (CUL-3515). Never drawn. */
+  safetyAsk: TrialVetAsk | null;
   /** §3.3 (TS-7) — the facts for the call, under the register's lines. Trial refusal only. */
   forTheCall: ForTheCall | null;
   /** The milestone's headline (the card's day line in its headline role). */
@@ -380,6 +385,7 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
     title: strip?.header ?? card.kicker,
     subline: sublineFor(input, card.foodLabel, card.dayLine, state),
     safety: safety ? safetyLines : null,
+    safetyAsk: loudestAsk(card.lines),
     forTheCall: safety ? buildForTheCall(input, state, card.foodLabel) : null,
     headline: card.dayLineRole === 'headline' ? card.dayLine : null,
     decision: decisionState ? { notes: decisionNotes, actions: card.actions } : null,

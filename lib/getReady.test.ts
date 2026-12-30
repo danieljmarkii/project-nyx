@@ -15,6 +15,7 @@ import {
   localIntakeDeclines,
   WORTH_RAISING_CAP,
 } from './getReady';
+import { allFromBefore, atTheClock } from './worthRaisingCarry';
 import { detectIntakeDecline } from './analytics';
 import { intakeDeclineFacts } from './dietTrialFacts';
 import { visitIntakeDeclines } from './getReadyIntake';
@@ -1516,6 +1517,7 @@ function screenTrial(over: Partial<TrialScreenTrial> = {}): TrialScreenTrial {
     title: 'Rabbit trial · day 23 of 56',
     subline: 'Royal Canin Rabbit · since Jul 3 · ends Aug 27',
     safety: null,
+    safetyAsk: null,
     forTheCall: null,
     headline: null,
     decision: null,
@@ -1640,6 +1642,7 @@ describe('TS-8 — the trial row asks the recheck questions', () => {
         '4 feedings of the 5 trial-diet feedings you’ve rated were left unfinished, across 2 days.',
         'A diet Mochi isn’t eating can’t answer the question the trial was started for.',
       ],
+      safetyAsk: 'call',
       facts: [],
       vomiting: null,
     });
@@ -1661,6 +1664,7 @@ describe('TS-8 — the trial row asks the recheck questions', () => {
     const decline = screenTrial({
       state: 'intake_decline',
       safety: [headline, 'A cat that stops eating needs a call today, whatever the trial is doing.'],
+      safetyAsk: 'call',
       facts: [],
       vomiting: null,
     });
@@ -1679,6 +1683,72 @@ describe('TS-8 — the trial row asks the recheck questions', () => {
     // The headline appears once on the list.
     const all = rows.flatMap((r) => [r.text, ...(r.recheck?.questions.flatMap((q) => q.answers.map((a) => a.text)) ?? [])]);
     expect(all.filter((t) => t === headline)).toHaveLength(1);
+  });
+});
+
+// CUL-3515 (PM ruling A, 2026-12-30): the trial row goes where its ask puts it, under every eating row.
+describe('CUL-3515 — a trial row is placed by its ask, and stays under the eating rows', () => {
+  const HOURS = 3_600_000;
+  const card = (rank: number, text: string, over: object): CachedFinding =>
+    ({ rank, text, finding: { priorityClass: 'safety', ...over } } as unknown as CachedFinding);
+  const burden = (tier: string, rank: number, text = tier === 'today' ? 'BURDEN' : 'BOOKS') =>
+    card(rank, text, { type: 'symptom_burden', symptomType: 'vomit', count: 5, days: 4, runDays: 3, countArm: true, persistenceArm: true, tier, windowDays: 7 });
+  const withVet = (rank: number) => card(rank, 'WITHVET', { type: 'symptom_chronicity', symptomType: 'vomit', tier: 'firm', careState: { state: 'with_vet' } });
+  /** A Signal decline that asks for less than a call: her last good meal was five hours ago. */
+  const eating = (rank: number, trigger: string, text: string) =>
+    card(rank, text, { type: 'intake_decline', trigger, species: 'cat', refusedFoodLabel: null, ratedMealsConsidered: 9, daysBelowBaseline: 1, allRefused: false, noGoodMeal24h: false, lastGoodMealIso: new Date(NOW - 5 * HOURS).toISOString() });
+  const photo = card(0, 'PHOTO', { type: 'incident_red_flag', incidentType: 'vomit', flags: ['blood'] });
+  const device = (floored: boolean) => ({
+    trigger: 'consecutive_low' as const, refusedFoodLabel: null, headline: 'DEVICE.', allRefused: true,
+    floor: floored ? { sentence: 'DEVICE. Call your vet today.', signalTail: ' Call your vet today.' } : null,
+  });
+  const trial = (safetyAsk: TrialScreenTrial['safetyAsk'], safety: string[] | null = ['A register line.']) =>
+    screenTrial({ title: 'TRIAL', safety, safetyAsk, facts: [], vomiting: null });
+  const page = (findings: CachedFinding[], screen: TrialScreenTrial, intakeDecline: ReturnType<typeof device>[] = []) =>
+    buildWorthRaising(input({ findings, intakeDecline, trialStrip: RUNNING_STRIP, trialScreen: screen }));
+  /** The build's order, after checking that the page put to a clock keeps it. */
+  const order = (...args: Parameters<typeof page>) => {
+    const built = page(...args);
+    const words = (rows: { text: string }[]) => rows.map((r) => r.text.split(/[ .]/)[0]);
+    expect(words(atTheClock(built, { petName: 'Mochi', nowMs: NOW }).rows)).toEqual(words(built.rows));
+    expect(words(allFromBefore(built, { petName: 'Mochi', nowMs: NOW }).rows)).toEqual(words(built.rows));
+    return words(built.rows);
+  };
+
+  it('a call today leads a card that only books and one already with the vet, and follows every call', () => {
+    expect(order([burden('soon', 0)], trial('call'))).toEqual(['TRIAL', 'BOOKS']);
+    expect(order([withVet(0)], trial('call'))).toEqual(['TRIAL', 'WITHVET']);
+    expect(order([photo, burden('today', 1), burden('soon', 2), withVet(3)], trial('call'))).toEqual(['PHOTO', 'BURDEN', 'TRIAL', 'BOOKS', 'WITHVET']);
+  });
+
+  it('it stays under an eating row, whatever that one asks and whichever side holds it', () => {
+    for (const floored of [true, false]) {
+      expect(order([burden('soon', 0)], trial('call'), [device(floored)])).toEqual(['DEVICE', 'TRIAL', 'BOOKS']);
+    }
+    expect(order([eating(0, 'consecutive_low', 'EATSLESS'), burden('soon', 1)], trial('call'))).toEqual(['EATSLESS', 'TRIAL', 'BOOKS']);
+    expect(order([eating(0, 'sustained_refusal', 'REFUSES'), burden('soon', 1)], trial('call'))).toEqual(['REFUSES', 'TRIAL', 'BOOKS']);
+  });
+
+  it('a softer eating row under a card that books is lifted over the trial, and no call drops', () => {
+    const both = [photo, burden('soon', 1), eating(2, 'refused_then_vomited', 'THENVOMITED')];
+    // The premise: without the trial the eating row sits under the card that books.
+    expect(order(both, trial(null, null))).toEqual(['PHOTO', 'BOOKS', 'THENVOMITED', 'TRIAL']);
+    expect(order(both, trial('call'))).toEqual(['PHOTO', 'THENVOMITED', 'TRIAL', 'BOOKS']);
+    expect(order([...both, withVet(3)], trial('asks'))).toEqual(['PHOTO', 'BOOKS', 'THENVOMITED', 'TRIAL', 'WITHVET']);
+  });
+
+  it('a dog’s refusal asks for less: under a card that books, over one already with the vet', () => {
+    expect(order([burden('soon', 0), withVet(1)], trial('asks'))).toEqual(['BOOKS', 'TRIAL', 'WITHVET']);
+    expect(order([burden('soon', 0)], trial('asks'), [device(false)])).toEqual(['DEVICE', 'BOOKS', 'TRIAL']);
+  });
+
+  it('a safety line whose ask nobody named is placed as a call', () => {
+    expect(order([burden('soon', 0)], trial(null))).toEqual(['TRIAL', 'BOOKS']);
+  });
+
+  it('a trial row with no safety line stays in the capped band, under every safety row', () => {
+    const { rows } = page([withVet(0)], trial(null, null));
+    expect(rows.map((r) => [r.text, r.isSafety])).toEqual([['WITHVET', true], ['TRIAL', false]]);
   });
 });
 

@@ -17,6 +17,7 @@ function recheck(doseList: TrialRecheck['questions'][number]['doseList']): Trial
     title: 'Rabbit trial · day 23 of 56',
     subline: null,
     isSafety: false,
+    ask: null,
     questions: [
       {
         key: 'by_mouth',
