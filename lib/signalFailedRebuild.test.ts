@@ -146,32 +146,81 @@ describe('it never makes the phone say less', () => {
   // Adversarial pass 1: a later good meal starts the cat's 24 hours again, so the newer card would turn
   // into a call hours after the one in hand.
   it.each([
-    ['the one in hand calls first', 20, 2, {}, 20],
-    ['the saved one calls first', 2, 20, {}, 20],
-    ['the saved one already calls', 20, 2, { trigger: 'sustained_refusal' }, 2],
-  ])('a cat\'s card never calls later than it would have: %s', async (_what, heldHours, savedHours, over, shown) => {
+    ['the one in hand calls first, though the saved one counts more days', 20, 2, 2, 4],
+    ['the saved one calls first, though the one in hand counts more days', 2, 20, 4, 2],
+  ])('a cat\'s card never calls later than it would have: %s', async (_what, heldHours, savedHours, heldDays, savedDays) => {
     const good = (hours: number) => iso(Date.now() - hours * HOUR);
-    const [held, now] = [eating({ lastGoodMealIso: good(heldHours) }), eating({ lastGoodMealIso: good(savedHours), daysBelowBaseline: 3, ...over })];
+    const held = eating({ lastGoodMealIso: good(heldHours), daysBelowBaseline: heldDays });
+    const now = eating({ lastGoodMealIso: good(savedHours), daysBelowBaseline: savedDays });
     await failsOver(built(5, [held]), built(1, [now]));
-    expect(finding('intake_decline')).toEqual((shown === heldHours ? held : now).finding);
+    expect(types()).toEqual(['intake_decline']);
+    expect(finding('intake_decline')).toEqual((heldHours === 20 ? held : now).finding);
   });
 
-  // Adversarial pass 1: the add must not make a read already out ask the server again.
-  it('a read already out when it lands is taken as it would have been', async () => {
-    holds(built(5, [eating()]));
-    await readSignalCache('nyx');
-    let land!: (v: { data: unknown; error: unknown }) => void;
-    saved = () => new Promise((resolve) => { land = resolve; });
-    const ordinary = readSignalCache('nyx');
-    holds(built(1, [vomiting, steady]));
-    await regenerateSignal('nyx', 'log');
-    await settle();
-    expect(types().sort()).toEqual(['intake_decline', 'symptom_worsening']);
-    land({ data: built(3, [eating({ daysBelowBaseline: 3 })]), error: null });
-    await ordinary;
-    await settle();
-    expect(types()).toEqual(['intake_decline']);
-    expect(from).toHaveBeenCalledTimes(3);
+  // Adversarial passes 1 and 2: the ordinary reads are ordered as if this one had never been made, so
+  // each ends where main ends, with what was added still on top until one asked later brings a row.
+  describe('with ordinary reads still out', () => {
+    type Land = (row: unknown) => Promise<void>;
+    /** An ordinary read, asked now and answered when told. */
+    const ask = (): Land => {
+      let land!: (v: { data: unknown; error: unknown }) => void;
+      saved = () => new Promise((resolve) => { land = resolve; });
+      const read = readSignalCache('nyx');
+      return async (row) => { land({ data: row, error: null }); await read; await settle(); };
+    };
+    const adds = async (row: unknown) => { holds(row); await regenerateSignal('nyx', 'log'); await settle(); };
+    const reads = async (row: unknown) => { holds(row); await readSignalCache('nyx'); await settle(); };
+
+    it('one asked before it lands after: its row is taken, nothing is asked again', async () => {
+      await reads(built(5, [eating()]));
+      const out = ask();
+      await adds(built(1, [vomiting, steady]));
+      await out(built(3, [eating({ daysBelowBaseline: 3 })]));
+      expect(types().sort()).toEqual(['intake_decline', 'symptom_worsening']);
+      expect(finding('intake_decline')).toMatchObject({ daysBelowBaseline: 3 });
+      expect(from).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      ['an older build', built(3, [vomiting])],
+      ['a calm one', built(0.5, [steady])],
+    ])('nothing in hand, then the same row read twice, then %s from a read out all along: the warning stands', async (_what, late) => {
+      const out = ask();
+      await adds(built(1, [eating()]));
+      const row = built(1, [eating()]);
+      await reads(row);
+      holds(row);
+      await out(late);
+      expect(types()).toContain('intake_decline');
+    });
+
+    it('a calm row in hand, then an older warning from a read out before it: both stand', async () => {
+      const out = ask();
+      await reads(built(5, []));
+      await adds(built(1, [vomiting, steady]));
+      await out(built(3, [eating()]));
+      expect(types().sort()).toEqual(['intake_decline', 'symptom_worsening']);
+    });
+
+    it('"no row" from a read out all along: the next read is still the server\'s last word', async () => {
+      const out = ask();
+      const row = built(1, [vomiting, steady]);
+      await adds(row);
+      await out(null);
+      expect(types()).toContain('symptom_worsening');
+      await reads(row);
+      expect(lastAnsweredSignal('nyx')?.lastWord).toBe(true);
+      expect(types()).toEqual(['symptom_worsening', 'reflection']);
+    });
+
+    it('a second failed rebuild keeps what the first one added', async () => {
+      await reads(built(5, []));
+      await adds(built(3, [eating()]));
+      await adds(built(1, [vomiting]));
+      expect(types().sort()).toEqual(['intake_decline', 'symptom_worsening']);
+      await reads(built(1, [vomiting]));
+      expect(types()).toEqual(['symptom_worsening']);
+    });
   });
 
   it('one that lands after a newer ordinary read brings nothing back', async () => {

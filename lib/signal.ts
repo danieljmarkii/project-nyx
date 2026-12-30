@@ -907,6 +907,12 @@ async function readSavedRow(
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalInHand>();
+/** The same from ordinary reads alone, which is all `keepRow` orders them by, and what the reads made
+ *  after a failed rebuild brought since (CUL-3534). `lastAnsweredRows` is the first with the second on it. */
+const ordinaryRows = new Map<string, SignalInHand>();
+const addedRows = new Map<string, { row: SignalCacheRow; asked: number }[]>();
+/** The latest-asked ordinary read that brought a row. */
+const answeredAt = new Map<string, number>();
 /** The kept row as the server sent it, before any warning was put beside it: how the same build is known
  *  when it is read again. */
 const sentRows = new Map<string, SignalCacheRow>();
@@ -977,18 +983,26 @@ const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => J
  * (CUL-3471): what it lost may be one of them.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
+  // An ordinary read saw the server after what was added before it was asked, and stands in its place.
+  // "No row" takes no warning down.
+  if (row !== null) {
+    addedRows.set(petId, (addedRows.get(petId) ?? []).filter((a) => a.asked > asked));
+    answeredAt.set(petId, Math.max(asked, answeredAt.get(petId) ?? 0));
+  }
   // Any answer asked for no earlier settles the question, so one that hangs never blocks the next.
   const question = questions.get(petId);
   const settling = question !== undefined && asked >= question;
   if (settling) questions.delete(petId);
   // Something landed since this was asked, and it may be the newer of the two.
   const reopened = settling && row !== null && asked <= (openAt.get(petId) ?? 0);
-  if (!keepRow(petId, row, asked) || reopened) askAgain(petId);
+  const settled = keepRow(petId, row, asked);
+  publish(petId);
+  if (!settled || reopened) askAgain(petId);
 }
 
 /** `keepAnswer`'s decision. False when it cannot tell which row the server holds. */
 function keepRow(petId: string, row: SignalCacheRow | null, asked: number): boolean {
-  const held = lastAnsweredRows.get(petId);
+  const held = ordinaryRows.get(petId);
   const kept = held?.row ?? null;
   const askedAfter = (mark: Map<string, number>) => asked > (mark.get(petId) ?? 0);
   if (row === null) {
@@ -1074,43 +1088,52 @@ function askAgain(petId: string): void {
  * What a read made because a rebuild FAILED may change (CUL-3534): it only adds. This phone still owes
  * the pet a rebuild that will not run until the next open, so the saved row may lack what this phone
  * just logged. Taken whole it could take a warning down, or put a calm line up, with nothing on its way
- * to correct it. So its warnings go beside the row in hand, a warning both hold keeps the form that asks
- * for more, and the result is not the server's last word. With nothing to add, nothing changes.
- *
- * It is not an answer, so it marks nothing `keepRow` orders reads by: the next ordinary read, one
- * already out included, is taken exactly as if this one had never been made.
+ * to correct it. So it is held apart from the ordinary reads, which are kept and ordered as if it had
+ * never been made, and goes on top of what they hold until one asked later brings a row.
  */
 function addWarnings(petId: string, row: SignalCacheRow | null, asked: number): void {
-  if (row === null) return;
-  const kept = lastAnsweredRows.get(petId)?.row ?? null;
-  if (kept === null) {
-    if (holdsWarning(row)) keep(petId, { row, lastWord: false });
-    return;
-  }
-  // An ordinary read landed since this was asked, with a later build: that is the newer answer.
-  if (asked <= (landedAt.get(petId) ?? 0) && compareStarts(kept.generatedAt, row.generatedAt) > 0) return;
+  if (row === null || asked < (answeredAt.get(petId) ?? 0)) return;
+  addedRows.set(petId, [...(addedRows.get(petId) ?? []), { row, asked }]);
+  publish(petId);
+}
+
+/** `inHand` with an added row's warnings beside its own: a warning both hold keeps the form that asks for
+ *  more, and the result is not the server's last word. `inHand` itself when there is nothing to add. */
+function withAdded(inHand: SignalInHand | undefined, { row }: { row: SignalCacheRow }): SignalInHand | undefined {
+  const kept = inHand?.row ?? null;
+  if (kept === null) return holdsWarning(row) ? { row, lastWord: false } : inHand;
   // A card said word for word already is not news, whichever build says it.
   const said = new Set(kept.findings.map((f) => JSON.stringify(f.finding)));
   const fresh = row.findings.filter((f) => !said.has(JSON.stringify(f.finding)) && !kept.findings.some((k) => callsBefore(k, f, kept)));
+  const outrun = kept.findings.filter((k) => fresh.some((f) => callsBefore(f, k, kept)));
   // What could not be read may be a warning, so no calm line stays beside that mark either.
   const lost = row.findingsUnreadable === true && kept.findingsUnreadable !== true;
-  const base: SignalCacheRow = lost ? { ...kept, signalText: null, coverage: [], findings: signalThatCounts({ row: kept, lastWord: false })?.findings ?? [], findingsUnreadable: true } : kept;
+  let base = kept;
+  if (outrun.length > 0) base = { ...base, findings: base.findings.filter((k) => !outrun.includes(k)) };
+  if (lost) base = { ...(signalThatCounts({ row: base, lastWord: false }) ?? base), findingsUnreadable: true };
   const next = withWarningsBeside(base, { ...row, findings: fresh }, false);
-  if (next !== kept) keep(petId, { row: next, lastWord: false });
+  return next === kept ? inHand : { row: next, lastWord: false };
 }
 
-/** True when the clock will turn the held card into a call before `fresh`, the same warning, becomes
+/** True when the clock will turn the first card into a call before the second, the same warning, becomes
  *  one: a cat's day without a good meal, counted from an earlier meal. */
-function callsBefore(held: CachedFinding, fresh: CachedFinding, row: SignalCacheRow): boolean {
-  if (held.finding.type !== 'intake_decline' || findingIdentity(held.finding) !== findingIdentity(fresh.finding)) return false;
-  const turns = Date.parse(held.finding.lastGoodMealIso ?? '') + NO_GOOD_MEAL_HOURS * 3_600_000;
+function callsBefore(first: CachedFinding, second: CachedFinding, row: SignalCacheRow): boolean {
+  if (first.finding.type !== 'intake_decline' || findingIdentity(first.finding) !== findingIdentity(second.finding)) return false;
+  const turns = Date.parse(first.finding.lastGoodMealIso ?? '') + NO_GOOD_MEAL_HOURS * 3_600_000;
   const ask = (f: CachedFinding, ms: number) => rowAsk({ ...row, findingsUnreadable: undefined, findings: [f] }, ms);
-  return Number.isFinite(turns) && ask(fresh, turns) > ask(held, turns);
+  return Number.isFinite(turns) && ask(second, turns) > ask(first, turns);
 }
 
 function keep(petId: string, next: SignalInHand): void {
-  const held = lastAnsweredRows.get(petId);
+  const held = ordinaryRows.get(petId);
   if (held && held.row === next.row && held.lastWord === next.lastWord) return;
+  ordinaryRows.set(petId, next);
+}
+
+/** What every screen draws: the ordinary reads' row, with what was added on it. */
+function publish(petId: string): void {
+  const next = (addedRows.get(petId) ?? []).reduce(withAdded, ordinaryRows.get(petId));
+  if (next === undefined || next === lastAnsweredRows.get(petId)) return;
   lastAnsweredRows.set(petId, next);
   answerListeners.forEach((heard) => heard());
 }
@@ -1538,6 +1561,9 @@ export function cancelPendingSignalRegens(): void {
   regenTrailingForLog.clear();
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
+  ordinaryRows.clear();
+  addedRows.clear();
+  answeredAt.clear();
   sentRows.clear();
   landedAt.clear();
   emptyAt.clear();
