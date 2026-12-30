@@ -202,6 +202,29 @@ back on its last successful fingerprint (`after failure` in the summary), so a b
 upload never stays live behind a revert. The steward skill §9 has the steps, including
 the check after a self merged deploy (this workflow's own verify stage).
 
+**`generate-signal` to code from before CUL-3500 (`1a7dc197c`): the database rule comes off
+first (CUL-3520).** That code deletes a pet's saved Signal and inserts the next one without
+`save_ai_signal`. Under migration 139's rule its insert fails when two builds overlap, and
+whichever row landed first stands, even a calm one. To tell whether a ref is that old:
+`git merge-base --is-ancestor 1a7dc197c <ref>` succeeds when the ref is new enough and needs
+none of this.
+
+1. Before any deploy, drop the rule. It is a database change: its own migration, on the PM's
+   typed `apply <NNN>`.
+
+   ```sql
+   ALTER TABLE public.ai_signals DROP CONSTRAINT IF EXISTS ai_signals_one_per_pet;
+   ```
+
+   Nothing else has to move with it. The live code keeps saving, because `save_ai_signal`
+   works with the rule or without it.
+2. Roll the function back.
+3. Once newer code is live again and no old build can still be running, a new migration cleans
+   up and adds the rule back, as 139 does.
+
+The revert path refuses this on its own, since later merges carried migrations. A **manual
+run does not check it**, so this is the step to remember there.
+
 **Over the air updates, once the test channel exists (CUL-2863):** the same rollback is
 republishing the previous update to the channel (`eas update:republish`). Not built yet.
 
