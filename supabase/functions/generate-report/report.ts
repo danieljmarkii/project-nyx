@@ -1859,7 +1859,7 @@ export type SafetyFlag =
       cardReadDay: string | null
     }
   | {
-      /** Home's weight card (CUL-2026): the latest reading and the highest before it, each with its
+      /** Home's weight card (CUL-2026): the last reading that read low and the highest before it, each with its
        *  local day, its source and whether it stands alone, and the ask the owner was given. */
       kind: 'weight_loss'
       /** `now`: the card Home shows today (the owner was told). `window_end`: found only as of a
@@ -1869,6 +1869,9 @@ export type SafetyFlag =
       highBefore: WeightFlagReading
       tier: WeightLossFinding['tier']
       planned: boolean
+      /** A weigh-in newer than `latest`, as of this flag's own date, that did not end the loss
+       *  (CUL-3547). Absent when `latest` is the newest, and on a copy stored before the field. */
+      since?: WeightFlagReading
       /** One reading at the clinic, the other on a home scale: the lane widened its band for it. */
       mixedInstruments: boolean
       windowDays: number
@@ -6157,7 +6160,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // BOTH WHEN THEY DIFFER (adversarial pass 2). A partial recovery after the window can make
   // today's card SOFTER than the window's (firm 5.00 → 4.30 kg at the window's end, soft 5.00 →
   // 4.50 today), and letting today's win softened the band's ask. So on a past window each run
-  // that fires is carried, firmest first (today's leads a tie); one that names the same two
+  // that fires is carried, firmest first, then the larger loss (a held tier can tie them, CUL-3547),
+  // then today's; one that names the same two
   // readings as today's is the same card and is carried once.
   const weightFindings: Array<{ f: WeightLossFinding; asOf: 'now' | 'window_end' }> = []
   if (scope.detectionNowIso === input.now) {
@@ -6171,9 +6175,10 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     for (const f of detection.weightLoss) {
       if (!live.some((l) => same(l, f))) weightFindings.push({ f, asOf: 'window_end' })
     }
-    const rank = (x: { f: WeightLossFinding; asOf: 'now' | 'window_end' }): number =>
-      (x.f.tier === 'firm' ? 0 : 2) + (x.asOf === 'now' ? 0 : 1)
-    weightFindings.sort((a, b) => rank(a) - rank(b))
+    const tier = (x: { f: WeightLossFinding }): number => (x.f.tier === 'firm' ? 0 : 1)
+    const lost = (x: { f: WeightLossFinding }): number => 1 - x.f.latest.kg / x.f.highBefore.kg
+    // Stable, and today's were pushed first.
+    weightFindings.sort((a, b) => tier(a) - tier(b) || lost(b) - lost(a))
   }
   // A weigh-in pull that did not load in full can lose the year's high, and the lane then reads
   // quieter (adversarial pass 2: never louder, often quieter). Home carries its earlier card over
@@ -6193,6 +6198,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       highBefore: { kg: f.highBefore.kg, source: f.highBefore.source, single: !f.highBefore.confirmed, day: f.highBeforeDay },
       tier: f.tier,
       planned: f.planned,
+      ...(f.since ? { since: { kg: f.since.kg, source: f.since.source, single: !f.since.confirmed, day: f.since.day } } : {}),
       mixedInstruments: f.mixedInstruments,
       windowDays: f.windowDays,
     })

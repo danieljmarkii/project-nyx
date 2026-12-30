@@ -5776,28 +5776,30 @@ for (const [tz, now] of [
 // Re-recorded for CUL-2816: appendix B's protein note now claims only "the proteins shown", never
 // "the protein on the front of the pack". A text diff of the renders against main differed only in
 // that one note line.
+// Re-recorded for CUL-3547: the glossary's Weight line no longer says a flag compares "the latest
+// reading" with "the year before it". With only that line put back, all 21 previous digests match.
 const CUL_2094_GOLDEN: Record<string, string> = {
-  'endedPast/America/Phoenix': 'dd8f38d779f59b59',
-  'endedPast/window/America/Phoenix': 'bafe5a1db5682499',
-  'endedToday/America/Phoenix': '40884db814c8126e',
-  'endedToday/window/America/Phoenix': '202b8833314a4469',
-  'endedOnTarget/America/Phoenix': 'd3f580b02acf861b',
-  'endedOnTarget/window/America/Phoenix': '65f67c6f99c30da8',
-  'active/America/Phoenix': 'a5fd9757b952fb68',
-  'endedPast/Pacific/Noumea': 'dd8f38d779f59b59',
-  'endedPast/window/Pacific/Noumea': 'bafe5a1db5682499',
-  'endedToday/Pacific/Noumea': '40884db814c8126e',
-  'endedToday/window/Pacific/Noumea': '202b8833314a4469',
-  'endedOnTarget/Pacific/Noumea': 'd3f580b02acf861b',
-  'endedOnTarget/window/Pacific/Noumea': '65f67c6f99c30da8',
-  'active/Pacific/Noumea': '2d93e182808fa838',
-  'endedPast/UTC': 'dd8f38d779f59b59',
-  'endedPast/window/UTC': 'bafe5a1db5682499',
-  'endedToday/UTC': '40884db814c8126e',
-  'endedToday/window/UTC': '202b8833314a4469',
-  'endedOnTarget/UTC': 'd3f580b02acf861b',
-  'endedOnTarget/window/UTC': '65f67c6f99c30da8',
-  'active/UTC': 'a5fd9757b952fb68',
+  'endedPast/America/Phoenix': '5cab1fe142c1358c',
+  'endedPast/window/America/Phoenix': '6dfd91029c951d47',
+  'endedToday/America/Phoenix': 'a555c6c44d0e4b60',
+  'endedToday/window/America/Phoenix': '78e75eee09030568',
+  'endedOnTarget/America/Phoenix': 'e5bf00b898b5e555',
+  'endedOnTarget/window/America/Phoenix': '53e6a32d655aeba8',
+  'active/America/Phoenix': '5504d4fba50ea9be',
+  'endedPast/Pacific/Noumea': '5cab1fe142c1358c',
+  'endedPast/window/Pacific/Noumea': '6dfd91029c951d47',
+  'endedToday/Pacific/Noumea': 'a555c6c44d0e4b60',
+  'endedToday/window/Pacific/Noumea': '78e75eee09030568',
+  'endedOnTarget/Pacific/Noumea': 'e5bf00b898b5e555',
+  'endedOnTarget/window/Pacific/Noumea': '53e6a32d655aeba8',
+  'active/Pacific/Noumea': 'd65bb17e3d39407e',
+  'endedPast/UTC': '5cab1fe142c1358c',
+  'endedPast/window/UTC': '6dfd91029c951d47',
+  'endedToday/UTC': 'a555c6c44d0e4b60',
+  'endedToday/window/UTC': '78e75eee09030568',
+  'endedOnTarget/UTC': 'e5bf00b898b5e555',
+  'endedOnTarget/window/UTC': '53e6a32d655aeba8',
+  'active/UTC': '5504d4fba50ea9be',
 }
 
 Deno.test('CUL-2094 — every trial the fix does not reach renders byte-identically (before/after)', async () => {

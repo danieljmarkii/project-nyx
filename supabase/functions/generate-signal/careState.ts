@@ -1767,12 +1767,12 @@ function withBookedVisit<T extends { rank: number; finding: Finding }>(
   if (r.finding.type === 'weight_loss') {
     // CUL-2829: a booking whose visit was a call (`passedBookingCanQuiet`) leaves the shipped card.
     if (!canQuiet) return r
-    // A passed visit quiets the weight card only if it fell on or after the latest reading's day:
+    // A passed visit quiets the weight card only if it fell on or after the day of the low reading it says:
     // a visit before the drop was recorded was not about it.
     const latest = (r.finding as { latestDay?: unknown }).latestDay
     const latestDay = typeof latest === 'string' ? localDayIndexOf(latest, undefined) : null
     if (booked.fact.passed && (latestDay === null || booked.day < latestDay)) return r
-    // Ruling A: one quiet window per drop, counted from the latest reading's day.
+    // Ruling A: one quiet window per drop, counted from that reading's day.
     if (quietWindowSpent(args, latestDay, today)) return r
     const quiet: CareStateFact = {
       state: 'visit_booked', ackId: null, source: null, anchorOn: null, reference: null, reason: null, recheckOn: null,

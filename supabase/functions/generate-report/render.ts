@@ -3340,8 +3340,8 @@ export function safetyFlagRow(
       )
     }
     case 'weight_loss': {
-      // CUL-2026 — Home's weight card on the report, in the card's own facts: the latest reading
-      // and the highest before it, their days, where each was taken, whether either stands alone,
+      // CUL-2026 — Home's weight card on the report, in the card's own facts: the last reading
+      // that read low (the latest, unless `since` is set) and the highest before it, their days, where each was taken, whether either stands alone,
       // and the ask. No cause. kg to the column's 2 dp, so a small pet's loss never prints as
       // "1.9 kg, down from 1.9 kg" (adversarial pass); lb, what the owner read on Home, rides beside.
       //
@@ -3360,7 +3360,7 @@ export function safetyFlagRow(
         f.highBefore.day > snap.scope.endDate
           ? ' Both readings are after this window.'
           : f.latest.day > snap.scope.endDate
-            ? ' The latest reading is after this window.'
+            ? ` The ${f.since ? 'later of the two readings' : 'latest reading'} is after this window.`
             : ''
       const ask = f.tier === 'firm' ? 'worth booking a vet visit' : 'worth raising with the vet'
       // A window-end row says "not today" only when no row from today stands beside it; when one
@@ -3379,7 +3379,7 @@ export function safetyFlagRow(
         `<b>Weighed ${reading(f.latest)}, down from ${reading(f.highBefore)} &mdash; ${weightLossPctText(
           f.latest.kg,
           f.highBefore.kg,
-        )}${plan}.</b>${v1FirstSheet ? weightFlagRecency(f, snap) : ''} The latest reading against the highest before it in the last ${num(
+        )}${plan}.</b>${v1FirstSheet ? weightFlagRecency(f, snap) : ''}${weightSinceBit(f)} ${f.since ? `The ${fmtDayYear(f.latest.day)}` : 'The latest'} reading against the highest before it in the last ${num(
           f.windowDays,
         )} days, not a diagnosis; body condition was not assessed.${scales}${after} ${told}${v1FirstSheet && (f.asOf === 'now' || !todayRow) ? weightFlagIntakeBit(snap) : ''}`,
       )
@@ -3984,9 +3984,23 @@ export function weightRecencyBit(
  */
 export const HOME_DRAWS_WEIGHT_ROW = false
 
+/**
+ * CUL-3547: a warned loss stays until the weight is regained, so a flag can name a weigh-in that a
+ * newer, higher one has followed. The newer one is printed beside it, and no line calls the low one
+ * the latest.
+ */
+function weightSinceBit(f: Extract<SafetyFlag, { kind: 'weight_loss' }>): string {
+  const w = f.since
+  if (!w) return ''
+  return ` <b>Weighed ${weightReadingText(w.kg)} since, on ${fmtDayYear(w.day)}</b> ${WEIGHT_WHERE[w.source]}${
+    w.single ? ', a single reading' : ''
+  }: the loss is not confirmed as regained.`
+}
+
 function weightFlagRecency(f: Extract<SafetyFlag, { kind: 'weight_loss' }>, snap: ReportSnapshot): string {
   const generated = localDayKeyOf(snap.generatedAt, snap.timezone)
-  const latestOnRecord = !snap.weight.latest || snap.weight.latest.date <= f.latest.day
+  // `since` first: a newer weigh-in on the SAME day compares equal by day key.
+  const latestOnRecord = !f.since && (!snap.weight.latest || snap.weight.latest.date <= f.latest.day)
   // Adversarial pass 2 (QUIET): a window-end row whose reading is still the latest on record counts
   // to the generation day too, or a 93-day-old reading on a past window printed no age beside "it
   // does not read so today". Only a reading a later one superseded is counted to the window's end.
@@ -6852,7 +6866,9 @@ function weightFlagNote(snap: ReportSnapshot): string {
   const t = snap.weight.trend
   const plotted = t !== null && t.earliestDate !== null && t.latestDate !== null &&
     f.highBefore.day >= t.earliestDate && f.highBefore.day <= t.latestDate
-  return ` <b>See the Weight flag above:</b> it compares the latest reading with the highest in the last ${num(
+  return ` <b>See the Weight flag above:</b> it compares ${
+    f.since ? `the reading on ${fmtDayYear(f.latest.day)}` : 'the latest reading'
+  } with the highest in the last ${num(
     f.windowDays,
   )} days (${weightReadingText(f.highBefore.kg)} on ${fmtDayYear(f.highBefore.day)})${plotted ? '.' : ', which this block does not plot.'}`
 }
@@ -7970,7 +7986,11 @@ function weightTile(snap: ReportSnapshot): string {
     return tile(
       signedKgText(d),
       `<small>&nbsp;kg</small>`,
-      `Weight since ${fmtDayYear(flag.highBefore.day)} (${lb > 0 ? '+' : ''}${num(lb.toFixed(1))}&nbsp;lb)<br/><b>see the Weight flag</b>`,
+      `Weight ${
+        flag.since
+          ? `from ${fmtDayYear(flag.highBefore.day)} to ${fmtDayYear(flag.latest.day)}`
+          : `since ${fmtDayYear(flag.highBefore.day)}`
+      } (${lb > 0 ? '+' : ''}${num(lb.toFixed(1))}&nbsp;lb)<br/><b>see the Weight flag</b>`,
     )
   }
   if (snap.weight.isEmpty) {
@@ -13213,7 +13233,7 @@ function appendixF(snap: ReportSnapshot): string {
     ${photoDt}
     ${noticedDt}
     <dt>Blood &amp; foreign material</dt><dd>Reported <b>only when seen</b> in an incident — never as a &ldquo;0 of N&rdquo; count, because absence in a photo cannot exclude bleeding (digested blood photographs poorly) and these are AI reads. A flagged incident leads the flags for review at the top.</dd>
-    <dt>Weight</dt><dd>Owner weigh-ins (home scale, or at the vet where marked), shown as a trend rather than a single point. The trend is descriptive context, never a diagnosis; body condition is not assessed here. A Weight flag compares the latest reading with the highest in the year before it, which may come from a different scale.</dd>
+    <dt>Weight</dt><dd>Owner weigh-ins (home scale, or at the vet where marked), shown as a trend rather than a single point. The trend is descriptive context, never a diagnosis; body condition is not assessed here. A Weight flag compares the last reading that read low with the highest before it, which can be more than a year older and may come from a different scale.</dd>
     <dt>Intake</dt><dd>Where the owner logs meals, a declined or barely-touched meal is recorded as a possible health signal — never &ldquo;picky.&rdquo;${
       // ON THE SCOPE, NOT ON THE LIST'S LENGTH (B-532). The itemisation is no longer gated
       // on the reduced-intake flag, so a non-empty `intakeLog` no longer implies the page-1

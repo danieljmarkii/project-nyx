@@ -299,8 +299,8 @@ function weightReadingPhrase(p: WeightLossFinding['low'], isoDay: string, single
 }
 
 export function templateWeightLoss(f: WeightLossFinding, petName: string): string {
-  // The sentence's two readings (spec §5.2), never the decision's levels: the owner reads the
-  // latest weigh-in they logged, and the highest before it, as on every other weight surface.
+  // The sentence's two readings (spec §5.2), never the decision's levels: the last weigh-in that
+  // read low, by its date, and the highest before it. A newer one can exist, so never "the latest".
   // Either end that rests on one reading says so (§5.2), and one typed in long after its date
   // says when (CUL-1414).
   const latest = weightReadingPhrase(f.latest, f.latestDay, !f.latest.confirmed, f.latestEnteredDay)
