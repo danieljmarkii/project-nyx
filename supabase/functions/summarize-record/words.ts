@@ -135,7 +135,7 @@ export function petNameOf(raw: string | null | undefined): string | null {
   const marked = plain.replace(NOT_A_LETTER, ' ').trim()
   const parts = marked.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').split(/ +/)
   const whole = marked.includes(' ') ? [] : [marked]
-  if ([...parts, ...whole].some((w) => RUN_TOGETHER.test(w)) || (parts.length === 1 ? VERDICT : STATE).test(parts.join(' '))) return null
+  if ([...parts, ...whole].some((w) => RUN_TOGETHER.test(w)) || VERDICT.test(marked) || (parts.length > 1 && STATE.test(parts.join(' ')))) return null
   if (parts.length > 2 && SENTENCE_WORD.test(parts.join(' '))) return null
   return marked.includes(' ') && claims(marked) ? null : t
 }
