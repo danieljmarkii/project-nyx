@@ -305,7 +305,7 @@ Deno.test('the reference is taken before the anchor when it can be, after it whe
 Deno.test('an answer whose reference window has left the read lapses: the cache is never trusted for it (D7)', () => {
   const frozen = { fromDay: 1, toDay: 28, episodes: 900, loggedDays: 28, beforeAnchor: true }
   // A forged reference in the (owner-writable) prior row would silence the rate arm; it is not read.
-  const prior = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', ackId: 'old', reference: frozen } } }]
+  const prior = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', lapsed: [], ackId: 'old', reference: frozen } } }]
   const old = ack({ id: 'old', daysAgo: 160, anchorOn: dayOf(165) })
   const s = stateOf({ symptoms: events('vomit', everyNth(3, 175, 0)), acks: [old], priorFindings: prior, priorGeneratedAtMs: NOW_MS - DAY })
   assertStrictEquals(s.state, 'raised')
@@ -314,7 +314,7 @@ Deno.test('an answer whose reference window has left the read lapses: the cache 
 // ── The latch (§4.5, AC 15) ──
 
 Deno.test('raised_again latches until an answer dated after it (AC 15)', () => {
-  const prior = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', ackId: 'a', reason: 'rate' } } }]
+  const prior = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', lapsed: [], ackId: 'a', reason: 'rate' } } }]
   const a = ack({ id: 'a', daysAgo: 40 })
   // The record is quiet again; the prior said raised_again for this answer: it stays.
   const gen = NOW_MS - DAY
@@ -324,14 +324,14 @@ Deno.test('raised_again latches until an answer dated after it (AC 15)', () => {
   // A newer answer (written after the row that said raised_again) clears it.
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a, ack({ id: 'b', daysAgo: 0, createdAt: at(0, 13) })], priorFindings: prior, priorGeneratedAtMs: gen }).state, 'with_vet')
   // A watched prior never latches anything.
-  const other = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', ackId: 'a' } } }]
+  const other = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', lapsed: [], ackId: 'a' } } }]
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: other, priorGeneratedAtMs: gen }).state, 'with_vet')
 })
 
 // ── The latch reads what an answer is ABOUT, and the live set (CUL-1545) ──
 
 const reRaisedRow = (state: string, raisedAgainAt: string | undefined, ackId = 'a') =>
-  [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state, ackId, reason: 'rate', ...(raisedAgainAt ? { raisedAgainAt } : {}) } } }]
+  [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state, lapsed: [], ackId, reason: 'rate', ...(raisedAgainAt ? { raisedAgainAt } : {}) } } }]
 
 Deno.test('CUL-1545 F1: an answer written after the re-raise about a visit, trial or course from before it holds the latch', () => {
   const a = ack({ id: 'a', daysAgo: 40 })
@@ -376,7 +376,7 @@ Deno.test('CUL-1545 N2: "My vet knows", then Undo, hands the concern back to the
   const bare = stateOf({ symptoms: STABLE, acks: [a, b, undo, undoA], priorFindings: prior, priorGeneratedAtMs: NOW_MS - DAY })
   assertEquals([bare.state, bare.raisedAgainAt], ['raised', marker])
   const oldVisit = ack({ id: 'v', daysAgo: 0, source: 'visit_answer', anchorOn: dayOf(10), createdAt: at(0, 13) })
-  const rowRaised = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised', ackId: null, raisedAgainAt: marker } } }]
+  const rowRaised = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised', lapsed: [], ackId: null, raisedAgainAt: marker } } }]
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a, b, undo, undoA, oldVisit], priorFindings: rowRaised, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised_again')
 })
 
@@ -456,7 +456,7 @@ Deno.test('the pair: coughing turning chronic after the answer brings watched vo
   // A cough course already running before the answer, and already on the prior row, is not a change.
   const old = { ...chronicity('cough'), firstOnsetIso: at(100) } as Finding
   const prior = [
-    { rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', ackId: 'ack-40' } } },
+    { rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', lapsed: [], ackId: 'ack-40' } } },
     { rank: 1, finding: { type: 'symptom_chronicity', symptomType: 'cough', priorityClass: 'safety' } },
   ]
   assertStrictEquals(stateOf({ findings: [chronicity('vomit'), old], symptoms: STABLE, acks: [ack({ daysAgo: 40 })], priorFindings: prior, priorGeneratedAtMs: NOW_MS - DAY }).state, 'with_vet')
@@ -686,7 +686,7 @@ Deno.test('CUL-1663: an unreadable prior row lapses every answer written before 
 Deno.test('D5: a re-raise never drops back to an older answer when the newer one lapses', () => {
   const older = ack({ id: 'older', daysAgo: 60 })
   const trial = ack({ id: 'trial', daysAgo: 30, source: 'vet_started_trial', anchorOn: dayOf(31), trial: { startedOn: dayOf(31), endedOn: dayOf(2), initialTargetDays: 56 } })
-  const prior = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', ackId: 'trial', reason: 'rate' } } }]
+  const prior = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', lapsed: [], ackId: 'trial', reason: 'rate' } } }]
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [older, trial], priorFindings: prior, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised_again')
 })
 
@@ -910,7 +910,7 @@ Deno.test('CUL-1600: a re-raise the step would never have tested (a newer answer
 Deno.test('CUL-1600 residual 2: the marker\'s own day decides, not this run\'s reading of the instant', () => {
   // Auckland: 12:30 UTC on Sep 25 is 00:30 on Sep 26. This run fell back to UTC.
   const marker = '2026-09-25T12:30:00.000Z'
-  const row = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', ackId: 'a', reason: 'rate', raisedAgainAt: marker, raisedAgainOn: '2026-09-26' } } }]
+  const row = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', lapsed: [], ackId: 'a', reason: 'rate', raisedAgainAt: marker, raisedAgainOn: '2026-09-26' } } }]
   const eve = ack({ id: 'v', daysAgo: 0, source: 'visit_answer', anchorOn: '2026-09-25', createdAt: at(0, 13) })
   const s = stateOf({ symptoms: STABLE, acks: [ack({ id: 'a', daysAgo: 40 }), eve], priorFindings: row, priorGeneratedAtMs: NOW_MS - DAY })
   assertEquals([s.state, s.raisedAgainAt, s.raisedAgainOn], ['raised_again', marker, '2026-09-26'])
@@ -921,8 +921,8 @@ Deno.test('CUL-1600 residual 3: each lane resolves its own marker before the lat
   // The worsening lane carries an early marker; the chronicity lane says raised_again with none.
   // The marked lane comes first: the old reader pooled it, then skipped the fallback.
   const row = [
-    { rank: 0, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', ackId: 'a', raisedAgainAt: at(30, 21) } } },
-    { rank: 1, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', ackId: 'a', reason: 'rate' } } },
+    { rank: 0, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', lapsed: [], ackId: 'a', raisedAgainAt: at(30, 21) } } },
+    { rank: 1, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', lapsed: [], ackId: 'a', reason: 'rate' } } },
   ]
   const visit = ack({ id: 'v', daysAgo: 0, source: 'visit_answer', anchorOn: dayOf(10), createdAt: at(0, 13) })
   const s = stateOf({ symptoms: STABLE, acks: [ack({ id: 'a', daysAgo: 40 }), visit], priorFindings: row, priorGeneratedAtMs: gen })
@@ -999,7 +999,7 @@ Deno.test('CUL-1600: a stand-in day names no date in the copy', () => {
   const s = stateOf({ symptoms: STABLE, acks: [ack({ id: 'a', daysAgo: 40 })], priorFindings: reRaisedRow('raised_again', undefined), priorGeneratedAtMs: NOW_MS - 3 * DAY })
   assertEquals([s.state, s.backLine], ['raised_again', 'Still back.'])
   // A day after today is a row nobody honest wrote: louder, never dated.
-  const future = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', ackId: 'a', raisedAgainAt: at(-5, 12), raisedAgainOn: dayOf(-5) } } }]
+  const future = [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'raised_again', lapsed: [], ackId: 'a', raisedAgainAt: at(-5, 12), raisedAgainOn: dayOf(-5) } } }]
   const f = stateOf({ symptoms: STABLE, acks: [ack({ id: 'a', daysAgo: 40 })], priorFindings: future, priorGeneratedAtMs: NOW_MS - DAY })
   assertEquals([f.state, f.backLine], ['raised_again', 'Still back.'])
 })
@@ -1741,4 +1741,66 @@ Deno.test('CUL-2898 stopgap: a card whose own four-week halves rose keeps its as
   assertStrictEquals(stateOf({ findings: [withCompare(4, 3)], symptoms: STABLE, record: booked }).state, 'raised')
   // Halves logged unlike each other cannot say steady (pass 2, R3c): equal counts still keep the ask.
   assertStrictEquals(stateOf({ findings: [withCompare(4, 4, false)], symptoms: STABLE, record: booked }).state, 'raised')
+})
+
+// ── CUL-3538: a damaged care fact never quiets ──
+const damagedRow = (over: Record<string, unknown>) => [{ rank: 0, finding: { type: 'symptom_chronicity', symptomType: 'vomit', priorityClass: 'safety', ...over } }]
+
+Deno.test('CUL-3538: a lapse list that cannot be read never brings a lapsed answer back', () => {
+  const a = ack({ id: 'a', daysAgo: 30 })
+  const read = (lapsed: unknown) => stateOf({ symptoms: STABLE, acks: [a], priorFindings: damagedRow({ careState: { state: 'raised', ackId: null, lapsed } }), priorGeneratedAtMs: NOW_MS - DAY })
+  // The two readable lists, for contrast: 'a' lapsed, and nothing lapsed.
+  assertStrictEquals(read(['a']).state, 'raised')
+  assertStrictEquals(read([]).state, 'with_vet')
+  for (const lost of [undefined, null, 'a', { 0: 'a' }, [7], ['b', null]]) {
+    const s = read(lost)
+    assertEquals([s.state, s.lapsed], ['raised', ['a']], JSON.stringify(lost))
+  }
+  // A skipped run's carry reads the same way, and vouches for nothing.
+  for (const lapsed of ['a', [7]]) {
+    const row = damagedRow({ careCarry: { lapsed, reason: null } })
+    assertStrictEquals(priorCareCarry(row, NOW_MS - DAY, false).size, 0)
+    assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: row, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
+  }
+  // One lane of the sign read, the other not: the sign has no care fact.
+  const both = [...damagedRow({ careState: { state: 'with_vet', ackId: 'a', lapsed: [] } }), { rank: 1, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careState: { state: 'with_vet', ackId: 'a', lapsed: 'x' } } }]
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: both, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: [...both].reverse(), priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
+  const carryLost = [both[0], { rank: 1, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careCarry: { lapsed: 'x', reason: null } } }]
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: carryLost, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
+  for (const careState of [null, 'zz', 7, { state: 'zz', lapsed: ['a'] }, { lapsed: ['a'] }]) {
+    const odd = [both[0], { rank: 1, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careState } }]
+    assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: odd, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised', JSON.stringify(careState))
+  }
+  // Nor does the good lane speak for one stored under another class.
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: [both[0], { rank: 1, finding: { ...both[1].finding, priorityClass: 'insight', careState: { state: 'raised', ackId: null, lapsed: ['a'] } } }], priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
+  // A visit answer given after that row still stands: the owner is asked again, not for good.
+  assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a, ack({ id: 'b', daysAgo: 0, source: 'visit_answer', createdAt: at(0, 13) })], priorFindings: both, priorGeneratedAtMs: NOW_MS - DAY }).state, 'with_vet')
+})
+
+Deno.test('CUL-3538: a re-raise whose instant cannot be read stands on the row, never forgotten', () => {
+  // Answered 40 days ago, back since, and the answer that settled it was undone: only the marker keeps it back.
+  const a = ack({ id: 'a', daysAgo: 40 })
+  const withMarker = (over: Record<string, unknown>) => stateOf({ symptoms: STABLE, acks: [a], priorFindings: damagedRow({ careState: { state: 'with_vet', ackId: 'b', lapsed: [], ...over } }), priorGeneratedAtMs: NOW_MS - DAY })
+  assertStrictEquals(withMarker({}).state, 'with_vet')
+  assertStrictEquals(withMarker({ raisedAgainAt: at(5, 21) }).state, 'raised_again')
+  for (const lost of ['zz', 5, {}, '', '5', '2026', 'Jan 5']) {
+    assertStrictEquals(withMarker({ state: 'raised_again', raisedAgainAt: lost }).state, 'raised_again')
+    const s = withMarker({ raisedAgainAt: lost })
+    assertEquals([s.state, s.raisedAgainAt], ['raised_again', new Date(NOW_MS - DAY).toISOString()], JSON.stringify(lost))
+  }
+  // An answer given after the row, about a visit from before the re-raise, lapses nothing and answers
+  // nothing: only the marker keeps the concern back, whatever was lost beside it.
+  const oldVisit = ack({ id: 'v', daysAgo: 0, source: 'visit_answer', anchorOn: dayOf(12), createdAt: at(0, 13) })
+  const answered = (over: Record<string, unknown>) => stateOf({ symptoms: STABLE, acks: [oldVisit], priorFindings: damagedRow(over), priorGeneratedAtMs: NOW_MS - DAY }).state
+  assertStrictEquals(answered({ careState: { state: 'raised', ackId: null, lapsed: [] } }), 'with_vet')
+  assertStrictEquals(answered({ careState: { state: 'raised_again', ackId: null, lapsed: [], raisedAgainAt: at(5, 21), raisedAgainOn: dayOf(5) } }), 'raised_again')
+  for (const careState of [null, 'zz', 7, {}, [], { state: 'zz', lapsed: [] }, { state: 'with_vet', lapsed: [], raisedAgainOn: dayOf(5) }, { state: 'raised', lapsed: [], raisedAgainAt: null }]) {
+    assertStrictEquals(answered({ careState }), 'raised_again', JSON.stringify(careState))
+  }
+  assertStrictEquals(answered({ careCarry: { lapsed: [], reason: null } }), 'with_vet')
+  assertStrictEquals(answered({ careCarry: { lapsed: [], reason: null }, raisedAgainLatch: null }), 'raised_again')
+  const withLatch = (raisedAgainLatch: unknown) => stateOf({ symptoms: STABLE, acks: [a], priorFindings: damagedRow({ careCarry: { lapsed: [], reason: null }, raisedAgainLatch }), priorGeneratedAtMs: NOW_MS - DAY }).state
+  assertStrictEquals(withLatch(undefined), 'with_vet')
+  for (const lost of ['zz', 5, {}, { at: 'zz', on: '2026-09-01' }]) assertStrictEquals(withLatch(lost), 'raised_again', JSON.stringify(lost))
 })

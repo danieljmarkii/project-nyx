@@ -804,9 +804,10 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
             : 'worth raising with your vet'
         : (f.type === 'symptom_chronicity' || f.type === 'symptom_worsening') && f.tier === 'firm'
           ? 'worth booking a vet visit'
-        : f.type === 'intake_decline' && (f.trigger === 'sustained_refusal' || intakeMeetsCatFloor(f))
+        : f.type === 'intake_decline' && (!known(INTAKE_TRIGGERS, f.trigger) || f.trigger === 'sustained_refusal' || intakeMeetsCatFloor(f))
           ? // CUL-2668: the carried card keeps the live card's clock and register: the floor for
-            // every species but a dog, a dog's sustained refusal the deferential call today.
+            // every species but a dog, a dog's sustained refusal the deferential call today. A trigger
+            // that cannot be read asks at the floor, as the phone's own ask does (CUL-3538).
             f.trigger === 'sustained_refusal' && f.species === 'dog'
             ? DEFERENTIAL_ASK.inline
             : FLOOR_ASK.inline
@@ -814,11 +815,15 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
   return `An earlier read of ${petName}'s record, on ${onsetDay(carriedFromIso)}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
 }
 
+const known = (map: object, k: unknown): boolean => typeof k === 'string' && Object.prototype.hasOwnProperty.call(map, k)
+/** Every intake trigger the engine writes. */
+export const INTAKE_TRIGGERS: Record<IntakeDeclineFinding['trigger'], true> = { consecutive_low: true, refused_normal_food: true, refused_then_vomited: true, sustained_refusal: true }
+
 /**
  * Whether `templateCarried` can render this prior entry with every word it needs. A prior row is
  * read back from jsonb the owner can write, so a lane name alone is not enough: an unknown symptom
  * printed "undefined", and a red flag with no `flags` threw inside the pipeline (adversarial
- * third check, CUL-989). An entry that fails is simply not carried, which can only withhold.
+ * third check, CUL-989). An entry that fails is not carried; the pipeline reports it lost (CUL-3538).
  */
 const CARRYABLE_TIERS = { soft: true, standard: true, firm: true }
 const CARRYABLE_BURDEN_TIERS = { today: true, soon: true }
@@ -827,7 +832,6 @@ const CARRYABLE_WEIGHT_TIERS = { soft: true, firm: true }
 export function canRenderCarried(f: unknown): boolean {
   if (!f || typeof f !== 'object') return false
   const x = f as { type?: unknown; symptomType?: unknown; incidentType?: unknown; flags?: unknown; tier?: unknown; trigger?: unknown }
-  const known = (map: object, k: unknown) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(map, k)
   switch (x.type) {
     case 'symptom_chronicity':
     case 'symptom_worsening':
@@ -850,6 +854,47 @@ export function canRenderCarried(f: unknown): boolean {
     default:
       return false
   }
+}
+
+type TieredFinding = Extract<Finding, { type: 'symptom_burden' | 'symptom_chronicity' | 'symptom_worsening' | 'weight_loss' }>
+/** The tiers the engine gives each lane, and the loudest of them. The type check holds the list to the
+ *  engine's own, so a new tier cannot be mended away. The phone keeps the same three symptom lanes in
+ *  `TIERS` (lib/signalEntry.ts), and a weight card with an odd tier already asks at its loudest there. */
+const LANE_TIERS: { readonly [T in TieredFinding['type']]: { loudest: Extract<TieredFinding, { type: T }>['tier']; all: Readonly<Record<Extract<TieredFinding, { type: T }>['tier'], true>> } } = {
+  symptom_burden: { loudest: 'today', all: { today: true, soon: true } },
+  symptom_chronicity: { loudest: 'firm', all: { firm: true, standard: true } },
+  symptom_worsening: { loudest: 'firm', all: { firm: true, standard: true, soft: true } },
+  weight_loss: { loudest: 'firm', all: { firm: true, soft: true } },
+}
+const isTiered = (type: string): type is TieredFinding['type'] => known(LANE_TIERS, type)
+
+/**
+ * A saved warning with one damaged field, put back in a form `templateCarried` can say (CUL-3538),
+ * reading each field as the phone does (`mended`, lib/signalEntry.ts), so the rebuild never says less
+ * than Home was saying. Its type has already said it is a warning, so its class is set. A lost tier
+ * asks at its loudest. A photo read whose flags are lost is said as a read that called for the vet,
+ * which every one of them did. Nothing is taken from the saved sentence: the owner can write the row.
+ *
+ * `lostSome` when the card now says less than the saved one may have: a photo read's tier that is there
+ * and cannot be read may have said "now", and a flag that cannot be read is not named. The phone says it
+ * could not read everything for both. Whether the result can be said at all is still
+ * `canRenderCarried`'s to decide.
+ */
+export function mendCarried(saved: { type: string }): { finding: Record<string, unknown>; lostSome: boolean } {
+  const f: Record<string, unknown> = { ...saved, priorityClass: 'safety' }
+  if (isTiered(saved.type) && !known(LANE_TIERS[saved.type].all, f.tier)) f.tier = LANE_TIERS[saved.type].loudest
+  if (saved.type === 'intake_decline' && typeof f.trigger !== 'string') delete f.trigger
+  if (saved.type !== 'incident_red_flag') return { finding: f, lostSome: false }
+  const oddTier = f.tier !== undefined && f.tier !== null && f.tier !== 'call_now' && f.tier !== 'call_today'
+  if (oddTier || f.tier === null) delete f.tier
+  const flags = Array.isArray(f.flags) ? f.flags.filter((k) => known(INCIDENT_FLAG_PHRASE, k)) : []
+  const oddFlags = !Array.isArray(f.flags) || flags.length !== f.flags.length
+  f.flags = flags
+  if (flags.length === 0) {
+    f.callOnly = true
+    f.tier ??= 'call_today'
+  }
+  return { finding: f, lostSome: oddTier || oddFlags }
 }
 
 export function templateForFinding(finding: Finding, petName: string): string {

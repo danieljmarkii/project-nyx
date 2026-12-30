@@ -904,9 +904,14 @@ interface PriorCare {
   lapsed: string[]
 }
 
+/** An instant as the engine stores one, else NaN. `Date.parse` alone reads "5" as a day in 2001. */
+export function storedInstant(v: unknown): number {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? Date.parse(v) : NaN
+}
+
 /** A marker as a row stores it: the instant, and the day key when the row carries one. */
 function markerOf(at: unknown, on: unknown, tz: string | undefined, reason: unknown = null): ReRaiseMarker | null {
-  const ms = typeof at === 'string' ? Date.parse(at) : NaN
+  const ms = storedInstant(at)
   if (!Number.isFinite(ms)) return null
   const day = typeof on === 'string' ? localDayIndexOf(on, tz) : null
   return { ms, day: day ?? localDayIndex(ms, tz), dated: true, reason: reasonOf(reason) }
@@ -916,24 +921,36 @@ function reasonOf(r: unknown): ReRaiseReason | null {
   return r === 'rate' || r === 'dense' || r === 'co_sign' || r === 'pair' ? r : null
 }
 
+const CARE_STATES: Readonly<Record<CareStateValue, true>> = { raised: true, with_vet: true, recheck_booked: true, visit_booked: true, raised_again: true }
+const isCareState = (v: unknown): v is CareStateValue => typeof v === 'string' && Object.prototype.hasOwnProperty.call(CARE_STATES, v)
+
 /** The prior row's care state per sign, tolerant of any shape (a malformed entry reads as none). */
 export function readPriorCare(raw: unknown): Map<string, PriorCare> {
   const out = new Map<string, PriorCare>()
   if (!Array.isArray(raw)) return out
+  // A sign with any lane unread has no care fact, whatever its other lane says.
+  const unread = new Set<string>()
   const loud: Record<CareStateValue, number> = { with_vet: 0, recheck_booked: 0, visit_booked: 0, raised: 1, raised_again: 2 }
   for (const e of raw) {
     const f = (e as { finding?: unknown } | null)?.finding as Record<string, unknown> | undefined
     if (!f || typeof f !== 'object' || !CONCERN_TYPES.has(f.type as Finding['type']) || typeof f.symptomType !== 'string') continue
     // CUL-2662 adversarial X4: only a SAFETY concern speaks for a sign, as in `priorConcernSigns`;
     // a care fact or carry on any other card (none the engine writes) could vouch for one with none.
-    if (f.priorityClass !== 'safety') continue
+    // The engine writes no other class on one, so the sign's other lane does not speak for it either.
+    if (f.priorityClass !== 'safety') {
+      unread.add(f.symptomType)
+      continue
+    }
     const c = f.careState as Record<string, unknown> | undefined
     if (!c || typeof c !== 'object') {
       // CUL-2662: a run that skipped the step left a bare carry instead of a care fact. It vouches
       // that the concern stayed in the set through that run, and it holds the lapses from before
       // it. It reads as `raised` (no answer of its own, never quieter); this run rebuilds the state.
       const carry = readCareCarry(f.careCarry)
-      if (!carry) continue
+      if (!carry) {
+        if (f.careState !== undefined || f.careCarry !== undefined) unread.add(f.symptomType)
+        continue
+      }
       const prev = out.get(f.symptomType)
       out.set(f.symptomType, {
         state: prev && loud[prev.state] >= loud.raised ? prev.state : 'raised',
@@ -944,8 +961,18 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
       continue
     }
     const state = c.state
-    if (state !== 'raised' && state !== 'with_vet' && state !== 'recheck_booked' && state !== 'visit_booked' && state !== 'raised_again') continue
-    const lapsed = Array.isArray(c.lapsed) ? (c.lapsed as unknown[]).filter((x): x is string => typeof x === 'string') : []
+    if (!isCareState(state)) {
+      unread.add(f.symptomType)
+      continue
+    }
+    // CUL-3538: the step always writes the list, so one that cannot be read is not "none lapsed": that
+    // brought a lapsed answer back to quiet the concern. The sign then has no care fact and every
+    // earlier answer lapses.
+    const lapsed = readLapsed(c.lapsed)
+    if (lapsed === null) {
+      unread.add(f.symptomType)
+      continue
+    }
     const prev = out.get(f.symptomType)
     // Loudest wins when two lanes of one sign disagree; the lapsed lists are pooled (louder too).
     if (prev && loud[prev.state] >= loud[state]) {
@@ -959,6 +986,7 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
       lapsed: [...new Set([...(prev?.lapsed ?? []), ...lapsed])],
     })
   }
+  for (const sign of unread) out.delete(sign)
   return out
 }
 
@@ -967,7 +995,8 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
  * marker first: the care state's `raisedAgainAt`, else a `raised_again` with no marker stands on
  * the row's generation time (`legacyMs`: no earlier than the true re-raise), else the bare
  * `raisedAgainLatch` a run that skipped the step stamped on the card. Then the latest across lanes
- * wins. Resolving per lane matters: a pooled marker read before the fallback let one lane's early
+ * wins. A care state, marker or latch that is there and cannot be read stands on the generation time
+ * too (CUL-3538): forgotten, an answer from before the re-raise could quiet the concern again. Resolving per lane matters: a pooled marker read before the fallback let one lane's early
  * marker outvote another lane's markerless `raised_again` (CUL-1600 residual 3).
  */
 export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: string | undefined): Map<string, ReRaiseMarker> {
@@ -976,14 +1005,18 @@ export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: stri
   for (const e of raw) {
     const f = (e as { finding?: unknown } | null)?.finding as Record<string, unknown> | undefined
     if (!f || typeof f !== 'object' || !CONCERN_TYPES.has(f.type as Finding['type']) || typeof f.symptomType !== 'string') continue
-    const c = f.careState as Record<string, unknown> | undefined
-    const latch = f.raisedAgainLatch as Record<string, unknown> | undefined
+    // Where the row says there was, or may have been, a re-raise it cannot date.
+    const standIn = (reason: unknown): ReRaiseMarker | null => legacyMs === null ? null : { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: reasonOf(reason) }
     let lane: ReRaiseMarker | null = null
-    if (c && typeof c === 'object') {
-      lane = markerOf(c.raisedAgainAt, c.raisedAgainOn, tz, c.reason)
-      if (lane === null && c.state === 'raised_again' && legacyMs !== null) lane = { ms: legacyMs, day: localDayIndex(legacyMs, tz), dated: false, reason: reasonOf(c.reason) }
+    if (f.careState !== undefined) {
+      const c = (f.careState && typeof f.careState === 'object' ? f.careState : {}) as Record<string, unknown>
+      const calm = isCareState(c.state) && c.state !== 'raised_again' && c.raisedAgainAt === undefined && c.raisedAgainOn === undefined
+      lane = markerOf(c.raisedAgainAt, c.raisedAgainOn, tz, c.reason) ?? (calm ? null : standIn(c.reason))
     }
-    if (latch && typeof latch === 'object') lane = laterMarker(lane, markerOf(latch.at, latch.on, tz))
+    if (f.raisedAgainLatch !== undefined) {
+      const latch = (f.raisedAgainLatch && typeof f.raisedAgainLatch === 'object' ? f.raisedAgainLatch : {}) as Record<string, unknown>
+      lane = laterMarker(lane, markerOf(latch.at, latch.on, tz) ?? standIn(null))
+    }
     if (lane === null) continue
     const pooled = laterMarker(out.get(f.symptomType) ?? null, lane)
     if (pooled) out.set(f.symptomType, pooled)
@@ -1006,8 +1039,13 @@ export interface CareCarry {
 function readCareCarry(raw: unknown): CareCarry | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
-  if (!Array.isArray(r.lapsed)) return null
-  return { lapsed: r.lapsed.filter((x): x is string => typeof x === 'string'), reason: reasonOf(r.reason) }
+  const lapsed = readLapsed(r.lapsed)
+  return lapsed === null ? null : { lapsed, reason: reasonOf(r.reason) }
+}
+
+/** A stored lapse list, or null when it, or an id in it, cannot be read. */
+function readLapsed(raw: unknown): string[] | null {
+  return Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? [...raw as string[]] : null
 }
 
 /**

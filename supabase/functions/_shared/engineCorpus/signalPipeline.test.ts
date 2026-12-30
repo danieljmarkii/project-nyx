@@ -1061,13 +1061,18 @@ Deno.test('(h) the row does not depend on the order the rows arrive in (newest-f
   assertStrictEquals(moved >= SIGNAL_PIPELINE_CORPUS.length, true, `only ${moved} permutations moved a row`)
 })
 
+const MALFORMED_PRIOR = 'the stopped course, the previous row is malformed'
+const isUnread = (e: { finding: object }): boolean => !('type' in e.finding)
+
 Deno.test('(i) an incomplete read loses no warning and keeps nothing reassuring or resolving', () => {
   let withheld = 0
   let kept = 0
   for (const c of SIGNAL_PIPELINE_CORPUS) {
     const full = payload(c)
     const part = partial(c)
-    const partKeys = part.findings.map((e) => cardKey(e.finding))
+    // CUL-3538: a prior row that could not be read hands on one entry with no type; it is no card.
+    assertStrictEquals(part.findings.some(isUnread), c.name === MALFORMED_PRIOR, c.name)
+    const partKeys = part.findings.filter((e) => !isUnread(e)).map((e) => cardKey(e.finding))
     for (const e of full.findings) {
       if (e.finding.type === 'stood_down') continue // resolving: asserted absent below
       const f = e.finding
@@ -1106,7 +1111,7 @@ Deno.test('(j) an incomplete read floors every count it states, and says so', ()
       const f = e.finding
       if (f.type === 'stood_down') throw new Error(`${c.name}: a stand-down over a partial read`)
       // A card carried from the prior Signal is shown as it was; everything computed now is floored.
-      if (result.carried.some((x) => x.finding === f)) continue
+      if (result.carried.some((x) => x.finding === f) || isUnread(e)) continue
       assertStrictEquals(f.countIsFloor, true, `${c.name}: ${f.type} not floored`)
     }
     const computed = p.findings.filter((x) => !result.carried.some((cf) => cf.finding === x.finding))
@@ -1257,7 +1262,7 @@ Deno.test('(k3) a carried card is dated, never its old sentence, and ages out; t
   assertStrictEquals(carriedSeen >= 8, true, `only ${carriedSeen} carried cards seen`)
 })
 
-Deno.test('(k4) only the six safety lanes are carried: a forged or malformed prior entry never is', () => {
+Deno.test('(k4) a forged or malformed prior entry comes back only in the engine\'s own words, or as unread (CUL-3538)', () => {
   const quiet = SIGNAL_PIPELINE_CORPUS.find((c) => c.name === 'a new pet with nothing logged')!
   const forged: PriorSignal = {
     findings: [
@@ -1285,10 +1290,39 @@ Deno.test('(k4) only the six safety lanes are carried: a forged or malformed pri
     engineFlags: [],
   }
   const p = templatePayload(run({ ...quiet, prior: forged }, OFF, EMPTY_CARE_RECORD, INCOMPLETE))
-  assertEquals(p.findings, [])
-  // A future-dated prior carries nothing either (a clock skew cannot pin a card forever).
+  // Which entry becomes what is generate-signal/savedRow.test.ts's; here, that no saved word is sent on.
+  const cards = p.findings.filter((e) => !isUnread(e))
+  assertStrictEquals(p.findings.length - cards.length, 1, 'the entries that cannot be named leave one unread entry')
+  assertEquals([...new Set(cards.map((e) => e.finding.type))].sort(), ['incident_red_flag', 'symptom_burden', 'symptom_chronicity', 'weight_loss'])
+  for (const e of cards) {
+    assertStrictEquals(e.text.startsWith('An earlier read of '), true, e.text)
+    assertStrictEquals(/undefined|Your cat is fine|constructor|zzz|loud/.test(e.text), false, e.text)
+  }
+  // A prior dated ahead of the clock is carried from now, so a skew cannot drop a card, and the bound
+  // counts from that date, so it cannot pin one either.
   const future = { ...forged, findings: payload(SIGNAL_PIPELINE_CORPUS.find((c) => c.expectedTypes.includes('intake_decline'))!).findings, generatedAt: '2099-01-01T00:00:00.000Z' }
-  assertEquals(templatePayload(run({ ...quiet, prior: future }, OFF, EMPTY_CARE_RECORD, INCOMPLETE)).findings, [])
+  const carriedNow = templatePayload(run({ ...quiet, prior: future }, OFF, EMPTY_CARE_RECORD, INCOMPLETE)).findings
+  assertStrictEquals(carriedNow.length >= 1, true)
+  for (const e of carriedNow) assertStrictEquals((e.finding as { carriedFrom?: string }).carriedFrom, new Date(Date.parse(quiet.nowIso)).toISOString())
+  const past = { ...quiet, nowIso: new Date(Date.parse(quiet.nowIso) + (CARRY_MAX_DAYS + 1) * 86_400_000).toISOString() }
+  const later: PriorSignal = { findings: carriedNow, generatedAt: new Date(Date.parse(past.nowIso) - 86_400_000).toISOString(), engineFlags: [] }
+  assertEquals(templatePayload(run({ ...past, prior: later }, OFF, EMPTY_CARE_RECORD, INCOMPLETE)).findings, [])
+})
+
+Deno.test('(k4b) no row the engine wrote ever leaves an unread entry, flags off or on (CUL-3538)', () => {
+  let read = 0
+  for (const c of SIGNAL_PIPELINE_CORPUS) {
+    for (const flags of [OFF, { ...OFF, on: [...SIGNAL_ENGINE_KEYS] }]) {
+      const complete = templatePayload(run({ ...c, prior: null }, flags))
+      const next = { ...c, nowIso: new Date(Date.parse(c.nowIso) + 86_400_000).toISOString() }
+      const over = (findings: unknown, generatedAt: string) => templatePayload(run({ ...next, prior: { findings, generatedAt, engineFlags: [] } }, flags, EMPTY_CARE_RECORD, INCOMPLETE))
+      const once = over(complete.findings, c.nowIso)
+      const twice = over(once.findings, c.nowIso)
+      assertStrictEquals([...once.findings, ...twice.findings].some(isUnread), false, c.name)
+      read += complete.findings.length
+    }
+  }
+  assertStrictEquals(read >= 25, true, `only ${read} saved entries read`)
 })
 
 Deno.test('(k5) a carried intake card names the finding it carries: a refusal is never "eating less"', () => {
