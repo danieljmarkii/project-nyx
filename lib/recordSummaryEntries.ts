@@ -72,19 +72,24 @@ const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
   ['black', /\b(?:black(?:ish)?|tarry|tar)\b/i],
   ['grounds', /\bcoffee[\s-]*(?:grounds?|colou?red)\b|\bground\s+coffee\b/i],
 ];
-/** Where a colour is as likely a bowl, a pill or an ear. It still counts there unless the note names one of
- *  those, and nothing that came out of the pet: a word missing from either list leaves it said. */
+/** Where a color is as likely a bowl, a pill or an ear. */
 const COLOUR_CAN_BE_ELSEWHERE: ReadonlySet<string> = new Set(['meal', 'medication', 'weight_check', 'itch', 'lethargy']);
-const ELSEWHERE = /\b(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?|legs?|tail|neck|chin|face|nose|armpits?|groin|toes?|pads?|bumps?|rash|coat|fur|hair|bowls?|dish|plate|couch|sofa|bed|carpet|rug|blanket|towel|floor|toys?|ball|collar|leash|harness|crate|car|pills?|capsules?|tablets?|bottles?|labels?|kibble|cans?|bags?|box)\b/i;
-const CAME_OUT = /vomit|threw|throw|puk(?:e|ing)|barf|sick|regurg|(?:brought|came|coming|bringing) (?:it )?(?:back )?(?:up|out)|hack|gag|retch|foam|froth|bile|urin|\bpee|\bwee|stool|fa?ec(?:es|al)|\bbms?\b|bowel|dropping|turd|defecat|litter|\bpoo|diarr|discharge|ooz|drip|weep|leak|\bpus|spit|spat|saliva|drool|mucus|slim[ey]|liquid|fluid|phlegm|snot|cough|sneez|gums?\b|streak|clot/i;
+const COLOUR = '(?:red|reddish|pink|pinkish|black|blackish)';
+/** A color said of a thing that has one ("red itchy ears", "the black couch", "ears are red"). Only the color
+ *  joined to it is let go: "Red puddle on the rug" and "Red discharge from ear" are still said, and so is a
+ *  color beside any word not here. */
+const COLOURED_THINGS: readonly RegExp[] = [
+  new RegExp(`\\b${COLOUR}(?:,? (?:and )?(?:itchy|sore|dry|swollen|irritated|inflamed|hot))* (?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?|legs?|bumps?|rash|coat|fur|bowls?|dish|plate|couch|sofa|carpet|rug|blanket|towel|toys?|collar|leash|harness|crate|car|pills?|capsules?|tablets?|bottles?|labels?)\\b`, 'gi'),
+  new RegExp(`\\b(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?)(?: (?:is|are|was|were|looks?|looked|a|bit|little|very|really|still|quite|itchy|sore|swollen|hot))* ${COLOUR}\\b`, 'gi'),
+];
 
 /** Read off the raw note, whatever kind of entry holds it. */
 export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
   const note = (e.note ?? '').normalize('NFKC');
   // As typed ("bLOOD"), and with words run together pulled apart ("RedStreaks", "red_streaks").
   const read = [note, note.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replace(/_/g, ' ')];
-  const colourSaid = !COLOUR_CAN_BE_ELSEWHERE.has(e.type) || !ELSEWHERE.test(note) || CAME_OUT.test(note);
-  const said = BLOOD_WORDS.filter(([sign, re]) => read.some((t) => re.test(t)) && (colourSaid || (sign !== 'red' && sign !== 'black'))).map(([sign]) => sign);
+  const coloured = COLOUR_CAN_BE_ELSEWHERE.has(e.type) ? read.map((t) => COLOURED_THINGS.reduce((left, re) => left.replace(re, ' '), t)) : read;
+  const said = BLOOD_WORDS.filter(([sign, re]) => (sign === 'red' || sign === 'black' ? coloured : read).some((t) => re.test(t))).map(([sign]) => sign);
   // "Bright red blood" is one thing, not two.
   return said.includes('blood') ? said.filter((sign) => sign !== 'red') : said;
 }

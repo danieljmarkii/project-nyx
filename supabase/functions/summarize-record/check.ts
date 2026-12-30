@@ -32,7 +32,7 @@
 //              sentence (CUL-3585).
 //
 // CODE SAYS WHAT NO SUMMARY MAY LEAVE OUT (`Sheet.told`, CUL-3585): a dose not given, an entry under
-// Other, blood in a note or marked on a photo. They are lines of the first part, blood first, in the app's own words. No
+// Other, blood in a note or marked on a photo. They are lines of the first part, what a note or a photo showed first, in the app's own words. No
 // model writes them, is told of them or judges them, so none is asked to remember them, and a draft
 // that is refused is never refused for them. The cause line counts what they name.
 //
@@ -275,8 +275,8 @@ export function checkDraft(sheet: Sheet, draft: unknown): Checked {
     const facts = [...part.flatMap((s) => s.facts), ...told]
     const all = [...sofar, ...facts]
     const line = causeLine(all)
-    const isBlood = (f: Fact) => f.id === 'told_blood' || f.id.startsWith('told_marked_')
-    const out = [...told.filter(isBlood).map(toldLine), ...part.map((s) => s.segs), ...told.filter((f) => !isBlood(f)).map(toldLine)]
+    const leads = (f: Fact) => f.id === 'told_blood' || f.id.startsWith('told_marked_')
+    const out = [...told.filter(leads).map(toldLine), ...part.map((s) => s.segs), ...told.filter((f) => !leads(f)).map(toldLine)]
     const said = (sheet.warned || hasSign(sofar)) && causeLine(sofar) === line
     return part.length > 0 && line !== null && (sheet.warned || hasSign(all)) && !said ? [...out, [{ t: line }]] : out
   }

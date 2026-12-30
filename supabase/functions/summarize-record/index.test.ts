@@ -814,7 +814,7 @@ Deno.test('CUL-3585, pass 1, B6: blood or foreign material marked on a vomit or 
     return JSON.stringify((await ask(s, 'read')).body.answer)
   }
   const blood = 'Blood is marked or mentioned in the details of a vomit or stool you logged'
-  for (const over of [{ blood_present: 'fresh_red' }, { blood_present: 'coffee_ground' }, { stool_blood_present: 'yes' }, { description: 'PLANTED streaks of blood' }, { foreign_material_note: 'PLANTED bloody string' }]) assert((await page((s) => row(s, over))).includes(blood), JSON.stringify(over))
+  for (const over of [{ blood_present: 'fresh_red' }, { blood_present: 'coffee_ground' }, { stool_blood_present: 'yes' }, { description: 'PLANTED streaks of blood' }, { description: 'PLANTED like coffee grounds' }, { foreign_material_note: 'PLANTED bloody string' }]) assert((await page((s) => row(s, over))).includes(blood), JSON.stringify(over))
   assert((await page((s) => row(s, { foreign_material_present: 'yes' }))).includes('Something that may not be food is marked in the details'))
   const colour = 'Something red or black is marked or mentioned in the details of a vomit or stool you logged'
   for (const over of [{ stool_colour: 'black_tarry', stool_blood_present: 'unsure' }, { stool_colour: 'red_streaked' }, { colour: 'dark_red', blood_present: 'unsure' }, { colour: 'pink_red' }, { colour: 'black_coffee_ground' }, { stool_blood_type: 'dark_tarry' }, { description: 'PLANTED dark red liquid' }]) assert((await page((s) => row(s, over))).includes(colour), JSON.stringify(over))
@@ -832,6 +832,8 @@ Deno.test('CUL-3585, pass 1, B6: blood or foreign material marked on a vomit or 
   assertEquals((await ask(s, 'read')).body.reason, 'facts_changed')
   const f = scene(undefined, { fail: new Set(['event_ai_analysis']) })
   assertEquals([(await ask(f, 'write')).body.reason, f.sent.length], ['record_incomplete', 0])
+  const short = scene(undefined, { short: 'event_ai_analysis' })
+  assertEquals([(await ask(short, 'write')).body.reason, short.sent.length], ['record_incomplete', 0])
 })
 
 Deno.test('CUL-3585, 4: no count of vomits reaches the writer beside a cat that vomited after refusing, or a cough card that names vomiting', async () => {

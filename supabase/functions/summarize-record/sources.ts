@@ -94,7 +94,8 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
 /** `components/event/vomitFields.ts` and `stoolFields.ts`: every red or black choice an owner has. */
 const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'black_coffee_ground', 'red_streaked', 'black_tarry', 'fresh_red', 'dark_tarry'])
 
-/** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing. */
+/** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
+ *  The words are the photo read's own until the owner edits them, and "no blood seen" still mentions it. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
   const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodIn({ type: 'vomit', note }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
