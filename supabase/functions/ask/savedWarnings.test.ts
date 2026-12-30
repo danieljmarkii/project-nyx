@@ -74,7 +74,15 @@ const TABLE: Case[] = [
   { name: 'a photo flag with no type and no tier', findings: [SOFT, card(`${NAME}: worth a look.`, { priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'] })], lead: `${NAME}: worth a look. ${FLOOR_ASK.imperative}`, types: ['incident_red_flag', 'symptom_worsening'] },
   { name: 'a warning saved as an insight', findings: [card(SOFT_LOW, { ...unfed(25).finding, priorityClass: 'insight' })], lead: FIRMED, types: ['intake_decline'] },
   { name: 'an insight whose words call', findings: [card(NOW_WORDS, { type: 'reflection', priorityClass: 'insight' })], lead: NOW_WORDS, types: ['reflection'] },
-  { name: 'a stood-down line saved as a warning', findings: [card(DOWN.text, { type: 'stood_down', priorityClass: 'safety' })], lead: DOWN.text as string, types: ['safety_flag'] },
+  { name: 'a stood-down line saved as a warning', findings: [card(DOWN.text, { type: 'stood_down', priorityClass: 'safety' })], lead: GENERIC, types: ['safety_flag'] },
+  { name: 'a stood-down line with no class', findings: [card(DOWN.text, { type: 'stood_down' })], lead: GENERIC, types: ['safety_flag'] },
+  // Adversarial pass 1.
+  { name: 'an intake card under a garbled name, saved as an insight', findings: [card(SOFT_LOW, { ...unfed(30).finding, type: 'intake', priorityClass: 'insight' })], lead: FIRMED, types: ['intake_decline'] },
+  { name: 'an unnamed call now beside a cat who has not eaten', findings: [unfed(30), card(NOW_WORDS, { priorityClass: 'safety' })], lead: NOW_WORDS, types: ['safety_flag', 'intake_decline'] },
+  { name: 'a last good meal in the future', findings: [unfed(-24 * 365)], lead: FIRMED, types: ['intake_decline'] },
+  { name: 'a last good meal a minute ahead, by skew', findings: [unfed(-1 / 60)], lead: SOFT_LOW, types: ['intake_decline'] },
+  { name: 'a wordless photo flag whose tier cannot be read', findings: [TODAY, safety('incident_red_flag', '', { tier: 'CALL_NOW' })], lead: `${GENERIC} Call your vet now.`, types: ['incident_red_flag', 'incident_red_flag'] },
+  { name: 'a tier that cannot be read over words that say today', findings: [safety('incident_red_flag', TODAY.text as string, { tier: 'x' })], lead: TODAY.text as string, types: ['incident_red_flag'] },
   { name: 'a burden card with no tier', findings: [SOFT, safety('symptom_burden', `${NAME} has vomited 4 times.`)], lead: `${NAME} has vomited 4 times. ${FLOOR_ASK.imperative}`, types: ['symptom_burden', 'symptom_worsening'] },
   { name: 'a care state over words that call', findings: [SOFT, safety('symptom_chronicity', `${NAME}: ${FLOOR_ASK.inline}.`, { careState: { state: 'with_vet' } })], lead: `${NAME}: ${FLOOR_ASK.inline}.`, types: ['symptom_chronicity', 'symptom_worsening'] },
   // ── not read ──
@@ -83,13 +91,27 @@ const TABLE: Case[] = [
   { name: 'the saved value is null', findings: null, unread: true, lead: null, types: [] },
 ]
 
+Deno.test('CUL-3527 — no field handed to the model is softer than the sentence beside it', () => {
+  const first = (...findings: unknown[]) => {
+    const raw = mapEngineFindings([{ findings }])
+    return (dispatchTool('engine_findings', {}, { engineFindingsRaw: raw, petName: NAME, nowMs: START } as AskDataContext).result as ReturnType<typeof handed>).findings[0].payload
+  }
+  assert.equal(first(safety('incident_red_flag', NOW_WORDS, { tier: 'call_today' })).tier, 'call_now')
+  assert.equal(first(safety('symptom_burden', 'Worth a look.', { tier: 'x' })).tier, 'today')
+  assert.equal(first(unfed(-9999)).lastGoodMealIso, null)
+  // A good card keeps every field as saved, and gains none.
+  assert.equal(first(TODAY).tier, 'call_today')
+  assert.equal('tier' in first(without(TODAY, 'tier')), false)
+  assert.equal('tier' in first(unfed(30)), false)
+})
+
 interface Run { sent: string[]; body: Row; rpcs: string[]; selects: string[] }
 type Said = { name: string; input: Row }
 const ANSWER: Said = { name: 'provide_answer', input: { headline: `${NAME} had an entry logged.`, detail: 'PLANTED-MODEL-WORDS', followups: ['PLANTED-CHIP about it?'] } }
 
 /** The real handler over a stubbed network. The clock is START, moved on by `writesFor` hours once the
  *  model's last request is in: the time it spends writing. */
-async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean } = {}): Promise<Run> {
+async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean; breaks?: 'trial' | 'key' } = {}): Promise<Run> {
   const run: Run = { sent: [], body: {}, rpcs: [], selects: [] }
   const script = [opts.open ?? [{ name: 'engine_findings', input: {} }], [opts.say ?? ANSWER]]
   let clock = START
@@ -103,7 +125,7 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
     event_ai_analysis: opts.bloody ? [{ event_id: EVENT, incident_type: 'vomit', status: 'completed', blood_present: 'fresh_red', recommendation: 'worth_a_call' }] : [],
   }
   const real = { fetch: globalThis.fetch, env: Deno.env.get, warn: console.warn, error: console.error, now: Date.now }
-  const env: Record<string, string> = { SUPABASE_URL: 'http://db.test', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'service', ANTHROPIC_API_KEY: 'key' }
+  const env: Record<string, string> = { SUPABASE_URL: 'http://db.test', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'service', ANTHROPIC_API_KEY: opts.breaks === 'key' ? '' : 'key' }
   Deno.env.get = (k: string) => env[k]
   Date.now = () => clock
   console.warn = console.error = () => {}
@@ -118,6 +140,7 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
     if (url.pathname.includes('/rpc/')) { run.rpcs.push(String(init?.body)); return Response.json([{ day_count: 1, month_count: 1 }]) }
     const table = url.pathname.split('/').pop()!
     run.selects.push(table)
+    if (table === 'diet_trials' && opts.breaks === 'trial') return Response.json({ message: 'unreachable' }, { status: 500 })
     if (table === 'ai_signals' && row.error) return Response.json({ message: 'unreachable' }, { status: 500 })
     let rows = tables[table] ?? []
     const type = url.searchParams.get('event_type')
@@ -241,6 +264,10 @@ Deno.test('CUL-3527 — the swap covers a clarifying question, and leaves a decl
   const over = await ask({ findings: [unfed(20)] }, { say: asks, writesFor: 4 })
   assert.doesNotMatch(JSON.stringify(over.body), /PLANTED/)
   assert.equal(over.body.safetyLead, FIRMED)
+  // The app's own question is not the model's, so it stands.
+  const ours = await ask({ findings: [unfed(20)] }, { say: { name: 'decline', input: { reason: 'ambiguous' } }, writesFor: 4 })
+  assert.equal(ours.body.detail, buildDeflection('ambiguous', NAME).detail)
+  assert.equal(ours.body.safetyLead, FIRMED)
   const own = await ask({ findings: [unfed(20)] }, { say: { name: 'decline', input: { reason: 'clinical_judgment' } }, writesFor: 4 })
   assert.equal(own.body.headline, buildDeflection('clinical_judgment', NAME).headline)
   assert.equal(own.body.safetyLead, FIRMED)
@@ -253,6 +280,15 @@ Deno.test('CUL-3527 — the swap keeps every photo warning the question had in h
     assert.doesNotMatch(JSON.stringify(over.body), /PLANTED/)
     assert.match(String(over.body.readLine), /what looks like blood/, open.name)
     assert.deepEqual((over.body.provenance as Row).tapThrough, { kind: 'events', eventIds: [EVENT] })
+  }
+})
+
+Deno.test('CUL-3527 — a reply sent because something else failed still leads with the live warning', noTimers, async () => {
+  for (const breaks of ['trial', 'key'] as const) {
+    const { body, sent } = await ask({ findings: [NOW_CARD] }, { breaks })
+    assert.deepEqual(sent, [])
+    assert.equal(body.outcome, 'llm_unavailable')
+    assert.equal(body.safetyLead, NOW_WORDS, breaks)
   }
 })
 

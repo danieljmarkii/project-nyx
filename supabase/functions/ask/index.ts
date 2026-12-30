@@ -195,7 +195,7 @@ async function readSavedFindings(client: SupabaseClient, petId: string): Promise
 }
 
 // The engine's live safety finding alone, for a decline that answers before any record read (consent
-// off, a refused entry, a withheld suggestion). A failed read leads with nothing and needs no words of
+// off, a refused entry, a withheld suggestion) or because one failed. A failed read leads with nothing and needs no words of
 // its own (CUL-3522): each of those replies says only that Ask is not answering and why, with no count,
 // date or word about the pet that could read as "all quiet".
 async function cachedSafetyLead(client: SupabaseClient, petId: string, petName: string): Promise<string | null> {
@@ -318,10 +318,10 @@ export async function runAskLoop(
     return v ? body : { ...rest, visit: buildVisitBlock(visitResults, [], petName) }
   }
   // The model's words reach the owner in an answer (never beside a visit, whose text is all code's) and
-  // in a clarifying question.
-  const done = (body: AskAnswerBody): LoopResult => ({
+  // in a clarifying question it wrote (`asksInItsWords`), not in the app's own one.
+  const done = (body: AskAnswerBody, asksInItsWords = false): LoopResult => ({
     body: withVisit(body),
-    ownWords: body.outcome === 'ambiguous' || (body.substantive && visitResults.length === 0) ? withVisit(inOurWords('llm_unavailable')) : null,
+    ownWords: asksInItsWords || (body.substantive && visitResults.length === 0) ? withVisit(inOurWords('llm_unavailable')) : null,
   })
   // Prior turns (last ~6, S2) as plain text — the server holds no transcript; the client
   // passes the in-memory context (D8). Each turn is DELIMITED data, never an instruction
@@ -429,13 +429,14 @@ export async function runAskLoop(
         const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
         const declined = buildDeflection(why, petName, clarifier)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
-        const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
-        const asks = cutOff && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
+        const itsQuestion = declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
+        const inItsWords = !wordsAllowed && itsQuestion
+        const asks = cutOff && itsQuestion
           ? { ...declined, detail: `${declined.detail} ${CUT_OFF_LINE}` }
           : declined
         const said = inItsWords ? { ...asks, detail: `${asks.detail} ${WORDS_UNREAD_LINE}` } : asks
         // A decline is the app's fixed words, so every warning in hand is said beside it (CUL-2209).
-        return done(withWarningsInHand(said, [...captured, ...unheard], ctx, !wordsAllowed && !inItsWords))
+        return done(withWarningsInHand(said, [...captured, ...unheard], ctx, !wordsAllowed && !inItsWords), itsQuestion)
       }
       // provide_answer — validate → maybe template fallback.
       return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff))
@@ -698,7 +699,7 @@ function finalizeAnswer(
 /** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032).
  *
  *  CUL-3527: the model was handed the warnings as they stood at `ctx.nowMs`, and a cat's 24 hours can
- *  run out while it writes. So the warnings are read again now, and if any of them says something else,
+ *  run out while it writes. So the same cards are judged again by the clock now, and if any says something else,
  *  the model's words go: they were written under the softer line. The app's own reply takes their place,
  *  with every photo warning the question had in hand. It is not substantive, so it costs no credit. */
 export function withSafetyLead(loop: LoopResult, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName' | 'nowMs'>): AskAnswerBody {
@@ -1243,6 +1244,8 @@ export const handler = async (req: Request): Promise<Response> => {
     { global: { headers: { Authorization: authHeader } } },
   )
 
+  // The live warning, for a reply sent because something failed. Set once the pet is the caller's and Ask is on.
+  let leadOnFailure: (() => Promise<string | null>) | null = null
   try {
     const nowMs = Date.now()
 
@@ -1263,6 +1266,7 @@ export const handler = async (req: Request): Promise<Response> => {
     const cfgRows = (cfg ?? []) as { key: string; value: unknown }[]
     const askEnabled = resolveAllowlistFlagFromRows(cfgRows, ASK_FLAG, user.id, false)
     if (!askEnabled) return featureDisabledResponse()
+    leadOnFailure = () => cachedSafetyLead(client, petId, pet.name || 'your pet')
     const generalEnabled = resolveAllowlistFlagFromRows(cfgRows, GENERAL_FLAG, user.id, false)
     // CUL-3032 (§6.6): visit recall needs its own flag AND the summary's (phase 1), both failing
     // closed; the permission is read below, after the shipped AI permission.
@@ -1314,7 +1318,7 @@ export const handler = async (req: Request): Promise<Response> => {
     const apiKey = Deno.env.get('ANTHROPIC_API_KEY')
     if (!apiKey) {
       console.warn('ask: ANTHROPIC_API_KEY unset — returning llm_unavailable')
-      return answerResponse(buildDeflection('llm_unavailable', pet.name || 'your pet'))
+      return answerResponse({ ...buildDeflection('llm_unavailable', pet.name || 'your pet'), safetyLead: await leadOnFailure() })
     }
     const model = Deno.env.get('ASK_MODEL') || ASK_MODEL // S3 — model id via env override
 
@@ -1394,7 +1398,7 @@ export const handler = async (req: Request): Promise<Response> => {
     const message = err instanceof Error ? err.message : String(err)
     console.error('ask error:', message)
     // Honest, guarded fallback — never a raw 500 to the surface (the deflection is designed).
-    return answerResponse(buildDeflection('llm_unavailable', 'your pet'))
+    return answerResponse({ ...buildDeflection('llm_unavailable', 'your pet'), safetyLead: leadOnFailure ? await leadOnFailure() : null })
   }
 }
 

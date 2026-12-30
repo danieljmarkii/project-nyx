@@ -1592,9 +1592,9 @@ export const GENERIC_SAFETY_LEAD =
 /** The text of the live SAFETY finding that asks for the most at `nowMs`, or null. Operates on the
  *  ctx.engineFindingsRaw shape ([{ type, priorityClass, payload:{text} }]) so the I/O layer can
  *  attach it STRUCTURALLY to every model-path answer (the A4 adversarial #6 fix — a live safety
- *  finding is never model-discretionary). Keys on the safety CLASS: the engine's own text (produced
- *  + validated by generate-signal) when present, else the generic lead — so a safety finding with
- *  empty prose still surfaces, never vanishes.
+ *  finding is never model-discretionary). Which entries are warnings is `safetyCardsAt`'s to say. Says
+ *  the engine's own text (produced + validated by generate-signal) when it can be read, else the generic
+ *  lead, so a warning with empty prose still surfaces, never vanishes.
  *
  *  Read against the clock (CUL-3505): the text and the order were saved at the engine's run, and a
  *  cat's 24 hours without a good meal can run out after it. So the pick and the words are Home's own
@@ -1649,6 +1649,11 @@ function cardType(named: string, payload: WarningFields): string {
   return named
 }
 
+/** A last good meal the clock has not reached (past a little skew) was not read: the engine never saves
+ *  one, and believed it would hold off a cat's 24 hours for as long as it stood. */
+const MEAL_SKEW_MS = 5 * 60_000
+const isFutureMeal = (v: unknown, nowMs: number): boolean => typeof v === 'string' && Date.parse(v) > nowMs + MEAL_SKEW_MS
+
 /** Every saved warning read at `nowMs`, the one that asks for the most first. The ONE judge of a saved
  *  entry (CUL-3527): the safety line and what the model is handed (`findingsAt`) both take this list,
  *  and nothing after it decides again whether an entry is a warning, how loud it is or what it says.
@@ -1661,28 +1666,31 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const payload = (typeof f?.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
     const named = typeof f?.type === 'string' ? f.type : ''
     const insight = f?.priorityClass === 'insight'
-    const type = insight && named !== '' ? named : cardType(named, payload)
-    const finding = { ...payload, type }
+    const type = cardType(named, payload)
+    const finding = { ...payload, type, ...(isFutureMeal(payload.lastGoodMealIso, nowMs) ? { lastGoodMealIso: null } : {}) }
     const known = warningKind(finding) !== UNKNOWN_KIND
     const saved = typeof payload.text === 'string' ? payload.text : ''
     const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')
     if (insight && !known && !tierCalls && !CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))) return []
     // With neither a class nor a known type, words that never mention a vet may not be a warning's
-    // ("eats salmon most"): the generic line stands in for them.
-    const trusted = known || f?.priorityClass === 'safety' || /\bvet\b/i.test(saved)
+    // ("eats salmon most"), and a stood-down line says what was NOT logged: the generic line stands in.
+    const trusted = known || (type !== 'stood_down' && (f?.priorityClass === 'safety' || /\bvet\b/i.test(saved))) || CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))
     const text = intakeSentenceAt(finding, petName, trusted ? saved : '', nowMs).trim()
     const says = (ask: string) => text.toLowerCase().includes(ask)
     const saysCall = CALL_ASKS.some(says)
     const calls = saysCall || tierCalls
     const watched = isWatchedPayload(type, finding)
     const urgency = calls ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
-    const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0])
+    // A read's tier that is there and cannot be read may have said now, unless the card's words say today.
+    const lostTier = type === 'incident_red_flag' && payload.tier != null && !tierCalls && !saysCall
+    const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
     return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall }]
   })
-  // The sort is stable: a tie keeps the engine's order, a call now ahead of a call today.
+  // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
+  // of the cards the engine writes only a red flag says now, and it is the first kind already.
   const today = (f: SafetyCardAt) => (f.owes === CALL_NOW ? 0 : 1)
-  return cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency) || today(a) - today(b))
+  return cards.sort((a, b) => a.urgency - b.urgency || today(a) - today(b) || compareAsks(a, b, (f) => f.urgency))
 }
 
 /** A card's words, with the call after them when it owes one its words do not make. */
@@ -1700,9 +1708,9 @@ function sentenceOf(card: Pick<SafetyCardAt, 'text' | 'said'>, owes: string | nu
  *  sentence: it is true once the clock says so, and a saved `false` is left out for every species,
  *  with the dated `lastGoodMealIso` beside it. The engine's other counts stay as of its run.
  *
- *  A damaged card is handed over as what it was read as (CUL-3527): its type and class are the ones
- *  above, and a care state that did not hold is taken out, since "visit_booked" beside a card that
- *  still asks is a softer word than the owner reads. */
+ *  A damaged card is handed over as what it was read as (CUL-3527), so no field beside the sentence is
+ *  softer than it: its type and class are the ones above, so is a tier it was read louder than, a meal
+ *  dated ahead of the clock is no meal, and a care state that did not hold is taken out. */
 export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): RawFinding[] {
   const cards = safetyCardsAt(raw, petName, nowMs)
   const read = new Set(cards.map((c) => c.raw))
@@ -1720,6 +1728,8 @@ export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined,
       payload: {
         ...fields,
         ...(asSaved ? {} : { type, priorityClass: 'safety' }),
+        ...(c.owes === CALL_NOW ? { tier: 'call_now' } : c.owes !== null && c.type === 'symptom_burden' ? { tier: 'today' } : {}),
+        ...(isFutureMeal(fields.lastGoodMealIso, nowMs) ? { lastGoodMealIso: null } : {}),
         ...('careState' in fields && !careStateHolds(c, fields) ? { careState: null } : {}),
         ...(unfed ? { noGoodMeal24h: true } : {}),
         text: sentenceOf(c, c.owes, petName),
