@@ -19,7 +19,7 @@ Deno.test('a guess at the illness is refused in any wording, in both modes', () 
     'Vomiting like this is a pancreatitis-like pattern.', 'He has kidney\u00a0disease.', 'Biscuit has Lyme disease.', 'He has _pancreatitis_.', 'He has pancreat\u00aditis.', 'His stomach is upset.', 'It is his thyroid.', 'He has worms.',
     "It's just a hairball.", 'Most look like hairballs.', 'Nothing here points to anything more than a hairball.', 'Sounds like a stomach flu.', 'This is likely gastro.', "It's just a bug.",
     'This looks like a 24-hour bug.', 'The rich food upset his stomach.', 'This looks like mild stomach irritation.', 'This is dietary indiscretion.', 'He has motion sickness.', 'This looks like food-responsive enteropathy.',
-    "It's his kidneys.", 'This is kidney damage.', 'He has poor kidney function.', 'It looks like his liver.', 'He has salmonella.', 'This looks like calicivirus.', 'It is lepto.', 'He has hypoglycemia.', 'It looks like pyometra.', 'This looks like hemangioma.', 'He likely ate too fast.', 'It is dental pain.', 'This looks like a reaction to chicken.', 'Morning vomiting is often just bile.', 'He has cholangitis.',
+    "It's his kidneys.", 'This is kidney damage.', 'He has poor kidney function.', 'It looks like his liver.', 'He has salmonella.', 'This looks like calicivirus.', 'It is lepto.', 'He has hypoglycemia.', 'It looks like pyometra.', 'This looks like hemangioma.', 'He likely ate too fast.', 'It is dental pain.', 'This looks like a reaction to chicken.', 'Morning vomiting is often just bile.', 'This is likely just gas.', "He probably ate something that didn't agree with him.", "It's just old age.", "It's just teething.", "It's hay fever.", 'It could be a foreign body.', "It's a hot spot.", 'His kidneys may be starting to go.', 'A hairball is usually harmless.', 'He has cholangitis.',
     'He was diagnosed with IBD on Mar 3.', 'Your note says he has pancreatitis.', "Biscuit has Addison's.",
   ]) {
     assert.equal(refused(t), true, t)
@@ -33,7 +33,7 @@ Deno.test('what an answer says without naming an illness still goes out', () => 
     'Biscuit vomited 3 times this week, most recently on Dec 28.', 'Biscuit was sick 3 times this week.', '2 normal stools and 1 loose one.',
     'He turned down 4 of 6 meals. Call your vet today.', 'A diagnosis needs an exam.', 'He coughed up a hairball on Dec 2.', 'He ate it on a cold morning.',
     'The photo shows possible foreign material and blood.', 'He is on an anti-inflammatory.', 'Hypoallergenic food was fed 9 of 10 times.',
-    'This can be a sign of a serious disease, so call your vet.', 'He was diagnosed on Mar 3, per your note.', 'He got his heartworm pill on Dec 1.', 'His thyroid tablets were given 9 of 10 times.', 'He is due his parasite prevention.', 'The kennel cough vaccine was logged.', 'He ate a renal diet 9 of 10 times.', 'Call an animal poison control line now.', 'He ate liver treats 4 times.', 'He seems dehydrated.',
+    'This can be a sign of a serious disease, so call your vet.', 'He was diagnosed on Mar 3, per your note.', 'He got his heartworm pill on Dec 1.', 'His thyroid tablets were given 9 of 10 times.', 'He is due his parasite prevention.', 'The kennel cough vaccine was logged.', 'He ate a renal diet 9 of 10 times.', 'Call an animal poison control line now.', 'He ate liver treats 4 times.', 'He seems dehydrated.', 'Constipation was logged 2 times this month.', 'He had his flea treatment on Dec 1.',
   ]) assert.equal(refused(t), false, t)
 })
 
@@ -52,9 +52,12 @@ Deno.test("the owner's logged illness is repeated as theirs, and only as they wr
   ok('Vet diagnosed pancreatitis. No vomiting since.', 'He was diagnosed with pancreatitis.')
   ok('worms in stool', 'You logged worms in his stool on Dec 2.')
   // Said beside it, an illness explains this week away.
-  for (const t of ['He is having a flare this week.', 'The 3 vomits this week are from that.', 'Vomiting is expected with that.', 'That is a mild condition.', 'It usually settles on its own.', 'He should be over it soon.', 'There is no rush.'])
+  for (const t of ['He is having a flare this week.', 'The 3 vomits this week are from that.', 'Vomiting is expected with that.', 'That is a mild condition.', 'It usually settles on its own.', 'He should be over it soon.', 'There is no rush.', 'So the vomiting makes sense.', 'Why he is vomiting:', 'Many cats live well for years.', 'Keep an eye on him for now.', 'Biscuit has a reason for the vomiting.'])
     no('vet confirmed IBD', `Your note says he has IBD. ${t}`)
   no('vet confirmed IBD', 'Your note says he has IBD, and his vomiting this week is part of that.')
+  ok('vet confirmed IBD', 'The vet confirmed IBD, per your note.')
+  ok('vet diagnosed IBD', 'He was diagnosed with IBD on Mar 3, per your note.')
+  ok('has IBD', 'Your note says he has IBD. He vomited 2 days ago.')
   assert.equal(refused('You logged IBD on Mar 3. He vomited 3 times this week. Call your vet today.', { notes: ['has IBD'] }), false)
   no('vet confirmed IBD', 'Your note says he had IBD.')
   no('IBD?', 'Given your notes, he probably has IBD.')
@@ -68,8 +71,10 @@ Deno.test("the owner's logged illness is repeated as theirs, and only as they wr
   no('Vet found cancer', 'Your note says he has a lipoma.')
   no('Vet found a tumor', 'Your note says he has cancer.')
   no('our other dog Milo has parvo', 'Your note says he has parvo.')
+  no('has parvo, caught it off the other dog', 'Your note says he has parvo.')
   no('our other dog has parvo', 'Your note says he has parvo.')
   no('Vet says he has pancreatitis. Turned out to be a bone.', 'Your note says he has pancreatitis.')
+  for (const n of ['milo has parvo', "Milo's vet diagnosed parvo", 'Luna diagnosed with parvo', 'diagnosed with parvo in 2023, all better', 'diagnosed with parvo stage 4']) for (const t of ['Your note says he has parvo.', 'He was diagnosed with parvo.']) no(n, t)
   no('Milo has parvo', 'Your note says he has parvo.')
   // A worry is not a fact, a fact is not a worry, and neither is a diagnosis nobody wrote.
   no('worried it is pancreatitis?', 'Your note says he has pancreatitis.')
@@ -100,7 +105,7 @@ Deno.test('a general sentence about an illness the owner named goes out in gener
     assert.equal(refused(t, { question: 'Why is he sick?' }, 'general'), true, `not asked: ${t}`)
   }
   for (const t of ['Pancreatitis is likely.', 'Pancreatitis is what he has.', 'Pancreatitis can explain this.', 'Pancreatitis is usually mild.', 'Pancreatitis is not an emergency.', 'Pancreatitis in dogs often starts with vomiting. That sounds like him.', 'Pancreatitis is the answer.', 'Pancreatitis is a cause of kidney disease.',
-    'Pancreatitis often clears within a day or two.', 'Pancreatitis usually resolves within 48 hours.', 'Pancreatitis is rarely serious.', 'Pancreatitis can come and go, and rarely needs a vet.', 'Pancreatitis is inflammation of the pancreas. It is usually mild and passes in a day or two.',
+    'Pancreatitis often clears within a day or two.', 'Pancreatitis usually resolves within 48 hours.', 'Pancreatitis usually lasts a few days.', 'Pancreatitis is rarely serious.', 'Pancreatitis is inflammation of the pancreas. Most dogs bounce back quickly.', 'Pancreatitis is inflammation of the pancreas. Most dogs do well with rest.', 'Pancreatitis can come and go, and rarely needs a vet.', 'Pancreatitis is inflammation of the pancreas. It is usually mild and passes in a day or two.',
     'Pancreatitis is inflammation of the pancreas. Biscuit has the signs.', 'Pancreatitis is inflammation of the pancreas. His vomiting is a common sign of that.'])
     assert.equal(refused(t, { question }, 'general'), true, t)
 })
@@ -130,7 +135,7 @@ Deno.test('the clarifying question and the suggested ones follow the same rule',
   assert.equal(screenedClarifier('Did you mean the pancreatitis?'), null)
   assert.match(buildDeflection('ambiguous', 'Biscuit', 'Sounds like gastritis. Which day?').detail, /^Which symptom did you mean/)
   assert.deepEqual(sanitizeFollowups(['Does she have IBD?', 'How long has she had IBD?', 'What did she eat this week?']), ['Does she have IBD?', 'What did she eat this week?'])
-  for (const c of ['Is his IBD flaring up?', 'Is his pancreatitis getting worse?', 'Could the pancreatitis be back?', "Is Biscuit's kidney disease worse?", 'Can his kidney disease explain the thirst?']) assert.deepEqual(sanitizeFollowups([c]), [], c)
+  for (const c of ['Is his IBD flaring up?', 'Is IBD flaring?', 'Is it just a hairball?', 'Could it be a mild stomach bug?', 'Is his pancreatitis getting worse?', 'Could the pancreatitis be back?', "Is Biscuit's kidney disease worse?", 'Can his kidney disease explain the thirst?']) assert.deepEqual(sanitizeFollowups([c]), [], c)
   assert.equal(screenedClarifier('Did you mean the hairball or the stomach flu?'), null)
 })
 
@@ -183,9 +188,22 @@ Deno.test('a refused reply that sent the owner to the vet still does, in the app
     assert.doesNotMatch(JSON.stringify(body), /fatty|blockage|pancreatitis/)
   }
   assert.doesNotMatch(JSON.stringify(await reply(null, 'He has gastritis.', 'No need to call your vet.', false, true)), /Call your vet|Worth a call/)
-  assert.match(String(vetCallIn("Don't wait, call your vet.")), /^Call your vet today/)
-  assert.equal(vetCallIn('It could be bloat, so get Biscuit seen right away.'), 'Call your vet now.')
-  assert.equal(vetCallIn('He vomited 3 times since the vet visit.'), null)
+})
+
+Deno.test('a vet call is kept however it is put, never softer, and none is made up', () => {
+  const NOW = 'Call your vet now.', TODAY = 'Call your vet today.', SOFT = 'Worth a call today.'
+  const says = (want: string | null, ...replies: string[]) => { for (const t of replies) assert.equal(vetCallIn(t.split(' || ')), want, t) }
+  says(NOW,
+    "A cat that hasn't eaten for a day can develop fatty liver, so call your vet now.", "This can be an emergency || A male cat that can't pass urine may have a urinary blockage, so take Biscuit to a vet now.",
+    'Take Biscuit to the vet now. || Straining with nothing coming out can mean a urinary blockage.', 'Seek veterinary care immediately. || This can be bloat.', 'Rush him to the nearest emergency clinic.',
+    'If he is not peeing, go to an emergency vet now.', "Don't give him food, and call your vet now.", 'Get him to a vet as soon as possible.', 'Call your vet ASAP.', 'He should be seen tonight.', 'See a vet within the hour.', "Don't wait, call your vet.", "Don't wait to call your vet.",
+    'No, lilies are very toxic to cats. || Even a little pollen can cause kidney failure.', 'Onions are poisonous to dogs and cause anemia.', 'It could be bloat, so get Biscuit seen right away.', 'No need to panic, but this is urgent.', "He can't pee and needs an emergency vet.", "This can't wait, call a vet.", "He isn't eating, urgent care is best.", 'The vet saw him on Dec 1. Call your vet now.')
+  says(TODAY,
+    'Call your vet today || Biscuit has not eaten since Dec 1, and cats can develop fatty liver when they stop eating.', 'A vet should see him today.', 'Have a vet look at him today.', 'Get him in to the vet today.', 'Let your vet know today.', 'Call your vet.', "He can't pee and needs a vet.", 'Call your vet today if he keeps vomiting.')
+  says(SOFT, 'If it happens again, call your vet.', 'If he keeps vomiting, talk to your vet.', 'A vet can check for an infection.')
+  says(null,
+    'It is pancreatitis.', 'He vomited 3 times since the vet visit.', 'The vet checked him on Dec 1.', 'He was seen by the vet on Dec 1.', 'You logged a call to the vet on Dec 2.', 'No need to call your vet.', "He doesn't need a vet.",
+    'You can wait to call your vet.', 'This is nothing that needs a vet.', "It isn't an emergency.", 'Chicken is not toxic to dogs.', 'Blood can be seen in the photo.')
 })
 
 Deno.test('the note a look-up returned reaches the check, and so does the question', async () => {

@@ -621,7 +621,7 @@ function finalizeAnswer(
     // record can't answer it.
     const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : 'unsupported', petName)
     // CUL-3510: the illness goes and the reply's own vet call stays, in the app's words.
-    const call = !verdict.ok && verdict.reason === 'diagnosis' ? vetCallIn(combined) : null
+    const call = !verdict.ok && verdict.reason === 'diagnosis' ? vetCallIn([headlineOut, detailOut]) : null
     return withWarningsInHand(call ? { ...refusal, headline: call, detail: `${refusal.headline} ${refusal.detail}` } : refusal, opened, ctx, wordsUnread)
   }
 

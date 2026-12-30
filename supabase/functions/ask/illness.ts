@@ -29,7 +29,7 @@ const ILLNESSES: readonly string[] = [
   String.raw`gastro|gastro-?enteritis`,
   String.raw`ibd|inflammatory bowel(?: disease)?|ibs|irritable bowel(?: syndrome)?`,
   String.raw`ckd|renal${FED}|(?:failing|bad|weak|poor) (?:kidneys?|liver|heart|kidney function|liver function)`,
-  String.raw`${ORGAN} ${TROUBLE}|${ORGAN} (?:(?:is|are|was|were|may be|might be|could be|not|working|well|starting to) ){0,4}(?:fail\w*|struggl\w*|inflam\w*|infect\w*|block\w*|damaged|working well|enlarged)`,
+  String.raw`${ORGAN} ${TROUBLE}|${ORGAN} (?:(?:is|are|was|were|may be|might be|could be|not|working|well|starting to) ){0,4}(?:fail\w*|struggl\w*|inflam\w*|infect\w*|block\w*|damaged|working well|enlarged|going|go)`,
   String.raw`diabet\w*${FED}|hypoglyc\w*|low blood sugar|(?:high|low) blood pressure|hypertension`,
   String.raw`(?:hyper|hypo)thyroid\w*|(?:over|under)active thyroid|thyroid${GIVEN}`,
   String.raw`(?:hepatic )?lipidosis|fatty liver|hepatic${FED}|cirrhosis`,
@@ -47,10 +47,10 @@ const ILLNESSES: readonly string[] = [
   String.raw`(?<!anti-)(?<!anti)(?<!anti )inflam(?:ed|mation)|irritation|irritated|dietary indiscretion|garbage gut|(?:motion|travel|car) sick\w*`,
   String.raw`(?<!hypo)allerg\w*|intoleran\w*|(?:food|protein|chicken|beef|dairy|grain) (?:sensitivit\w*|reaction)`,
   String.raw`(?:\w+ )?(?:poison\w*|toxicity|toxicosis)(?! (?:control|help\w*|hot ?line|line)\b)`,
-  String.raw`(?:${BELLY}|intestinal|gi|digestive|gastric|gastrointestinal) (?:bugs?|upsets?|issues?|troubles?|problems?|aches?|thing)|(?:upset|sensitive|sour|nervous|delicate) (?:${BELLY}|digest\w*)|${BELLY} (?:is|was|seems|looks) (?:a bit |just )?(?:upset|sensitive|sour)|upset(?:s|ting)? (?:his|her|their|its|the) ${BELLY}|indigestion|dyspepsia|constipat\w*`,
+  String.raw`(?:${BELLY}|intestinal|gi|digestive|gastric|gastrointestinal) (?:bugs?|upsets?|issues?|troubles?|problems?|aches?|thing)|(?:upset|sensitive|sour|nervous|delicate) (?:${BELLY}|digest\w*)|${BELLY} (?:is|was|seems|looks) (?:a bit |just )?(?:upset|sensitive|sour)|upset(?:s|ting)? (?:his|her|their|its|the) ${BELLY}|indigestion|dyspepsia|constipat\w*(?! (?:was|is|were) logged)`,
   String.raw`(?:was|is|be|just|like|from|probably|maybe|likely|after|'s|to) something (?:he|she|they|it) ate`,
-  String.raw`(?:ate|eats|eating|drank) too (?:fast|quickly|much)|reaction to|sensitive to|(?:not|n't|poorly) tolerat\w*|bilious \w+|a growth|fleas?${GIVEN}|dental (?:pain|issues?|problems?|troubles?)|(?:bad|sore|broken) (?:tooth|teeth)|digestion is (?:off|upset)|(?:just|only) (?:bile|hunger|acid)`,
-  String.raw`${GUESS} (?:(?!at|on|in|the)[\w'-]+ ){0,3}(?:hairballs?|bugs?|${ORGAN}|nerves|stress|anxiety)${FED}`,
+  String.raw`(?:ate|eats|eating|drank) too (?:fast|quickly|much)|reaction to|sensitive to|(?:not|n't|poorly) tolerat\w*|bilious \w+|a growth|fleas?(?! (?:pills?|tablets?|treatment|prevent\w*|collar|drops?|dose|chews?))|(?:didn't|did not|doesn't|not) agree with|hot spots?|torn \w+|autoimmune|hormonal|skin condition|(?:could be|might be|may be|is|has|ate|eaten|swallowed) a foreign (?:body|object)|old age|hay fever|heat exhaustion|jaundice|lupus|cysts?|hairballs? (?:is|are) (?:\w+ )?(?:harmless|normal|common|nothing|usual\w*)|dental (?:pain|issues?|problems?|troubles?)|(?:bad|sore|broken) (?:tooth|teeth)|digestion is (?:off|upset)|(?:just|only) (?:bile|hunger|acid)`,
+  String.raw`${GUESS} (?:(?!at|on|in|the)[\w'-]+ ){0,3}(?:hairballs?|bugs?|${ORGAN}|nerves|stress|anxiety|gas|teething)${FED}`,
   // Any other "-itis", "-osis" or "-opathy", and any "<word> disease" that is a name ("Lyme disease")
   // and not a phrase ("a disease", "any disease").
   String.raw`\w{2,}itis|(?!diagnosis|prognosis|hypnosis)\w{3,}osis|(?!homeo|osteo)\w{3,}opath(?:y|ies|ic)|(?!(?:a|an|any|some|the|this|that|of|no|other|serious|underlying|possible|sign|or|and|is|diagnose|name)\b)\w+ (?:diseases?|disorders?|syndromes?)`,
@@ -143,6 +143,7 @@ const sentencesOf = (s: string): string[] => s.split(/(?<=[.?!])\s+|\n+/).filter
 
 const MONTH = String.raw`(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.? \d{1,2}(?:,? \d{4})?`
 const NOTE_SAYS = new RegExp(String.raw`^(?:(?:on|from|in) ${MONTH},? )?(?:(?:your|the) (?:${MONTH} )?note(?: (?:from|on|of) ${MONTH})? (?:says|said|mentions|mentioned|reads)|you (?:logged|wrote|noted|recorded|mentioned))(?: that)?:? `)
+const PER_NOTE = new RegExp(String.raw`,? (?:per|according to|in|from) your (?:${MONTH} )?note(?: (?:from|on|of) ${MONTH})?$`)
 const WAS_DIAGNOSED = /^(?:he|she|they|the vet|your vet) (?:was |were |has been |have been )?(?=diagnosed )/
 const ENDS_ON_DATE = new RegExp(String.raw`,? (?:on|in|from) ${MONTH}$`)
 
@@ -150,29 +151,41 @@ const ENDS_ON_DATE = new RegExp(String.raw`,? (?:on|in|from) ${MONTH}$`)
 const FILLER = new Set(['a', 'an', 'the', 'he', 'she', 'they', 'it', 'his', 'her', 'their', 'has', 'have', 'with', 'is', 'was', 'been', 'that', 'my', 'our', 'your', 'vet'])
 const run = (s: string): string[] => wordsOf(s).filter((w) => !FILLER.has(w))
 
-const DOUBT = /\?|\b(?:not|no|never|without|negative|cannot|rul\w+ out|doubt\w*|may|maybe|might|could|would|if|whether|or|possib\w*|probab\w*|likely|unlikely|perhaps|suspect\w*|suspicio\w*|think\w*|thought|guess\w*|worr\w*|wonder\w*|afraid|scared|unsure|sure|seem\w*|looks?|sounds?|like|test\w*|check\w*|await\w*|pending|waiting|risk|signs?|suggest\w*|consistent|google\w*|read|used to|history|previous\w*|remission|cured|gone|over|resolved|recovered|clear\w*|former\w*|severe\w*|acute|serious\w*|bad|critical|emergency|advanced|worse\w*|terminal)\b|n't\b/
-// Another animal, or a name that is not this pet's (its own has been turned into "he").
+const DOUBT = /\?|\b(?:not|no|never|without|negative|cannot|rul\w+ out|doubt\w*|may|maybe|might|could|would|if|whether|or|possib\w*|probab\w*|likely|unlikely|perhaps|suspect\w*|suspicio\w*|think\w*|thought|guess\w*|worr\w*|wonder\w*|afraid|scared|unsure|sure|seem\w*|looks?|sounds?|like|test\w*|check\w*|await\w*|pending|waiting|risk|signs?|suggest\w*|consistent|google\w*|read|used to|history|previous\w*|remission|cured|gone|over|resolved|recovered|better|stage|clear\w*|former\w*|severe\w*|acute|serious\w*|bad|critical|emergency|advanced|worse\w*|terminal)\b|n't\b/
+// Another animal.
 const OTHER_PET = /\b(?:other|another|brother|sister|littermate|housemate|mum|mom|mother|father|neighbou?r\w*|friend\w*|both)\b/i
-const OTHER_NAME = /\b(?!(?:He|She|They|It|Vet|Vets|Doctor|Biopsy|Bloods?|Bloodwork|Results?|Test|Lab|Labs|Scan|Ultrasound|Now|Still|Today|Who|This|That)\b)[A-Z][a-z]+ (?:has|had|was|is|got|also)\b/
+// What may come before the run in the note. Anything else may be another pet's name ("milo has parvo").
+const LEADS_IN = /^(?:vets?|vet's|doctor|dr|says?|said|told|us|me|diagnosed|diagnosis|confirmed|officially|biopsy|bloods?|bloodwork|results?|scan|ultrasound|xray|showed|shows?|found|now|also|still|today|yesterday|visit|at|on|in|from|for|of|and|so|today's|update|note|new|started|meds?|\d+|\d+\/\d+(?:\/\d+)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*|vomited|vomiting|threw|up|again|sick|ate|dinner|breakfast)$/
 const TAKEN_BACK = /\b(?:turned? out|turns out|not (?:it|that|to be|after all)|wasn't|isn't|ruled out|second opinion|misdiagnos\w*|negative|all clear|actually|wrong|instead)\b/i
+
+// Each note is read once per answer, however many sentences name an illness.
+interface NoteRead { text: string; all: { s: string; low: string; has: string[] }[] }
+const notesRead = new WeakMap<IllnessContext, NoteRead[]>()
+function readNotes(ctx: IllnessContext): NoteRead[] {
+  const known = notesRead.get(ctx)
+  if (known) return known
+  const read = ctx.notes.map((note) => {
+    const text = setAside(plain(note), { ...ctx, labels: [] })
+    return { text, all: sentencesOf(text).map((s) => ({ s, low: oneSpelling(s), has: run(oneSpelling(s)) })) }
+  })
+  notesRead.set(ctx, read)
+  return read
+}
 
 /** The answer says a run of the note's own words, and the rest of the note's sentence changes nothing about it. */
 function isOwnersNote(sentence: string, ctx: IllnessContext): boolean {
-  const said = oneSpelling(sentence).replace(/[.]$/, '').replace(ENDS_ON_DATE, '')
+  const whole = oneSpelling(sentence).replace(/[.]$/, '')
+  const said = whole.replace(PER_NOTE, '').replace(ENDS_ON_DATE, '')
   const lead = NOTE_SAYS.exec(said) ?? WAS_DIAGNOSED.exec(said)
-  if (!lead) return false
-  const its = run(said.slice(lead[0].length))
+  if (!lead && !PER_NOTE.test(whole)) return false
+  const its = run(said.slice(lead?.[0].length ?? 0))
   const names = namesIn(said).map((n) => n.name)
   let held = false
-  for (const note of ctx.notes) {
-    const whole = setAside(plain(note), { ...ctx, labels: [] })
-    const all = sentencesOf(whole)
-    for (const s of all) {
-      const low = oneSpelling(s)
-      const has = run(low)
+  for (const { text, all } of readNotes(ctx)) {
+    for (const { s, low, has } of all) {
       const at = has.findIndex((_, k) => its.every((w, n) => has[k + n] === w))
       const rest = at < 0 ? '' : [...has.slice(0, at), '|', ...has.slice(at + its.length)].join(' ') + (low.includes('?') ? ' ?' : '')
-      if (its.length > 0 && at >= 0 && !DOUBT.test(rest) && !OTHER_PET.test(s) && !OTHER_NAME.test(s) && !(TAKEN_BACK.test(whole) && !TAKEN_BACK.test(s))) held = true
+      if (its.length > 0 && at >= 0 && !DOUBT.test(rest) && has.slice(0, Math.max(at, 0)).every((w) => LEADS_IN.test(w)) && !OTHER_PET.test(s) && !(TAKEN_BACK.test(text) && !TAKEN_BACK.test(s))) held = true
       // Another note, or another line, that doubts the same illness is never left unsaid.
       else if (names.some((n) => low.includes(n)) && DOUBT.test(low)) return false
     }
@@ -181,9 +194,12 @@ function isOwnersNote(sentence: string, ctx: IllnessContext): boolean {
 }
 
 // Beside the owner's note nothing may point back at it, or make light of it.
-const POINTS_BACK = /\b(?:that|this|it|its|it's|that's|these|those|which|flar\w*|condition|illness|disease|diagnosis|caus\w*|because|expected|due to|related|part of|linked|typical\w*|signs?|symptoms? of|explain\w*|usual\w*|often|again|fits?|match\w*|consistent|likely|probab\w*)\b/i
+const POINTS_BACK = /\b(?:that|this|it|its|it's|that's|these|those|which|flar\w*|condition|illness|disease|diagnosis|caus\w*|because|expected|due to|related|part of|linked|typical\w*|signs?|symptoms? of|explain\w*|usual\w*|often|again|fits?|match\w*|consistent|likely|probab\w*|makes? sense|reasons?|why|known|in line|background|underlying)\b/i
 const THIS_WEEK = /\bthis (?:week|month|year|morning|evening|afternoon)\b/gi
-const MAKES_LIGHT = /\b(?:mild\w*|minor|slight\w*|harmless|simple|common|just|only|rare\w*|seldom|temporary|short lived|pass(?:es|ing)?|clears?|settles?|resolves?|heals?|recovers?|goes away|comes? and goe?s?|on (?:its|their) own|days?|hours?|weeks?|overnight|at home|treatable|manag\w*|control\w*|wait|not|no|never|nothing|without|cannot)\b|n't\b/i
+const MAKES_LIGHT = /\b(?:mild\w*|minor|slight\w*|harmless|simple|common|just|only|rare\w*|seldom|temporary|short lived|pass(?:es|ing)?|clears?|settles?|resolves?|heals?|recovers?|goes away|comes? and goe?s?|on (?:its|their) own|overnight|at home|bounces?|bouncing|do(?:es|ing)? (?:very |really )?well|feel\w* better|happily|normal lives?|li(?:fe|ve|ves|ving)|bland|rest(?:s|ing)?|keep an eye|looked after|treatable|manag\w*|control\w*|wait|not|no|never|nothing|without|cannot)\b|n't\b/i
+
+// How long it lasts, in a general answer. Beside a note, "2 days ago" is a date.
+const HOW_LONG = /\b(?:days?|hours?|weeks?)\b/i
 
 // ── 2. A general sentence about an illness the question named ─────────────────────
 
@@ -219,7 +235,7 @@ export function namesPetsIllness(parts: readonly string[], ctx: IllnessContext, 
     }
   }
   if (fromNote && beside.some((s) => POINTS_BACK.test(s.replace(THIS_WEEK, '')) || MAKES_LIGHT.test(s.replace(THIS_WEEK, '')))) return true
-  return general && [...generally, ...beside].some((s) => THIS_PET.test(s) || MAKES_LIGHT.test(s))
+  return general && [...generally, ...beside].some((s) => THIS_PET.test(s) || MAKES_LIGHT.test(s) || HOW_LONG.test(s))
 }
 
 /** A suggested question may ask about an illness, never take one as given ("Is his IBD flaring up?"). */
@@ -227,24 +243,45 @@ export function takesIllnessAsGiven(chip: string): boolean {
   const t = plain(chip)
   const names = namesIn(t)
   if (names.length === 0) return false
+  if (/\b(?:flar\w*|back|worse|better|again|just|only|mild)\b/i.test(t)) return true
   if (!/^(?:does|do|is|are|could|can|might|what (?:is|are))\b/i.test(t)) return true
   return names.some((n) => /\b(?:his|her|hers|their|its|the|still|(?!it's|that's|what's)\w+'s)(?: [\w'-]+){0,2}$/i.test(t.slice(0, n.at + n.name.length)))
 }
 
 // ── The vet call a refused reply made ─────────────────────────────────────────────
 
-const VET = String.raw`(?:vets?|veterinar\w*|clinic|hospital|emergency|er|poison (?:control|help\w*|line))`
-const CALLS_VET = new RegExp(String.raw`\b(?:call|ring|phone|contact|see|visit|go to|get to|head to|get (?:him|her|them|it) to|take (?:him|her|them|it) to|bring (?:him|her|them|it) to|reach out to|check with|speak (?:to|with)|talk to|word with|needs?|call to)\b[^.?!]{0,40}\b${VET}\b|\b(?:get|have|be|getting|being) (?:[\w'-]+ ){0,3}(?:seen|checked|looked at)\b|\b(?:an|is an|real) emergency\b`, 'i')
-const DONT_WAIT = /\b(?:don't|do not|not|never|without) (?:to )?(?:wait|delay\w*|hesitate)\b/gi
-const HELD_BACK = /\b(?:no|not|never|without|unless|rarely)\b|n't\b/i
-const AT_ONCE = /\b(?:now|immediately|right away|straight away|at once|emergency|urgent\w*|er|poison)\b/i
-const SOFTLY = /\b(?:if|when|worth|word with|talk to|check with|next)\b/i
+const VET = String.raw`(?:vets?(?:'s)?|veterinar\w*|clinics?|hospital|er|(?:poison|emergency) (?:control|help\w*|hot ?line|line|room|service)s?|emergency|urgent\w*|urgency)`
+const GETS_SEEN = String.raw`(?:should|must|needs? to|has to|have|get|getting|gets) [^.,;]{0,25}\b(?:seen|checked|looked at)|seek\w* (?:\w+ ){0,2}(?:care|help|attention)|needs? (?:\w+ ){0,2}(?:care|help|attention)`
+const DANGER = String.raw`toxic|poison\w*|fatal|deadly|lethal|life threatening|kill\w*`
+const CARE = new RegExp(String.raw`\b(?:${VET}|${GETS_SEEN}|${DANGER})\b`, 'i')
+
+// The reply counts as a call by default. Only these come out first: a wait it warns against, a call it
+// says is not needed, and a visit that already happened. "He can't pass urine" is the sign, not a "no".
+const DONT_WAIT = /(?:n't|\b(?:not|never|without|cannot)) (?:to )?(?:wait\w*|delay\w*|hesitat\w*|put (?:it|this) off)\b/gi
+// Only these may sit between the "no" and the need: "can't pee and needs a vet" is a call.
+const ADVERB = '(?:(?:a|an|really|even|usually|always|actually|yet|necessarily|very|known|considered|to be|be) ){0,3}'
+const NOT_CALLED_FOR = new RegExp(
+  String.raw`(?:\bno (?:need|reason|rush)|(?:n't|\b(?:not|never|rarely|nothing (?:that|here)|no longer)) ${ADVERB}(?:needs?|require\w*|have to|necessary|warrant\w*)|\b(?:needn't|hold off|can wait|wait (?:to|before|until)))\b[^.,;]{0,30}?\b${VET}\b|(?:n't|\b(?:not|never|non)) ${ADVERB}(?:${DANGER}|emergency|urgent)\b|\bnon-?toxic\b`,
+  'gi',
+)
+const ALREADY_SEEN = new RegExp(
+  String.raw`\bvet(?:'s)? (?:visits?|appointments?|checked|saw|said|says|diagnosed|found|thinks?|thought|ruled|gave|prescribed|treated|confirmed|mentioned|noted|did|ran|was|had)\b|\b(?:seen by|saw|visited|went to|been to|took (?:him|her|them|it|he) to|logged (?:a|the) (?:call|visit) to) (?:the|your|a|his|her) vet\b`,
+  'gi',
+)
+const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight away|at once|emergency|urgent\w*|urgency|er|asap|as soon as|tonight|rush|hurry|quickly|within (?:the|an|a few|\d+|two|a couple of) (?:hours?|minutes?)|${DANGER})\b`, 'i')
+const ASKS_FOR_IT = /\b(?:call|ring|phone|contact|see|visit|go|get|take|bring|head|book|have|let|reach|needs?|should|must|seek|today)\b/i
+const SOFTLY = /\b(?:if|when|worth|word with|talk|ask|check with|next|can(?!'t))\b/i
 
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
- *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). */
-export function vetCallIn(text: string): string | null {
-  const calls = sentencesOf(plain(text)).map((s) => s.replace(DONT_WAIT, '')).filter((s) => CALLS_VET.test(s) && !HELD_BACK.test(s))
+ *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). Read
+ *  loud: a vet merely mentioned is the softest call. `parts` are the headline and the detail, apart. */
+export function vetCallIn(parts: readonly string[]): string | null {
+  const calls = parts.flatMap((p) => sentencesOf(plain(p))).flatMap((s) => {
+    const hurry = s.search(DONT_WAIT) >= 0
+    const left = s.replace(DONT_WAIT, ' ').replace(NOT_CALLED_FOR, ' ').replace(ALREADY_SEEN, ' ')
+    return CARE.test(left) ? [{ left, hurry }] : []
+  })
   if (calls.length === 0) return null
-  if (calls.some((s) => AT_ONCE.test(s))) return `${TIER_WORDS.call_now.label}.`
-  return calls.some((s) => !SOFTLY.test(s) || /\btoday\b/i.test(s)) ? FLOOR_ASK.imperative : DEFERENTIAL_ASK.imperative
+  if (calls.some((c) => c.hurry || AT_ONCE.test(c.left))) return `${TIER_WORDS.call_now.label}.`
+  return calls.some((c) => /\btoday\b/i.test(c.left) || (ASKS_FOR_IT.test(c.left) && !SOFTLY.test(c.left))) ? FLOOR_ASK.imperative : DEFERENTIAL_ASK.imperative
 }
