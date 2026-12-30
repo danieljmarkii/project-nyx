@@ -102,7 +102,7 @@ function said(): string[] {
   (Array.isArray(tree) ? tree : [tree]).forEach(walk);
   return out;
 }
-const DENIES = /\b(no|none|nothing)\b[^.,]*\blogged\b|when you log one|every one logged|first log\b|not weighed|starts here/i;
+const DENIES = /\b(no|none(?! of\b)|nothing)\b[^.,]*\blogged\b|when you log one|every one logged|first log\b|not weighed|starts here/i;
 const denials = () => said().filter((s) => DENIES.test(s));
 
 const settle = () => act(async () => {
@@ -218,7 +218,7 @@ it('removed ones are never said to be on their way', async () => {
   coughs(5, at(TODAY, 11));
   await open();
   await tapWarning();
-  expect(screen.getByTestId('record-short')).toHaveTextContent('The warning above counts more coughs than this phone shows.');
+  expect(screen.getByTestId('record-short')).toHaveTextContent("The warning above counts coughs that were removed or changed, or aren't on this phone.");
   expect(denials()).toEqual([]);
 });
 

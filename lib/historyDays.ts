@@ -31,6 +31,7 @@
 // Day keys are local 'YYYY-MM-DD' (the owner's midnight, C-29). Fixed-width keys compare
 // correctly as text; an instant never does (C-40), so every instant is parsed first.
 
+import type { AppBowl } from './mealBowls';
 import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import { isFinishedMeal, isRefusedMeal, qualifyingIntakeMeals, type AnalyticsMeal, type FreeFedExclusion } from './analytics';
 import { mealRowLabel } from './food';
@@ -171,6 +172,11 @@ export interface PopulationRow {
   /** The log carries at least one live clip or link (`LINKED_SQL`): a yes, never how many.
    *  Absent reads as no. */
   hasLink?: boolean;
+  /** When it was logged, wherever that was. Read by Record alone (`lib/recordBehind.ts`). */
+  createdAt?: string;
+  /** The food's brand and name, and a mixed bowl's foods. The same one reader. */
+  foodLabel?: string | null;
+  bowl?: AppBowl;
 }
 
 export interface DoseFacts {

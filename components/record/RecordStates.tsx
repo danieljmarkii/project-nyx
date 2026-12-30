@@ -10,8 +10,9 @@ import { RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from '
 import { colorRoles, theme } from '../../constants/theme';
 import { useBehindWarnings, type BehindWarnings } from '../../hooks/useBehindWarnings';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
-import type { PopulationRow, PreRecordDay } from '../../lib/historyDays';
+import type { PreRecordDay } from '../../lib/historyDays';
 import { HISTORY_V2_SCROLL_INSET } from '../../lib/fabFootprint';
+import type { Held } from '../../lib/recordBehind';
 import type { RecordView } from '../../lib/recordViews';
 import { usePetStore } from '../../store/petStore';
 import { EmptyState } from '../ui/EmptyState';
@@ -101,7 +102,7 @@ export function BehindLines({ lines }: { lines: readonly string[] }) {
   );
 }
 
-const NO_ENTRIES: readonly PopulationRow[] = [];
+const NO_ENTRIES: Held = { population: [] };
 
 /** The same for a page with no entry on it at all, which is given no record to read it from. */
 function useNothingHere(): BehindWarnings {
@@ -110,7 +111,15 @@ function useNothingHere(): BehindWarnings {
 
 export function NothingLogged({ petName }: { petName: string }) {
   const { behind, lines } = useNothingHere();
-  if (behind) return <EmptyState title="Nothing on this phone yet" body={lines.join(' ')} testID="record-empty" />;
+  const title = 'Nothing on this phone yet';
+  useLiveRegionAnnouncement(behind && lines.length > 0 ? [title, ...lines].join('. ') : null, null, { queue: true });
+  if (behind) {
+    return (
+      <View accessibilityLiveRegion="polite">
+        <EmptyState title={title} body={lines.join(' ')} testID="record-empty" />
+      </View>
+    );
+  }
   return (
     <EmptyState
       title="Nothing logged yet"

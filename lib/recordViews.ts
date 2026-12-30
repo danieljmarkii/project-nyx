@@ -163,7 +163,9 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
 export function hereWords(view: Pick<RecordView, 'behind'>, text: string): string {
   if (view.behind === undefined) return text;
   return text
-    .replace(/\b(no(?:thing(?: else)?|ne)?\b(?:[^,.·]|\.(?=\d))*?) logged\b/gi, '$1 on this phone')
+    .replace(/\b(no(?:thing(?: else)?|ne(?! of\b))?\b(?:[^,.·]|\.(?=\d))*?) logged\b/gi, '$1 on this phone')
+    // A medicine's name can hold a comma or a full stop, and its absence is a line of its own.
+    .replace(/\bno (?!.*\bon this phone\b)(.+?) dose logged\b/, 'no $1 dose on this phone')
     .replace(/\bnot weighed\b/g, 'no weigh-in on this phone');
 }
 

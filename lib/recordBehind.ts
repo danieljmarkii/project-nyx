@@ -19,9 +19,10 @@
 // build, the line claims nothing is coming. Neither line says the warning may be wrong.
 
 import { EVENT_TYPES } from '../constants/eventTypes';
+import { analyticsMealOfBowl, detectIntakeDeclineRelative } from './analytics';
 import { getDb } from './db';
+import type { FreeFedIntakeSpan } from './freeFedIntake';
 import { filterNoun, type HistoryTypeKey, type PopulationRow } from './historyDays';
-import { INTAKE_SCORE } from './intakeEvidence';
 import { DEFAULT_MEAL_TIMING_CONFIG, collapseEpisodes } from './mealTiming';
 import { liveWarnings } from './recordWarning';
 import type { CachedFinding, IncidentRedFlagFinding, IntakeDeclineFinding, SignalCacheRow, WeightLossFinding } from './signal';
@@ -33,12 +34,19 @@ const DAY = 24 * HOUR;
 const RELOG_MS = 60_000;
 /** The engine's lookbacks for the warnings that do not carry their own. */
 const EATING_DAYS = 14;
-const REFUSED_FOOD_DAYS = 2;
 const GAP_DAYS = 180;
 /** An edit this long before the build may have reached the server after it. */
 const EDIT_SLACK_DAYS = 1;
+/** An entry logged later than this after the build was not in it, however far off a clock is. */
+const LOGGED_SLACK_MS = 5 * 60_000;
 
-type Row = Pick<PopulationRow, 'eventType' | 'occurredAt' | 'intakeRating' | 'foodType' | 'hasPhoto'>;
+type Row = Pick<PopulationRow, 'eventType' | 'occurredAt' | 'intakeRating' | 'foodType' | 'foodItemId' | 'foodLabel' | 'bowl' | 'hasPhoto' | 'createdAt'>;
+
+/** What this phone holds: the record's own facts (`RecordFacts`). */
+export interface Held {
+  population: readonly Row[];
+  freeFedSpans?: readonly FreeFedIntakeSpan[];
+}
 
 /** A warning that counts more than this phone holds. */
 export interface ShortWarning {
@@ -49,6 +57,8 @@ export interface ShortWarning {
   /** Short of photos alone: a photo can be taken off an entry and leave no trace here, so nothing is
    *  ever said to be on its way. */
   photos?: true;
+  /** This phone could not tell whether anything is missing. */
+  unsure?: true;
   types: readonly string[];
   /** Where its window starts, and when it was built (null when the row does not say). */
   fromMs: number;
@@ -62,6 +72,7 @@ interface Need {
   held: boolean;
   one?: true;
   photos?: true;
+  unsure?: true;
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -89,7 +100,7 @@ function relogsFolded(times: readonly number[]): number {
   return n;
 }
 
-function needsOf(f: CachedFinding, rows: readonly Row[], toMs: number): Need[] {
+function needsOf(f: CachedFinding, { population: rows, freeFedSpans = [] }: Held, toMs: number): Need[] {
   const timesOf = (types: readonly string[]): number[] =>
     rows.filter((r) => types.includes(r.eventType)).map((r) => Date.parse(r.occurredAt)).filter((ms) => Number.isFinite(ms));
   const episodes = (sign: string, days: number, count: unknown, onDays?: unknown): Need => {
@@ -120,7 +131,7 @@ function needsOf(f: CachedFinding, rows: readonly Row[], toMs: number): Need[] {
     case 'incident_red_flag':
       return photoNeeds(finding, rows, timesOf, toMs);
     case 'intake_decline':
-      return eatingNeeds(finding, rows, toMs, episodes);
+      return eatingNeeds(finding, rows, freeFedSpans, toMs, episodes);
     case 'weight_loss':
       return weightNeeds(finding, timesOf(['weight_check']), toMs);
     default:
@@ -144,10 +155,44 @@ function photoNeeds(f: IncidentRedFlagFinding, rows: readonly Row[], timesOf: (t
 }
 
 const MEALS: readonly string[] = ['meal'];
+/** Every whole hour (POSIX signs) and the zones between them. */
+const OTHER_CLOCKS: readonly string[] = [
+  'UTC',
+  ...Array.from({ length: 27 }, (_, i) => i - 14).filter((h) => h !== 0).map((h) => `Etc/GMT${h > 0 ? '+' : ''}${h}`),
+  'Asia/Kolkata', 'Asia/Kathmandu', 'Asia/Tehran', 'Asia/Yangon', 'Australia/Adelaide', 'Australia/Darwin', 'America/St_Johns', 'Pacific/Chatham',
+];
 const POOR: ReadonlySet<string> = new Set(['refused', 'picked', 'some']);
-const scoreOf = (rating: string): number => INTAKE_SCORE[rating] ?? 0;
 
-function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], toMs: number, episodes: (sign: string, days: number, count: unknown) => Need): Need[] {
+/**
+ * Whether this phone's meals give the very card the server gave, by the phone's own copy of the
+ * engine's detector (`lib/intakeDeclineParity.test.ts` holds the two together): the same normal, the
+ * same low days, the same refused food, over as many meals. A count of poor meals cannot say it: one refused yesterday would
+ * stand in for today's, and "Nothing logged yet today" would sit under "refused every meal today".
+ *
+ * By this phone's days, which the server's nearly always are. Another clock can give the same card
+ * too (an owner who travelled, two people on one account), but one can also cut the days so that
+ * yesterday's refusal is a day by itself, so a card only another clock gives is not known either way.
+ */
+function sameCard(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: readonly FreeFedIntakeSpan[], toMs: number): Pick<Need, 'held' | 'unsure'> {
+  const { baselineScore, recentScore } = f as { baselineScore?: unknown; recentScore?: unknown };
+  const same = (saved: unknown, here: number): boolean => num(saved) === null || Math.abs((num(saved) as number) - here) < 1e-9;
+  const meals = rows
+    .filter((r) => r.eventType === 'meal' && Date.parse(r.occurredAt) <= toMs && Date.parse(r.occurredAt) >= toMs - EATING_DAYS * DAY)
+    .map((r) => {
+      const ms = Date.parse(r.occurredAt);
+      if (r.bowl) return analyticsMealOfBowl(ms, r.intakeRating, r.bowl);
+      return { ms, foodItemId: r.foodItemId, foodLabel: r.foodLabel ?? null, foodType: r.foodType, primaryProtein: null, intakeRating: r.intakeRating };
+    });
+  const words = (label: unknown): string => (typeof label === 'string' ? label.trim().replace(/\s+/g, ' ') : '');
+  const gives = (timeZone?: string): boolean => {
+    const here = detectIntakeDeclineRelative({ species: f.species, nowMs: toMs, meals, freeFedSpans, timeZone });
+    return here.status === 'watch' && here.flags.some((h) => h.trigger === f.trigger && words(h.refusedFoodLabel) === words(f.refusedFoodLabel) && h.ratedMealsConsidered === f.ratedMealsConsidered && same(baselineScore, h.baselineScore) && same(recentScore, h.recentScore));
+  };
+  if (gives()) return { held: true };
+  return OTHER_CLOCKS.some(gives) ? { held: false, unsure: true } : { held: false };
+}
+
+function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: readonly FreeFedIntakeSpan[], toMs: number, episodes: (sign: string, days: number, count: unknown) => Need): Need[] {
   const ratedAll = rows
     .filter((r) => r.eventType === 'meal' && r.intakeRating !== null)
     .map((r) => ({ ms: Date.parse(r.occurredAt), rating: r.intakeRating as string, treat: r.foodType === 'treat' || r.foodType === 'other' }))
@@ -161,27 +206,11 @@ function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], toMs: number
   const refused = (rating: string): boolean => rating === 'refused';
   const out: Need[] = [];
   const window = toMs - EATING_DAYS * DAY;
-  const considered = num(f.ratedMealsConsidered) ?? 0;
   if (f.trigger === 'sustained_refusal' && f.sustainedRefusal) {
     const { firstIso, endIso, meals } = f.sustainedRefusal;
     out.push(need(instant(firstIso) ?? window, instant(endIso) ?? toMs, num(meals) ?? 1, (r) => POOR.has(r)));
-  } else if (f.trigger === 'consecutive_low') {
-    // Its normal is counted from the meals before the low days. Those days end today or yesterday, by
-    // the owner's clock (an hour of slack for its changes). Each averages under the normal, so each has
-    // a meal under it, and one of those is at or under what the days average together.
-    const low = Math.max(1, num(f.daysBelowBaseline) ?? 1);
-    const { baselineScore, recentScore } = f as { baselineScore?: unknown; recentScore?: unknown };
-    const normal = num(baselineScore) ?? Infinity;
-    const average = num(recentScore) ?? (f.allRefused === true ? 0 : Infinity);
-    const fromMs = toMs - (low + 1) * DAY - HOUR;
-    const under = rated.filter((r) => r.ms >= fromMs && r.ms <= toMs && scoreOf(r.rating) < normal);
-    out.push(need(window, toMs, considered + low), {
-      types: MEALS,
-      fromMs,
-      held: mostDays(under.map((r) => r.ms)) >= low && under.some((r) => scoreOf(r.rating) <= average),
-    });
-  } else if (f.trigger === 'refused_normal_food') {
-    out.push(need(window, toMs, considered), need(toMs - REFUSED_FOOD_DAYS * DAY, toMs, 1, refused));
+  } else if (f.trigger === 'consecutive_low' || f.trigger === 'refused_normal_food') {
+    out.push({ types: MEALS, fromMs: window, ...sameCard(f, rows, freeFedSpans, toMs) });
   } else if (f.trigger !== 'refused_then_vomited') {
     out.push(need(window, toMs, 1));
   }
@@ -201,6 +230,9 @@ function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], toMs: number
 }
 
 function weightNeeds(f: WeightLossFinding, times: readonly number[], toMs: number): Need[] {
+  // Each reading's own time, when it was saved with one: a weigh-in the day before is not it.
+  const at = [f.latest, f.highBefore].map((p) => instant((p as { occurredAt?: unknown } | undefined)?.occurredAt)).filter((ms) => ms !== null);
+  if (at.length === 2) return at.map((ms) => ({ types: ['weight_check'], fromMs: Math.min(ms, toMs), held: times.includes(ms) }));
   const held = times.map((ms) => localDayIndexOf(toLocalDayKey(new Date(ms)))).filter((d) => d !== null);
   const days = [f.latestDay, f.highBeforeDay].map((day) => (typeof day === 'string' ? localDayIndexOf(day) : null)).filter((d) => d !== null);
   if (days.length === 0) return [{ types: ['weight_check'], fromMs: 0, held: held.length > 0 }];
@@ -212,19 +244,23 @@ function weightNeeds(f: WeightLossFinding, times: readonly number[], toMs: numbe
 const nounOf = (type: string): string => (type in EVENT_TYPES ? filterNoun({ kind: 'type', type: type as HistoryTypeKey }, 2) : 'entries');
 
 /** The live warnings that count more than these entries hold. */
-export function shortWarningsOf(row: SignalCacheRow | null | undefined, population: readonly Row[], nowMs: number): ShortWarning[] {
+export function shortWarningsOf(row: SignalCacheRow | null | undefined, held: Held, nowMs: number): ShortWarning[] {
   if (!row) return [];
   const isGap = (f: CachedFinding | null | undefined): boolean => (f?.finding as { type?: unknown } | null | undefined)?.type === 'gap_shortening';
   const live = [...liveWarnings(row.findings, nowMs).said, ...row.findings.filter(isGap)];
   return live.flatMap((f) => {
     // One carried over from an earlier build counted what that build saw.
     const builtMs = instant((f.finding as { carriedFrom?: unknown }).carriedFrom) ?? instant(f.builtAt) ?? instant(row.generatedAt);
-    const lacking = needsOf(f, population, builtMs ?? nowMs).filter((n) => !n.held);
+    // One logged since then was not counted, and would stand in for one that was.
+    const population = held.population.filter((r) => builtMs === null || !(Date.parse(r.createdAt ?? '') > builtMs + LOGGED_SLACK_MS));
+    const lacking = needsOf(f, { ...held, population }, builtMs ?? nowMs).filter((n) => !n.held);
     if (lacking.length === 0) return [];
     const types = [...new Set(lacking.flatMap((n) => n.types))];
     const photos = lacking.every((n) => n.photos);
+    const unsure = lacking.every((n) => n.unsure);
     return [{
       ...(photos ? { photos } : {}),
+      ...(unsure ? { unsure } : {}),
       noun: photos ? 'photos' : types.length === 1 ? nounOf(types[0]) : 'entries',
       one: lacking.some((n) => n.one),
       types,
@@ -262,11 +298,12 @@ export function readArriving(petId: string, short: readonly ShortWarning[]): Pro
   );
 }
 
-export function behindLine({ noun, one }: Pick<ShortWarning, 'noun' | 'one'>, arriving: boolean): string {
+export function behindLine({ noun, one, unsure }: Pick<ShortWarning, 'noun' | 'one' | 'unsure'>, arriving: boolean): string {
+  if (unsure) return `This phone may not have all the ${noun} the warning above counts.`;
   if (one) {
     return arriving
       ? "The warning above is about an entry that hasn't reached this phone yet."
       : "The entry behind the warning above was removed or changed, or isn't on this phone.";
   }
-  return arriving ? `The warning above counts ${noun} that haven't reached this phone yet.` : `The warning above counts more ${noun} than this phone shows.`;
+  return arriving ? `The warning above counts ${noun} that haven't reached this phone yet.` : `The warning above counts ${noun} that were removed or changed, or aren't on this phone.`;
 }
