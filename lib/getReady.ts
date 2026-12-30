@@ -730,7 +730,7 @@ function placeOf(row: WorthRaisingRow, nowMs: number | undefined): PlacedRow {
 }
 
 /** Whether a sentence already asks for the call today, in the floor's words (any case). */
-function carriesFloorAsk(text: string): boolean {
+export function carriesFloorAsk(text: string): boolean {
   return text.toLowerCase().includes(FLOOR_ASK.inline);
 }
 
@@ -786,6 +786,17 @@ function sameDecline(local: LocalIntakeDecline, signal: IntakeDeclineFinding): b
     signal.refusedFoodLabel != null &&
     foldLabel(local.refusedFoodLabel) === foldLabel(signal.refusedFoodLabel)
   );
+}
+
+/**
+ * Whether two saved declines are one (CUL-3560), by the same identity as `sameDecline`: a refusal of
+ * another food is another fact, though both are saved under one trigger. A food only one of them names
+ * is not shown to be the same, so both rows stand.
+ */
+export function sameSavedDecline(a: IntakeDeclineFinding, b: IntakeDeclineFinding): boolean {
+  if (a.trigger !== b.trigger) return false;
+  if (a.trigger === 'consecutive_low') return (a.allRefused === true) === (b.allRefused === true);
+  return a.trigger !== 'refused_normal_food' || foldLabel(a.refusedFoodLabel ?? '') === foldLabel(b.refusedFoodLabel ?? '');
 }
 
 function foldLabel(label: string): string {

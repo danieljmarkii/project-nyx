@@ -30,7 +30,7 @@ const READERS: Record<string, number> = {
   'components/record/WarningStrip.tsx': 1,
   'hooks/useRecordSummary.ts': 3, // one is `eatingWarned`, a warning, which counts in any row
   'hooks/useSignal.ts': 5, // one is the banner about another pet, which draws warnings alone
-  'lib/getReadyBuild.ts': 1, // warnings alone, beside its own reply when that came back damaged
+  'lib/getReadyBuild.ts': 2, // one is `signalKey`, which draws nothing: it asks whether what is held has moved
   'lib/incidentPattern.ts': 1,
   'lib/signalScreen.ts': 1,
   'lib/vetContactMoment.ts': 1,
@@ -41,7 +41,7 @@ const READERS: Record<string, number> = {
 const SERVER_READERS: Record<string, number> = {
   'hooks/useTrialSignalDoor.ts': 1,
   'lib/careVisitConcerns.ts': 1,
-  'lib/getReadyBuild.ts': 1,
+  'lib/getReadyBuild.ts': 2, // one is `askSignalAgain`, which draws nothing: what it brings is heard by every screen
 };
 
 const files = (dir: string): string[] =>

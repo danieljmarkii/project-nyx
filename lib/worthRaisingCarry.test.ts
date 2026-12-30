@@ -309,3 +309,59 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
       .toEqual(['BURDEN', 'DEVICE', 'BOOKS']);
   });
 });
+
+// CUL-3560: a build can now bring the shared row's warnings itself, so the carry meets them.
+describe('one warning, carried and brought by the new build', () => {
+  const NOW = Date.now();
+  const clock = { petName: 'Nyx', nowMs: NOW };
+  const low = (over: object = {}) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: new Date(NOW - 3 * 3_600_000).toISOString(), ...over }) as never;
+  const photo = (iso: string) => ({ type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: iso, flaggedIncidentCount: 1 }) as never;
+  const burden = (tier: string, count: number) => ({ type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count, days: 4, runDays: 3, tier, windowDays: 7 }) as never;
+  const EARLIER = { sourceLabel: 'from the Signal, read earlier', fromBefore: true };
+  const after = (before: WorthRaisingRow, now: WorthRaisingRow) =>
+    carryUnanswered(answer({ rows: [before] }), answer({ rows: [now], signalUnavailable: true }), clock).rows.map((r) => r.text);
+
+  it('the call the eating check added is never the one dropped', () => {
+    const called = 'Nyx has eaten less than usual. Call your vet today.';
+    expect(after(row({ text: called, finding: low() }), row({ text: 'Nyx has eaten less than usual.', finding: low(), ...EARLIER }))).toEqual([called]);
+    expect(after(row({ text: called, finding: low() }), row({ text: 'Two days now.', finding: low({ daysBelowBaseline: 2 }), ...EARLIER }))).toEqual([called, 'Two days now.']);
+    expect(after(row({ text: called, finding: low() }), row({ text: 'Nyx has eaten less than usual.', finding: low() }))).toEqual(expect.arrayContaining([called, 'Nyx has eaten less than usual.']));
+  });
+
+  it('one refusal whose own clock makes the call is said once, by the row that asks for it', () => {
+    const refused = (hours: number) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel: 'Salmon', lastGoodMealIso: new Date(NOW - hours * 3_600_000).toISOString() }) as never;
+    const out = after(row({ text: 'was', finding: refused(30) }), row({ text: 'now', finding: refused(3), ...EARLIER }));
+    expect(out).toEqual([expect.stringContaining('call your vet today')]);
+  });
+
+  it('a newer, higher count is not dropped for an older card that asks sooner: both stand', () => {
+    const vomited = (episodeCount: number, hours: number) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_then_vomited', species: 'cat', refusedFoodLabel: null, refusedThenVomited: { episodeCount, dayCount: 2 }, lastGoodMealIso: new Date(NOW - hours * 3_600_000).toISOString() }) as never;
+    expect(after(row({ text: '3 times', finding: vomited(3, 30) }), row({ text: '6 times', finding: vomited(6, 3), ...EARLIER }))).toEqual(expect.arrayContaining(['6 times']));
+    expect(after(row({ text: '3 times', finding: vomited(3, 30) }), row({ text: '6 times', finding: vomited(6, 3), ...EARLIER }))).toHaveLength(2);
+    expect(after(row({ text: 'today, 5', finding: burden('today', 5) }), row({ text: 'soon, 9', finding: burden('soon', 9), ...EARLIER }))).toEqual(['today, 5', 'soon, 9']);
+  });
+
+  it('the one that asks sooner stays, whichever it is', () => {
+    expect(after(row({ text: 'today', finding: burden('today', 5) }), row({ text: 'soon', finding: burden('soon', 5), ...EARLIER }))).toEqual(['today']);
+    expect(after(row({ text: 'soon', finding: burden('soon', 5) }), row({ text: 'today', finding: burden('today', 5), ...EARLIER }))).toEqual(['today']);
+  });
+
+  it('a row stated as current is never taken out for an earlier one', () => {
+    expect(after(row({ text: 'earlier', finding: burden('today', 9) }), row({ text: 'current', finding: burden('soon', 4) }))).toEqual(expect.arrayContaining(['earlier', 'current']));
+  });
+
+  it('a second food refused is a second fact, whichever build says it as current', () => {
+    const refused = (food: string | null) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel: food, lastGoodMealIso: new Date(NOW - 3 * 3_600_000).toISOString() }) as never;
+    for (const mark of [{}, EARLIER]) {
+      expect(after(row({ text: 'Salmon', finding: refused('Salmon') }), row({ text: 'Chicken', finding: refused('Chicken'), ...mark }))).toHaveLength(2);
+      expect(after(row({ text: 'was', finding: refused('Salmon') }), row({ text: 'now', finding: { ...(refused('salmon ') as object), daysBelowBaseline: 3 } as never, ...mark }))).toHaveLength(1);
+      expect(after(row({ text: 'Salmon', finding: refused('Salmon') }), row({ text: 'a food', finding: refused(null), ...mark }))).toHaveLength(2);
+      expect(after(row({ text: 'refused', finding: low({ allRefused: true }) }), row({ text: 'less', finding: low(), ...mark }))).toHaveLength(2);
+    }
+  });
+
+  it('two photos of one sign are two rows, and two signs never stand for each other', () => {
+    expect(after(row({ text: 'photo A', finding: photo('2026-01-02T00:00:00Z') }), row({ text: 'photo B', finding: { ...(photo('2026-01-01T00:00:00Z') as object), flags: ['foreign_material'] } as never, ...EARLIER }))).toHaveLength(2);
+    expect(after(row({ text: 'eating', finding: low() }), row({ text: 'vomiting', finding: burden('soon', 5), ...EARLIER }))).toHaveLength(2);
+  });
+});

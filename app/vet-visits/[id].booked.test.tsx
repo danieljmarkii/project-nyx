@@ -186,7 +186,10 @@ import { buildRundown } from '../../lib/rundown';
 import { loadDietTrialFacts } from '../../lib/dietTrialFacts';
 import { readVisitIntakeDecline } from '../../lib/getReadyIntake';
 import { supabase } from '../../lib/supabase';
+import * as getReadyBuild from '../../lib/getReadyBuild';
+import { cancelPendingSignalRegens, readSignalCache } from '../../lib/signal';
 import { useSnackbarStore } from '../../store/snackbarStore';
+import { useSyncStore } from '../../store/syncStore';
 import { REMINDERS_OFF_LINE } from '../../components/vetvisits/BookedFace';
 import { REMIND_ME_DENIED } from '../../components/vetvisits/RemindMeRow';
 import { recordFromBeforeLine, recordUnreadLine, signalFromBeforeLine } from '../../components/vetvisits/WorthRaisingList';
@@ -270,6 +273,7 @@ beforeEach(async () => {
   mockReadReports.mockResolvedValue([]);
   (buildRundown as jest.Mock).mockResolvedValue(RUNDOWN);
   signalAnswers([]);
+  act(() => cancelPendingSignalRegens());
   mockDb = new DatabaseSync(':memory:') as RawDb;
   mockDb.exec(BASE_SCHEMA_SQL);
   mockDb.exec(MEDICATION_SCHEMA_SQL);
@@ -1227,5 +1231,124 @@ describe('back in the app, the page is read again (CUL-2952)', () => {
     await app.lockAndUnlock();
     await waitFor(() => expect(String(screen.getByTestId('booked-reminder-state').props.children)).toMatch(/^You’ll get reminders /));
     expect(screen.queryByText(REMIND_ME_DENIED)).toBeNull();
+  });
+});
+
+// CUL-3560: the page hears a Signal that lands while it is in front.
+describe('a warning that lands while the page is open', () => {
+  const builds = () => (buildRundown as jest.Mock).mock.calls.length;
+  const settled = () => waitFor(() => expect(screen.queryByTestId('worth-raising-loading', { includeHiddenElements: true })).toBeNull());
+  /** Another screen reads the Signal: what it brings is the row every screen shares. */
+  const anotherScreenReads = () => act(async () => { await readSignalCache('pet-nyx'); });
+  const rebuiltOnServer = () => act(async () => { useSyncStore.getState().bumpSignalTick(); });
+  const WARNING = [{ rank: 0, text: SAFETY, finding: SAFETY_FINDING }];
+
+  it('another screen reads it just after the page is built: it is on the page, as current, and no model is asked', async () => {
+    seedBooking();
+    await open();
+    expect(screen.queryByText(SAFETY)).toBeNull();
+    const before = builds();
+    signalAnswers(WARNING);
+    await anotherScreenReads();
+    expect(await screen.findByText(SAFETY)).toBeTruthy();
+    await settled();
+    expect(screen.getByText('from the Signal')).toBeTruthy();
+    // One rebuild: its own read answers here too, and starts nothing.
+    expect(builds()).toBe(before + 1);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a Signal rebuilt on the server is asked for, and its warning drawn', async () => {
+    seedBooking();
+    await open();
+    signalAnswers(WARNING);
+    await rebuiltOnServer();
+    expect(await screen.findByText(SAFETY)).toBeTruthy();
+    await settled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('one that cannot be read is said to be missing', async () => {
+    seedBooking();
+    await open();
+    expect(screen.queryByText(/Signal couldn’t be read/)).toBeNull();
+    signalChain().maybeSingle.mockRejectedValue(new Error('offline'));
+    await rebuiltOnServer();
+    expect(await screen.findByText(/so anything it has flagged isn’t in this list/)).toBeTruthy();
+  });
+
+  it('a failed ask while the page is being built never starts it over: the page draws, then is built once more', async () => {
+    seedBooking();
+    let answer: (v: unknown) => void = () => undefined;
+    signalChain().maybeSingle.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<VetVisitScreen />);
+    await screen.findByTestId('booked-face');
+    await waitFor(() => expect(builds()).toBe(1));
+    signalAnswers(WARNING);
+    const reply = await signalChain().maybeSingle();
+    signalChain().maybeSingle.mockRejectedValueOnce(new Error('offline'));
+    await rebuiltOnServer();
+    await rebuiltOnServer();
+    expect(builds()).toBe(1);
+    await act(async () => answer(reply));
+    expect(await screen.findByText(SAFETY)).toBeTruthy();
+    await settled();
+    expect(builds()).toBe(2);
+  });
+
+  it('a Signal that moves as the build is drawn is still heard, once', async () => {
+    seedBooking();
+    jest.spyOn(getReadyBuild, 'signalKey').mockReturnValueOnce('moved since');
+    await open();
+    await settled();
+    expect(builds()).toBe(2);
+  });
+
+  it.each([['nothing', []], ['the same warning', WARNING]])('a new Signal saying %s again redraws nothing: no rebuild, no reading cue', async (_what, findings) => {
+    seedBooking();
+    signalAnswers(findings);
+    await open();
+    const [before, page] = [builds(), JSON.stringify(screen.toJSON())];
+    signalAnswers(findings); // the same words, written now
+    await rebuiltOnServer();
+    await anotherScreenReads();
+    expect(builds()).toBe(before);
+    expect(JSON.stringify(screen.toJSON())).toBe(page);
+  });
+
+  it('first open with no connection: the warning Home read is there, marked as read earlier', async () => {
+    seedBooking();
+    signalAnswers(WARNING);
+    await anotherScreenReads();
+    signalChain().maybeSingle.mockRejectedValue(new Error('offline'));
+    await open();
+    expect(await screen.findByText(SAFETY)).toBeTruthy();
+    expect(screen.getByText('from the Signal, read earlier')).toBeTruthy();
+    expect(screen.getByText(new RegExp(signalFromBeforeLine('Nyx')))).toBeTruthy();
+    // And a rebuild says it once.
+    await refocus();
+    await settled();
+    expect(screen.getAllByText(SAFETY)).toHaveLength(1);
+  });
+
+  it('behind another screen it starts nothing, and a sign-out starts nothing', async () => {
+    seedBooking();
+    await open();
+    const before = builds();
+    act(() => cancelPendingSignalRegens());
+    expect(builds()).toBe(before);
+    // Another screen was pushed over this one: each focus effect's cleanup is its blur.
+    await act(async () => {
+      for (const cb of [...mockFocusCbs]) {
+        const blur = cb();
+        if (typeof blur === 'function') blur();
+      }
+    });
+    await settled();
+    const under = builds();
+    signalAnswers(WARNING);
+    await anotherScreenReads();
+    await rebuiltOnServer();
+    expect(builds()).toBe(under);
   });
 });
