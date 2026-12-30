@@ -1,6 +1,7 @@
-// The real generate-signal handler against the real save_ai_signal (CUL-3500), run by overlap.sh.
-// Auth and the record's reads are canned; the save, and every read of ai_signals, are Postgres,
-// as the owner and under RLS. LOCAL scratch database only.
+// The real generate-signal handler against the real save_ai_signal (CUL-3500) and the real
+// signal_build_start (CUL-3563), run by overlap.sh. Auth and the record's reads are canned; the
+// save, the start, and every read of ai_signals, are Postgres, as the owner and under RLS. LOCAL
+// scratch database only.
 //
 // Two builds overlap by holding one build's save until the other has landed, which is the race
 // itself: the older started first and finishes last.
@@ -22,6 +23,11 @@ const asOwner = (sql: string) => `BEGIN; SET LOCAL request.jwt.claim.sub = '${OW
 const quoted = (v: unknown) => `$probe$${JSON.stringify(v)}$probe$`
 const ARGS = 'p_pet_id uuid, p_generated_at timestamptz, p_signal_text text, p_is_building boolean, p_findings jsonb, p_coverage jsonb, p_summary jsonb, p_engine_flags text[], p_engine_fingerprint text, p_expires_at timestamptz'
 
+// This server's clock, moved. The database's is the real one.
+const trueNow = Date.now
+let skew: () => number = () => 0
+Date.now = () => trueNow() + skew()
+
 interface World { warning: boolean; logged: Row[]; answers: string[]; beforeSave?: (n: number) => Promise<void>; saves: number }
 let w: World = { warning: false, logged: [], answers: [], saves: 0 }
 const PHOTO_AT = new Date(Date.now() - 3_600_000).toISOString()
@@ -34,6 +40,11 @@ globalThis.fetch = async (input, init) => {
   const at = new URL(req.url).pathname.replace('/rest/v1/', '')
   if (at === '/auth/v1/user') return Response.json({ id: OWNER, aud: 'authenticated' })
   if (at === 'rpc/record_ai_usage') return Response.json([{ day_count: 1, month_count: 1 }])
+  if (at === 'rpc/signal_build_start') {
+    // As PostgREST answers it: the value as JSON.
+    const r = await psql(asOwner('SELECT to_json(public.signal_build_start())'))
+    return r.ok ? new Response(r.out, { headers: { 'content-type': 'application/json' } }) : Response.json({ message: r.out }, { status: 404 })
+  }
   if (at === 'rpc/save_ai_signal') {
     const body = await req.json()
     await w.beforeSave?.(++w.saves)
@@ -140,5 +151,70 @@ await invoke()
 const [row] = await stored()
 say('a complete read keeps the 24 hours', Math.round((Date.parse(row.expires_at as string) - Date.parse(row.generated_at as string)) / 3_600_000), 24)
 say('the stamps land', [row.engine_flags, (row.engine_fingerprint as string).length], [[], 64])
+
+// 5. CUL-3563: the servers' clocks are wrong, and the database's orders the builds. The older one
+// starts first and is held until the newer, which found the warning, is saved.
+for (const [name, olderBy, newerBy] of [['the older on a clock 3 min fast', 180_000, 0], ['both fast, the older by more', 240_000, 60_000], ['the newer on a clock 90 min slow', 0, -5_400_000]] as const) {
+  await start(true, false)
+  let newer: Promise<Response> | undefined
+  w.beforeSave = async (n) => {
+    if (n !== 1) return
+    w.warning = true
+    skew = () => newerBy
+    newer = invoke()
+    await newer
+  }
+  skew = () => olderBy
+  const res = await invoke()
+  skew = () => 0
+  await newer
+  say(`${name}: the older is refused and builds again`, [w.answers, res.status], [['saved', 'newer_kept', 'saved'], 200])
+  say(`${name}: the warning stands`, (await stored()).map(count), [1])
+}
+
+// A true build saved a calm row; then a server 90 min slow finds a warning, with nothing overlapping.
+await start(false, false)
+await invoke()
+w = { warning: true, logged: [], answers: [], saves: 0 }
+skew = () => -5_400_000
+const slow = await invoke()
+skew = () => 0
+say('a warning from a server 90 min slow is saved at once', [slow.status, w.answers, (await stored()).map(count)], [200, ['saved'], [1]])
+
+// No row is dated ahead, so no change can land inside a lead and look seen.
+await start(false, true)
+skew = () => 240_000
+await invoke()
+skew = () => 0
+const ahead = await psql(`SELECT count(*) FROM public.ai_signals WHERE pet_id = '${PET}' AND generated_at > clock_timestamp()`)
+say('a fast server dates no row ahead', [w.answers, ahead.out], [['saved'], '0'])
+const [stamped] = await stored()
+say('the log and the row hold one start, to the microsecond', [w.logged.length, (await psql(`SELECT '${w.logged[0]?.generated_at}'::timestamptz = '${stamped.generated_at}'::timestamptz`)).out], [1, 't'])
+
+// Forty builds at once, every reading of this server's clock off by up to two hours either way,
+// landing in any order: the one that stands is the last that started.
+await start(true, true)
+skew = () => (Math.random() - 0.5) * 4 * 3_600_000
+const starts: string[] = []
+const realFetch = globalThis.fetch
+globalThis.fetch = async (input, init) => {
+  const at = new URL(input instanceof Request ? input.url : String(input)).pathname
+  const res = await realFetch(input, init)
+  if (at.endsWith('/rpc/signal_build_start') && res.ok) starts.push(await res.clone().json())
+  return res
+}
+w.beforeSave = () => new Promise((r) => setTimeout(r, Math.random() * 150))
+const all = await Promise.all(Array.from({ length: 40 }, invoke))
+skew = () => 0
+globalThis.fetch = realFetch
+const last = await psql(`SELECT max(x::timestamptz) = (SELECT generated_at FROM public.ai_signals WHERE pet_id = '${PET}') FROM unnest(ARRAY[${starts.map((x) => `'${x}'`).join(',')}]) x`)
+say('forty builds on wild clocks: the last to start stands, alone', [last.out, (await stored()).length], ['t', 1])
+say('and some were refused, none failed', [w.answers.includes('newer_kept'), all.every((r) => r.status === 200)], [true, true])
+
+// The function gone: a build goes by its own clock and still saves.
+await psql('DROP FUNCTION public.signal_build_start()')
+await start(true, true)
+const alone = await invoke()
+say('with no function to ask, the build is saved by its own clock', [alone.status, w.answers, (await stored()).map(count)], [200, ['saved'], [1]])
 
 Deno.exit(bad ? 1 : 0)

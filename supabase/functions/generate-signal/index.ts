@@ -141,7 +141,7 @@ const PHRASING_MODEL = 'claude-haiku-4-5'
 // DEFAULT_CONFIG, the phrasing model and the Engines flags; engineStamps.ts). Bump it with
 // any change to detection, curation, decoration or phrasing that can change what a pet's
 // Signal says: the fingerprint cannot see a code change this number does not record.
-export const SIGNAL_ENGINE_VERSION = 'signal.19' // signal.19: CUL-3478, a weight loss the app raised keeps its high past 12 months, until it is regained or stood down (behind engines_v3_en8, flag off unchanged). signal.18: CUL-3463, a drop on one weigh-in asks for a second, and two weigh-ins that match exactly confirm each other (behind engines_v3_en8, flag off unchanged). signal.17: CUL-1414, a weight typed in 14 days or more after it was taken says so, and one weighed again at the same number is not called a single reading (behind engines_v3_en8, flag off unchanged). signal.16: CUL-3380, of two weigh-ins under a minute apart the weight lane counts the one entered last, whichever clock time it carries, and the other only supports it (behind engines_v3_en8, flag off unchanged). signal.15: CUL-3378, two weigh-ins at one instant order by when each was entered, so the weight lane's latest is the correction (behind engines_v3_en8, flag off unchanged). signal.14: Visit summary PR-15 (CUL-3036), a course saved from a visit summary with no dose logged builds no confounder window behind engines_v3_visit_origin (flag off unchanged). signal.13: CUL-2793, a booking with reason "recheck" (one the old wheel may have made up) never quiets a concern or the weight card, but still spends ruling A's quiet window. signal.12: CUL-2652, a booked visit within 30 days quiets a raised concern and the weight card behind engines_v3_en9 (flag off unchanged). signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
+export const SIGNAL_ENGINE_VERSION = 'signal.20' // signal.20: CUL-3563, a build counts at the database's time, not its server's. It also covers two changes that shipped under signal.19: CUL-3538, a warning saved damaged stays up over an incomplete read, and CUL-3567, an incomplete read never asks for less than the row before it. signal.19: CUL-3478, a weight loss the app raised keeps its high past 12 months, until it is regained or stood down (behind engines_v3_en8, flag off unchanged). signal.18: CUL-3463, a drop on one weigh-in asks for a second, and two weigh-ins that match exactly confirm each other (behind engines_v3_en8, flag off unchanged). signal.17: CUL-1414, a weight typed in 14 days or more after it was taken says so, and one weighed again at the same number is not called a single reading (behind engines_v3_en8, flag off unchanged). signal.16: CUL-3380, of two weigh-ins under a minute apart the weight lane counts the one entered last, whichever clock time it carries, and the other only supports it (behind engines_v3_en8, flag off unchanged). signal.15: CUL-3378, two weigh-ins at one instant order by when each was entered, so the weight lane's latest is the correction (behind engines_v3_en8, flag off unchanged). signal.14: Visit summary PR-15 (CUL-3036), a course saved from a visit summary with no dose logged builds no confounder window behind engines_v3_visit_origin (flag off unchanged). signal.13: CUL-2793, a booking with reason "recheck" (one the old wheel may have made up) never quiets a concern or the weight card, but still spends ruling A's quiet window. signal.12: CUL-2652, a booked visit within 30 days quiets a raised concern and the weight card behind engines_v3_en9 (flag off unchanged). signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
 
 const MS_PER_DAY = 86_400_000
 
@@ -696,12 +696,91 @@ export async function saveSignal(client: SupabaseClient, row: SignalRow): Promis
   return data
 }
 
-// The latest start among the pet's saved rows, or null. It is read just after a save was refused, and
-// that save removed every row too far ahead by the database's clock, so what is left is real even when
-// this server's clock runs slow. Past an hour it is no clock fault: an owner's own write, landing in
-// that instant, and never followed. A failed read is null: the build then goes by its own clock.
-const MAX_FOLLOWED_LEAD_MS = 60 * 60 * 1000
-async function readStandingStartMs(client: SupabaseClient, petId: string): Promise<number | null> {
+// ── The start (CUL-3563) ──────────────────────────────────────────────────────
+
+/** When a build started: what it counts at, is saved under, and measures its early end from. */
+export interface BuildStart {
+  /** As the save and the shown log take it. The database's own text, to the microsecond. */
+  iso: string
+  /** The same instant for everything counted here. */
+  ms: number
+}
+
+const BUILD_START_TRIES = 2
+const BUILD_START_TRY_MS = 2_000
+
+// The database's time (migration 140), asked for before the record is read: the save orders builds
+// by it, and one clock for all of them is what stops an older calm build replacing a newer warning.
+// The caller's client: the service role may not call it. Never throws. A build that gets no answer
+// goes on with its server's clock (PM ruling A, 2026-12-30), so the call can never cost a rebuild.
+async function askBuildStart(client: SupabaseClient): Promise<{ at: string } | { failed: string }> {
+  let failed = ''
+  for (let i = 0; i < BUILD_START_TRIES; i++) {
+    const stop = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // A race as well as the abort, so the limit holds even if the client is slow to give up.
+    const late = new Promise<{ data: null; error: { message: string } }>((resolve) => {
+      timer = setTimeout(() => {
+        resolve({ data: null, error: { message: `no answer in ${BUILD_START_TRY_MS} ms` } })
+        stop.abort()
+      }, BUILD_START_TRY_MS)
+    })
+    try {
+      const { data, error } = await Promise.race([client.rpc('signal_build_start').abortSignal(stop.signal), late])
+      if (!error && startMicros(data) !== null) return { at: data as string }
+      failed = error ? error.message : 'the answer is not a time'
+    } catch (e) {
+      failed = e instanceof Error ? e.message : String(e)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return { failed }
+}
+
+// Microseconds since 1970 (exact in a double), or null for anything but a full instant with its
+// offset: `Date.parse` alone takes "5" for a year, and drops what is under a millisecond.
+export function startMicros(iso: unknown): number | null {
+  const m = typeof iso === 'string' ? /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.(\d{1,6}))?(?:Z|[+-]\d\d:\d\d)$/.exec(iso) : null
+  if (!m) return null
+  const ms = Date.parse(m[0])
+  return Number.isFinite(ms) ? ms * 1000 + Number((m[1] ?? '').padEnd(6, '0').slice(3)) : null
+}
+
+// The save's own line (migration 138): a row further ahead of the database's clock is no build's,
+// and the save removes it.
+const MAX_FOLLOWED_LEAD_US = 5 * 60 * 1_000_000
+// For a build on its server's clock, which may itself be slow by more than those five minutes. The
+// row was read just after a save was refused, and that save removed every row too far ahead by the
+// database's clock, so what is left is real. Past an hour it is no clock fault: an owner's own write.
+const MAX_FOLLOWED_LEAD_OWN_CLOCK_MS = 60 * 60 * 1000
+
+/**
+ * A build's start: the database's answer, or this server's clock when there is none. `standingIso`
+ * is the start of the row that beat this request's first build, else null.
+ *
+ * A database start needs no help against a row the database also started: it was asked for after that
+ * row was saved. So it moves in one case alone, a row still ahead of it, which took its start from a
+ * server's clock (or was written by the owner). Without that move a calm row from a fast clock would
+ * refuse a warning until time caught up.
+ */
+export function buildStartFrom(answer: string | null, ownNowMs: number, standingIso: string | null): BuildStart {
+  const standing = startMicros(standingIso)
+  const afterStanding = standing === null ? null : Math.floor(standing / 1000) + 1
+  const answered = startMicros(answer)
+  if (answer !== null && answered !== null) {
+    const follow = standing !== null && standing > answered && standing - answered <= MAX_FOLLOWED_LEAD_US
+    return follow ? startAt(afterStanding!) : { iso: answer, ms: Math.floor(answered / 1000) }
+  }
+  const follow = afterStanding !== null && afterStanding - 1 - ownNowMs <= MAX_FOLLOWED_LEAD_OWN_CLOCK_MS
+  return startAt(follow ? Math.max(ownNowMs, afterStanding) : ownNowMs)
+}
+
+const startAt = (ms: number): BuildStart => ({ iso: new Date(ms).toISOString(), ms })
+
+// The latest start among the pet's saved rows, as stored, or null. Read just after a save was
+// refused. A failed read is null: the build then goes by its own start.
+async function readStandingStart(client: SupabaseClient, petId: string): Promise<string | null> {
   try {
     const { data, error } = await client
       .from('ai_signals')
@@ -714,8 +793,7 @@ async function readStandingStartMs(client: SupabaseClient, petId: string): Promi
       console.warn('generate-signal: the standing row\'s start did not read:', error.message)
       return null
     }
-    const ms = Date.parse((data as { generated_at: string } | null)?.generated_at ?? '')
-    return Number.isFinite(ms) && ms - Date.now() <= MAX_FOLLOWED_LEAD_MS ? ms : null
+    return (data as { generated_at: string } | null)?.generated_at ?? null
   } catch (e) {
     console.warn('generate-signal: the standing row\'s start did not read:', e instanceof Error ? e.message : String(e))
     return null
@@ -753,7 +831,7 @@ async function readStandingRow(client: SupabaseClient, petId: string): Promise<S
 }
 
 // A card that raises something: every safety card, and the two rises ranked with the insights
-// (lib/signalKept.ts `raises`, the phone's twin).
+// (lib/signalEntry.ts `raises`, the phone's twin).
 function raises(entry: CachedEntry): boolean {
   const f = entry?.finding
   if (!f) return false
@@ -841,9 +919,9 @@ export const handler = async (req: Request): Promise<Response> => {
   const first = await buildSignal(ask, null)
   if (first instanceof Response) return first
   console.warn('generate-signal: a newer Signal was already saved; building once more:', petId)
-  // This build starts after that row was saved, so it is the later one whatever the two servers'
-  // clocks say. Without this a calm row from a fast clock would refuse a warning until time caught up.
-  const second = await buildSignal(ask, { afterMs: (await readStandingStartMs(supabase, petId)) ?? 0 })
+  // This build asks for its own start, after that row was saved, so it is the later one
+  // (`buildStartFrom` has the one case where the row still reads as ahead of it).
+  const second = await buildSignal(ask, { standingStart: await readStandingStart(supabase, petId) })
   if (second instanceof Response && second.status < 500) return second
 
   // This request saved nothing, and a newer row stands. The phone draws that row only on a success
@@ -871,22 +949,29 @@ interface SignalAsk {
 
 // One whole build: every read, the detection, the phrasing and the save. `dropped` means a build
 // that started later is saved, and this one, whose cards it carries, wrote and logged nothing.
-// `rebuild` is set for the one after a drop, with the start of the row that beat it.
+// `rebuild` is set for the one after a drop, with the start of the row that beat it, as stored.
 async function buildSignal(
   { supabase, petId, unsentRows, refusedRows, regenReason }: SignalAsk,
-  rebuild: { afterMs: number } | null,
+  rebuild: { standingStart: string | null } | null,
 ): Promise<Response | { dropped: Unsaved }> {
   try {
-    const nowMs = Math.max(Date.now(), rebuild ? rebuild.afterMs + 1 : 0)
-    const lookbackIso = new Date(nowMs - LOOKBACK_DAYS * MS_PER_DAY).toISOString()
-
     // 0. Verify the caller uid (§4.6). The reads below are already RLS-scoped by
     //    this JWT; getUser is defense-in-depth + a clean 401 when the token is
     //    absent/expired (rather than an RPC RAISE surfacing as a 500).
-    const { data: { user }, error: authErr } = await supabase.auth.getUser()
+    //    The build's start is asked for beside it (CUL-3563), so it costs no time of its own; a
+    //    bad sign-in answers 401 whatever that call did.
+    const [{ data: { user }, error: authErr }, asked] = await Promise.all([supabase.auth.getUser(), askBuildStart(supabase)])
     if (authErr || !user) {
       return Response.json({ error: 'Unauthorized' }, { status: 401, headers: CORS_HEADERS })
     }
+    if ('failed' in asked) {
+      console.warn('generate-signal: no start from the database; this build goes by its server\'s clock:', petId, asked.failed)
+    }
+    // Before anything is read from the record: a change that lands from here on is one this build
+    // may not have seen, and its start has to say so.
+    const start = buildStartFrom('at' in asked ? asked.at : null, Date.now(), rebuild?.standingStart ?? null)
+    const nowMs = start.ms
+    const lookbackIso = new Date(nowMs - LOOKBACK_DAYS * MS_PER_DAY).toISOString()
 
     // 0b. Cap + phrasing-flag gate (§5.3). The cap is a per-PET bug-loop backstop:
     //     over cap ⇒ a refresh skips the whole regeneration and the client keeps
@@ -1259,8 +1344,9 @@ async function buildSignal(
       // `petHasOpenWarning`) treat a change at or after this stamp as unseen; an end-of-build
       // stamp let a change landing early in a slow build (over LANDED_READ_RACE_MS) sort as seen.
       // It is also the instant the pipeline counted at (`nowMs`), which every other reader means,
-      // and what the save orders two builds by.
-      generated_at: new Date(nowMs).toISOString(),
+      // and what the save orders two builds by: the database's own text (CUL-3563), never rounded,
+      // since two builds can start inside one millisecond.
+      generated_at: start.iso,
       signal_text: signalText,
       is_building: isBuilding,
       findings: cachedEntries,
@@ -1286,7 +1372,7 @@ async function buildSignal(
     try {
       const rows = await buildShownLogRows({
         petId: pet.id,
-        generatedAtIso: new Date(nowMs).toISOString(),
+        generatedAtIso: start.iso,
         entries: cachedEntries,
         engineFlags,
         fingerprint,
