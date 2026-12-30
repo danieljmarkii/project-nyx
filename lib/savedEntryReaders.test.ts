@@ -36,7 +36,7 @@ const HEALTHY: Record<string, Row> = {
 };
 
 /** Every field the rebuild reads off a card that has it: lost, then odd four ways, one at a time. */
-const FIELDS = ['type', 'priorityClass', 'tier', 'symptomType', 'incidentType', 'flags', 'trigger', 'species', 'callOnly', 'carriedFrom'];
+const FIELDS = ['type', 'priorityClass', 'tier', 'symptomType', 'incidentType', 'flags', 'trigger', 'species', 'callOnly', 'carriedFrom', 'currentCount', 'priorCount', 'noGoodMeal24h', 'lastGoodMealIso'];
 const ODD: unknown[] = [undefined, null, 'zz', 7, {}];
 const lists: [string, unknown][] = [
   ...[null, undefined, 'zz', 7, {}].map((v): [string, unknown] => [`the list is ${JSON.stringify(v)}`, v]),
@@ -48,6 +48,8 @@ const lists: [string, unknown][] = [
       return [`${name}, ${field} ${v === undefined ? 'lost' : JSON.stringify(v)}`, [{ rank: 0, text: 'Saved words.', finding: v === undefined ? rest : { ...rest, [field]: v } }]];
     })),
     [`${name}, stored as an insight`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'insight' } }]] as [string, unknown],
+    ...[{ tier: 'call_now' }, { tier: 'today' }, { noGoodMeal24h: true }, { incidentType: 'vomit' }].map((over): [string, unknown] => [`${name}, as an insight with ${JSON.stringify(over)}`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'insight', ...over } }]]),
+    [`${name}, saying a call, as an insight`, [{ rank: 0, text: 'Call your vet today.', finding: { ...f, priorityClass: 'insight' } }]] as [string, unknown],
     [`${name}, stored as a warning`, [{ rank: 0, text: 'Saved words.', finding: { ...f, priorityClass: 'safety' } }]] as [string, unknown],
   ]),
 ];
@@ -94,6 +96,10 @@ describe('a damaged saved entry, read by all three', () => {
     if (written.length > 0) expect(after.unreadable || after.warnings.length > 0).toBe(true);
     // Never a softer ask than Home was making; what cannot be said again is left unread.
     if (phone.warnings.length > 0 && !after.unreadable) expect(after.urgency).toBeLessThanOrEqual(phone.urgency);
+    // A photo read that lost a flag or its tier says so on both rows; every other lost field is mended to its
+    // loudest. (Saved as an insight, the phone marks it for the server's sake and nothing was lost.)
+    const asInsight = Array.isArray(findings) && findings[0]?.finding?.priorityClass === 'insight';
+    if (!asInsight && phone.unreadable && phone.warnings.some((w) => w.finding.type === 'incident_red_flag')) expect(after.unreadable).toBe(true);
     // The saved words are never sent on.
     for (const e of written) expect(e.text === '' || e.text.startsWith('An earlier read of ')).toBe(true);
     if (after.warnings.length > 0) carried += 1;

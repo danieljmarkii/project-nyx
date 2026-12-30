@@ -1768,6 +1768,10 @@ Deno.test('CUL-3538: a lapse list that cannot be read never brings a lapsed answ
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: [...both].reverse(), priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
   const carryLost = [both[0], { rank: 1, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careCarry: { lapsed: 'x', reason: null } } }]
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: carryLost, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised')
+  for (const careState of [null, 'zz', 7, { state: 'zz', lapsed: ['a'] }, { lapsed: ['a'] }]) {
+    const odd = [both[0], { rank: 1, finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', careState } }]
+    assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a], priorFindings: odd, priorGeneratedAtMs: NOW_MS - DAY }).state, 'raised', JSON.stringify(careState))
+  }
   // A visit answer given after that row still stands: the owner is asked again, not for good.
   assertStrictEquals(stateOf({ symptoms: STABLE, acks: [a, ack({ id: 'b', daysAgo: 0, source: 'visit_answer', createdAt: at(0, 13) })], priorFindings: both, priorGeneratedAtMs: NOW_MS - DAY }).state, 'with_vet')
 })
@@ -1778,7 +1782,8 @@ Deno.test('CUL-3538: a re-raise whose instant cannot be read stands on the row, 
   const withMarker = (over: Record<string, unknown>) => stateOf({ symptoms: STABLE, acks: [a], priorFindings: damagedRow({ careState: { state: 'with_vet', ackId: 'b', lapsed: [], ...over } }), priorGeneratedAtMs: NOW_MS - DAY })
   assertStrictEquals(withMarker({}).state, 'with_vet')
   assertStrictEquals(withMarker({ raisedAgainAt: at(5, 21) }).state, 'raised_again')
-  for (const lost of ['zz', 5, {}, '']) {
+  for (const lost of ['zz', 5, {}, '', '5', '2026', 'Jan 5']) {
+    assertStrictEquals(withMarker({ state: 'raised_again', raisedAgainAt: lost }).state, 'raised_again')
     const s = withMarker({ raisedAgainAt: lost })
     assertEquals([s.state, s.raisedAgainAt], ['raised_again', new Date(NOW_MS - DAY).toISOString()], JSON.stringify(lost))
   }

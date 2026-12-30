@@ -1309,6 +1309,22 @@ Deno.test('(k4) a forged or malformed prior entry comes back only in the engine\
   assertEquals(templatePayload(run({ ...past, prior: later }, OFF, EMPTY_CARE_RECORD, INCOMPLETE)).findings, [])
 })
 
+Deno.test('(k4b) no row the engine wrote ever leaves an unread entry, flags off or on (CUL-3538)', () => {
+  let read = 0
+  for (const c of SIGNAL_PIPELINE_CORPUS) {
+    for (const flags of [OFF, { ...OFF, on: [...SIGNAL_ENGINE_KEYS] }]) {
+      const complete = templatePayload(run({ ...c, prior: null }, flags))
+      const next = { ...c, nowIso: new Date(Date.parse(c.nowIso) + 86_400_000).toISOString() }
+      const over = (findings: unknown, generatedAt: string) => templatePayload(run({ ...next, prior: { findings, generatedAt, engineFlags: [] } }, flags, EMPTY_CARE_RECORD, INCOMPLETE))
+      const once = over(complete.findings, c.nowIso)
+      const twice = over(once.findings, c.nowIso)
+      assertStrictEquals([...once.findings, ...twice.findings].some(isUnread), false, c.name)
+      read += complete.findings.length
+    }
+  }
+  assertStrictEquals(read >= 25, true, `only ${read} saved entries read`)
+})
+
 Deno.test('(k5) a carried intake card names the finding it carries: a refusal is never "eating less"', () => {
   const cat = SIGNAL_PIPELINE_CORPUS.find((c) => c.expectedTypes.includes('intake_decline'))!
   const [later] = chain(cat, [2])

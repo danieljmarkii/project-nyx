@@ -88,7 +88,8 @@ import {
 import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposition.ts'
 import { stampAskSince } from './askSince.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
-import { isTieredRow, tierDisplayOf } from '../../../lib/incidentTierWords.ts'
+import { isTieredRow, tierDisplayOf, TIER_WORDS } from '../../../lib/incidentTierWords.ts'
+import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
 // function boundary exactly as `./protein.ts` already re-exports `lib/protein.ts`
 // — a second copy of `start + target + grace` living here is the failure mode.
@@ -127,6 +128,7 @@ import {
   latchOf,
   priorCareCarry,
   readPriorMarkers,
+  storedInstant,
   type CareRecord,
   type CareStateStep,
 } from './careState.ts'
@@ -1341,6 +1343,24 @@ const NOT_WARNINGS: Readonly<Record<Extract<Finding | StoodDownMarker, { priorit
   stood_down: true,
 }
 
+/** The words of a call to a vet, as Ask's `CALL_ASKS` lists them. */
+const CALL_WORDS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].map((w) => w.toLowerCase())
+
+/**
+ * Whether an entry saved as one of the engine's insights is that insight. One that carries a call, or a
+ * field only a warning has, may be a warning whose name and class were both lost, as Ask reads it; one
+ * the phone cannot draw (`countsUnreadable`) it already calls unread. The saved words are only looked
+ * at here, never sent on.
+ */
+function isPlainInsight(f: Record<string, unknown>, text: unknown): boolean {
+  if (f.priorityClass !== 'insight' || typeof f.type !== 'string' || !Object.prototype.hasOwnProperty.call(NOT_WARNINGS, f.type)) return false
+  if (f.tier === 'call_now' || f.tier === 'call_today' || f.tier === 'today') return false
+  if (['lastGoodMealIso', 'noGoodMeal24h', 'incidentType', 'mostRecentFlaggedIso'].some((k) => k in f)) return false
+  if (typeof f.trigger === 'string' && ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal'].includes(f.trigger)) return false
+  if (typeof text === 'string' && CALL_WORDS.some((w) => text.toLowerCase().includes(w))) return false
+  return f.type !== 'reflection' || [f.currentCount, f.priorCount].every((n) => n === undefined || n === null || typeof n === 'number')
+}
+
 interface PriorSafetyRead {
   entries: PriorSafetyEntry[]
   /** The latest date of an entry that could not be read and may have been a warning, or null. */
@@ -1356,7 +1376,7 @@ interface PriorSafetyRead {
  */
 function originOf(carriedFrom: unknown, generatedMs: number, nowMs: number): number {
   const rowMs = Number.isFinite(generatedMs) ? Math.min(generatedMs, nowMs) : nowMs
-  const ms = typeof carriedFrom === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(carriedFrom) ? Date.parse(carriedFrom) : NaN
+  const ms = storedInstant(carriedFrom)
   if (!Number.isFinite(ms) || ms > rowMs) return rowMs
   return Number.isFinite(generatedMs) && rowMs - ms > CARRY_MAX_DAYS * MS_PER_DAY ? rowMs : ms
 }
@@ -1369,7 +1389,7 @@ function originOf(carriedFrom: unknown, generatedMs: number, nowMs: number): num
  * cannot be read is mended to its louder reading (`mendCarried`). What still cannot be named in the
  * engine's own words (no type, an unknown one, a sign or a photo's kind it does not know, a list that is
  * not a list) is never sent out again, since the owner can write this row; it is reported lost. Only a
- * card the engine writes as an insight, under that class, is passed over. All three readings are held
+ * card that is plainly one of the engine's insights is passed over (`isPlainInsight`). All three readings are held
  * together by lib/savedEntryReaders.test.ts.
  */
 export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, nowMs: number): PriorSafetyRead {
@@ -1382,15 +1402,15 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
   }
   if (!Array.isArray(raw)) lost(originOf(undefined, generatedMs, nowMs))
   else raw.forEach((e: unknown, i) => {
-    const { finding, rank } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown }
-    const f = (finding && typeof finding === 'object' ? finding : {}) as { type?: unknown; priorityClass?: unknown; carriedFrom?: unknown }
+    const { finding, rank, text } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown }
+    const f = (finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>
     const type = typeof f.type === 'string' ? f.type : ''
-    if (f.priorityClass === 'insight' && Object.prototype.hasOwnProperty.call(NOT_WARNINGS, type)) return
+    if (isPlainInsight(f, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
     if (!CARRYABLE.has(type)) return lost(originMs)
-    const { finding: mended, asksLess } = mendCarried({ ...f, type })
+    const { finding: mended, lostSome } = mendCarried({ ...f, type })
     const sayable = canRenderCarried(mended)
-    if (!sayable || asksLess) lost(originMs)
+    if (!sayable || lostSome) lost(originMs)
     if (!sayable || !recent(originMs)) return
     entries.push({
       rank: typeof rank === 'number' && Number.isFinite(rank) ? rank : i,

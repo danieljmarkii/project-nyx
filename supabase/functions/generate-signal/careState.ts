@@ -904,9 +904,14 @@ interface PriorCare {
   lapsed: string[]
 }
 
+/** An instant as the engine stores one, else NaN. `Date.parse` alone reads "5" as a day in 2001. */
+export function storedInstant(v: unknown): number {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v) ? Date.parse(v) : NaN
+}
+
 /** A marker as a row stores it: the instant, and the day key when the row carries one. */
 function markerOf(at: unknown, on: unknown, tz: string | undefined, reason: unknown = null): ReRaiseMarker | null {
-  const ms = typeof at === 'string' ? Date.parse(at) : NaN
+  const ms = storedInstant(at)
   if (!Number.isFinite(ms)) return null
   const day = typeof on === 'string' ? localDayIndexOf(on, tz) : null
   return { ms, day: day ?? localDayIndex(ms, tz), dated: true, reason: reasonOf(reason) }
@@ -915,6 +920,8 @@ function markerOf(at: unknown, on: unknown, tz: string | undefined, reason: unkn
 function reasonOf(r: unknown): ReRaiseReason | null {
   return r === 'rate' || r === 'dense' || r === 'co_sign' || r === 'pair' ? r : null
 }
+
+const isThere = <T>(v: T): v is NonNullable<T> => v !== undefined && v !== null
 
 /** The prior row's care state per sign, tolerant of any shape (a malformed entry reads as none). */
 export function readPriorCare(raw: unknown): Map<string, PriorCare> {
@@ -936,7 +943,7 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
       // it. It reads as `raised` (no answer of its own, never quieter); this run rebuilds the state.
       const carry = readCareCarry(f.careCarry)
       if (!carry) {
-        if (f.careCarry !== undefined && f.careCarry !== null) unread.add(f.symptomType)
+        if (f.careState !== undefined || f.careCarry !== undefined) unread.add(f.symptomType)
         continue
       }
       const prev = out.get(f.symptomType)
@@ -949,7 +956,10 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
       continue
     }
     const state = c.state
-    if (state !== 'raised' && state !== 'with_vet' && state !== 'recheck_booked' && state !== 'visit_booked' && state !== 'raised_again') continue
+    if (state !== 'raised' && state !== 'with_vet' && state !== 'recheck_booked' && state !== 'visit_booked' && state !== 'raised_again') {
+      unread.add(f.symptomType)
+      continue
+    }
     // CUL-3538: the step always writes the list, so one that cannot be read is not "none lapsed": that
     // brought a lapsed answer back to quiet the concern. The sign then has no care fact and every
     // earlier answer lapses.
@@ -974,8 +984,6 @@ export function readPriorCare(raw: unknown): Map<string, PriorCare> {
   for (const sign of unread) out.delete(sign)
   return out
 }
-
-const isThere = <T>(v: T): v is NonNullable<T> => v !== undefined && v !== null
 
 /**
  * The prior row's re-raise marker per sign (CUL-1545, CUL-1600). Each LANE resolves its own

@@ -71,13 +71,18 @@ const CASES: { name: string; findings: unknown; text: string | null; alsoUnread?
   { name: 'no sign', findings: saved(without(chronic, 'symptomType')), text: null },
   { name: 'an unknown sign', findings: saved({ ...burden, symptomType: 'zz' }), text: null },
   { name: 'an unknown photo kind', findings: saved({ ...flag, incidentType: 'zz' }), text: null },
+  { name: 'an insight with a call tier', findings: saved({ type: 'reflection', priorityClass: 'insight', tier: 'call_now' }), text: null },
+  { name: 'an insight with a not-eating field', findings: saved({ type: 'timing_story', priorityClass: 'insight', noGoodMeal24h: false }), text: null },
+  { name: 'an insight with an intake trigger', findings: saved({ type: 'timing_story', priorityClass: 'insight', trigger: 'sustained_refusal' }), text: null },
+  { name: 'an insight whose saved words are a call', findings: [{ rank: 0, text: 'Rex has refused every meal: call your vet today.', finding: { type: 'reflection', priorityClass: 'insight' } }], text: null },
+  { name: 'a week whose count cannot be read', findings: saved({ type: 'reflection', priorityClass: 'insight', currentCount: '1', priorCount: 2 }), text: null },
   // The type settles the class.
   { name: 'no class', findings: saved(without(chronic, 'priorityClass')), text: CHRONIC },
   { name: 'an odd class', findings: saved({ ...chronic, priorityClass: 7 }), text: CHRONIC },
   { name: 'stored as an insight', findings: saved({ ...chronic, priorityClass: 'insight' }), text: CHRONIC },
   // A lost tier asks at its loudest.
   { name: 'ongoing, no tier (softer)', findings: saved(without(chronic, 'tier')), text: CHRONIC },
-  { name: 'ongoing, a tier it never has', findings: saved({ ...chronic, tier: 'soft' }), text: CHRONIC },
+  { name: 'ongoing, a tier it never has (softer)', findings: saved({ ...chronic, tier: 'soft' }), text: CHRONIC },
   { name: 'getting worse, an odd tier', findings: saved({ ...worse, tier: 'constructor' }), text: line('vomiting coming more often', 'worth booking a vet visit') },
   { name: 'several days, no tier', findings: saved(without(burden, 'tier')), text: line('vomiting on several days close together', 'worth a call to your vet today') },
   { name: 'weight, an odd tier', findings: saved({ ...weight, tier: 'loud' }), text: line('a drop in weight between two weight readings', 'worth booking a vet visit') },
@@ -86,10 +91,10 @@ const CASES: { name: string; findings: unknown; text: string | null; alsoUnread?
   { name: 'intake, an unknown trigger (softer)', findings: saved({ ...intake, trigger: 'zz' }), text: NOT_EATING },
   { name: 'intake, a trigger that is not text', findings: saved({ ...intake, trigger: 3 }), text: NOT_EATING },
   // A photo read keeps what can be read of it, and its call.
-  { name: 'photo, one odd flag', findings: saved({ ...flag, flags: ['blood', 'zz'] }), text: BLOOD },
-  { name: 'photo, no flags', findings: saved(without(flag, 'flags')), text: CALLED },
+  { name: 'photo, one odd flag', findings: saved({ ...flag, flags: ['blood', 'zz'] }), text: BLOOD, alsoUnread: true },
+  { name: 'photo, no flags', findings: saved(without(flag, 'flags')), text: CALLED, alsoUnread: true },
   { name: 'photo, an empty flag list', findings: saved({ ...flag, flags: [] }), text: CALLED },
-  { name: 'photo, no flags, a call now', findings: saved({ ...flag, flags: null, tier: 'call_now' }), text: line('a vomit read that called for your vet', 'call your vet now') },
+  { name: 'photo, no flags, a call now', findings: saved({ ...flag, flags: null, tier: 'call_now' }), text: line('a vomit read that called for your vet', 'call your vet now'), alsoUnread: true },
   { name: 'photo, a null tier', findings: saved({ ...flag, tier: null }), text: BLOOD },
   { name: 'photo, an odd tier: it may have said now', findings: saved({ ...flag, tier: 'zz' }), text: BLOOD, alsoUnread: true },
   { name: 'a record call, no tier', findings: saved({ ...flag, flags: [], callOnly: true }), text: CALLED },
@@ -106,7 +111,7 @@ for (const c of CASES) {
     if (c.text === null) return assertEquals(p.findings as unknown[], [unread()])
     assertStrictEquals(p.findings.length, c.alsoUnread ? 2 : 1)
     assertStrictEquals(p.findings[0].text, c.text)
-    assertStrictEquals((p.findings[0].finding as Row).priorityClass, 'safety')
+    assertStrictEquals((p.findings[0].finding as unknown as Row).priorityClass, 'safety')
     assertStrictEquals(p.signalText, c.text)
     if (c.alsoUnread) assertEquals(p.findings[1] as unknown, { ...unread(), rank: 1 })
   })
@@ -117,7 +122,7 @@ Deno.test('CUL-3538: a healthy row leaves no unread entry, and its insights are 
     const p = runOver([...saved(f), { rank: 1, text: 'x', finding: { type: 'reflection', priorityClass: 'insight' } }, { rank: 2, text: 'x', finding: { type: 'stood_down', priorityClass: 'insight' } }])
     assertEquals(p.findings.map((e) => e.finding.type), [f.type])
     const { priorityClass: _p, ...fields } = f
-    for (const [k, v] of Object.entries(fields)) assertEquals((p.findings[0].finding as Row)[k], v)
+    for (const [k, v] of Object.entries(fields)) assertEquals((p.findings[0].finding as unknown as Row)[k], v)
   }
   assertEquals(runOver([]).findings, [])
 })
@@ -128,7 +133,7 @@ Deno.test('CUL-3538: a complete read decides alone, whatever the saved row holds
 
 Deno.test('CUL-3538: one damaged entry never costs the ones beside it', () => {
   const p = runOver([null, ...saved(flag), ...saved({ ...chronic, symptomType: 'zz' }), ...saved(without(weight, 'priorityClass'))])
-  assertEquals(p.findings.map((e) => (e.finding as Row).type), ['incident_red_flag', 'weight_loss', undefined])
+  assertEquals(p.findings.map((e) => (e.finding as unknown as Row).type), ['incident_red_flag', 'weight_loss', undefined])
   assertEquals(p.findings.map((e) => e.rank), [0, 1, 2])
 })
 
@@ -143,11 +148,11 @@ Deno.test('CUL-3538: a row whose date is unreadable, or ahead of the clock, is c
   for (const g of ['infinity', null, 'zz', new Date(NOW_MS + 2_000).toISOString(), '2099-01-01T00:00:00.000Z']) {
     const p = runOver(saved(chronic), g)
     assertStrictEquals(p.findings[0]?.text, CHRONIC.replace('December 29', 'December 30'), String(g))
-    assertStrictEquals((p.findings[0].finding as Row).carriedFrom, NOW_ISO)
+    assertStrictEquals((p.findings[0].finding as unknown as Row).carriedFrom, NOW_ISO)
     assertEquals(runOver(null, g).findings as unknown[], [unread(NOW_ISO)])
     // The card's own date, when it can be read, is still the one it says.
     const own = '2026-12-20T09:00:00.000Z'
-    assertStrictEquals((runOver(saved({ ...chronic, carriedFrom: own }), g).findings[0].finding as Row).carriedFrom, own)
+    assertStrictEquals((runOver(saved({ ...chronic, carriedFrom: own }), g).findings[0].finding as unknown as Row).carriedFrom, own)
   }
 })
 
@@ -159,7 +164,7 @@ Deno.test('CUL-3538: a chain of incomplete reads ends a mended card and an unrea
     for (let d = 2; d <= CARRY_MAX_DAYS; d++) {
       row = runOver(row.findings, new Date(start + (d - 1) * DAY).toISOString(), { nowMs: start + d * DAY })
       assertStrictEquals(row.findings.length, count, `day ${d}`)
-      for (const e of row.findings) assertStrictEquals((e.finding as Row).carriedFrom, GEN)
+      for (const e of row.findings) assertStrictEquals((e.finding as unknown as Row).carriedFrom, GEN)
     }
     const after = start + (CARRY_MAX_DAYS + 1) * DAY
     assertEquals(runOver(row.findings, new Date(after - DAY).toISOString(), { nowMs: after }).findings, [])
@@ -171,7 +176,7 @@ Deno.test('CUL-3538: a lost tier holds this run\'s own card at its loudest, wher
   const tierOver = (prior: unknown) => {
     const cards = runOver(prior, GEN, { rows: rows({ symptoms }) }).findings.filter((e) => e.finding.type === 'symptom_burden')
     assertStrictEquals(cards.length, 1)
-    return (cards[0].finding as Row).tier
+    return (cards[0].finding as unknown as Row).tier
   }
   assertStrictEquals(tierOver([]), 'soon')
   assertStrictEquals(tierOver(saved(burden)), 'soon')
