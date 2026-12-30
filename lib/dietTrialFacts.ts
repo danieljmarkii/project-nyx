@@ -422,6 +422,14 @@ export async function loadTrialPredicateFacts(
   };
 }
 
+/** What the loader hands back: the card's input, and whether a line it feeds went unread. */
+export interface LoadedTrialInput extends TrialCardInput {
+  /** The vomiting counts or the standing-note read FAILED, so their null is not "nothing to say"
+   *  (CUL-3545): a rise, or the trial food's own contaminant, may be missing. Present only when
+   *  true. The four predicate inputs and the eating check say so in their own fields. */
+  linesUnread?: true;
+}
+
 /** Reads the pet's active trial and everything the card needs to describe it.
  *
  *  FAILURE GRANULARITY, precisely — the old "every read is best-effort, a failure
@@ -446,11 +454,11 @@ export async function loadDietTrialFacts(args: {
   signalsV2?: boolean;
   /** CUL-1297 — when true, a failed TRIAL-ROW read rejects instead of resolving to the
    *  trial-less base input. The base input is the card's state 0 ("no trial"), so without
-   *  this a caller cannot tell "no trial" from "couldn't read". Opt-in so the rundown keeps
-   *  drawing the trial-less card it always has; `useDietTrial` passes it and maps the
-   *  rejection to its `unreadable` status. */
+   *  this a caller cannot tell "no trial" from "couldn't read". Opt-in: `useDietTrial` passes
+   *  it (as do the widget and the Signal screen) and maps the rejection to its `unreadable` status, and Get ready passes it and names
+   *  the gap (CUL-3545). */
   rethrowUnreadable?: boolean;
-}): Promise<TrialCardInput> {
+}): Promise<LoadedTrialInput> {
   const { pet } = args;
   const nowMs = args.nowMs ?? Date.now();
 
@@ -492,9 +500,9 @@ export async function loadDietTrialFacts(args: {
   const armDark = facts?.antigenArmDark ?? false;
   const pausedLabels = facts?.antigenAttributionPaused?.map((f) => f.label) ?? [];
 
-  const [decline, standingNote, trialResponse] = await Promise.all([
+  const [decline, noteRead, countsRead] = await Promise.all([
     readIntakeDecline(pet, nowMs),
-    readStandingNote(pet.id, pet.name, { antigenArmDark: armDark, pausedLabels }),
+    readStandingNote(pet.id, pet.name, trial.status === 'active', { antigenArmDark: armDark, pausedLabels }),
     // CUL-13 — the standing vomit-count line's LOCAL counts, only when the flag is on AND the trial
     // is RUNNING. Gated on `isTrialRunning` (the one B-422 staleness predicate, G9), not `status`,
     // so a stale-active trial past its effective end shows no live vomit comparison here — matching
@@ -514,8 +522,10 @@ export async function loadDietTrialFacts(args: {
       ? readTrialResponseCounts(pet.id, trial, nowMs)
       : Promise.resolve(null),
   ]);
+  const standingNote = noteRead === 'unread' ? null : noteRead;
+  const trialResponse = countsRead === 'unread' ? null : countsRead;
   // B-598 — the pause disclosure is derivable from the flag ALONE, so it must
-  // survive the two paths where `readStandingNote` returns null with the arm still
+  // survive the two paths where the note is null with the arm still
   // dark: an independent protein-context read failure, and the ctx===null path where
   // `trialDietNote` is never called. When the note lane DID speak it already carries
   // the pause (or a higher-precedence contamination finding), so this only fills a
@@ -655,6 +665,7 @@ export async function loadDietTrialFacts(args: {
       ? { loggedFeedings: readable.exposures.totalFeedings }
       : null,
     standingNote: resolvedStandingNote,
+    ...(noteRead === 'unread' || countsRead === 'unread' ? { linesUnread: true as const } : {}),
   };
 }
 
@@ -1176,16 +1187,20 @@ export function declineHeadline(flag: IntakeDeclineFlag, petName: string): strin
 async function readStandingNote(
   petId: string,
   petName: string,
+  trialActive: boolean,
   opts: { antigenArmDark: boolean; pausedLabels: readonly string[] },
-): Promise<{ title: string; body: string } | null> {
+): Promise<{ title: string; body: string } | null | 'unread'> {
   try {
     // force: this screen is where an owner lands after editing a trial food, so
     // it re-reads rather than serving a 5-minute-old target protein.
     const ctx = await loadTrialProteinContext(petId, { force: true });
-    return ctx ? trialDietNote(ctx, petName, opts) : null;
+    // That read swallows its own failure and answers null, its word for "no active trial". This
+    // loader has just read one, so for an active trial null is a failure (CUL-3545).
+    if (!ctx) return trialActive ? 'unread' : null;
+    return trialDietNote(ctx, petName, opts);
   } catch (e) {
     console.error('[DietTrial] standing note read failed:', e);
-    return null;
+    return 'unread';
   }
 }
 
@@ -1201,7 +1216,7 @@ async function readStandingNote(
  * baseline-morning event at a positive UTC offset is not missed; the predicate windows precisely by
  * local day index, so over-fetching a day is free. No `timeZone` — the device zone IS the owner's
  * midnight (B-421), the same frame the strip's day counter uses, so the two can't drift. Fails soft
- * to null (no line), never throwing — a symptom-count read is not worth blanking the whole strip.
+ * to no line (`'unread'`, never a null the caller could take for "nothing to say"), never throwing — a symptom-count read is not worth blanking the whole strip.
  */
 /**
  * The event types that count as a "logged day" — the SAME set `detectTrialResponse`'s `loggedDaysIn`
@@ -1234,7 +1249,7 @@ async function readTrialResponseCounts(
   petId: string,
   trial: TrialCardTrial,
   nowMs: number,
-): Promise<TrialResponseCounts | null> {
+): Promise<TrialResponseCounts | null | 'unread'> {
   try {
     const lowerBound = new Date(
       `${shiftDayKey(startKeyOf(trial.startedAt), -(TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays + 1))}T00:00:00Z`,
@@ -1262,6 +1277,6 @@ async function readTrialResponseCounts(
     });
   } catch (e) {
     console.error('[DietTrial] trial-response counts read failed:', e);
-    return null;
+    return 'unread';
   }
 }

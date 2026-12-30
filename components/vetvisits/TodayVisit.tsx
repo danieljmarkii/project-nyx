@@ -356,6 +356,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
                 booked.worthRaising.rows.length > 0 ||
                 booked.worthRaising.signalUnavailable ||
                 booked.worthRaising.intakeUnavailable ||
+                booked.worthRaising.trialUnavailable ||
                 booked.recordState !== 'ready' ? (
                   <View testID="today-section-raised">
                     <WorthRaisingList

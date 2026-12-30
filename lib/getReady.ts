@@ -119,6 +119,17 @@ export interface WorthRaisingRow {
    * Set on every device row the build makes. Never drawn.
    */
   devicePlace?: { urgency: number; trigger: number };
+  /**
+   * CUL-3545: which trial the trial's row speaks about, so a row CARRIED past a trial that could
+   * not be read is never kept beside a different trial (`lib/worthRaisingCarry.ts`). Set by the
+   * build (`lib/getReadyBuild.ts`) on that row only. Never drawn.
+   */
+  trialId?: string;
+  /**
+   * CUL-3545: true when everything this trial row's safety lines come from was read, so a row with
+   * none has none, and an earlier one is not kept beside it. Set with `trialId`. Never drawn.
+   */
+  trialSafetyRead?: boolean;
 }
 
 export interface WorthRaising {
@@ -139,6 +150,13 @@ export interface WorthRaising {
    * quiet record: a cat whose eating nobody checked is not a calm one.
    */
   intakeUnavailable: boolean;
+  /**
+   * True when the diet trial could not be read, or a running one was read without part of
+   * what its row states (CUL-3545): as distinct from a pet read and found to be on no trial.
+   * A refusal or a rise the trial would have stated may be missing, so like the two flags above it names a
+   * gap and the section can never render as the quiet record.
+   */
+  trialUnavailable: boolean;
   /**
    * The next instant this build's Signal rows would be worded differently on the clock alone
    * (an intake card reaching the floor, a stood-down line expiring), or null when none moves
@@ -351,7 +369,11 @@ export const INTAKE_TRIGGER_ORDER: Readonly<Record<IntakeDeclineTrigger, number>
   refused_then_vomited: 3,
 };
 
-export function buildWorthRaising(input: WorthRaisingInput): WorthRaising {
+/** What this module builds. Whether the trial was READ is the caller's to know, and the type makes
+ *  it say so (CUL-3545): nothing here is a `WorthRaising` until `trialUnavailable` is added. */
+export type RaisedRows = Omit<WorthRaising, 'trialUnavailable'>;
+
+export function buildWorthRaising(input: WorthRaisingInput): RaisedRows {
   const signal = buildSignalRows(input);
   const weight = weightRow(input.rundown);
   // TS-8: the trial row is the screen's model under the vet's questions, and the weight

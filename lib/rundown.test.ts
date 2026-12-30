@@ -784,6 +784,12 @@ describe('rundownToPlainText', () => {
       expect(text).not.toContain('isn’t in this list');
     });
 
+    it('a trial read only in part is named, with what the owner can say instead (CUL-3545)', () => {
+      const trial = { text: 'Rabbit trial · day 10 of 56', detail: null, sourceLabel: 'from the trial', source: 'trial' };
+      const text = rundownToPlainText(rundown, [], { rows: [trial], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: true });
+      expect(text).toContain('Pixel’s diet trial couldn’t be read in full when this was copied, so this list may be missing something it has flagged. Tell the vet if Pixel has been leaving the trial food.');
+    });
+
     it('rows that had not answered are named as missing, never left out in silence', () => {
       const text = rundownToPlainText(rundown, [], { rows: [], signalUnavailable: false, intakeUnavailable: false, unread: true });
       expect(text).toContain('Pixel’s record couldn’t be read in full when this was copied, so this list may be missing things.');

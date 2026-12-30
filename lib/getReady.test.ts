@@ -1705,7 +1705,7 @@ describe('CUL-3515 — a trial row is placed by its ask, and stays under the eat
   const trial = (safetyAsk: TrialScreenTrial['safetyAsk'], safety: string[] | null = ['A register line.']) =>
     screenTrial({ title: 'TRIAL', safety, safetyAsk, facts: [], vomiting: null });
   const page = (findings: CachedFinding[], screen: TrialScreenTrial, intakeDecline: ReturnType<typeof device>[] = []) =>
-    buildWorthRaising(input({ findings, intakeDecline, trialStrip: RUNNING_STRIP, trialScreen: screen }));
+    ({ ...buildWorthRaising(input({ findings, intakeDecline, trialStrip: RUNNING_STRIP, trialScreen: screen })), trialUnavailable: false });
   /** The build's order, after checking that the page put to a clock keeps it. */
   const order = (...args: Parameters<typeof page>) => {
     const built = page(...args);

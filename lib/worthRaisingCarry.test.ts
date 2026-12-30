@@ -9,7 +9,7 @@ const row = (over: Partial<WorthRaisingRow>): WorthRaisingRow => ({
   sourceLabel: 'from the Signal', isSafety: true, ...over,
 });
 const answer = (over: Partial<WorthRaising>): WorthRaising => ({
-  rows: [], signalUnavailable: false, intakeUnavailable: false, ...over,
+  rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false, ...over,
 });
 const INTAKE = row({ id: 'intake-consecutive_low', text: 'Nyx has eaten less than usual today.', source: 'intake', sourceLabel: 'from the record' });
 const COURSE = row({ id: 'course-a', text: 'Cerenia has no end recorded.', source: 'course', sourceLabel: 'from the course', isSafety: false });
@@ -34,7 +34,7 @@ describe('carryUnanswered', () => {
     );
     expect(out.rows).toEqual([INTAKE, COURSE]);
     // And with the eating check unanswered instead.
-    const unread = carryUnanswered(answer({ rows: [FALL] }), answer({ signalUnavailable: true, intakeUnavailable: true }));
+    const unread = carryUnanswered(answer({ rows: [FALL] }), answer({ signalUnavailable: true, intakeUnavailable: true, trialUnavailable: false }));
     expect(unread.rows).toEqual([]);
   });
 
@@ -52,7 +52,7 @@ describe('carryUnanswered', () => {
   });
 
   it('an eating check that did not answer keeps the device’s decline row', () => {
-    const out = carryUnanswered(answer({ rows: [INTAKE] }), answer({ intakeUnavailable: true }));
+    const out = carryUnanswered(answer({ rows: [INTAKE] }), answer({ intakeUnavailable: true, trialUnavailable: false }));
     expect(out.rows).toHaveLength(1);
     expect(out.rows[0]).toMatchObject({ text: INTAKE.text, sourceLabel: 'from the record, read earlier' });
   });
@@ -81,9 +81,47 @@ describe('carryUnanswered', () => {
   });
 });
 
+// CUL-3545: the trial's row, whose text is only its title, past a trial that could not be read.
+describe('carryUnanswered: the trial’s safety row (CUL-3545)', () => {
+  const trial = (lines: string[], over: Partial<WorthRaisingRow> = {}) =>
+    row({
+      id: 'trial', text: 'Rabbit trial · day 10 of 56', source: 'trial', sourceLabel: 'from the trial', isSafety: lines.length > 0, trialId: 't1',
+      recheck: {
+        title: 'Rabbit trial · day 10 of 56', subline: null, isSafety: lines.length > 0, ask: lines.length > 0 ? 'call' : null,
+        questions: [{ key: 'eating', question: 'Is Nyx eating the trial diet?', doseList: null, answers: lines.map((text) => ({ text, label: null, role: 'flag' as const })) }],
+      },
+      ...over,
+    });
+  const unread = (rows: WorthRaisingRow[]) => answer({ rows, trialUnavailable: true });
+
+  it('is asked of its safety lines, never its title: kept beside a row that lacks one, not beside one that says them all', () => {
+    const before = answer({ rows: [trial(['REFUSED', 'CALL'])] });
+    const sources = (w: WorthRaising) => carryUnanswered(before, w).rows.map((r) => r.sourceLabel);
+    expect(sources(unread([trial([])]))).toEqual(['from the trial, read earlier', 'from the trial']);
+    expect(sources(unread([trial(['CALL'])]))).toEqual(['from the trial', 'from the trial, read earlier']);
+    expect(sources(unread([trial(['REFUSED', 'CALL'])]))).toEqual(['from the trial']);
+  });
+
+  it('rows carried from two failed rebuilds never share an id', () => {
+    const first = carryUnanswered(answer({ rows: [trial(['REFUSED', 'CALL'])] }), unread([trial(['ATE LESS', 'CALL'])]));
+    const second = carryUnanswered(first, unread([]));
+    expect(second.rows).toHaveLength(2);
+    expect(new Set(second.rows.map((r) => r.id)).size).toBe(2);
+    // Nor when the second one threw: a shared key left the old row drawn after an answer.
+    const threw = allFromBefore(first);
+    expect(new Set(threw.rows.map((r) => r.id)).size).toBe(2);
+    expect(allFromBefore(threw).rows).toEqual(threw.rows);
+  });
+
+  it('a Signal or eating gap never carries it: only the trial’s own', () => {
+    const out = carryUnanswered(answer({ rows: [trial(['CALL'])] }), answer({ signalUnavailable: true, intakeUnavailable: true }));
+    expect(out.rows).toEqual([]);
+  });
+});
+
 describe('allFromBefore', () => {
   it('marks every row, of every source, and keeps the gap flags', () => {
-    const out = allFromBefore(answer({ rows: [row({}), COURSE], intakeUnavailable: true }));
+    const out = allFromBefore(answer({ rows: [row({}), COURSE], intakeUnavailable: true, trialUnavailable: false }));
     expect(out.rows.every((r) => r.fromBefore === true && r.sourceLabel.endsWith(', read earlier'))).toBe(true);
     expect(out.intakeUnavailable).toBe(true);
     expect(allFromBefore(out).rows).toEqual(out.rows);
@@ -250,7 +288,7 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
 
   it('two device rows on a tie: the current one leads', () => {
     const old = device(0, { id: 'intake-old', text: 'OLD.' });
-    const out = carryUnanswered(answer({ rows: [old] }), answer({ rows: [device(0)], intakeUnavailable: true }), clock(NOW));
+    const out = carryUnanswered(answer({ rows: [old] }), answer({ rows: [device(0)], intakeUnavailable: true, trialUnavailable: false }), clock(NOW));
     expect(order(out)).toEqual(['DEVICE', 'OLD']);
     // Whatever order they stand in when they are placed.
     expect(order(atTheClock({ ...out, rows: [...out.rows].reverse() }, clock(NOW)))).toEqual(['DEVICE', 'OLD']);
@@ -264,10 +302,10 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
 
   it('a device row carried with the floor’s words takes the call’s place over a current burden card', () => {
     const soft = device(1, { floorIfUnread: 'DEVICE. Call your vet today.' });
-    expect(order(carryUnanswered(answer({ rows: [BURDEN, soft] }), answer({ rows: [PHOTO, BURDEN, BOOKS], intakeUnavailable: true }), clock(NOW))))
+    expect(order(carryUnanswered(answer({ rows: [BURDEN, soft] }), answer({ rows: [PHOTO, BURDEN, BOOKS], intakeUnavailable: true, trialUnavailable: false }), clock(NOW))))
       .toEqual(['PHOTO', 'DEVICE', 'BURDEN', 'BOOKS']);
     // A dog's row has no floor to take: it stays under the call.
-    expect(order(carryUnanswered(answer({ rows: [device(1)] }), answer({ rows: [BURDEN, BOOKS], intakeUnavailable: true }), clock(NOW))))
+    expect(order(carryUnanswered(answer({ rows: [device(1)] }), answer({ rows: [BURDEN, BOOKS], intakeUnavailable: true, trialUnavailable: false }), clock(NOW))))
       .toEqual(['BURDEN', 'DEVICE', 'BOOKS']);
   });
 });

@@ -39,6 +39,48 @@ function expiredAt(row: WorthRaisingRow, clock: CarryClock | undefined): boolean
   return Boolean(clock && row.finding && isStoodDown(row.finding) && stoodDownExpired(row.finding, clock.nowMs));
 }
 
+/** The trial row's safety lines, as its recheck prints them. */
+function flagLines(row: WorthRaisingRow): string[] {
+  return (row.recheck?.questions ?? []).flatMap((q) => q.answers.filter((a) => a.role === 'flag').map((a) => a.text));
+}
+
+/**
+ * Whether the trial's earlier safety row stays past a trial that could not be read (CUL-3545).
+ *
+ * The row's `text` is only the trial's title, which a row read today without its facts prints
+ * too, so "already said" is asked of its safety LINES, never of the title. Beside a row read
+ * today about another trial it goes: that the trial changed is something the read did answer. It
+ * goes too beside a row whose safety lines were all read, when only another of its lines was not.
+ */
+function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
+  if (!next.trialUnavailable) return false;
+  const now = next.rows.find((r) => r.source === 'trial');
+  if (!now) return true;
+  if (now.trialId !== row.trialId || now.trialSafetyRead === true) return false;
+  const lines = flagLines(row);
+  const said = new Set(flagLines(now));
+  return !(lines.length > 0 && lines.every((l) => said.has(l)));
+}
+
+/** The meds and weight answers are quoted from the rundown, which answered this time: an earlier
+ *  copy of them could contradict the page's own, so a carried trial row leaves them out. */
+function withoutRundownAnswers(row: WorthRaisingRow): WorthRaisingRow {
+  if (row.source !== 'trial' || !row.recheck) return row;
+  const questions = row.recheck.questions.filter((q) => q.key !== 'other_meds' && q.key !== 'weight');
+  return { ...row, recheck: { ...row.recheck, questions } };
+}
+
+/** Each row's id made its own: a row carried twice over can meet the id of one carried before. */
+function withOwnIds(rows: readonly WorthRaisingRow[]): WorthRaisingRow[] {
+  const used = new Set<string>();
+  return rows.map((r) => {
+    let id = r.id;
+    for (let n = 2; used.has(id); n += 1) id = `${r.id}-${n}`;
+    used.add(id);
+    return id === r.id ? r : { ...r, id };
+  });
+}
+
 function carried(row: WorthRaisingRow, clock: CarryClock | undefined): WorthRaisingRow {
   // CUL-2965 (adversarial pass 1, B1): a device intake row carried past a read that did not
   // answer takes the floor's words (`floorIfUnread`, set only for a pet that is not a dog):
@@ -77,7 +119,7 @@ function changesAt(
 
 /** A rebuild that threw: every row of the last answer stays, each marked as read earlier. */
 export function allFromBefore(previous: WorthRaising, clock?: CarryClock): WorthRaising {
-  const rows = placedAgain(previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock)), clock);
+  const rows = withOwnIds(placedAgain(previous.rows.filter((r) => !expiredAt(r, clock)).map((r) => carried(r, clock)), clock));
   return { ...previous, rows, changesAtMs: changesAt(previous.changesAtMs, rows, clock) };
 }
 
@@ -111,7 +153,7 @@ export function atTheClock(raised: WorthRaising, clock: CarryClock): WorthRaisin
 
 /**
  * A rebuild that answered: `next`, plus the last answer's SAFETY rows from any read that did
- * not answer this time (the Signal's, the device's eating check), marked as read earlier. A
+ * not answer this time (the Signal's, the device's eating check, the trial's), marked as read earlier. A
  * read that answered replaces its rows, with nothing or otherwise: an answer is the record.
  * `previous` must be the last answer for the SAME booking and pet; the caller decides that
  * (C-9).
@@ -130,21 +172,19 @@ export function atTheClock(raised: WorthRaising, clock: CarryClock): WorthRaisin
 export function carryUnanswered(previous: WorthRaising | null, next: WorthRaising, clock?: CarryClock): WorthRaising {
   if (!previous) return next;
   const said = new Set(next.rows.map((r) => r.text));
-  const kept = previous.rows.filter(
-    (r) =>
-      r.isSafety &&
-      !expiredAt(r, clock) &&
-      ((r.source === 'signal' && next.signalUnavailable) || (r.source === 'intake' && next.intakeUnavailable)) &&
-      // Both the sentence as it was and as it would be carried: a carried intake row takes its
-      // floor's words (CUL-2965), which a new row of the same decline may already say.
-      !said.has(r.text) &&
-      !said.has(carried(r, clock).text),
-  );
+  const kept = previous.rows.filter((r) => {
+    if (!r.isSafety || expiredAt(r, clock)) return false;
+    if (r.source === 'trial') return trialRowStays(r, next);
+    const unread = (r.source === 'signal' && next.signalUnavailable) || (r.source === 'intake' && next.intakeUnavailable);
+    // Both the sentence as it was and as it would be carried: a carried intake row takes its
+    // floor's words (CUL-2965), which a new row of the same decline may already say.
+    return unread && !said.has(r.text) && !said.has(carried(r, clock).text);
+  });
   if (kept.length === 0) return next;
-  const carriedRows = kept.map((r) => carried(r, clock));
+  const carriedRows = kept.map((r) => withoutRundownAnswers(carried(r, clock)));
   return {
     ...next,
-    rows: placedAgain([...next.rows, ...carriedRows], clock),
+    rows: withOwnIds(placedAgain([...next.rows, ...carriedRows], clock)),
     changesAtMs: changesAt(next.changesAtMs, carriedRows, clock),
   };
 }

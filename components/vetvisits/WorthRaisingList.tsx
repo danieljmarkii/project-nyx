@@ -81,6 +81,22 @@ export const recordFromBeforeLine = (petName: string): string =>
 export const signalFromBeforeLine = (petName: string): string =>
   `${petName}’s Signal couldn’t be read just now. The lines from it in this list were read earlier, so they may be out of date. Anything else it has flagged isn’t in this list.`;
 
+/**
+ * The diet trial could not be read, in full or at all (CUL-3545). With no line from it in the
+ * list this phone cannot say there IS a trial, so the sentence only says "if". Where nothing
+ * carried stands in for what is missing, it asks the owner for the fact the page lost.
+ */
+export const trialUnreadLine = (petName: string, rows: WorthRaising['rows']): string => {
+  const trial = rows.filter((r) => r.source === 'trial');
+  const earlier = trial.filter((r) => r.fromBefore).length;
+  if (earlier > 0) {
+    return `${petName}’s diet trial couldn’t be read in full just now. The line${earlier > 1 ? 's' : ''} from it marked “read earlier” may be out of date, and this list may be missing something it has flagged since.`;
+  }
+  return trial.length > 0
+    ? `${petName}’s diet trial couldn’t be read in full on this device, so this list may be missing something it has flagged. Tell your vet if ${petName} has been leaving the trial food.`
+    : `This device couldn’t check for a diet trial. If ${petName} is on one, anything it has flagged isn’t in this list, so tell your vet if ${petName} has been leaving the trial food.`;
+};
+
 export function WorthRaisingList({
   worthRaising,
   questions,
@@ -93,7 +109,7 @@ export function WorthRaisingList({
   recordState,
   onRetryRecord,
 }: Props) {
-  const { rows, signalUnavailable, intakeUnavailable } = worthRaising;
+  const { rows, signalUnavailable, intakeUnavailable, trialUnavailable } = worthRaising;
   const heading = fixedHeading ?? (rows.length > 0 ? 'Worth raising' : 'Your questions');
 
   return (
@@ -157,12 +173,13 @@ export function WorthRaisingList({
             says only that, without claiming which. An owner who cannot tell "nothing
             standing" from "we could not look" reads the first and walks into the room
             reassured, which is the one direction this page may not fail in.
-            Everything else here came from local SQLite and IS complete. */}
+            Everything else here came from local SQLite, where a failed eating check
+            or trial read has its own line below. */}
         {signalUnavailable ? (
           <View style={styles.gap}>
             <ThemedText style={styles.gapText}>
-              {/* "and is complete" only while the eating check answered: beside a check
-                  that did not, a completeness claim is the calm this page may not lend. */}
+              {/* "and is complete" only while the eating check and the trial answered: beside a
+                  read that did not, a completeness claim is the calm this page may not lend. */}
               {/* With its rows carried from the last build, "isn't in this list" would be
                   false: the line says they are here, and from when (CUL-2952). */}
               {rows.some((r) => r.source === 'signal') && rows.every((r) => r.source !== 'signal' || r.fromBefore)
@@ -171,7 +188,7 @@ export function WorthRaisingList({
                   ? `${petName}’s Signal couldn’t be read in full on this device, so this list may be missing something it has flagged.`
                   : `${petName}’s Signal couldn’t be read on this device, so anything it has flagged isn’t in this list.`}{' '}
               The rundown below is from this device
-              {intakeUnavailable ? '.' : ' and is complete.'}
+              {intakeUnavailable || trialUnavailable ? '.' : ' and is complete.'}
             </ThemedText>
           </View>
         ) : null}
@@ -190,6 +207,13 @@ export function WorthRaisingList({
               show everything about {petName}’s appetite. Tell your vet what you’ve seen at
               the bowl.
             </ThemedText>
+          </View>
+        ) : null}
+
+        {/* Its own line, like the two above: it can be the only read that failed. */}
+        {trialUnavailable ? (
+          <View style={styles.gap}>
+            <ThemedText style={styles.gapText}>{trialUnreadLine(petName, rows)}</ThemedText>
           </View>
         ) : null}
 
