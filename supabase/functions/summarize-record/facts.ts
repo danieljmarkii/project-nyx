@@ -534,7 +534,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       // One word for the whole line, or "3 refused, and 9 in all" would call 9 refused.
       const allRefused = short.every((e) => e.dose!.adherence === 'refused')
       /** The doses not given from a day on, beside how many were logged: few can mean few logged. */
-      const from = (a: number, when: string, all: boolean): Part[] => {
+      const shortSince = (a: number, when: string, all: boolean): Part[] => {
         const mine = short.filter((e) => dayOf(e) >= a), refused = mine.filter((e) => e.dose!.adherence === 'refused').length
         const logged = entries.filter((e) => e.dose && dayOf(e) >= a).length
         const by = new Map<string, number>()
@@ -547,7 +547,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       }
       const lately = short.some((e) => dayOf(e) >= recentIx), older = short.some((e) => dayOf(e) < recentIx)
       const whole = `since ${say(startIx)}`
-      const parts = !lately ? from(startIx, whole, false) : [...from(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...from(startIx, whole, true)] : [])]
+      const parts = !lately ? shortSince(startIx, whole, false) : [...shortSince(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...shortSince(startIx, whole, true)] : [])]
       out.push({ id: 'told_doses', classes: ['medicine'], parts: [...parts, { t: short.length === 1 ? `,${lastOf(short)}` : lastOf(short) }] })
     }
 
