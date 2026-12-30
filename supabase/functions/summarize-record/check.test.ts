@@ -214,18 +214,26 @@ Deno.test('a pet’s name vouches for nothing: what no cited fact holds is refus
   }
 })
 
-Deno.test('a month’s name straight against a fact is refused, not printed as a date, and no other name is (CUL-3513)', () => {
+Deno.test('a name that reads as a date or a number never stands straight against a fact, and is refused nowhere else (CUL-3513)', () => {
   const say = (name: string, line: string): string[] => {
-    const r = checkDraft(named(name), { summary: ['{pet} had {not_eaten}.', '{pet} had {vomit_recent}.', '{pet} had {itch_recent}.'], more: [line], notes: [], chapters: [] })
+    const s = named(name)
+    assertEquals(s.petName, name)
+    const r = checkDraft(s, { summary: s.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`), more: [line], notes: [], chapters: [] })
     return r.ok ? [] : r.reasons
   }
-  for (const name of ['May', 'June', 'April', 'March']) for (const line of ['{pet} {vomit_total}.', 'The record shows {not_eaten} {pet} had.']) {
+  const touching = ['{pet} {vomit_total}.', '{pet}{vomit_total}.', 'The record shows {not_eaten} {pet} had.', 'The record shows {vomit_total} {pet} had.', '{vomit_total}{pet}.']
+  // Digits at the front are where a list of days would run on: "Oct 22 and 12" (adversarial pass 1).
+  const digits = ['12:30 Bug', '4:20am', '50:50 Joe', '2.Pac', '8, the cat', '3) Rex', '3 or Rex', '2 and Blue', '2025 Bug', '7 Up', '21 Savage']
+  const dated = ['May', 'June', 'April', 'March', 'Dec 21', 'Sunday', 'Seven', 'Luna 2', ...digits]
+  for (const name of dated) for (const line of touching) {
     const why = say(name, line)
-    assert(why.length === 1 && /reads as part of a date/.test(why[0]), `${name}: ${line} ${JSON.stringify(why)}`)
+    assert(why.length === 1 && /stands straight against a fact/.test(why[0]), `${name}: ${line} ${JSON.stringify(why)}`)
     assert(!why[0].includes(name), 'the reason quotes the name')
   }
-  assertEquals(say('May', 'The record shows {not_eaten}, {pet} had.'), [])
-  for (const name of ['Juniper', 'Sunday', 'Seven', 'Luna 2', 'Chicken']) for (const line of ['{pet} {vomit_total}.', 'The record shows {not_eaten} {pet} had.']) assertEquals(say(name, line), [], name)
+  for (const name of ['Juniper', 'Chicken', 'Apoquel']) for (const line of touching) assertEquals(say(name, line), [], `${name}: ${line}`)
+  for (const name of [...dated, 'Juniper', 'Chicken', 'Apoquel']) {
+    for (const line of ['The record shows {vomit_recent} and {pet} had {not_eaten}.', 'The record shows {not_eaten}, {pet} had {vomit_total}.', "{pet}'s record shows {vomit_total}, and {pet} had {itch_total}.", '{pet}, {vomit_total}.']) assertEquals(say(name, line), [], `${name}: ${line}`)
+  }
 })
 
 Deno.test('every allowed word is one the vet report lead’s checker lets through, alone and beside every other', () => {

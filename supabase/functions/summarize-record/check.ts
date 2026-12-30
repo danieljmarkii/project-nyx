@@ -89,6 +89,15 @@ const BAR = ' | '
 /** A fact as both sides of the lead's checker read it: the same string in the sentence and in the fact. */
 const barred = (f: Fact): string => `${BAR}${textOf(f)}${BAR}`
 
+/** `{pet}` with nothing but spaces between it and a fact: "May 2 vomits", "Dec 8 to 21 May had" and
+ *  "Luna 2 2 vomits" each tell an owner of a day or a count nobody logged. The checker below can't see
+ *  it, as it reads no name. Never asked of a name with a word or a comma beside it: those drafts are
+ *  sound, and refusing one hides what it owes (CUL-3513, adversarial pass 1). */
+const PET_TOUCHES = /\{pet\}\s*\{(?!pet\})|\{(?!pet\})[a-z0-9_]+\}\s*\{pet\}/
+const WEEKDAY = /\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b/i
+const readsAsDateOrNumber = (name: string): boolean =>
+  extractDates(`1 ${name} 1`, '2026')[0].length > 0 || extractNumbers(name).length > 0 || WEEKDAY.test(name)
+
 interface Sentence {
   segs: Seg[]
   facts: Fact[]
@@ -128,32 +137,26 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
   if (facts.length === 0) fail('names no fact')
   if (facts.length > LIMITS.slotsPerSentence) fail('too many slots')
   if (hasSign(facts) && facts.some((f) => EXPOSURES.some((c) => f.classes.includes(c)))) fail('a symptom, a meal left or a weight shares a sentence with a food, medicine or trial')
+  if (PET_TOUCHES.test(text) && readsAsDateOrNumber(sheet.petName)) fail('{pet} stands straight against a fact, where the name reads as part of a date or a number. Put a word between them')
   if (!clean) return null
 
   const segs: Seg[] = []
   let marked = ''
-  // The line as printed but for bars round the name, to tell a date the name completes.
-  let apart = ''
-  const put = (t: string) => { if (t !== '') segs.push({ t }); marked += t; apart += t }
+  const put = (t: string) => { if (t !== '') segs.push({ t }); marked += t }
   let at = 0
   for (const m of text.matchAll(SLOT)) {
     put(text.slice(at, m.index).replace(/'/g, '’'))
     if (m[1] === 'pet') {
       segs.push({ t: sheet.petName })
       marked += BAR
-      apart += `${BAR}${sheet.petName}${BAR}`
     } else {
       const f = byId.get(m[1])!
       for (const p of f.parts) segs.push({ t: p.t, ...(p.src ? { fact: m[1], src: p.src } : {}), ...(p.n !== undefined ? { n: p.n } : {}) })
       marked += barred(f)
-      apart += textOf(f)
     }
     at = m.index + m[0].length
   }
   put(text.slice(at).replace(/'/g, '’'))
-  // "May 2 vomits", or "Dec 8 to 21 May had": an owner reads a day nobody logged.
-  const datesIn = (t: string) => extractDates(t, sheet.today.slice(0, 4))[0].join()
-  if (datesIn(drawn(segs)) !== datesIn(apart)) { fail('{pet} reads as part of a date beside that fact. Put a word or a comma between them'); return null }
   segs[0] = { ...segs[0], t: segs[0].t.charAt(0).toUpperCase() + segs[0].t.slice(1) }
   return { segs, facts, marked }
 }
