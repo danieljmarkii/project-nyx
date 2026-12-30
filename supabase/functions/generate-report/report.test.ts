@@ -6344,6 +6344,30 @@ Deno.test('CUL-2026 — no weight flag where Home has none: the key off, or the 
   assert.ok(on.safetyFlags.some((f) => f.kind === 'weight_loss'))
 })
 
+Deno.test('CUL-3478: a raised loss past a year old is on the flag and the change line, over the days really read; lane off, 365', () => {
+  const w = (eventId: string, weightKg: number, day: string): ReportWeightCheckInput => ({ eventId, weightKg, occurredAt: at(day), source: 'home_scale' })
+  const rows = [w('a', 4.4, '2025-01-01'), w('b', 4.4, '2025-01-15'), w('c', 4.1, '2025-05-01'), w('d', 4.1, '2025-05-15'), w('e', 3.85, '2026-05-20'), w('f', 3.85, '2026-06-20')]
+  const build = (engineFlags?: ReportInput['engineFlags']) => {
+    idSeq = 0
+    return assembleReport(baseInput({ events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: rows, weightHistory: rows, ...(engineFlags ? { engineFlags } : {}) }))
+  }
+  const on = build(EN8)
+  const f = on.safetyFlags.find((x) => x.kind === 'weight_loss')
+  assert.ok(f && f.kind === 'weight_loss')
+  assert.deepEqual([f.tier, f.highBefore.kg, f.highBefore.day], ['firm', 4.4, '2025-01-01'])
+  assert.ok(f.windowDays > 500, String(f.windowDays))
+  const read = on.checkOutcomes?.find((o) => o.check === 'weight_loss')
+  assert.deepEqual([read?.seen, read?.windowDays, read?.state], [6, f.windowDays, 'flagged'])
+  assert.deepEqual([on.weight.change?.highBefore?.day, on.weight.change?.windowDays], ['2025-01-01', f.windowDays])
+  const p = readAs(renderReport(on))
+  assert.ok(p.includes(`highest before it in the last ${f.windowDays} days`), 'the page says how far back it looked')
+  assert.ok(!p.includes('in the last 365 days'), 'never the plain window over a reading older than it')
+  // Lane off: the app raised nothing, so the change line keeps its year and names no older weight.
+  const off = build()
+  assert.deepEqual([off.weight.change?.latest.kg, off.weight.change?.windowDays], [3.85, 365])
+  assert.notEqual(off.weight.change?.highBefore?.kg, 4.4)
+})
+
 Deno.test('CUL-3463: a drop on one weigh-in, which Home asks about, is never a finding on the report', () => {
   const weighIns = losingWeighIns().slice(0, 3).map((w, i) => (i === 2 ? { ...w, weightKg: 4.7 } : w))
   assert.equal(weightStory({
@@ -6645,7 +6669,7 @@ Deno.test('CUL-2286 — a reading after a past window\'s end is not the window\'
     { eventId: 'p-3', weightKg: 4.0, occurredAt: at('2026-06-30'), source: 'clinic' },
   ]
   const nowMs = Date.parse('2026-05-31T23:59:00Z')
-  const change = weightChangeOf(w, new Date(nowMs).toISOString(), '2019-04-01', TZ)
+  const change = weightChangeOf(w, new Date(nowMs).toISOString(), '2019-04-01', TZ, true)
   assert.equal(change!.latest.kg, 4.8)
   assert.equal(change!.highBefore!.kg, 5.0)
 })

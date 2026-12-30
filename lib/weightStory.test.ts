@@ -6,7 +6,7 @@
 import {
   collapseWeighIns,
   compareWeighIns,
-  countedWeighIns,
+  weighInsRead,
   weightStory,
   noiseBandKg,
   isJuvenile,
@@ -550,7 +550,7 @@ describe('properties', () => {
       const s = story(rows);
       expect(s.latest?.kg).toBe(3.72);
       expect(s.state).toBe('drop_firm');
-      expect(countedWeighIns({ readings: rows, nowMs: NOW })).toBe(3);
+      expect(weighInsRead({ readings: rows, nowMs: NOW, dateOfBirth: ADULT })).toEqual({ count: 3, windowDays: 365 });
     }
     expect(story(pair('2026-09-16T10:32:00Z', '2026-09-16T10:31:00Z')).latest?.kg).toBe(4.4);
   });
@@ -705,5 +705,142 @@ describe('properties', () => {
   it('the band is the smaller of 5% and 0.5 lb', () => {
     expect(noiseBandKg(2)).toBeCloseTo(0.1);
     expect(noiseBandKg(30)).toBeCloseTo(WEIGHT_RULES.noiseKg);
+  });
+});
+
+describe('a loss the app raised outlives the window (CUL-3478, ruled A 2026-12-29)', () => {
+  const D0 = Date.parse('2025-01-01T09:00:00Z');
+  const at = (day: number) => new Date(D0 + day * 86_400_000).toISOString();
+  const on = (day: number, kg: number, more: Partial<WeightReading> = {}): WeightReading => ({ kg, occurredAt: at(day), source: 'home_scale', ...more });
+  const asOf = (day: number, readings: WeightReading[], extra: Partial<WeightStoryInput> = {}) =>
+    weightStory({ readings, nowMs: D0 + day * 86_400_000 + 3_600_000, dateOfBirth: ADULT, ...extra });
+  const raised = [on(0, 4.4), on(14, 4.4), on(120, 4.1), on(134, 4.1)];
+  const issue = [...raised, on(390, 3.85)];
+
+  it("the issue's own pet: the later drop is measured from 4.4, by its date, and is never one reading so far", () => {
+    const s = asOf(391, issue);
+    expect(s.row?.says).toMatchObject({ latest: { kg: 3.85 }, highBefore: { kg: 4.4, occurredAt: at(0) } });
+    expect(s.unconfirmed).toBeUndefined();
+    expect(asOf(405, [...issue, on(404, 3.85)]).row).toMatchObject({ tier: 'firm', high: { kg: 4.4 }, low: { kg: 3.85 } });
+    // The days it says it read reach the high it names.
+    expect(s.windowDays).toBeGreaterThanOrEqual(391);
+  });
+
+  it('the row says the same thing the day before its weights turn a year old and long after', () => {
+    for (const day of [364, 366, 480, 700, 1500]) {
+      expect([day, asOf(day, raised).row]).toEqual([day, asOf(200, raised).row]);
+    }
+  });
+
+  it('a loss the rule never raised keeps the window', () => {
+    // 4.4 to 4.25 is under the line, so nothing was raised, and 3.95 is measured from 4.25 alone.
+    const never = [on(0, 4.4), on(14, 4.4), on(120, 4.25), on(134, 4.25), on(400, 3.95), on(410, 3.95)];
+    const s = asOf(411, never);
+    expect(s.row).toMatchObject({ high: { kg: 4.25 } });
+    expect(asOf(390, never.slice(0, 4))).toMatchObject({ row: null, highBefore: { kg: 4.25 }, windowDays: 365 });
+  });
+
+  it('regained, then lost again: measured from the weight regained, not the first high', () => {
+    const regained = [...raised, on(200, 4.45), on(210, 4.45)];
+    expect(asOf(580, regained)).toMatchObject({ state: 'none', windowDays: 365 });
+    const again = [...regained, on(500, 4.2), on(510, 4.2)];
+    expect(asOf(511, again).row).toMatchObject({ high: { kg: 4.45, occurredAt: at(200) } });
+    // The second loss was raised too, so it outlives the window from its own high.
+    expect(asOf(900, again).row).toMatchObject({ high: { kg: 4.45, occurredAt: at(200) } });
+  });
+
+  it('a regain and a second fall typed in on one late day is still a loss', () => {
+    const late = { createdAt: at(800) };
+    const s = asOf(801, [...raised, on(300, 4.4, late), on(314, 4.4, late), on(500, 4.1, late), on(514, 4.1, late)]);
+    expect(s.row).toMatchObject({ high: { kg: 4.4, occurredAt: at(300) }, low: { kg: 4.1 } });
+  });
+
+  it('one home reading back at the high, or a weight just short of it, does not end it; a vet reading does', () => {
+    const then = [on(500, 4.1), on(510, 4.1)];
+    expect(asOf(511, [...raised, on(140, 4.45), ...then]).row).toMatchObject({ high: { kg: 4.4 } });
+    expect(asOf(511, [...raised, on(140, 4.39), on(145, 4.39), ...then]).row).toMatchObject({ high: { kg: 4.4 } });
+    const vet = [...raised, on(140, 4.4, { source: 'clinic' })];
+    expect(asOf(510, vet)).toMatchObject({ row: null, windowDays: 365 });
+  });
+
+  it('stood down: gone, and a later weigh-in is not measured from the old high', () => {
+    const standDowns = [at(150)];
+    expect(asOf(400, raised, { standDowns })).toMatchObject({ row: null, windowDays: 365 });
+    expect(asOf(405, [...issue, on(404, 3.85)], { standDowns }).row?.high.kg).not.toBe(4.4);
+    // A stand-down from before it was raised was for something else.
+    for (const day of [-10, 5]) expect(asOf(400, raised, { standDowns: [at(day)] }).row).toMatchObject({ high: { kg: 4.4 } });
+  });
+
+  it('a planned loss: a weight plan set after it ends it, and a loss inside the plan is never held', () => {
+    expect(asOf(400, raised, { plans: [{ startedAt: at(150), recheckAt: at(200) }] })).toMatchObject({ row: null, windowDays: 365 });
+    const slow = [on(0, 10, { source: 'clinic' }), on(60, 9.4, { source: 'clinic' }), on(120, 9.1, { source: 'clinic' })];
+    const plans = [{ startedAt: at(0), endedAt: at(121) }];
+    expect(asOf(125, slow, { plans }).row).toBeNull();
+    expect(asOf(500, slow, { plans })).toMatchObject({ row: null, windowDays: 365 });
+  });
+
+  it('a kitten: the drop is raised by the young lines of its day, and growing past the high ends it', () => {
+    const born = { dateOfBirth: '2024-10-01' };
+    const drop = [on(0, 2.0), on(7, 2.0), on(20, 1.85), on(27, 1.85)];
+    expect(asOf(600, drop, born).row).toMatchObject({ high: { kg: 2.0 } });
+    expect(asOf(600, [...drop, on(60, 2.6), on(90, 3.1), on(200, 4.0)], born)).toMatchObject({ windowDays: 365 });
+  });
+
+  it('a wrong year: a weight typed today and dated outside the window was never warned about', () => {
+    const now = [on(700, 4.0), on(710, 4.0)];
+    const wrong = [on(330, 4.6, { createdAt: at(705) }), on(331, 4.6, { createdAt: at(705) }), ...now];
+    expect(asOf(711, wrong)).toMatchObject({ row: null, windowDays: 365 });
+    const history = [...raised.map((r) => ({ ...r, createdAt: at(600) })), ...now];
+    expect(asOf(711, history)).toMatchObject({ row: null, windowDays: 365 });
+    // A year in the future counts for nothing until it comes.
+    expect(asOf(400, [...raised, on(900, 4.6)]).row).toEqual(asOf(200, raised).row);
+  });
+
+  it('a correction typed long after its weigh-in does not lose the warning', () => {
+    const fixed = [...raised, { kg: 4.41, occurredAt: new Date(D0 + 20_000).toISOString(), createdAt: at(500), source: 'home_scale' as const }];
+    expect(asOf(501, fixed).row).not.toBeNull();
+  });
+
+  it('an entry clock ahead of now still counts, and one with no entry time counts from its day', () => {
+    expect(asOf(400, raised.map((r) => ({ ...r, createdAt: at(120 + 1) }))).row).not.toBeNull();
+    expect(asOf(135, raised.map((r) => ({ ...r, createdAt: at(9000) }))).row).not.toBeNull();
+    expect(asOf(400, raised.map((r) => ({ ...r, createdAt: 'not a date' }))).row).not.toBeNull();
+  });
+
+  it('with the lane off for the account nothing was raised, so the window stands', () => {
+    expect(asOf(391, issue, { keepRaised: false })).toMatchObject({ windowDays: 365, highBefore: { kg: 4.1 } });
+  });
+
+  it('weighInsRead counts and dates what the story read', () => {
+    const input = { readings: issue, nowMs: D0 + 391 * 86_400_000, dateOfBirth: ADULT };
+    expect(weighInsRead(input)).toEqual({ count: 5, windowDays: 392 });
+    expect(weighInsRead({ ...input, keepRaised: false })).toEqual({ count: 3, windowDays: 365 });
+  });
+
+  it('property: once raised, the row stays word for word until a new weigh-in, whatever the record', () => {
+    let x = 7;
+    const rand = () => (x = (Math.imul(x, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+    let held = 0;
+    for (let n = 0; n < 400; n++) {
+      let day = 0;
+      const record = Array.from({ length: 2 + Math.floor(rand() * 9) }, () => {
+        day += 1 + Math.floor(rand() * 200);
+        return on(day, Math.round((3.5 + rand() * 1.2) * 100) / 100, { source: rand() < 0.3 ? 'clinic' : 'home_scale' });
+      });
+      const before = asOf(day, record).row;
+      if (before === null) continue;
+      held++;
+      for (const later of [200, 365, 366, 900]) expect(asOf(day + later, record).row).toEqual(before);
+      const ids = record.slice().reverse();
+      expect(asOf(day + 900, ids).row).toEqual(before);
+    }
+    expect(held).toBeGreaterThan(100);
+  });
+
+  it('a long record is still quick', () => {
+    const daily = Array.from({ length: 1500 }, (_, i) => on(i, i < 100 ? 4.4 : 4.1));
+    const t0 = performance.now();
+    expect(asOf(1500, daily).row).not.toBeNull();
+    expect(performance.now() - t0).toBeLessThan(5_000);
   });
 });

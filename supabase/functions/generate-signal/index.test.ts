@@ -454,9 +454,8 @@ Deno.test('EN-10 reads — no visit on record is an answer; a failed visit read 
   assertStrictEquals(thrown, null)
 })
 
-Deno.test('EN-8 reads — every weigh-in in the window with its source, and the birthday; a failed or partial read is no lane', async () => {
+Deno.test('EN-8 reads — every weigh-in on the record, whatever its age (CUL-3478), with its source, and the birthday; a failed or partial read is no lane', async () => {
   const { readWeightFacts } = await import('./index.ts')
-  const NOW = Date.parse('2026-10-03T12:00:00.000Z')
   const ROWS = [
     { id: 'w2', weight_kg: 3.73, source: 'clinic', source_basis: 'owner', created_at: '2026-09-16T22:55:00.000Z', events: { occurred_at: '2026-09-16T22:51:00.000Z' } },
     { id: 'w1', weight_kg: '4.40', source: 'home_scale', source_basis: 'legacy', created_at: '2026-06-15T09:01:00.000Z', events: { occurred_at: '2026-06-15T09:00:00.000Z' } },
@@ -468,7 +467,7 @@ Deno.test('EN-8 reads — every weigh-in in the window with its source, and the 
   const { client, calls } = fakeClient((c) =>
     c.table === 'pets' ? { data: { date_of_birth: '2023-09-01' }, error: null } : { data: ROWS, error: null, count: ROWS.length },
   )
-  const facts = await readWeightFacts(client, 'pet-1', NOW)
+  const facts = await readWeightFacts(client, 'pet-1')
   assertEquals(facts, {
     readings: [
       { kg: 3.73, occurredAt: '2026-09-16T22:51:00.000Z', source: 'clinic', sourceBasis: 'owner', createdAt: '2026-09-16T22:55:00.000Z' },
@@ -481,22 +480,21 @@ Deno.test('EN-8 reads — every weigh-in in the window with its source, and the 
     ['select', ['id, weight_kg, source, source_basis, created_at, events!inner(occurred_at)', { count: 'exact' }]],
     ['eq', ['pet_id', 'pet-1']],
     ['is', ['events.deleted_at', null]],
-    ['gte', ['events.occurred_at', '2025-10-02T12:00:00.000Z']],
     ['order', ['created_at', { ascending: false }]],
     ['order', ['id', { ascending: false }]],
   ])
   // A partial pull (the count says more rows exist) and a failed read are no lane, never part of one.
   const partial = await readWeightFacts(
     fakeClient((c) => (c.table === 'pets' ? { data: { date_of_birth: null }, error: null } : { data: ROWS.slice(0, 1), error: null, count: 9 })).client,
-    'pet-1', NOW,
+    'pet-1',
   )
   assertStrictEquals(partial, null)
   const failed = await readWeightFacts(
     fakeClient((c) => (c.table === 'pets' ? { data: null, error: { message: 'x' } } : { data: ROWS, error: null, count: ROWS.length })).client,
-    'pet-1', NOW,
+    'pet-1',
   )
   assertStrictEquals(failed, null)
-  const thrown = await readWeightFacts(fakeClient(() => { throw new Error('network') }).client, 'pet-1', NOW)
+  const thrown = await readWeightFacts(fakeClient(() => { throw new Error('network') }).client, 'pet-1')
   assertStrictEquals(thrown, null)
 })
 

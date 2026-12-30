@@ -41,7 +41,6 @@ import {
   type WeightLaneInput,
   intakeFloorCrossingMs,
 } from './detection.ts'
-import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 // Engines v3 PR-11b (CUL-1267): every step between the reads and the phrasing, pure. This
 // file reads, phrases and writes; ./pipeline.ts decides what the Signal says.
 import {
@@ -142,7 +141,7 @@ const PHRASING_MODEL = 'claude-haiku-4-5'
 // DEFAULT_CONFIG, the phrasing model and the Engines flags; engineStamps.ts). Bump it with
 // any change to detection, curation, decoration or phrasing that can change what a pet's
 // Signal says: the fingerprint cannot see a code change this number does not record.
-export const SIGNAL_ENGINE_VERSION = 'signal.18' // signal.18: CUL-3463, a drop on one weigh-in asks for a second, and two weigh-ins that match exactly confirm each other (behind engines_v3_en8, flag off unchanged). signal.17: CUL-1414, a weight typed in 14 days or more after it was taken says so, and one weighed again at the same number is not called a single reading (behind engines_v3_en8, flag off unchanged). signal.16: CUL-3380, of two weigh-ins under a minute apart the weight lane counts the one entered last, whichever clock time it carries, and the other only supports it (behind engines_v3_en8, flag off unchanged). signal.15: CUL-3378, two weigh-ins at one instant order by when each was entered, so the weight lane's latest is the correction (behind engines_v3_en8, flag off unchanged). signal.14: Visit summary PR-15 (CUL-3036), a course saved from a visit summary with no dose logged builds no confounder window behind engines_v3_visit_origin (flag off unchanged). signal.13: CUL-2793, a booking with reason "recheck" (one the old wheel may have made up) never quiets a concern or the weight card, but still spends ruling A's quiet window. signal.12: CUL-2652, a booked visit within 30 days quiets a raised concern and the weight card behind engines_v3_en9 (flag off unchanged). signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
+export const SIGNAL_ENGINE_VERSION = 'signal.19' // signal.19: CUL-3478, a weight loss the app raised keeps its high past 12 months, until it is regained or stood down (behind engines_v3_en8, flag off unchanged). signal.18: CUL-3463, a drop on one weigh-in asks for a second, and two weigh-ins that match exactly confirm each other (behind engines_v3_en8, flag off unchanged). signal.17: CUL-1414, a weight typed in 14 days or more after it was taken says so, and one weighed again at the same number is not called a single reading (behind engines_v3_en8, flag off unchanged). signal.16: CUL-3380, of two weigh-ins under a minute apart the weight lane counts the one entered last, whichever clock time it carries, and the other only supports it (behind engines_v3_en8, flag off unchanged). signal.15: CUL-3378, two weigh-ins at one instant order by when each was entered, so the weight lane's latest is the correction (behind engines_v3_en8, flag off unchanged). signal.14: Visit summary PR-15 (CUL-3036), a course saved from a visit summary with no dose logged builds no confounder window behind engines_v3_visit_origin (flag off unchanged). signal.13: CUL-2793, a booking with reason "recheck" (one the old wheel may have made up) never quiets a concern or the weight card, but still spends ruling A's quiet window. signal.12: CUL-2652, a booked visit within 30 days quiets a raised concern and the weight card behind engines_v3_en9 (flag off unchanged). signal.11: CUL-2037, a device with refused rows makes the run an incomplete read (PM ruling (a)); CUL-2059, a log's rebuild over the cap runs on templates. signal.10: PR-24 (CUL-772, Q14), a device with unsent rows makes the run an incomplete read. signal.9: PR-30s (CUL-1725), I5's refused-then-vomited intake card behind engines_v3_en5 (flag off unchanged). signal.8: PR-19 (CUL-1413), EN-8's weight lane behind engines_v3_en8 (flag off unchanged). signal.7: PR-23 (CUL-1417), EN-9's care state behind engines_v3_en9 (flag off unchanged). signal.6: PR-32 (CUL-1141), EN-11 behind engines_v3_en11 (flag off unchanged). signal.5: PR-14e (CUL-1195), the long band carries and says its refused-bowl subset. signal.4: PR-22 (CUL-1420), Ask's rule 10 in the phrasing prompt and EN-10's context lines behind engines_v3_en10. signal.3: CUL-989, paged newest-first reads and the incomplete-read rule. signal.2: CUL-1086, the intake lane excludes free-fed bowls by date (and PR-14's refusal rule, CUL-1190, which shipped under signal.1)
 
 const MS_PER_DAY = 86_400_000
 
@@ -1139,7 +1138,7 @@ async function buildSignal(
     // 1f. EN-8 (PR-19, CUL-1413): the weigh-ins and the birthday, read ONLY while the key is on,
     //     so flag-off makes neither read. Null (a failed or partial read) means no weight card.
     const en8On = isEngineKeyOn(engineFlags, 'engines_v3_en8')
-    const weightFacts: WeightLaneInput | null = en8On ? await readWeightFacts(supabase, petId, nowMs) : null
+    const weightFacts: WeightLaneInput | null = en8On ? await readWeightFacts(supabase, petId) : null
     // A weight read that did not answer in full, under the key, makes this run's record
     // incomplete (CUL-989): a weight card the owner already saw is CARRIED, dated, and the row
     // takes the short lifetime, rather than vanishing without a word (final adversarial pass).
@@ -1452,14 +1451,13 @@ type AckMedRow = { id: string; drug_name: string | null; started_at: string | nu
 type AppointmentRow = { id: string; scheduled_at: string; cancelled_at: string | null; deleted_at: string | null; reason: string | null; vet_visit_id: string | null }
 type AckDoseRow = { id: string; occurred_at: string; medication_administrations: { medication_id: string | null } | { medication_id: string | null }[] | null }
 
-// EN-8 (PR-19, CUL-1413): the weight lane's facts. Every weigh-in in the predicate's window
-// (lib/weightStory.ts WEIGHT_RULES.windowDays, plus a day for the zone) whose parent event is not
-// soft-deleted, with its source, and the pet's birthday (unknown reads young, W5). Paged to the end
+// EN-8 (PR-19, CUL-1413): the weight lane's facts. Every weigh-in on the record, whatever its age
+// (CUL-3478: a loss the app raised outlives the 12-month window, and only the whole record can say
+// it was raised; lib/weightStory.ts applies the window), whose parent event is not soft-deleted, with its source, and the pet's birthday (unknown reads young, W5). Paged to the end
 // (CUL-975). A failed or partial read is null: no weight card this run, logged, never a card built
 // on part of the record (a missing June reading could hide the high, or invent one).
-export async function readWeightFacts(supabase: SupabaseClient, petId: string, nowMs: number): Promise<WeightLaneInput | null> {
+export async function readWeightFacts(supabase: SupabaseClient, petId: string): Promise<WeightLaneInput | null> {
   try {
-    const sinceIso = new Date(nowMs - (WEIGHT_RULES.windowDays + 1) * 86_400_000).toISOString()
     const [petRes, weightPull] = await Promise.all([
       supabase.from('pets').select('date_of_birth').eq('id', petId).maybeSingle(),
       fetchAll<WeightCheckRow>('weight_checks', (r) => r.id, (from, to) =>
@@ -1468,7 +1466,6 @@ export async function readWeightFacts(supabase: SupabaseClient, petId: string, n
           .select('id, weight_kg, source, source_basis, created_at, events!inner(occurred_at)', { count: 'exact' })
           .eq('pet_id', petId)
           .is('events.deleted_at', null)
-          .gte('events.occurred_at', sinceIso)
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
           .range(from, to)),

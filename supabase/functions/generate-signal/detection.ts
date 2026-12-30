@@ -103,8 +103,7 @@ import { dateTimeFormat, localDayIndex, localDayIndexOf, trialDayCounter } from 
 import { rateContrast } from '../../../lib/rateContrast.ts'
 // Engines v3 PR-19 (EN-8, CUL-1413): the weight lane's one predicate. Every weight surface calls
 // it (WG-1), so this lane never picks its own anchor or line.
-import { weightStory, WEIGHT_RULES, type WeightReading, type WeightPlan, type WeightRow, type WeightStory } from '../../../lib/weightStory.ts'
-const WEIGHT_WINDOW_DAYS = WEIGHT_RULES.windowDays
+import { weightStory, type WeightReading, type WeightPlan, type WeightRow, type WeightStory } from '../../../lib/weightStory.ts'
 
 // The ONE symptom-episode collapse, shared with hooks/useTrend.ts (B-067/CUL-372).
 import {
@@ -6116,8 +6115,9 @@ function weightSentence(says: WeightRow['says'], input: DetectionInput): WeightS
 }
 
 export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
-  const row = weightStoryOf(input)?.row ?? null
-  if (row === null) return []
+  const story = weightStoryOf(input)
+  const row = story?.row ?? null
+  if (story === null || row === null) return []
   return [
     {
       type: 'weight_loss',
@@ -6130,7 +6130,7 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
       mixedInstruments: row.mixedInstruments,
       planned: row.planned,
       juvenile: row.juvenile,
-      windowDays: WEIGHT_WINDOW_DAYS,
+      windowDays: story.windowDays,
       associationalOnly: true,
     },
   ]
@@ -6143,15 +6143,16 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
  * The story is a raised row or this, never both. It leaves when a later weigh-in decides the drop.
  */
 export function detectWeightRecheck(input: DetectionInput): WeightRecheckFinding[] {
-  const drop = weightStoryOf(input)?.unconfirmed
-  if (!drop) return []
+  const story = weightStoryOf(input)
+  const drop = story?.unconfirmed
+  if (story === null || !drop) return []
   return [
     {
       type: 'weight_recheck',
       priorityClass: 'insight',
       ...weightSentence(drop.says, input),
       loneLow: drop.loneLow,
-      windowDays: WEIGHT_WINDOW_DAYS,
+      windowDays: story.windowDays,
       associationalOnly: true,
     },
   ]
