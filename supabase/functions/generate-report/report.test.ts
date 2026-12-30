@@ -6521,7 +6521,8 @@ Deno.test('CUL-2026 adv — as of a past window\'s end, a reading after it never
 })
 
 Deno.test('CUL-2026 adv 2 — a partial recovery after a past window never softens the window\'s firmer loss', () => {
-  // Firm 5.00 → 4.30 kg as of Jul 15; a recovery to 4.60 kg by Sep leaves today's card soft.
+  // Firm 5.00 → 4.30 kg as of Jul 15. A recovery to 4.60 kg by Sep is not the weight regained, so
+  // today's card stays firm too (CUL-3547), and the larger loss leads.
   const weighIns: ReportWeightCheckInput[] = [
     { eventId: 'a', weightKg: 5.0, occurredAt: '2026-03-01T14:00:00Z', source: 'home_scale' },
     { eventId: 'b', weightKg: 5.0, occurredAt: '2026-03-08T14:00:00Z', source: 'home_scale' },
@@ -6540,11 +6541,34 @@ Deno.test('CUL-2026 adv 2 — a partial recovery after a past window never softe
     requestedWindow: { startDate: '2026-04-01', endDate: '2026-07-15' },
   }))
   const flags = snap.safetyFlags.filter((f) => f.kind === 'weight_loss')
-  assert.deepEqual(flags.map((f) => f.kind === 'weight_loss' && [f.tier, f.asOf]), [['firm', 'window_end'], ['soft', 'now']])
+  assert.deepEqual(flags.map((f) => f.kind === 'weight_loss' && [f.tier, f.asOf]), [['firm', 'window_end'], ['firm', 'now']])
   const p = readAs(renderReport(snap))
   assert.ok(/As of this window's end the app's weight check reads it as worth booking a vet visit\./.test(p))
-  assert.ok(/The app's weight check reads it as worth raising with the vet\./.test(p))
+  assert.ok(/The app's weight check reads it as worth booking a vet visit\./.test(p))
   assert.ok(/-0\.70 kg Weight since Mar 8, 2026|-0\.70 kg Weight since Mar 1, 2026/.test(p), 'the tile states the firmer row')
+})
+
+Deno.test('CUL-3547 — a newer weigh-in near the high: the flag names the low one by its day, and the newer one beside it', () => {
+  const at = (eventId: string, weightKg: number, day: string): ReportWeightCheckInput => (
+    { eventId, weightKg, occurredAt: `${day}T14:00:00Z`, source: 'home_scale' })
+  const build = (rows: ReportWeightCheckInput[]) => {
+    idSeq = 0
+    return assembleReport(baseInput({
+      now: '2026-07-02T20:00:00Z', events: mealsOn(dayKeys('2026-04-04', '2026-07-02')), weightChecks: rows, weightHistory: rows, engineFlags: EN8,
+    }))
+  }
+  const loss = [at('a', 5, '2026-04-10'), at('b', 5, '2026-04-17'), at('c', 4.3, '2026-05-10'), at('d', 4.3, '2026-05-17')]
+  const held = build([...loss, at('e', 4.95, '2026-06-20')])
+  const flag = held.safetyFlags.find((f) => f.kind === 'weight_loss')
+  assert.ok(flag && flag.kind === 'weight_loss' && flag.tier === 'firm' && flag.latest.day === '2026-05-17', JSON.stringify(held.safetyFlags))
+  const p = readAs(renderReport(held))
+  assert.ok(/Weighed 4\.95 kg.{0,20} since, on Jun 20, 2026 ?: the loss is not confirmed as regained\./.test(p))
+  assert.ok(/The May 17, 2026 reading against the highest before it/.test(p) && !/The latest reading against the highest before it in the last 365 days, not a diagnosis/.test(p))
+  assert.ok(/Weight from Apr 10, 2026 to May 17, 2026/.test(p))
+  assert.ok(/it compares the reading on May 17, 2026 with the highest/.test(p))
+  // With nothing newer, every word is as it was.
+  const plain = readAs(renderReport(build(loss)))
+  assert.ok(!/not confirmed as regained/.test(plain) && /Weight since Apr 10, 2026/.test(plain) && /it compares the latest reading with/.test(plain))
 })
 
 Deno.test('CUL-2026 adv 2 — a weigh-in record that did not load in full says so in the band, never silence', () => {

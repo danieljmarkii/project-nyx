@@ -120,8 +120,8 @@ export interface WeightStoryInput {
    */
   standDowns?: readonly string[]
   /**
-   * False where the lane is off for the account: the app raised nothing there, so no loss outlives
-   * the window. Every other caller leaves it out (CUL-3478).
+   * False where the lane is off for the account: the app raised nothing there, so nothing
+   * it would say is held. Every other caller leaves it out (CUL-3478).
    */
   keepRaised?: boolean
 }
@@ -132,8 +132,8 @@ export const WEIGHT_RULES = {
   /** W4: the soft and firm lines, as a share of the confirmed high. */
   softLossFrac: 0.05,
   firmLossFrac: 0.1,
-  /** W4: the window, record-anchored (Freeman 2016's pre-diagnosis year). A loss the app raised
-   *  outlives it (`openLoss`; PM, 2026-12-29, CUL-3478). */
+  /** W4: the window, record-anchored (Freeman 2016's pre-diagnosis year). What the app has
+   *  said about a loss outlives it, warned or asked (`openFindings`; CUL-3478, CUL-3547). */
   windowDays: 365,
   /** W4: the noise band is the SMALLER of these two: ≤ 5% and ≤ 0.5 lb. */
   noiseFrac: 0.05,
@@ -198,8 +198,9 @@ export type WeightRowBasis =
 
 export interface WeightRow {
   /**
-   * What the row SAYS (spec §5.2 over the readings the decision may use, WG-5): the latest reading
-   * and the highest reading before it after any stand-down or finished plan. Never a reading the
+   * What the row SAYS (spec §5.2 over the readings the decision may use, WG-5): the last reading that
+   * still read low, which is the latest until a newer one is back near the high (CUL-3547), and the
+   * highest reading before it after any stand-down or finished plan. Never a reading the
    * decision has stopped anchoring on.
    */
   says: { latest: WeightPoint; highBefore: WeightPoint }
@@ -233,7 +234,7 @@ export interface WeightStory {
   state: WeightState
   /** The latest counted reading in the window. Null under `none`. */
   latest: WeightPoint | null
-  /** The highest counted reading before the latest, in the window. Null under `none` / `one_reading`. */
+  /** The highest counted reading before the latest, in the window. Null with fewer than two. */
   highBefore: WeightPoint | null
   /** Set exactly when `state` is `drop_confirmed` or `drop_firm`. */
   row: WeightRow | null
@@ -241,8 +242,8 @@ export interface WeightStory {
   unconfirmed?: UnconfirmedDrop
   /** Readings the owner marked as estimates: listed, never counted (spec §4.2, attack 6). */
   notCounted: WeightReading[]
-  /** The days back from `nowMs` the story read: `WEIGHT_RULES.windowDays`, or more while a raised
-   *  loss is open. Any surface that says how far back it looked says this one. */
+  /** The days back from `nowMs` the story read: `WEIGHT_RULES.windowDays`, or more while a loss it
+   *  warned or asked about is open. Any surface that says how far back it looked says this one. */
   windowDays: number
 }
 
@@ -261,7 +262,19 @@ interface Level {
   reading: Indexed
   /** The index of the latest reading the level rests on ("before" compares these). */
   end: number
+  /** The scales it can be compared on with no margin. */
+  vet: boolean
+  home: boolean
 }
+
+/**
+ * Whether a reading compares as a home one. One the owner relabelled as the vet's still does: a
+ * label may never lower a row (ruling Q4 W7), so it is read both ways and the louder stands.
+ */
+function comparesAsHome(r: WeightReading): boolean {
+  return r.source === 'home_scale' || r.sourceBasis === 'owner'
+}
+const onHomeScale = (x: Indexed): boolean => comparesAsHome(x.r)
 
 function isFiniteKg(kg: unknown): kg is number {
   return typeof kg === 'number' && Number.isFinite(kg) && kg > 0
@@ -330,45 +343,52 @@ function runningPlan(plans: readonly WeightPlan[], nowMs: number): { plan: Weigh
  */
 interface Boundary {
   floor: number
-  anchor: Indexed | null
+  /** The level there, and the other scale's when both were read within a day of each other. */
+  anchors: Indexed[]
 }
 
-function boundaryAt(counted: readonly Indexed[], t: number, notBefore: number): Boundary {
+function levelAt(counted: readonly Indexed[], t: number, notBefore: number): Indexed[] {
   const before = counted.filter((x) => x.ms <= t && x.ms >= notBefore)
-  if (before.length === 0) return { floor: t, anchor: null }
+  if (before.length === 0) return []
+  const last = before[before.length - 1]
+  // Weighed on both scales that day, the level is known on both: a vet reading added beside a home
+  // one never puts the two-scale margin on a later loss (Q4 W7).
+  const other = before.filter((x) => x.r.source !== last.r.source)
+  const beside = other.length > 0 && last.ms - other[other.length - 1].ms <= MS_PER_DAY
+  return beside ? [levelOf(before), levelOf(other)] : [levelOf(before)]
+}
+
+function levelOf(before: readonly Indexed[]): Indexed {
   const last = before[before.length - 1]
   // A clinic reading is a level on its own (a vet-confirmed regain anchors the next finding).
-  if (last.r.source === 'clinic') return { floor: t, anchor: last }
+  if (last.r.source === 'clinic') return last
   const prev = before.length >= 2 ? before[before.length - 2] : null
   let anchor = prev !== null && prev.r.kg < last.r.kg ? prev : last
   // A reading `last` replaced may be the nearer of the two. It only ever raises the level, and
   // only to one from the same kind of scale, so the mixed margin never joins with it.
   for (const y of last.replaced) {
     const level = y.r.kg < last.r.kg ? y : last
-    if (y.ms <= t && !savedTwice(y.r, last.r) && level.r.kg > anchor.r.kg && level.r.source === anchor.r.source) anchor = level
+    if (!savedTwice(y.r, last.r) && level.r.kg > anchor.r.kg && level.r.source === anchor.r.source) anchor = level
   }
-  return { floor: t, anchor }
+  return anchor
 }
 
 function anchorBoundary(input: WeightStoryInput, counted: readonly Indexed[]): Boundary {
   const { nowMs } = input
-  let best: Boundary = { floor: -Infinity, anchor: null }
-  const take = (b: Boundary) => {
-    if (b.floor > best.floor) best = b
+  let best: Boundary = { floor: -Infinity, anchors: [] }
+  const take = (floor: number, t: number, notBefore: number) => {
+    if (floor > best.floor) best = { floor, anchors: levelAt(counted, t, notBefore) }
   }
   for (const sd of input.standDowns ?? []) {
     const ms = Date.parse(sd)
-    if (Number.isFinite(ms) && ms <= nowMs) take(boundaryAt(counted, ms, -Infinity))
+    if (Number.isFinite(ms) && ms <= nowMs) take(ms, ms, -Infinity)
   }
   for (const p of input.plans ?? []) {
     const startMs = validPlanStart(p, nowMs)
     if (startMs === null) continue
     const end = planEndMs(p, startMs)
-    if (end > nowMs) {
-      take({ floor: startMs - 1, anchor: boundaryAt(counted, startMs - 1, startMs - MS_PER_DAY).anchor })
-    } else {
-      take(boundaryAt(counted, end, startMs - MS_PER_DAY))
-    }
+    if (end > nowMs) take(startMs - 1, startMs - 1, startMs - MS_PER_DAY)
+    else take(end, end, startMs - MS_PER_DAY)
   }
   return best
 }
@@ -392,49 +412,6 @@ function planEndMs(plan: WeightPlan, startMs: number): number {
     : NaN
   const lapseMs = Number.isFinite(recheckMs) ? recheckMs : startMs + WEIGHT_RULES.planLapseDays * MS_PER_DAY
   return Number.isFinite(endMs) ? Math.min(endMs, lapseMs) : lapseMs
-}
-
-/**
- * The confirmed levels over a decision set (spec §5.3):
- *   • a clinic reading is a confirmed level on its own, high and low;
- *   • two consecutive home readings confirm the lower as a high level and the higher as a low
- *     level. Two that match exactly confirm each other too. ⚠ Once vet readings exist (PR-37), an
- *     equal HOME reading after a vet-to-vet loss can soften its row or silence it (vet 4.5, vet
- *     4.2, home 4.2): Q4 W7's condition must hold before anything writes one;
- *   • a home reading right after a clinic reading confirms the higher of the two as a low
- *     level (the conservative reading of "the higher of the latest two");
- *   • `withReplaced`: a home reading and any it replaced pair as two readings do, since the animal may have been weighed twice (CUL-3380). A mistyped weight pairs too, and
- *     can stand where a real level would, so the caller decides both ways and keeps the louder.
- */
-function levels(set: readonly Indexed[], withReplaced: boolean): { highs: Level[]; lows: Level[] } {
-  const highs: Level[] = []
-  const lows: Level[] = []
-  for (let k = 0; k < set.length; k++) {
-    const x = set[k]
-    if (x.r.source === 'clinic') {
-      highs.push({ kg: x.r.kg, reading: x, end: k })
-      lows.push({ kg: x.r.kg, reading: x, end: k })
-    }
-    for (const y of withReplaced && x.r.source === 'home_scale' ? x.replaced : []) {
-      if (savedTwice(x.r, y.r)) continue
-      const [lo, hi] = y.r.kg <= x.r.kg ? [y, x] : [x, y]
-      if (y.r.source === 'home_scale') highs.push({ kg: lo.r.kg, reading: lo, end: k })
-      lows.push({ kg: hi.r.kg, reading: hi, end: k })
-    }
-    if (k === 0) continue
-    const a = set[k - 1]
-    const lo = a.r.kg <= x.r.kg ? a : x
-    const hi = a.r.kg <= x.r.kg ? x : a
-    if (a.r.source === 'home_scale' && x.r.source === 'home_scale') {
-      highs.push({ kg: lo.r.kg, reading: lo, end: k })
-      lows.push({ kg: hi.r.kg, reading: hi, end: k })
-    } else if (x.r.source === 'home_scale') {
-      // A home reading after a clinic one: the higher of the two. (A clinic reading LAST is
-      // its own confirmed low, pushed above, so it is never displaced by its neighbour.)
-      lows.push({ kg: hi.r.kg, reading: hi, end: k })
-    }
-  }
-  return { highs, lows }
 }
 
 /** The lines that apply, as a required difference in kg against a high of `highKg`. */
@@ -485,7 +462,7 @@ function tierFor(diffKg: number, l: Lines): 'soft' | 'firm' | null {
   return null
 }
 
-function louder(a: WeightRow | null, b: WeightRow | null): WeightRow | null {
+function louder(a: Raised | null, b: Raised | null): Raised | null {
   if (a === null) return b
   if (b === null) return a
   if (a.tier !== b.tier) return a.tier === 'firm' ? a : b
@@ -510,17 +487,424 @@ export function weightStory(input: WeightStoryInput): WeightStory {
   return told(input).story
 }
 
+interface Dated {
+  r: WeightReading
+  ms: number
+}
+
+/** Told apart from the estimates first: one is never the same weigh-in as a scale reading. */
+function countedOf(readings: readonly Dated[], kind?: 'vet' | 'home'): Indexed[] {
+  const index = (r: Indexed['r'], replaced: Indexed['r'][]): Indexed => (
+    { r, ms: Date.parse(r.occurredAt), replaced: replaced.map((y) => index(y, [])) }
+  )
+  return weighInsWithReplaced(
+    readings.map(({ r }) => r)
+      .filter((r): r is Indexed['r'] => r.source === 'clinic' || r.source === 'home_scale')
+      .filter((r) => kind === undefined || comparesAsHome(r) === (kind === 'home')),
+  ).map((w) => index(w.counts, w.replaced))
+}
+
+/**
+ * The weigh-ins the DECISION reads, oldest first. An entry replaces another inside a minute only on
+ * the same kind of scale: that is a number retyped. A home entry beside a vet's is a second scale,
+ * and it corrects nothing: the vet's row is still in the record (CUL-3547, instance 3).
+ */
+function decidedOn(all: readonly Dated[]): Indexed[] {
+  return [...countedOf(all, 'vet'), ...countedOf(all, 'home')].sort(inOrder)
+}
+
+const inOrder = (a: Indexed, b: Indexed): number =>
+  a.ms - b.ms || compareWeighIns(a.r, b.r) || a.r.kg - b.r.kg || a.r.source.localeCompare(b.r.source)
+
+/** A loss as the rule raises it. What it SAYS is worked out once, for the one that is told. */
+type Raised = Omit<WeightRow, 'says'>
+
+/** What the rule makes of a set of readings: a warning, a request for a second weigh-in, or null. */
+interface Heard {
+  row: Raised | null
+  /** The highest weight it was raised, or asked, from. */
+  high: Indexed
+  /** The newest weigh-in it rests on. */
+  low: Indexed
+}
+
+/** A low end: `from` is the first weigh-in it rests on, `end` the last. */
+interface Low extends Level {
+  from: number
+  /** `level`: a confirmed low. `last`: one weigh-in, for W2. `ask`: a home one, for the request. */
+  as: 'level' | 'last' | 'ask'
+}
+
+/** The highest on each scale so far: a confirmed level, and any single reading. */
+interface Highs {
+  level: { vet: Level | null; home: Level | null }
+  single: { vet: Level | null; home: Level | null }
+}
+const SCALES = ['vet', 'home'] as const
+
+interface Hearing {
+  juvenile: boolean
+  /** The newest weigh-in that ended a warning. That loss is over, so a low from before it backs
+   *  nothing later: the next one is asked about again before it is warned about. */
+  regainMs: number
+  /** Which lows to test: each scale's latest, only one resting on the very latest weigh-in (the
+   *  lane that is off holds nothing), or every one since a weigh-in typed in late. */
+  lows: 'each_scale' | 'latest' | { sinceMs: number }
+}
+
+/**
+ * The rule over `record`, the readings it may use, oldest first.
+ *
+ * Every scale's own latest low is tested, against the highest level and the highest single reading
+ * on each scale before it. So a reading from one scale never stands between two readings of the
+ * other, and an older reading never hides a newer loss (ruling Q4 W7: no vet reading lowers a row).
+ * Only the highest on each scale can matter: every line is a share of the high, so a higher high is
+ * always at least as loud. "Before" is before BOTH weigh-ins a low rests on: a high between them
+ * contradicts the pair.
+ */
+function hear(input: WeightStoryInput, record: readonly Indexed[], { juvenile, regainMs, lows }: Hearing): Heard | null {
+  const boundary = anchorBoundary(input, record)
+  const set = boundary.floor === -Infinity ? record : record.filter((x) => x.ms > boundary.floor)
+  if (set.length === 0 || set.length + boundary.anchors.length < 2) return null
+  const plan = runningPlan(input.plans ?? [], input.nowMs)?.plan ?? null
+  const planned = plan !== null
+  const lastK = set.length - 1
+
+  // ── The highs: `before[k]` is the highest of everything that ends before weigh-in k ─────────
+  let top: Highs = { level: { vet: null, home: null }, single: { vet: null, home: null } }
+  const levels: Level[] = [] // all of them, for a planned rate, which needs their dates
+  const offer = (kind: keyof Highs, reading: Indexed, end: number, vet: boolean, home: boolean) => {
+    const was = top[kind]
+    const kg = reading.r.kg
+    const higherVet = vet && (was.vet === null || kg > was.vet.kg)
+    const higherHome = home && (was.home === null || kg > was.home.kg)
+    if (!higherVet && !higherHome && !planned) return
+    const h: Level = { kg, reading, end, vet, home }
+    if (planned && kind === 'level') levels.push(h)
+    if (higherVet || higherHome) top = { ...top, [kind]: { vet: higherVet ? h : was.vet, home: higherHome ? h : was.home } }
+  }
+  // The boundary's anchor stands only as a confirmed HIGH level, before everything in `set`.
+  for (const a of boundary.anchors) offer('level', a, -1, a.r.source === 'clinic', onHomeScale(a))
+  const before: Highs[] = []
+  /** The home reading before each home reading, and the latest reading on each scale. */
+  const homeBefore: number[] = []
+  let homeK = -1
+  let vetK = -1
+  for (let k = 0; k < set.length; k++) {
+    const x = set[k]
+    before.push(top)
+    homeBefore.push(homeK)
+    const isVet = x.r.source === 'clinic'
+    const isHome = onHomeScale(x)
+    offer('single', x, k, isVet, isHome)
+    if (isVet) {
+      offer('level', x, k, true, false)
+      vetK = k
+    }
+    if (!isHome) continue
+    // Two home readings in a row confirm the lower as a high level, a vet reading between or not.
+    if (homeK >= 0) offer('level', set[homeK].r.kg <= x.r.kg ? set[homeK] : x, k, false, true)
+    for (const y of x.replaced) {
+      if (!savedTwice(x.r, y.r)) offer('level', y.r.kg <= x.r.kg ? y : x, k, false, true)
+    }
+    homeK = k
+  }
+
+  // ── The lows ────────────────────────────────────────────────────────────────
+  const tested: Low[] = []
+  const low = (as: Low['as'], reading: Indexed, from: number, end: number, vet: boolean, home: boolean) =>
+    tested.push({ as, kg: reading.r.kg, reading, from, end, vet, home })
+  // The higher of two weigh-ins. The one a regain rests on may itself be a low end.
+  const lowOf = (older: Indexed, newer: Indexed, from: number, end: number, onHome: boolean) => {
+    const level = older.r.kg <= newer.r.kg ? newer : older
+    if (older.ms < regainMs && !(level === newer && newer.ms === regainMs)) return
+    low('level', level, from, end, !onHome && level.r.source === 'clinic', onHome || onHomeScale(level))
+  }
+  const lowsAt = (k: number) => {
+    const x = set[k]
+    const isVet = x.r.source === 'clinic'
+    const isHome = onHomeScale(x)
+    // A clinic reading is a confirmed level on its own.
+    if (isVet && x.ms >= regainMs) low('level', x, k, k, true, false)
+    if (isHome) homeLowsAt(k)
+    // W2 asks each scale's own latest weigh-in, so a reading on the other never takes its place.
+    if (x.ms >= regainMs) low('last', x, k, k, isVet, isHome)
+  }
+  const homeLowsAt = (k: number) => {
+    const x = set[k]
+    if (homeBefore[k] >= 0) lowOf(set[homeBefore[k]], x, homeBefore[k], k, true)
+    // A home reading after a vet one confirms the higher of the two. Every vet reading since the
+    // home one before is asked, so one more never takes a confirmation away.
+    for (let v = k - 1; v >= Math.max(0, homeBefore[k]); v--) if (set[v].r.source === 'clinic') lowOf(set[v], x, v, k, false)
+    for (const y of x.replaced) if (!savedTwice(x.r, y.r)) lowOf(y, x, k, k, true)
+  }
+  if (typeof lows === 'object') {
+    for (let k = lastK; k >= 0 && set[k].ms >= lows.sinceMs; k--) lowsAt(k)
+  }
+  for (const k of new Set([vetK, homeK])) {
+    if (k >= 0 && (k === lastK || lows === 'each_scale' || (typeof lows === 'object' && set[k].ms < lows.sinceMs))) lowsAt(k)
+  }
+  // Read only when no row is raised: where the latest is itself a confirmed low, the line is the same.
+  // The latest home reading, whatever a vet read since: a vet's own low asks nothing on its own.
+  if (homeK >= 0 && (homeK === lastK || lows !== 'latest') && set[homeK].ms >= regainMs) low('ask', set[homeK], homeK, homeK, false, true)
+
+  // ── The two together ────────────────────────────────────────────────────────
+  let row: Raised | null = null
+  let highest: Indexed | null = null
+  let newest: Indexed | null = null
+  const rests = (h: Level, t: Low) => {
+    if (highest === null || h.kg > highest.r.kg) highest = h.reading
+    if (newest === null || set[t.end].ms > newest.ms) newest = set[t.end]
+  }
+  const raise = (h: Level, t: Low, basis: WeightRowBasis, tier: 'soft' | 'firm', mixed: boolean, confirmed: boolean) => {
+    row = louder(row, {
+      tier, basis, high: point(h.reading, confirmed), low: point(t.reading, true), mixedInstruments: mixed, planned, juvenile,
+    })
+    rests(h, t)
+  }
+  for (const t of tested) {
+    if (t.as === 'ask') continue
+    const { level, single } = before[t.from]
+    for (const scale of SCALES) {
+      const mixed = !t[scale]
+      const h = level[scale]
+      const x = single[scale]
+      if (t.as === 'level') {
+        // (a) PMD-9: the highest confirmed high level before the confirmed low.
+        const tier = h === null || h.kg <= t.kg ? null : tierFor(h.kg - t.kg, lines(h.kg, mixed, juvenile, plan))
+        if (h !== null && tier !== null) raise(h, t, 'confirmed_levels', tier, mixed, true)
+        // (c) W1's louder fix: a confirmed level ≥ 10% below a single earlier home reading raises
+        // the SOFT row, and says the high was one reading. Not while a plan runs (its soft line is off).
+        if (!planned && scale === 'home' && x !== null) {
+          const need = WEIGHT_RULES.singleHighSoftFrac * x.kg + (mixed ? noiseBandKg(x.kg) : 0)
+          if (x.kg - t.kg + EPS >= need) raise(x, t, 'single_high', 'soft', mixed, h?.reading === x.reading)
+        }
+      } else if (x !== null && x.kg - t.kg + EPS >= WEIGHT_RULES.noiseScaledConfirmKg) {
+        // (b) W2: a difference ≥ 0.6 kg between the highest reading before the latest and the latest
+        // confirms both ends; the lines still apply.
+        const tier = tierFor(x.kg - t.kg, lines(x.kg, mixed, juvenile, plan))
+        if (tier !== null) raise(x, t, 'noise_scaled', tier, mixed, true)
+      }
+    }
+    // (d) W6: during a plan, losing faster than 2% a week between confirmed levels ≥ 7 days apart.
+    // The cumulative line is (a) and (b) above, through `lines`: the plan's start level is the
+    // highest confirmed level after the floor, and the firm line is its target (else 10%).
+    for (const h of planned && t.as === 'level' ? levels : []) {
+      const days = (t.reading.ms - h.reading.ms) / MS_PER_DAY
+      if (h.end >= t.from || days < WEIGHT_RULES.plannedRateMinDays || h.kg <= t.kg) continue
+      if ((h.kg - t.kg) / h.kg / (days / 7) > WEIGHT_RULES.plannedRatePerWeek + EPS) {
+        raise(h, t, 'planned_rate', 'firm', !((h.vet && t.vet) || (h.home && t.home)), true)
+      }
+    }
+  }
+  if (row === null) {
+    // A confirmed level, then one reading below it past the line (CUL-1390 W5's plain row).
+    for (const t of tested) {
+      if (t.as !== 'ask') continue
+      const highs = SCALES.flatMap((scale) => {
+        const h = before[t.from].level[scale]
+        return h === null ? [] : [{ h, past: clearsSoft(h.kg - t.kg, lines(h.kg, !t[scale], juvenile, plan)) }]
+      })
+      // Asked from one scale, it is answered against the highest level on either: a second weigh-in
+      // still well under the vet's number does not show there is no loss.
+      if (highs.some((x) => x.past)) for (const { h } of highs) rests(h, t)
+    }
+  }
+  return highest === null || newest === null ? null : { row, high: highest, low: newest }
+}
+
+/**
+ * Something the app said about a loss that nothing has answered: a warning (`row`), or a request
+ * for a second weigh-in (`row` null). CUL-3478, widened to requests and to every later weigh-in by
+ * the PM's ruling of 2026-12-30 (CUL-3547, CUL-3542).
+ */
+interface Finding {
+  /** Just before the oldest reading the rule read when it spoke: it keeps them all, so the row
+   *  says what it said the day before they turned a year old. */
+  fromMs: number
+  openedAtMs: number
+  row: Raised | null
+  /** The highest weight it was raised or asked from. */
+  highKg: number
+  /** The last weigh-in that still read low. Only one after it can answer, and it is the one said. */
+  low: Indexed
+  /** The young lines applied when it opened. They keep applying to it: a birthday answers nothing. */
+  young: boolean
+}
+
+/** Just before a weigh-in, the entries it replaced included: they can be what confirms it. */
+const justBefore = (x: Indexed): number => Math.min(x.ms, ...x.replaced.map((y) => y.ms)) - 1
+
+/**
+ * Whether a weight is still past the soft line below the finding's high. The two-scale margin is
+ * left out: a reading 5% down on another scale may not prove the loss, and it never shows there is
+ * none.
+ */
+function stillLow(f: Finding, kg: number): boolean {
+  const past = (juvenile: boolean) => clearsSoft(f.highKg - kg, lines(f.highKg, false, juvenile, null))
+  return past(false) || (f.young && past(true))
+}
+
+/**
+ * The weigh-in that answers a finding, or null. The PM's list, and nothing else (2026-12-30):
+ *   • a warning: the weight regained, a confirmed level back at its high. One vet reading, or two
+ *     home readings with nothing between; never one, a kitchen scale's one high number;
+ *   • a request: a second weigh-in that shows no loss (`stillLow`), on either scale.
+ * A stand-down and a plan's start or end are the other two, and are read off `anchorBoundary`.
+ */
+function answerTo(f: Finding, record: readonly Indexed[]): Indexed | null {
+  let k = record.length
+  while (k > 0 && record[k - 1].ms > f.low.ms) k--
+  let back: Indexed | null = null
+  for (; k < record.length; k++) {
+    const x = record[k]
+    if (f.row === null) {
+      if (!stillLow(f, x.r.kg)) return x
+    } else if (x.r.kg + EPS < f.highKg) {
+      back = null
+    } else if (x.r.source === 'clinic' || back !== null) {
+      return back ?? x
+    } else {
+      back = x
+    }
+  }
+  return null
+}
+
+/**
+ * A loss typed in late can already be over, short of its high: a confirmed weight after its low is no
+ * longer down. The app never warned, so there is nothing to answer, and it does not open. A loss that
+ * ends on a vet's weight takes a vet's to say so (Q4 W7: no home reading softens a vet-to-vet loss).
+ */
+function overBefore(f: Finding, record: readonly Indexed[]): boolean {
+  let k = record.length
+  while (k > 0 && record[k - 1].ms > f.low.ms) k--
+  for (; k < record.length; k++) {
+    const x = record[k]
+    if (stillLow(f, x.r.kg)) continue
+    if (x.r.source === 'clinic') return true
+    const prev = record[k - 1]
+    if (f.row?.low.source !== 'clinic' && prev !== undefined && prev.ms > f.low.ms && prev.r.source === 'home_scale' && !stillLow(f, prev.r.kg)) return true
+  }
+  return false
+}
+
+const TIER_RANK = { soft: 1, firm: 2 } as const
+
+/**
+ * What the app has said about a loss and nobody has answered, at `nowMs`.
+ *
+ * Nothing stores what was said. It is worked out: the record is replayed one weigh-in at a time, in
+ * the order they were TYPED IN, and the rule is asked after each, on what was in the record then.
+ * It is asked once more on the day the adult lines take over (they count a fall of exactly 5% that
+ * the young ones do not) and at `nowMs`. The record is the one that stands now, so a weight since
+ * corrected or deleted was never there. An old weight typed in today, already past the window, never
+ * opens a finding: no one was warned about it. (Dated inside one already open, it is read with it.)
+ *
+ * A weight leaving the window is such a moment only beside a stand-down or a plan, whose level is the
+ * lower of two readings and can rise when one goes. Otherwise `hear` lets no older reading hide a
+ * newer loss, so losing one can add nothing.
+ *
+ * Where the record cannot say, this errs loud: it also counts what the rule would have said before
+ * the lane was on for the account, or over the record as corrected since.
+ *
+ * A finding stays through every weigh-in that is not its answer (`answerTo`), and its tier only
+ * rises. A regain and a second fall is a new loss, measured from the weight regained.
+ */
+function openFindings(input: WeightStoryInput, all: readonly Indexed[]): Finding[] {
+  const { nowMs } = input
+  const steps: { atMs: number; x: Indexed | null }[] = all.map((x) => {
+    // A copy or a correction typed later does not move when the weigh-in first reached the record.
+    const typed = [x, ...x.replaced].map((y) => Date.parse(y.r.createdAt ?? y.r.occurredAt)).filter(Number.isFinite)
+    return { x, atMs: Math.min(nowMs, Math.max(x.ms, typed.length > 0 ? Math.min(...typed) : x.ms)) }
+  })
+  const grownAt = grownAtMs(input.dateOfBirth)
+  if (grownAt !== null && grownAt < nowMs) steps.push({ atMs: grownAt, x: null })
+  if ((input.standDowns ?? []).length + (input.plans ?? []).length > 0) {
+    for (const x of all) {
+      const gone = x.ms + WEIGHT_RULES.windowDays * MS_PER_DAY
+      if (gone < nowMs) steps.push({ atMs: gone, x: null })
+    }
+  }
+  // Stable, so weigh-ins typed at one moment arrive in the order they were taken.
+  steps.sort((a, b) => a.atMs - b.atMs)
+  steps.push({ atMs: nowMs, x: null })
+
+  const record: Indexed[] = []
+  const after = (ms: number): Indexed[] => {
+    let k = record.length
+    while (k > 0 && record[k - 1].ms > ms) k--
+    return record.slice(k)
+  }
+  let open: Finding[] = []
+  let regainMs = -Infinity
+  // A regain typed in with the fall after it, both long ago: that fall is read from the regain.
+  let regains: { atMs: number; fromMs: number }[] = []
+
+  for (const { atMs: t, x } of steps) {
+    if (x !== null) {
+      let k = record.length
+      while (k > 0 && inOrder(record[k - 1], x) > 0) k--
+      record.splice(k, 0, x)
+    }
+    const at = { ...input, nowMs: t }
+    const juvenile = isJuvenile(input.dateOfBirth, t)
+    regains = regains.filter((r) => r.atMs === t)
+    const latest = record[record.length - 1]
+    // Typed in late, a weigh-in can be the high of a loss the record already held the low of, or
+    // the low of one a later reading only partly made up.
+    const lows: Hearing['lows'] = x !== null && x !== latest ? { sinceMs: x.ms } : 'each_scale'
+
+    const still: Finding[] = []
+    for (const f of open) {
+      const seen = after(f.fromMs)
+      if (anchorBoundary(at, seen).floor >= f.openedAtMs) continue
+      const answer = answerTo(f, record)
+      if (answer !== null) {
+        if (f.row !== null) {
+          regainMs = Math.max(regainMs, answer.ms)
+          regains.push({ atMs: t, fromMs: justBefore(answer) })
+        }
+        continue
+      }
+      let { row, highKg, low } = f
+      for (const young of f.young && !juvenile ? [false, true] : [juvenile]) {
+        const heard = hear(at, seen, { juvenile: young, regainMs, lows })
+        if (heard === null) continue
+        if (heard.row !== null && (row === null || TIER_RANK[heard.row.tier] >= TIER_RANK[row.tier])) row = heard.row
+        highKg = Math.max(highKg, heard.high.r.kg)
+        if (heard.low.ms > low.ms) low = heard.low
+      }
+      const next = { ...f, row, highKg, low }
+      if (latest.ms > low.ms && stillLow(next, latest.r.kg)) next.low = latest
+      still.push(next)
+    }
+
+    for (const fromMs of [t - WEIGHT_RULES.windowDays * MS_PER_DAY, ...regains.map((r) => r.fromMs)]) {
+      const seen = after(fromMs)
+      const heard = hear(at, seen, { juvenile, regainMs, lows })
+      if (heard === null) continue
+      const loudest = still.reduce<Raised | null>((a, f) => louder(a, f.row), null)
+      const covered = still.some((f) => f.fromMs < heard.high.ms)
+      if (covered && !(heard.row !== null && louder(loudest, heard.row) === heard.row)) continue
+      const next: Finding = {
+        fromMs: justBefore(seen[0]), openedAtMs: t, row: heard.row, highKg: heard.high.r.kg, low: heard.low, young: juvenile,
+      }
+      if (overBefore(next, record) || answerTo(next, record) !== null) continue
+      if (latest.ms > next.low.ms && stillLow(next, latest.r.kg)) next.low = latest
+      still.push(next)
+    }
+    open = still
+  }
+  return open
+}
+
 interface Told {
   story: WeightStory
   count: number
 }
 
-/**
- * The story over the window, and over each raised loss still open (CUL-3478): the loudest is told.
- * Every one is asked, because a longer read can also hide a loss: one held clinic weight takes the
- * highest place from a home weight just under it, and the pair the window alone would raise is
- * then never compared (adversarial pass 1).
- */
+/** The story over the window, or as far back as the finding it tells: the loudest one open. */
 function told(input: WeightStoryInput): Told {
   const { nowMs } = input
   const windowStart = nowMs - WEIGHT_RULES.windowDays * MS_PER_DAY
@@ -530,380 +914,88 @@ function told(input: WeightStoryInput): Told {
     // Canonical order, so the answer never depends on the order the read chose: the value and the
     // source decide only between entries nothing else tells apart.
     .sort((a, b) => compareWeighIns(a.r, b.r) || a.r.kg - b.r.kg || a.r.source.localeCompare(b.r.source))
-  // With nothing older than the window there is nothing it could have forgotten.
-  const open = input.keepRaised !== false && all.some(({ ms }) => ms <= windowStart) ? openLosses(input, countedOf(all)) : []
-  const starts = [...new Set([...open.map((o) => Math.min(o.fromMs, windowStart)), windowStart])].sort((a, b) => a - b)
-  // Widest first, and a tie stays with it: the row the owner was shown.
-  return starts
-    .map((start) => tellOver(input, all.filter(({ ms }) => ms > start), start, start < windowStart, open.length > 0))
-    .reduce((a, b) => (tellsLouder(b.story, a.story) ? b : a))
+  const decided = decidedOn(all)
+  const open = input.keepRaised === false ? heardOnce(input, decided, windowStart) : openFindings(input, decided)
+  // Oldest first, and a tie stays with it: the row the owner was shown.
+  const tell = [...open].sort((a, b) => a.fromMs - b.fromMs).reduce<Finding | null>((a, b) => {
+    if (a === null) return b
+    if (b.row === null) return a
+    return a.row === null || louder(a.row, b.row) === b.row ? b : a
+  }, null)
+
+  const start = Math.min(windowStart, tell?.fromMs ?? windowStart)
+  const windowDays = Math.max(WEIGHT_RULES.windowDays, Math.ceil((nowMs - start) / MS_PER_DAY))
+  const inRange = all.filter(({ ms }) => ms > start)
+  const notCounted = inRange.filter(({ r }) => r.source === 'estimate').map(({ r }) => r)
+  const counted = countedOf(inRange)
+  const base = storyOver(counted, notCounted, windowDays)
+  if (tell === null) return { story: base, count: counted.length }
+
+  // What is said: the last weigh-in that read low, and the highest before it the decision may use
+  // (after any stand-down or finished plan). Never a newer weight that is back near the high.
+  const range = decided.filter((x) => x.ms > start)
+  const { floor, anchors } = anchorBoundary(input, range)
+  const set = range.filter((x) => x.ms > floor)
+  let top: { x: Indexed; confirmed: boolean } | null = null
+  // The anchor is a level, never one reading.
+  for (const x of anchors) if (top === null || x.r.kg > top.x.r.kg) top = { x, confirmed: true }
+  for (const x of set) {
+    if (x.ms >= tell.low.ms) break
+    if (top === null || x.r.kg > top.x.r.kg) top = { x, confirmed: supported(x, set) }
+  }
+  if (top === null) return { story: base, count: counted.length }
+  const says = { latest: point(tell.low, supported(tell.low, range)), highBefore: point(top.x, top.confirmed) }
+  if (tell.row !== null) {
+    const state = tell.row.tier === 'firm' ? 'drop_firm' : 'drop_confirmed'
+    return { story: { ...base, state, row: { ...tell.row, says } }, count: counted.length }
+  }
+  const nearHigh = top.x.r.kg - WEIGHT_RULES.agreeBandShare * noiseBandKg(top.x.r.kg) - EPS
+  const loneLow = open.length === 1 && range[range.length - 1] === tell.low && range.slice(0, -1).every((x) => x.r.kg >= nearHigh)
+  return { story: { ...base, state: 'drop_unconfirmed', unconfirmed: { says, loneLow } }, count: counted.length }
 }
 
-function tellsLouder(b: WeightStory, a: WeightStory): boolean {
-  if (a.row !== null || b.row !== null) return beats(b.row, a.row)
-  return b.unconfirmed !== undefined && a.unconfirmed === undefined
-}
-
-/** Whether `b` is the louder row, and not merely as loud. */
-function beats(b: WeightRow | null, a: WeightRow | null): boolean {
-  return b !== null && louder(a, b) === b
-}
-
-interface Dated {
-  r: WeightReading
-  ms: number
-}
-
-/** Told apart from the estimates first: one is never the same weigh-in as a scale reading. */
-function countedOf(readings: readonly Dated[]): Indexed[] {
-  const index = (r: Indexed['r'], replaced: Indexed['r'][]): Indexed => (
-    { r, ms: Date.parse(r.occurredAt), replaced: replaced.map((y) => index(y, [])) }
-  )
-  return weighInsWithReplaced(
-    readings.map(({ r }) => r).filter((r): r is Indexed['r'] => r.source === 'clinic' || r.source === 'home_scale'),
-  ).map((w) => index(w.counts, w.replaced))
-}
-
-interface Decision {
-  boundary: Boundary
-  /** The readings after the boundary: the ones the decision may use. */
-  set: Indexed[]
-  anchorHigh: Level[]
-  juvenile: boolean
-  planPlan: WeightPlan | null
-  row: WeightRow | null
-  /** The highest weight any rule raised a row from. 0 with no row. */
-  raisedHighKg: number
+/** With the lane off nothing was said to anyone, so nothing is held: the rule over the window, now. */
+function heardOnce(input: WeightStoryInput, all: readonly Indexed[], windowStart: number): Finding[] {
+  const seen = all.filter((x) => x.ms > windowStart)
+  const juvenile = isJuvenile(input.dateOfBirth, input.nowMs)
+  const heard = hear(input, seen, { juvenile, regainMs: -Infinity, lows: 'latest' })
+  return heard === null ? [] : [
+    { fromMs: windowStart, openedAtMs: input.nowMs, row: heard.row, highKg: heard.high.r.kg, low: heard.low, young: juvenile },
+  ]
 }
 
 /**
- * Whether these readings raise a row, and which. `says` is only what the row names.
- * `heldLoss`: read for a raised loss still open, so W2 tests the highest reading from EACH kind of
- * scale. A held clinic weight, with the margin two scales need, otherwise takes the one place from
- * a home weight just under it, and that loss goes unsaid. With both, a longer read hides nothing.
+ * The sentence's "one reading" flag, on EITHER end (§5.2): a clinic reading stands alone; a home
+ * reading is supported when a neighbouring home reading agrees with it (within half the band). The
+ * DECISION never reads this flag; it reads confirmed levels.
  */
-function decide(input: WeightStoryInput, counted: readonly Indexed[], says: WeightRow['says'], heldLoss: boolean): Decision {
-  const { nowMs } = input
-  // ── The decision, over readings after the anchor floor ─────────────────────
-  const boundary = anchorBoundary(input, counted)
-  const set = counted.filter((x) => x.ms > boundary.floor)
-  // The boundary's anchor stands only as a confirmed HIGH level, before everything in `set`.
-  const anchorHigh: Level[] = boundary.anchor ? [{ kg: boundary.anchor.r.kg, reading: boundary.anchor, end: -1 }] : []
-  const juvenile = isJuvenile(input.dateOfBirth, nowMs)
-  const plan = runningPlan(input.plans ?? [], nowMs)
-  const planned = plan !== null
-  const planPlan = plan?.plan ?? null
-
-  let row: WeightRow | null = null
-  let raisedHighKg = 0
-  const raise = (r: WeightRow) => {
-    row = louder(row, r)
-    raisedHighKg = Math.max(raisedHighKg, r.high.kg)
-  }
-  if (set.length + anchorHigh.length >= 2 && set.length >= 1) {
-    // Decided on the readings that count, then again with the ones they replaced: the louder row
-    // stands, so a replaced weight can add a row and never take one away (CUL-3380).
-    for (const withReplaced of [false, true]) {
-      const { highs: setHighs, lows } = levels(set, withReplaced)
-      const highs = [...anchorHigh, ...setHighs]
-      // The confirmed low: the most recent low level (spec §5.3), the lowest one resting on it.
-      const low = lows.reduce<Level | null>(
-        (acc, l) => (acc === null || l.end > acc.end || (l.end === acc.end && l.kg <= acc.kg) ? l : acc), null)
-
-      if (low !== null) {
-        const lowPt = point(low.reading, true)
-        const mixedWith = (src: WeightSource) => src !== low.reading.r.source
-        const make = (high: WeightPoint, basis: WeightRowBasis, tier: 'soft' | 'firm', mixed: boolean): WeightRow => ({
-          says,
-          tier,
-          basis,
-          high,
-          low: lowPt,
-          mixedInstruments: mixed,
-          planned,
-          juvenile,
-        })
-
-        // (a) PMD-9: the highest confirmed high level before the confirmed low.
-        const before = highs.filter((h) => h.end < low.end)
-        for (const h of before) {
-          const mixed = mixedWith(h.reading.r.source)
-          const t = tierFor(h.kg - low.kg, lines(h.kg, mixed, juvenile, planPlan))
-          if (t) raise(make(point(h.reading, true), 'confirmed_levels', t, mixed))
-        }
-
-        // (c) W1's louder fix: a confirmed level ≥ 10% below a single earlier home reading raises
-        // the SOFT row, and says the high was one reading. Not while a plan runs (its soft line is off).
-        if (!planned) {
-          const atALevel = new Set(highs.map((h) => h.reading))
-          for (let k = 0; k < set.length; k++) {
-            const x = set[k]
-            if (x.r.source !== 'home_scale' || k >= low.end || x === low.reading) continue
-            if (x.r.kg <= low.kg) continue
-            const mixed = mixedWith(x.r.source)
-            const need = WEIGHT_RULES.singleHighSoftFrac * x.r.kg + (mixed ? noiseBandKg(x.r.kg) : 0)
-            if (x.r.kg - low.kg + EPS >= need) {
-              raise(make(point(x, atALevel.has(x)), 'single_high', 'soft', mixed))
-            }
-          }
-        }
-      }
-
-      // (b) W2: a difference ≥ 0.6 kg between the highest reading before the latest and the latest
-      // confirms both ends; the lines still apply.
-      const sLast = set[set.length - 1]
-      const highest = (within: readonly Indexed[]): Indexed[] =>
-        within.length === 0 ? [] : [within.reduce((top, x) => (x.r.kg > top.r.kg ? x : top))]
-      const earlier = set.slice(0, -1)
-      const sHighs = heldLoss
-        ? (['clinic', 'home_scale'] as const).flatMap((source) => highest(earlier.filter((x) => x.r.source === source)))
-        : highest(earlier)
-      for (const sHigh of sHighs) {
-        if (sHigh.r.kg - sLast.r.kg + EPS < WEIGHT_RULES.noiseScaledConfirmKg) continue
-        const mixed = sHigh.r.source !== sLast.r.source
-        const t = tierFor(sHigh.r.kg - sLast.r.kg, lines(sHigh.r.kg, mixed, juvenile, planPlan))
-        if (t) {
-          raise({
-            says,
-            tier: t,
-            basis: 'noise_scaled',
-            high: point(sHigh, true),
-            low: point(sLast, true),
-            mixedInstruments: mixed,
-            planned,
-            juvenile,
-          })
-        }
-      }
-
-      // (d) W6: during a plan, losing faster than 2% a week between confirmed levels ≥ 7 days apart.
-      // The cumulative line is (a) and (b) above, through `lines`: the plan's start level is the
-      // highest confirmed level after the floor, and the firm line is its target (else 10%).
-      if (planned && low !== null) {
-        for (const h of highs.filter((h) => h.end < low.end)) {
-          const days = (low.reading.ms - h.reading.ms) / MS_PER_DAY
-          if (days < WEIGHT_RULES.plannedRateMinDays || h.kg <= low.kg) continue
-          const ratePerWeek = (h.kg - low.kg) / h.kg / (days / 7)
-          if (ratePerWeek > WEIGHT_RULES.plannedRatePerWeek + EPS) {
-            raise({
-              says,
-              tier: 'firm',
-              basis: 'planned_rate',
-              high: point(h.reading, true),
-              low: point(low.reading, true),
-              mixedInstruments: h.reading.r.source !== low.reading.r.source,
-              planned,
-              juvenile,
-            })
-          }
-        }
-      }
-    }
-  }
-  return { boundary, set, anchorHigh, juvenile, planPlan, row, raisedHighKg }
+function supported(x: Indexed, within: readonly Indexed[]): boolean {
+  if (x.r.source === 'clinic') return true
+  const k = within.indexOf(x)
+  const agrees = (y: Indexed | undefined) =>
+    y !== undefined &&
+    y.r.source === 'home_scale' &&
+    Math.abs(x.ms - y.ms) <= WEIGHT_RULES.agreeMaxDays * MS_PER_DAY &&
+    Math.abs(x.r.kg - y.r.kg) <= WEIGHT_RULES.agreeBandShare * noiseBandKg(Math.max(x.r.kg, y.r.kg)) + EPS
+  return agrees(within[k - 1]) || agrees(within[k + 1]) || x.replaced.some((y) => !savedTwice(x.r, y.r) && agrees(y))
 }
 
-/** A loss the app raised and nothing has ended (CUL-3478). */
-interface OpenLoss {
-  /** Just before the oldest reading the story read when it raised the loss: it keeps them all, so
-   *  the row says what it said the day before they turned a year old. */
-  fromMs: number
-  raisedAtMs: number
-  /** The last weigh-in the record held while this loss was still raised. Only a weight after it can
-   *  regain the loss: never the day of the low the row names, which can be the earlier of two. */
-  lowMs: number
-  /** The highest weight a row of this loss was raised from. */
-  highKg: number
-}
-
-/** Just before a weigh-in, the entries it replaced included: they can be what confirms it. */
-const justBefore = (x: Indexed): number => Math.min(x.ms, ...x.replaced.map((y) => y.ms)) - 1
-
-/**
- * The raised losses still open at `nowMs` (PM, 2026-12-29, CUL-3478: a loss the app raised keeps
- * its high until a weigh-in regains it or the owner stands it down, a year old or not).
- *
- * Nothing stores what was raised. It is worked out: the rule is run again at each moment its answer
- * could change, on what was in the record then. Those are when a weigh-in was TYPED IN, when one
- * leaves the window, which can raise a loss it was hiding, and when the adult lines take over,
- * which count a fall of exactly 5% that the young ones do not. Going by the day a weight was typed
- * in means an old weight entered today, already past the window, never opens a loss: no one was
- * warned about it. (Dated inside a loss already open, it is read with the rest of that loss.)
- *
- * Where the record cannot say, this errs loud: it also counts a loss from before the lane was on
- * for the account, and one that only the record as corrected since would have raised.
- *
- * A loss ends when:
- *   • a confirmed level after its low is back at its high. Never one home reading: a kitchen
- *     scale's one high number must not take a warning's high away;
- *   • a stand-down, or a plan's start or end, comes after it was raised (`anchorBoundary`).
- * A regain and a second fall is a new loss, measured from the regained weight, however old that is.
- *
- * A loss already open reads everything since, so it holds the later ones too (`decide`, `heldLoss`).
- * A new one opens only when the window raises a louder row, or raises it from a weight older than
- * any open loss reads: one typed in late. So a record rarely has more than two.
- */
-function openLosses(input: WeightStoryInput, all: readonly Indexed[]): OpenLoss[] {
-  const { nowMs } = input
-  const windowMs = WEIGHT_RULES.windowDays * MS_PER_DAY
-  const known = all.map((x) => {
-    // A copy or a correction typed later does not move when the weigh-in first reached the record.
-    const typed = [x, ...x.replaced].map((y) => Date.parse(y.r.createdAt ?? y.r.occurredAt)).filter(Number.isFinite)
-    return { x, atMs: Math.min(nowMs, Math.max(x.ms, typed.length > 0 ? Math.min(...typed) : x.ms)) }
-  })
-  const moments = new Set([nowMs])
-  const grownAt = grownAtMs(input.dateOfBirth)
-  if (grownAt !== null && grownAt < nowMs) moments.add(grownAt)
-  for (const { x, atMs } of known) {
-    moments.add(atMs)
-    if (x.ms + windowMs < nowMs) moments.add(x.ms + windowMs)
-  }
-
-  let open: OpenLoss[] = []
-  for (const t of [...moments].sort((a, b) => a - b)) {
-    const at = { ...input, nowMs: t }
-    const plainStart = t - windowMs
-    const record = known.filter((k) => k.atMs <= t).map((k) => k.x)
-    const after = (ms: number) => record.filter((x) => x.ms > ms)
-    const raisedOver = (seen: readonly Indexed[], heldLoss: boolean): { row: WeightRow; highKg: number } | null => {
-      if (seen.length < 2) return null
-      const last = point(seen[seen.length - 1], false)
-      const { row, raisedHighKg } = decide(at, seen, { latest: last, highBefore: last }, heldLoss)
-      return row === null ? null : { row, highKg: raisedHighKg }
-    }
-    const opened = (seen: readonly Indexed[], r: { row: WeightRow; highKg: number }): OpenLoss => (
-      { fromMs: justBefore(seen[0]), raisedAtMs: t, lowMs: seen[seen.length - 1].ms, highKg: r.highKg }
-    )
-
-    let loudest: WeightRow | null = null
-    const still: OpenLoss[] = []
-    const hold = (o: OpenLoss, row: WeightRow | null) => {
-      if (!still.some((s) => s.fromMs === o.fromMs)) still.push(o)
-      loudest = row === null ? loudest : louder(loudest, row)
-    }
-    for (const o of open) {
-      // Over its own readings alone: an older one typed in since is the window's to raise, below.
-      const seen = after(o.fromMs)
-      if (anchorBoundary(at, seen).floor >= o.raisedAtMs) continue
-      const since = seen.filter((x) => x.ms > o.lowMs)
-      const regained = levels(since, false).highs.find((h) => h.kg + EPS >= o.highKg)
-      if (regained) {
-        const again = after(justBefore(since[Math.max(0, regained.end - 1)]))
-        const r = raisedOver(again, true)
-        if (r !== null) hold(opened(again, r), r.row)
-        continue
-      }
-      const r = raisedOver(seen, true)
-      // The low moves down with the loss: a weight from before it, typed in late, regains nothing.
-      hold(r === null ? o : { ...o, lowMs: Math.max(o.lowMs, seen[seen.length - 1].ms), highKg: Math.max(o.highKg, r.highKg) }, r?.row ?? null)
-    }
-    const plain = after(plainStart)
-    const r = raisedOver(plain, false)
-    if (r !== null) {
-      const highMs = Date.parse(r.row.high.occurredAt)
-      if (beats(r.row, loudest) || !still.some((o) => o.fromMs < highMs)) hold(opened(plain, r), r.row)
-    }
-    open = still
-  }
-  return open
-}
-
-/** The story over `inWindow` alone, the readings after `start`. `heldLoss`: it is an open loss's
- *  own read. `anyOpen`: some raised loss is open, here or not. */
-function tellOver(input: WeightStoryInput, inWindow: readonly Dated[], start: number, heldLoss: boolean, anyOpen: boolean): Told {
-  const windowDays = Math.max(WEIGHT_RULES.windowDays, Math.ceil((input.nowMs - start) / MS_PER_DAY))
-  const notCounted = inWindow.filter(({ r }) => r.source === 'estimate').map(({ r }) => r)
-  const counted = countedOf(inWindow)
-  return { story: storyOver(input, counted, notCounted, windowDays, heldLoss, anyOpen), count: counted.length }
-}
-
-function storyOver(
-  input: WeightStoryInput,
-  counted: readonly Indexed[],
-  notCounted: WeightReading[],
-  windowDays: number,
-  heldLoss: boolean,
-  anyOpen: boolean,
-): WeightStory {
+/** The descriptive story: what the readings are, before anything the app has said about a loss. */
+function storyOver(counted: readonly Indexed[], notCounted: WeightReading[], windowDays: number): WeightStory {
   if (counted.length === 0) return { state: 'none', latest: null, highBefore: null, row: null, notCounted, windowDays }
 
-  // The sentence's "one reading" flag, on EITHER end (§5.2): a clinic reading stands alone; a
-  // home reading is supported when a neighbouring home reading agrees with it (within half the
-  // band). The DECISION never reads this flag; it reads confirmed levels.
-  const supported = (x: Indexed, within: readonly Indexed[]): boolean => {
-    if (x.r.source === 'clinic') return true
-    const k = within.indexOf(x)
-    const agrees = (y: Indexed | undefined) =>
-      y !== undefined &&
-      y.r.source === 'home_scale' &&
-      Math.abs(x.ms - y.ms) <= WEIGHT_RULES.agreeMaxDays * MS_PER_DAY &&
-      Math.abs(x.r.kg - y.r.kg) <= WEIGHT_RULES.agreeBandShare * noiseBandKg(Math.max(x.r.kg, y.r.kg)) + EPS
-    return agrees(within[k - 1]) || agrees(within[k + 1]) || x.replaced.some((y) => !savedTwice(x.r, y.r) && agrees(y))
-  }
-  const confirmedHigh = (x: Indexed) => supported(x, counted)
-  const confirmedLow = (x: Indexed) => supported(x, counted)
-
   const last = counted[counted.length - 1]
-  if (counted.length === 1) {
-    return { state: 'one_reading', latest: point(last, confirmedLow(last)), highBefore: null, row: null, notCounted, windowDays }
-  }
+  const latest = point(last, supported(last, counted))
+  if (counted.length === 1) return { state: 'one_reading', latest, highBefore: null, row: null, notCounted, windowDays }
 
   // The sentence: the latest, and the HIGHEST reading before it (never the earliest, attack 10b;
   // never the latest itself, attack 2). The earlier reading wins a tie of values.
   let hb = counted[0]
   for (let k = 1; k < counted.length - 1; k++) if (counted[k].r.kg > hb.r.kg) hb = counted[k]
-  const latest = point(last, confirmedLow(last))
-  const highBefore = point(hb, confirmedHigh(hb))
+  const highBefore = point(hb, supported(hb, counted))
 
-  const decided = decide(input, counted, { latest, highBefore }, heldLoss)
-  const { boundary, set, anchorHigh, juvenile, planPlan } = decided
-
-  // A row names the readings the decision may use: the latest, and the highest after the floor.
-  let shb: Indexed | null = boundary.anchor
-  let shbSupported = true // the anchor is a level, never one reading
-  for (let k = 0; k < set.length - 1; k++) {
-    if (shb === null || set[k].r.kg > shb.r.kg) {
-      shb = set[k]
-      shbSupported = supported(set[k], set)
-    }
-  }
-
-  if (decided.row !== null) {
-    const row = shb === null ? decided.row : { ...decided.row, says: { latest, highBefore: point(shb, shbSupported) } }
-    return { state: row.tier === 'firm' ? 'drop_firm' : 'drop_confirmed', latest, highBefore, row, notCounted, windowDays }
-  }
-
-  // ── No row: the descriptive states ─────────────────────────────────────────
   const diff = highBefore.kg - latest.kg
   if (diff <= EPS) return { state: 'level_or_up', latest, highBefore, row: null, notCounted, windowDays }
-
-  // A confirmed level, then one reading below it past the line (CUL-1390 W5's plain row).
-  if (set.length + anchorHigh.length >= 2 && set[set.length - 1] === last) {
-    const { lows } = levels(set, false)
-    const highs = [...anchorHigh, ...levels(set, true).highs]
-    const lastK = set.length - 1
-    if (!lows.some((l) => l.reading === last)) {
-      for (const h of highs.filter((h) => h.end < lastK)) {
-        const l = lines(h.kg, h.reading.r.source !== last.r.source, juvenile, planPlan)
-        if (clearsSoft(h.kg - last.r.kg, l)) {
-          const high = shb ?? h.reading
-          const nearHigh = high.r.kg - WEIGHT_RULES.agreeBandShare * noiseBandKg(high.r.kg) - EPS
-          return {
-            state: 'drop_unconfirmed',
-            latest,
-            highBefore,
-            row: null,
-            unconfirmed: {
-              says: { latest, highBefore: point(high, shbSupported) },
-              loneLow: !anyOpen && counted.slice(0, -1).every((x) => x.r.kg >= nearHigh),
-            },
-            notCounted,
-            windowDays,
-          }
-        }
-      }
-    }
-  }
 
   // The caveat: inside the band, AND one end is a single reading, AND not clinic-to-clinic (§5.4).
   const inBand = diff <= noiseBandKg(highBefore.kg) + EPS

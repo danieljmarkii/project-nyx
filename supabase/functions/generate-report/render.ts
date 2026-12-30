@@ -3379,7 +3379,7 @@ export function safetyFlagRow(
         `<b>Weighed ${reading(f.latest)}, down from ${reading(f.highBefore)} &mdash; ${weightLossPctText(
           f.latest.kg,
           f.highBefore.kg,
-        )}${plan}.</b>${v1FirstSheet ? weightFlagRecency(f, snap) : ''} The latest reading against the highest before it in the last ${num(
+        )}${plan}.</b>${v1FirstSheet ? weightFlagRecency(f, snap) : ''}${weightSinceBit(f, snap)} ${weightSinceFlag(f, snap) ? `The ${fmtDayYear(f.latest.day)}` : 'The latest'} reading against the highest before it in the last ${num(
           f.windowDays,
         )} days, not a diagnosis; body condition was not assessed.${scales}${after} ${told}${v1FirstSheet && (f.asOf === 'now' || !todayRow) ? weightFlagIntakeBit(snap) : ''}`,
       )
@@ -3983,6 +3983,21 @@ export function weightRecencyBit(
  * A vet reads "the owner was told" as a warning the owner had and acted on, or declined to.
  */
 export const HOME_DRAWS_WEIGHT_ROW = false
+
+/**
+ * CUL-3547: a warned loss stays until the weight is regained, so today's flag can name a weigh-in a
+ * newer, higher one has followed. That one, or null: the flag never calls the low reading the latest
+ * beside it. A past window's own flag keeps the words it had.
+ */
+function weightSinceFlag(f: Extract<SafetyFlag, { kind: 'weight_loss' }>, snap: ReportSnapshot): { kg: number; date: string } | null {
+  const w = snap.weight.latest
+  return f.asOf === 'now' && w && w.date > f.latest.day ? w : null
+}
+
+function weightSinceBit(f: Extract<SafetyFlag, { kind: 'weight_loss' }>, snap: ReportSnapshot): string {
+  const w = weightSinceFlag(f, snap)
+  return w ? ` <b>Weighed ${weightReadingText(w.kg)} since, on ${fmtDayYear(w.date)}</b>: the loss is not confirmed as regained.` : ''
+}
 
 function weightFlagRecency(f: Extract<SafetyFlag, { kind: 'weight_loss' }>, snap: ReportSnapshot): string {
   const generated = localDayKeyOf(snap.generatedAt, snap.timezone)
@@ -6852,7 +6867,9 @@ function weightFlagNote(snap: ReportSnapshot): string {
   const t = snap.weight.trend
   const plotted = t !== null && t.earliestDate !== null && t.latestDate !== null &&
     f.highBefore.day >= t.earliestDate && f.highBefore.day <= t.latestDate
-  return ` <b>See the Weight flag above:</b> it compares the latest reading with the highest in the last ${num(
+  return ` <b>See the Weight flag above:</b> it compares ${
+    weightSinceFlag(f, snap) ? `the reading on ${fmtDayYear(f.latest.day)}` : 'the latest reading'
+  } with the highest in the last ${num(
     f.windowDays,
   )} days (${weightReadingText(f.highBefore.kg)} on ${fmtDayYear(f.highBefore.day)})${plotted ? '.' : ', which this block does not plot.'}`
 }
@@ -7970,7 +7987,11 @@ function weightTile(snap: ReportSnapshot): string {
     return tile(
       signedKgText(d),
       `<small>&nbsp;kg</small>`,
-      `Weight since ${fmtDayYear(flag.highBefore.day)} (${lb > 0 ? '+' : ''}${num(lb.toFixed(1))}&nbsp;lb)<br/><b>see the Weight flag</b>`,
+      `Weight ${
+        weightSinceFlag(flag, snap)
+          ? `from ${fmtDayYear(flag.highBefore.day)} to ${fmtDayYear(flag.latest.day)}`
+          : `since ${fmtDayYear(flag.highBefore.day)}`
+      } (${lb > 0 ? '+' : ''}${num(lb.toFixed(1))}&nbsp;lb)<br/><b>see the Weight flag</b>`,
     )
   }
   if (snap.weight.isEmpty) {

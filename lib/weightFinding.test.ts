@@ -50,7 +50,7 @@ it('one latest reading asks for another weigh-in, beside the vet ask and never i
 
 it('two places are each named with their day', () => {
   expect(weightDetail({ ...NYX, latest: { kg: 3.69, source: 'clinic', confirmed: true }, highBefore: { kg: 4.4, source: 'home_scale', confirmed: true }, highBeforeEnteredDay: undefined }))
-    .toBe('The latest at the vet, the earlier one on a home scale');
+    .toBe('The later one at the vet, the earlier one on a home scale');
 });
 
 describe('a finding with a part missing still warns (acceptance 6)', () => {

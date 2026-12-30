@@ -6157,7 +6157,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // BOTH WHEN THEY DIFFER (adversarial pass 2). A partial recovery after the window can make
   // today's card SOFTER than the window's (firm 5.00 → 4.30 kg at the window's end, soft 5.00 →
   // 4.50 today), and letting today's win softened the band's ask. So on a past window each run
-  // that fires is carried, firmest first (today's leads a tie); one that names the same two
+  // that fires is carried, firmest first, then the larger loss (a held tier can tie them, CUL-3547),
+  // then today's; one that names the same two
   // readings as today's is the same card and is carried once.
   const weightFindings: Array<{ f: WeightLossFinding; asOf: 'now' | 'window_end' }> = []
   if (scope.detectionNowIso === input.now) {
@@ -6171,9 +6172,10 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
     for (const f of detection.weightLoss) {
       if (!live.some((l) => same(l, f))) weightFindings.push({ f, asOf: 'window_end' })
     }
-    const rank = (x: { f: WeightLossFinding; asOf: 'now' | 'window_end' }): number =>
-      (x.f.tier === 'firm' ? 0 : 2) + (x.asOf === 'now' ? 0 : 1)
-    weightFindings.sort((a, b) => rank(a) - rank(b))
+    const tier = (x: { f: WeightLossFinding }): number => (x.f.tier === 'firm' ? 0 : 1)
+    const lost = (x: { f: WeightLossFinding }): number => 1 - x.f.latest.kg / x.f.highBefore.kg
+    // Stable, and today's were pushed first.
+    weightFindings.sort((a, b) => tier(a) - tier(b) || lost(b) - lost(a))
   }
   // A weigh-in pull that did not load in full can lose the year's high, and the lane then reads
   // quieter (adversarial pass 2: never louder, often quieter). Home carries its earlier card over

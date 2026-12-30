@@ -52,7 +52,8 @@ export function weightHeadline(finding: WeightLossFinding | WeightRecheckFinding
  * Where each reading was taken, which one is a single reading, when one was typed in long after
  * its date, and, while no other reading backs the latest, the request for another weigh-in. That
  * request sits beside the vet ask and never makes it wait: it says nothing about checking first. The
- * readings are "the latest" and "the earlier one": the headline already printed their days.
+ * readings are "the later one" and "the earlier one": the headline already printed their days. Never
+ * "the latest": a warning stays until the weight is regained, so a newer weigh-in can exist (CUL-3547).
  */
 export function weightDetail(finding: WeightLossFinding): string | null {
   const latestSource = sourceOf(finding.latest);
@@ -63,7 +64,7 @@ export function weightDetail(finding: WeightLossFinding): string | null {
     out.push(`Both ${latestSource}`);
   } else {
     const each = [
-      latestSource === null ? null : `the latest ${latestSource}`,
+      latestSource === null ? null : `the later one ${latestSource}`,
       highSource === null ? null : `the earlier one ${highSource}`,
     ].filter((s): s is string => s !== null);
     if (each.length > 0) out.push(capitalize(each.join(', ')));
@@ -76,7 +77,7 @@ export function weightDetail(finding: WeightLossFinding): string | null {
   if (highNotes.length > 0) out.push(`The earlier one was ${highNotes.join(', ')}`);
 
   const latestEntered = enteredWords(finding.latestEnteredDay);
-  if (latestEntered !== null) out.push(`The latest was ${latestEntered}`);
+  if (latestEntered !== null) out.push(`The later one was ${latestEntered}`);
   // Never "one reading so far": the flag also reads false over a steady fall, where every weigh-in
   // is lower than the last, and there the count would be untrue and would play the loss down.
   if (finding.latest?.confirmed === false) out.push('Weigh again this week');
