@@ -4,10 +4,12 @@
 // (`save_ai_signal`, migrations 138 and 139), so the phone shows one row whole. Until it knows which,
 // and beside a row that could not be read in full, the other's warnings are put next to its own, and no
 // warning is ever worded from two builds.
+import { careContextLinesOf } from './careContext';
+import { bookedVisitOf, careStateBody, careStateValueOf, careStateViewOf } from './careState';
 import { findingIdentity } from './findingIdentity';
 import type { CachedFinding, IncidentRedFlagFinding, SignalCacheRow, SignalFinding } from './signal';
 import { raises, readEntries } from './signalEntry';
-import { incidentAskLevel, safetyAskLevel, safetyLeadOrder, warningUrgency } from './signalCopy';
+import { floorRefusedLast, incidentAskLevel, safetyAskLevel, safetyLeadOrder, WARNING_URGENCY, warningUrgency } from './signalCopy';
 import { UNKNOWN_KIND } from './warningClock';
 
 const FRACTION = /\.(\d+)/;
@@ -37,6 +39,11 @@ export const startsAhead = (iso: string | null, nowMs = Date.now()): boolean => 
  *  photo has one urgency, so "call your vet now" and "call today" differ only by the second. */
 const askOf = (f: SignalFinding, nowMs: number): number =>
   10 * warningUrgency(f, nowMs) - (f.type === 'incident_red_flag' ? incidentAskLevel(f) : safetyAskLevel(f, nowMs));
+
+/** What the 24 hours without a good meal run from, on a card that does not ask for a call yet and will
+ *  when they are up (`intakeMeetsCatFloor`). `Infinity` on every other card. */
+const callsAfter = (f: SignalFinding, nowMs: number): number =>
+  f.type === 'intake_decline' && f.species !== 'dog' && warningUrgency(f, nowMs) !== WARNING_URGENCY.call ? at(f.lastGoodMealIso, Infinity) : Infinity;
 
 const UNREAD = 900;
 const CALM = 990;
@@ -78,39 +85,100 @@ function saysAllOf(a: IncidentRedFlagFinding, b: IncidentRedFlagFinding): boolea
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+/** The month a card says its sign began ("since March"), in UTC as the sentence names it, or `unsaid`. */
+const monthOf = (iso: unknown, unsaid: number): number => {
+  const d = new Date(at(iso, NaN));
+  return Number.isNaN(d.getTime()) ? unsaid : d.getUTCFullYear() * 12 + d.getUTCMonth();
+};
+
+/** 1 when the sign came back after the owner said the vet knew ("Back because ..."). */
+const cameBack = (f: SignalFinding): number => (careStateValueOf(f) === 'raised_again' ? 1 : 0);
+
+/** When a card began to ask what it asks, a re-raise included: a call to the vet logged before that is
+ *  not one about it (`lib/vetContactLine.ts`). With no stamp none is, so that is the latest of all. */
+const askedFrom = (f: SignalFinding): number => {
+  const { askSinceIso, careState } = f as { askSinceIso?: unknown; careState?: { raisedAgainAt?: unknown } | null };
+  return Math.max(at(askSinceIso, Infinity), cameBack(f) ? at(careState?.raisedAgainAt, -Infinity) : -Infinity);
+};
+
+/** A count from a partly read record is said as "at least", which is more than the same count said flat
+ *  and less than one more. */
+const partlyRead = (f: SignalFinding): boolean => (f as { countIsFloor?: unknown }).countIsFloor === true;
+const counted = (n: unknown, f: SignalFinding): number => num(n) + (partlyRead(f) ? 0.5 : 0);
+
 /** What a card says that can make its warning worse, higher for worse. Not a ranking: two cards are
- *  compared field by field (`saysMore`), so none of these outweighs another. */
+ *  compared field by field (`saysMore`), so none of these outweighs another. A detail left out here can
+ *  be hidden behind a card that is worse in the rest, so every field a sentence says is read here or
+ *  named, with why not, in `lib/signalKeptDetails.test.ts` (CUL-3594). */
 function worse(f: SignalFinding): number[] {
+  // An intake card's first `INTAKE_COUNTS` are how much was refused and for how long (`worseMeals`).
   switch (f.type) {
     case 'intake_decline': {
       const [r, v] = [f.sustainedRefusal, f.refusedThenVomited];
-      return [f.allRefused === true ? 1 : 0, num(r?.refused) / Math.max(1, num(r?.meals)), num(r?.refused), num(r?.refusedRun), num(r?.picked),
-        num(v?.episodeCount), num(v?.dayCount), num(f.daysBelowBaseline)];
+      return [f.allRefused === true ? 1 : 0, num(r?.refused) / Math.max(1, num(r?.meals)), num(r?.refused),
+        r ? num(floorRefusedLast(r)) : 0, num(r?.picked), num(v?.episodeCount), num(v?.dayCount), num(f.daysBelowBaseline),
+        num(r?.days), num(r?.windowHours), -at(v?.firstLocalDay, Infinity), askedFrom(f)];
     }
     case 'symptom_burden':
-      return [num(f.count), num(f.days), num(f.runDays)];
+      return [counted(f.count, f), num(f.days), num(f.runDays), f.persistenceArm === true ? 1 : 0, -num(f.daysSinceRunEnd), askedFrom(f)];
     case 'symptom_chronicity':
-      return [num(f.episodeCount), num(f.episodeWeeks ?? f.activeWeeks), f.coughVomitAdjacent ? 1 : 0, -num(f.daysSinceLastEpisode)];
+      // Over a partly read record the sentence drops when it began and the halves; the other says more.
+      return [counted(f.episodeCount, f), partlyRead(f) ? 0 : 1, num(f.episodeWeeks ?? f.activeWeeks), f.coughVomitAdjacent ? 1 : 0, -num(f.daysSinceLastEpisode),
+        -monthOf(f.firstOnsetIso, Infinity), num(f.compare?.recentCount), cameBack(f), askedFrom(f)];
     case 'symptom_worsening':
-      return [num(f.currentCount), num(f.currentDays), -num(f.priorCount), -num(f.priorDays)];
+      // And here the week before.
+      return [counted(f.currentCount, f), partlyRead(f) ? 0 : 1, num(f.currentDays), -num(f.priorCount), -num(f.priorDays), cameBack(f), askedFrom(f)];
     case 'weight_loss': {
       const [now, before] = [num(f.latest?.kg), num(f.highBefore?.kg)];
-      return [now > 0 && before > 0 ? 1 - now / before : 0];
+      return [now > 0 && before > 0 ? 1 - now / before : 0, now > 0 ? -now : -Infinity];
     }
     case 'trial_response':
-      return [num(f.pooledTrialCount), -num(f.pooledBaselineCount)];
+      // The refused meals as their line says them: a part of the long row, never more than it.
+      return [counted(f.pooledTrialCount, f), -num(f.pooledBaselineCount), Math.min(num(f.longAfterRefusal?.trial), num(f.long?.trial)),
+        Math.min(num(f.longAfterRefusal?.baseline), num(f.long?.baseline)), num(f.rapid?.trial), num(f.mid?.trial), num(f.long?.trial)];
     default:
       return [-num((f as { latestGapHours?: unknown }).latestGapHours)];
   }
 }
 
-/** 1 when `a` is at least as bad as `b` in everything it says and worse in something, -1 the other way
- *  round, and 0 when they say the same or each is worse in its own way. It holds between two cards: along
- *  a chain of builds landing out of order a milder one can stand until the server answers. */
-function saysMore(a: SignalFinding, b: SignalFinding): number {
-  const [x, y] = [worse(a), worse(b)];
+const INTAKE_COUNTS = 8;
+
+/** 1 when `x` is nowhere lower than `y` and somewhere higher, -1 the other way round, else 0. */
+function higher(x: readonly number[], y: readonly number[]): number {
   const [more, less] = [x.some((v, i) => v > y[i]), x.some((v, i) => v < y[i])];
   return more === less ? 0 : more ? 1 : -1;
+}
+
+/** `higher` over two intake cards' meals alone. */
+const worseMeals = (a: SignalFinding, b: SignalFinding): number => higher(worse(a).slice(0, INTAKE_COUNTS), worse(b).slice(0, INTAKE_COUNTS));
+
+/** What a card says that is neither better nor worse than another's, only different: why it came back,
+ *  what a row the vet knows about counts, what it was counted beside, which food, which visit, what a weigh-in asks or admits. */
+function words(f: SignalFinding): unknown[] {
+  const care = careStateViewOf(f);
+  const visit = bookedVisitOf(f);
+  const said: unknown[] = [care?.backLine, ...careContextLinesOf(f), visit && `${visit.on} ${visit.passed}`];
+  // The row of a concern the vet knows about is this sentence, count or date included, and little else.
+  if (care?.state === 'with_vet' || care?.state === 'recheck_booked') said.push(careStateBody(care));
+  if (f.type === 'intake_decline') said.push(f.refusedFoodLabel);
+  if (f.type === 'weight_loss') {
+    said.push(f.latest?.confirmed === false && 'weigh again', f.planned === true && 'past the plan', f.latestEnteredDay, f.highBeforeEnteredDay && `earlier ${f.highBeforeEnteredDay}`);
+  }
+  const gaps = (f as { recentGapsHours?: unknown }).recentGapsHours;
+  if (Array.isArray(gaps)) said.push(gaps.join());
+  return said.filter(Boolean);
+}
+
+/** 1 when `a` is at least as bad as `b` in everything it says and worse in something, -1 the other way
+ *  round, and 0 when they say the same or each is worse in its own way. A card that says something the
+ *  other does not (`words`) is never the one hidden here, and is no worse for it. It holds between two
+ *  cards: along a chain of builds landing out of order a milder one can stand until the server answers. */
+function saysMore(a: SignalFinding, b: SignalFinding): number {
+  // A visit booked no longer is worse than one booked: the card must not go on naming it.
+  const [x, y] = [a, b].map((f) => [...worse(f), bookedVisitOf(f) ? 0 : 1]);
+  const more = higher(x, y);
+  const [stays, goes] = more > 0 ? [words(a), words(b)] : [words(b), words(a)];
+  return goes.some((w) => !stays.includes(w)) ? 0 : more;
 }
 
 /** Warnings first, the most urgent ask leading, in the engine's order inside each. */
@@ -125,10 +193,12 @@ function place({ finding }: CachedFinding, nowMs: number): number {
  *
  * A warning both hold is the newer one: `row`'s own when `rowIsLater`, else the one whose build started
  * later. With no order between them (`rowIsLater` false, or a start ahead of the clock), it is the one
- * that asks for more, then the one that says more in every way (`saysMore`), then the one that started
- * later. Being ahead decides nothing by itself: to a phone whose clock runs slow every fresh build is. A photo's card is about its own photo, and in a damaged row
- * may have lost what it saw, so there both are drawn unless one says all of the other
- * (`sharedFoldIdentities`). `row` itself when nothing is added.
+ * that asks for more. Then, for two cards of a cat not eating whose calls will come at different hours,
+ * the later build's, unless the earlier one's call comes sooner and it is the worse about the meals. Then
+ * the one that says more in every way (`saysMore`), then the one that started later. Being
+ * ahead decides nothing by itself: to a phone whose clock runs slow every fresh build is. A photo's card
+ * is about its own photo, and in a damaged row may have lost what it saw, so there both are drawn unless
+ * one says all of the other (`sharedFoldIdentities`). `row` itself when nothing is added.
  */
 export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, rowIsLater = true, nowMs = Date.now()): SignalCacheRow {
   const built = (c: CachedFinding) => (c.builtAt === undefined ? row.generatedAt : c.builtAt);
@@ -143,6 +213,15 @@ export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, r
       if (order !== 0 && !startsAhead(built(a), nowMs) && !startsAhead(built(b), nowMs)) return order > 0;
     }
     if (sooner !== 0) return sooner > 0;
+    const [mine, others] = [callsAfter(a.finding, nowMs), callsAfter(b.finding, nowMs)];
+    if (mine !== others) {
+      // The later build stands if its call comes sooner. The earlier one, whose call would, stands only
+      // over a card no worse about the meals: the later build may know of a good meal, or of more.
+      const later = order >= 0;
+      if (later === mine < others) return later;
+      const meals = worseMeals(a.finding, b.finding);
+      return meals !== 0 ? meals > 0 : later;
+    }
     const more = saysMore(a.finding, b.finding);
     return more !== 0 ? more > 0 : order >= 0;
   };
