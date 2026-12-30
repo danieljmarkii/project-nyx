@@ -82,12 +82,13 @@ export function trialEndPassedLine(endDayKey: string): string | null {
  * mirror). The stand-down marker is insight-class and never counts.
  *
  * `'unread'` (the read threw and nothing answered before) counts as live: an unanswered read
- * is not an empty record (C-12), and the neutral moment is the louder answer.
+ * is not an empty record (C-12), and the neutral moment is the louder answer. So does a list, or an
+ * entry in one, that could not be read (CUL-3471).
  */
 export function hasLiveWarning(cache: SignalCacheRow | null | 'unread'): boolean {
   if (cache === 'unread') return true;
   if (!cache) return false;
-  return cache.findings.some((f) => f.finding.priorityClass === 'safety');
+  return cache.findingsUnreadable === true || cache.findings.some((f) => f.finding.priorityClass === 'safety');
 }
 
 const THIS_CONTACT: Record<RemoteChannel, string> = { phone: 'this call', text: 'these texts', email: 'this email' };

@@ -76,7 +76,7 @@ import {
   quietGoneQuietHeader,
   quietTooEarlySub,
 } from '../../lib/signalCopy';
-import type { CachedFinding, SignalFinding } from '../../lib/signal';
+import { regenerateSignal, type CachedFinding, type SignalFinding } from '../../lib/signal';
 import type { DisplayState } from '../../lib/signalCopy';
 
 // B-734 (adversarial ④) — the skeleton's time-box. The window it covers is a normally-
@@ -633,13 +633,14 @@ interface SignalZoneProps {
 }
 
 export function SignalZone({
-  withholdFallingVomit = false,
+  withholdFallingVomit: notEating = false,
   signalTrial = null,
   trialNotEating = null,
 }: SignalZoneProps = {}) {
   const {
     petId,
     findings,
+    findingsUnreadable,
     petName,
     isLoading,
     eventCount,
@@ -651,6 +652,9 @@ export function SignalZone({
     generatedAt,
     answered,
   } = useSignal();
+  // What could not be read may have been the card that says the pet is not eating (CUL-3471), so
+  // the pairs a card carries inside it are withheld too, as `readEntries` withholds a falling card.
+  const withholdFallingVomit = notEating || findingsUnreadable;
   const { activePet } = usePetStore();
   const species = activePet?.id === petId ? lookSpeciesOf(activePet?.species) : null;
 
@@ -744,7 +748,11 @@ export function SignalZone({
   // had this door before its row had words, a softer ask about weight must not take "Call your vet
   // today ›" off a cat that is not eating, and a read that failed says only its resting words.
   const onlyWeight = drawn.length > 0 && drawn.every((f) => isWeightFinding(f.finding));
-  const quiet = state !== 'live' || drawn.length === 0 || onlyWeight;
+  // The saved set could not be read in full (CUL-3471): a possible warning with no words of its own.
+  // The card says so in every state but the skeleton, never the quiet line, and keeps the door.
+  const signalUnread = findingsUnreadable && !showSkeleton;
+  const keepsDoor = onlyWeight || signalUnread;
+  const quiet = state !== 'live' || drawn.length === 0 || keepsDoor;
 
   // The once-ever arrival is not for a warning (CUL-1937): a pet whose first warning is the
   // gap row has spent its moment, as a safety-led pet has (§4: no celebration over a
@@ -788,8 +796,9 @@ export function SignalZone({
     // A request to weigh again is a possible loss, not a first pattern (CUL-3463).
     drawn.some((f) => f.finding.type === 'weight_recheck') ||
     // A gap check that did not run is an unknown, and withholding is the direction a
-    // severity rule may err (CUL-1943, adversarial B1).
-    gapUnread;
+    // severity rule may err (CUL-1943, adversarial B1). Nor is a set that lost an entry a first one.
+    gapUnread ||
+    findingsUnreadable;
 
   // COUNT WHAT RENDERS (CUL-601), titled findings only: a stood-down line is not a finding
   // for this count (CUL-786), and a type the stack cannot title is not on screen (CUL-1941).
@@ -879,7 +888,7 @@ export function SignalZone({
     // A failed read is never calm, for the same reason. What is drawn meanwhile is said all the
     // same: skipped, it went unsaid, and a read that recovered took the warning off to replay its
     // arrival (adversarial, CUL-3492).
-    const calm = !gapReadFailed && !gapShown;
+    const calm = !gapReadFailed && !gapShown && !signalUnread;
     if (prev.petId !== petId) {
       prevGap.current = { petId, calm, heard: gaps.map((g) => g.sign) };
       return;
@@ -895,14 +904,14 @@ export function SignalZone({
     const heard = (says ? gaps : gaps.filter((g) => prev.heard.includes(g.sign))).map((g) => g.sign);
     prevGap.current = { petId, calm, heard };
     if (says) announceQueued(unheard.map((g) => g.text).join(' '));
-  }, [petId, gapAnswered, gapReadFailed, gaps, gapShown, gapTakesCard, showSkeleton, rowSpeech, appActive]);
+  }, [petId, gapAnswered, gapReadFailed, gaps, gapShown, gapTakesCard, showSkeleton, signalUnread, rowSpeech, appActive]);
 
   // The outgoing frame for the arrival's crossfade, captured DURING render (by the time an
   // effect could run, the state has already flipped to live). Cleared on a pet switch.
   const lastBuilding = useRef<{ petId: string | null; el: ReactNode }>({ petId: null, el: null });
   const buildingFrame =
-    state === 'building' && !showSkeleton && !gapTakesCard && !gapHeld && !gapUnread ? <QuietLine petName={petName} state="building" /> : null;
-  if (lastBuilding.current.petId !== petId || gapHeld || gapUnread) {
+    state === 'building' && !showSkeleton && !gapTakesCard && !gapHeld && !gapUnread && !signalUnread ? <QuietLine petName={petName} state="building" /> : null;
+  if (lastBuilding.current.petId !== petId || gapHeld || gapUnread || signalUnread) {
     // A held or failed gap read drops the remembered quiet line too: the arrival's
     // crossfade must never redraw a calm the zone has stopped asserting (CUL-1943, B1).
     lastBuilding.current = { petId, el: buildingFrame };
@@ -928,7 +937,20 @@ export function SignalZone({
       />
     ),
   }));
-  if (gapUnread) gapRows.push({ key: 'unread', row: <GapReadFailed petName={petName} onRetry={retryGapRead} /> });
+  if (gapUnread) gapRows.push({ key: 'unread', row: <ReadFailed line={gapReadFailedCopy(petName)} onRetry={retryGapRead} testID="signal-gap" /> });
+  // Try again rebuilds the saved set: reading the same one again would say the same. When it fails
+  // the line stays up, and there is nothing else for the owner to do about it.
+  if (signalUnread && petId) {
+    const rebuild = () => {
+      regenerateSignal(petId).then(
+        ({ error }) => {
+          if (error) console.warn('[SignalZone] rebuild failed:', error);
+        },
+        (e: unknown) => console.warn('[SignalZone] rebuild failed:', e),
+      );
+    };
+    gapRows.push({ key: 'signal-unread', row: <ReadFailed line={signalUnreadCopy(petName)} onRetry={rebuild} testID="signal-unread" /> });
+  }
 
   return (
     // Signal leads by position and words, on Home's one card surface (CUL-1525, G1 A): it
@@ -974,7 +996,7 @@ export function SignalZone({
       ) : showSkeleton ? (
         // B-734: the loading frame is a time-boxed skeleton, never a quiet line.
         <SignalLoadingSkeleton />
-      ) : gapHeld ? (
+      ) : gapHeld && !signalUnread ? (
         <SignalLoadingSkeleton />
       ) : gapRows.length > 0 ? (
         gapRows.map(({ key, row }, i) => (
@@ -993,7 +1015,7 @@ export function SignalZone({
           (CUL-1270). Quiet: the vet's call signs and the vet report (round 7, CUL-1838). */}
       {state === 'live' && drawn.length > 0 ? (
         <>
-          {onlyWeight ? (
+          {keepsDoor ? (
             <SignalZoneFoot mode="quiet" petName={petName} vetDoor={vetDoor} onReport={onReport} />
           ) : null}
           <SignalZoneFoot mode="live" petName={petName} />
@@ -1316,22 +1338,22 @@ function GapWarning({ text, enterKey, outgoing = null }: { text: string; enterKe
 
 // CUL-1943: the gap read did not answer. Said plainly, in the quiet row's anatomy on the
 // neutral rail, with a way to run it again (C-12). Never the quiet line: "No pattern right
-// now" over a check that did not run would claim a calm the record has not shown.
-function GapReadFailed({ petName, onRetry }: { petName: string; onRetry: () => void }) {
-  const header = gapReadFailedCopy(petName);
+// now" over a check that did not run would claim a calm the record has not shown. The same row says
+// that the saved set could not be read in full (CUL-3471).
+function ReadFailed({ line, onRetry, testID }: { line: string; onRetry: () => void; testID: 'signal-gap' | 'signal-unread' }) {
   return (
-    <View style={styles.quietRow} testID="signal-gap-read-failed">
+    <View style={styles.quietRow} testID={`${testID}-read-failed`}>
       <View style={[styles.quietRail, styles.quietRailNeutral]} />
       <View style={styles.quietBody}>
         <ThemedText style={styles.quietSub} accessibilityRole="text">
-          {header}
+          {line}
         </ThemedText>
         <Pressable
           onPress={onRetry}
           accessibilityRole="button"
           hitSlop={GAP_RETRY_HITSLOP}
           style={styles.gapRetry}
-          testID="signal-gap-retry"
+          testID={`${testID}-retry`}
         >
           <ThemedText style={styles.gapRetryText}>{GAP_READ_RETRY}</ThemedText>
         </Pressable>
@@ -1347,6 +1369,10 @@ const GAP_RETRY_HITSLOP = { top: 0, bottom: 0, left: 8, right: 8 } as const;
 const GAP_RETRY_MIN_HEIGHT = 44;
 function gapReadFailedCopy(petName: string): string {
   return `Couldn't check ${petName}'s vomiting pattern just now, so this isn't an all-clear.`;
+}
+
+function signalUnreadCopy(petName: string): string {
+  return `Couldn't read everything in ${petName}'s Signal just now, so this isn't an all-clear.`;
 }
 
 // B-734 (CUL-72): the flag-on loading frame — content-shaped Tier-1 skeleton for the

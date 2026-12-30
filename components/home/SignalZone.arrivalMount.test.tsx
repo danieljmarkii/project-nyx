@@ -52,6 +52,7 @@ function state({ displayState: _ignored, ...over }: Partial<SignalState> & { dis
     petId: 'pet-1',
     findings: [],
     coverage: [],
+    findingsUnreadable: false,
     signalText: null,
     petName: 'Nyx',
     isLoading: false,

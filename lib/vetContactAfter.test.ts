@@ -39,6 +39,7 @@ describe('hasLiveWarning', () => {
     expect(hasLiveWarning(null)).toBe(false);
     expect(hasLiveWarning(cacheWith(['insight']))).toBe(false);
     expect(hasLiveWarning(cacheWith([]))).toBe(false);
+    expect(hasLiveWarning({ ...cacheWith(['insight']), findingsUnreadable: true })).toBe(true);
   });
 });
 

@@ -19,7 +19,7 @@ import {
   type SignalCacheRow,
 } from '../lib/signal';
 import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
-import { holdsWarning, raises } from '../lib/signalKept';
+import { raises } from '../lib/signalEntry';
 import { QUIET_STRETCH_MS } from '../lib/signalWatching';
 import { onMinute } from './useIncidentFloorFacts';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
@@ -32,6 +32,9 @@ export interface SignalState {
    *  prevent — one pet's state written under another pet's key. */
   petId: string | null;
   findings: CachedFinding[];
+  /** Part of this pet's saved set could not be read (CUL-3471), so `findings` may lack a warning:
+   *  never an empty set to call quiet. */
+  findingsUnreadable: boolean;
   /** Ranked "why no signal yet?" diagnostics (B-053). No Home surface draws them since the
    *  quiet line (CUL-1838 ruled the nothing-found card to a header and a subtitle); kept on
    *  the hook because the cache row carries them. */
@@ -152,11 +155,9 @@ function getLocalSignalContext(petId: string): LocalSignalContext {
   }
 }
 
-/** True when the row holds a warning, one stored without its class or its type included. Any other
- *  entry or list it cannot read has nothing to draw, so it does not count here. */
-function warns(row: SignalCacheRow): boolean {
-  return holdsWarning({ ...row, findingsUnreadable: undefined, findings: row.findings.filter((f) => typeof f?.finding?.type === 'string' || raises(f)) });
-}
+/** True when the row holds a warning it can draw. What it could not read is said by its own mark,
+ *  which shows over a held row too, so it does not bring the calm lines beside it back. */
+const warns = (row: SignalCacheRow): boolean => row.findings.some(raises);
 
 // Home Signal surface state. CACHE-ONLY on open — reads the findings set the
 // generate-signal Edge Function wrote to ai_signals; it never makes a live LLM
@@ -175,6 +176,7 @@ export function useSignal(): SignalState {
   // pet's debounced-after-log regen updates the Signal without needing a re-focus.
   const signalTick = useSyncStore((s) => s.signalTick);
   const [findings, setFindings] = useState<CachedFinding[]>([]);
+  const [findingsUnreadable, setFindingsUnreadable] = useState(false);
   const [coverage, setCoverage] = useState<CoverageDiagnostic[]>([]);
   const [signalText, setSignalText] = useState<string | null>(null);
   const [localCtx, setLocalCtx] = useState<LocalSignalContext>(EMPTY_LOCAL_CONTEXT);
@@ -211,6 +213,7 @@ export function useSignal(): SignalState {
     drawnRef.current = false;
     goneRef.current = null;
     setFindings([]);
+    setFindingsUnreadable(false);
     setCoverage([]);
     setSignalText(null);
     // B-734 (CUL-72): localCtx resets WITH the findings — it is per-pet data too. Without
@@ -236,8 +239,9 @@ export function useSignal(): SignalState {
       const draw = (row: SignalCacheRow | null) => {
         // A switch resets in render, a beat before this effect is torn down: never the old pet's row.
         if (cancelled || resetPetRef.current !== petId) return;
-        drawnRef.current = row?.findings.some((f) => f?.finding?.type !== 'weight_recheck') ?? false;
+        drawnRef.current = row?.findings.some((f) => f.finding.type !== 'weight_recheck') ?? false;
         setFindings(row?.findings ?? []);
+        setFindingsUnreadable(row?.findingsUnreadable === true);
         setCoverage(row?.coverage ?? []);
         setSignalText(row?.signalText ?? null);
         setGeneratedAt(row?.generatedAt ?? null);
@@ -246,10 +250,11 @@ export function useSignal(): SignalState {
       // A pet not drawn yet, over a row with no warning: an old calm row is not today's answer, and
       // drawing it hides the quiet line's vet door (CUL-3467). So the pet still counts as not drawn.
       // The row's request to weigh again is an ask, not calm, so it shows, alone: a card of weight
-      // rows keeps the door.
+      // rows keeps the door. So does a row that could not be read, which says so.
       const hold = (row: SignalCacheRow | null) => {
         if (cancelled || resetPetRef.current !== petId) return;
-        setFindings(row?.findings.filter((f) => f?.finding?.type === 'weight_recheck') ?? []);
+        setFindings(row?.findings.filter((f) => f.finding.type === 'weight_recheck') ?? []);
+        setFindingsUnreadable(row?.findingsUnreadable === true);
         setGeneratedAt(row?.generatedAt ?? null);
       };
       // The shared row is never older than the one drawn here (`keepAnswer`). For a pet not drawn yet
@@ -339,6 +344,7 @@ export function useSignal(): SignalState {
   return {
     petId,
     findings,
+    findingsUnreadable,
     coverage,
     signalText,
     petName,

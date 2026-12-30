@@ -1,0 +1,188 @@
+// A damaged saved entry, end to end (CUL-3471): the real card, banner and vet contact check over the
+// real `lib/signal.ts`. One damaged entry never hides a real warning, in either order, and alone it is
+// a possible warning: never calm, never a crash, and never a warning's words.
+import { DatabaseSync } from 'node:sqlite';
+
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
+  useFocusEffect: (cb: () => void | (() => void)) => require('react').useEffect(cb, [cb]),
+}));
+jest.mock('../../lib/supabase', () => ({ supabase: { from: jest.fn(), functions: { invoke: jest.fn() } } }));
+type Params = (string | number | null)[];
+let mockDb: InstanceType<typeof DatabaseSync>;
+jest.mock('../../lib/db', () => ({
+  countRecordGaps: async () => ({ unsent: 0, refused: 0 }),
+  getDb: () => ({
+    getAllSync: (sql: string, params: Params = []) => mockDb.prepare(sql).all(...params),
+    getAllAsync: async (sql: string, params: Params = []) => mockDb.prepare(sql).all(...params),
+    getFirstSync: (sql: string, params: Params = []) => mockDb.prepare(sql).get(...params) ?? null,
+    getFirstAsync: async (sql: string, params: Params = []) => mockDb.prepare(sql).get(...params) ?? null,
+  }),
+}));
+jest.mock('../../lib/emergencyDoorRead', () => ({ loadEmergencyRead: async () => ({ status: 'failed' }) }));
+jest.mock('../../hooks/useFloorOn', () => ({ useFloorOn: () => false }));
+jest.mock('../../hooks/useReducedMotion', () => ({ useReducedMotion: () => true }));
+jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
+jest.mock('../../lib/signalArrival', () => ({ hasPlayedArrival: async () => true, markArrivalPlayed: async () => {} }));
+jest.mock('../../lib/haptics', () => ({ insightArrival: () => {} }));
+
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { BASE_SCHEMA_SQL, applyColumnUpgrades } from '../../lib/localSchema';
+import { SIGNAL_DOOR_LABEL } from '../../lib/lookEmergency';
+import { cancelPendingSignalRegens } from '../../lib/signal';
+import { NO_PATTERN_HEADLINE, QUIET_TOO_EARLY_HEADER } from '../../lib/signalCopy';
+import { supabase } from '../../lib/supabase';
+import { petHasOpenWarning } from '../../lib/vetContactMoment';
+import { usePetStore } from '../../store/petStore';
+import { CrossPetSafetyBanner } from './CrossPetSafetyBanner';
+import { SignalZone } from './SignalZone';
+
+const HOUR = 3_600_000;
+const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
+/** One stamp: a row whose stamp moves on every read is a new build, which each card reads again. */
+const BUILT = ago(0);
+const PIXEL = { id: 'pet-1', name: 'Pixel', species: 'dog' } as never;
+const MOCHI = { id: 'pet-2', name: 'Mochi', species: 'dog' } as never;
+const real = {
+  rank: 1, text: 'placeholder',
+  finding: { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'vomit', currentCount: 5, priorCount: 2, currentDays: 4, priorDays: 1, tier: 'standard', windowDays: 7 },
+};
+const REAL_ASK = /worth a word with your vet/i;
+const eating = { type: 'intake_decline', trigger: 'consecutive_low', species: 'dog', daysBelowBaseline: 2, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: ago(3) };
+const burden = { type: 'symptom_burden', symptomType: 'itch', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: false, tier: 'soon', windowDays: 7 };
+const steady = { rank: 2, text: 'placeholder', finding: { type: 'reflection', priorityClass: 'insight', symptomType: 'itch', currentCount: 3, priorCount: 3, direction: 'flat', windowDays: 14 } };
+const entry = (finding: unknown) => ({ rank: 0, text: 'STORED', finding });
+
+/** Nothing in these can be drawn. */
+const LOST: [string, unknown][] = [
+  ['an empty entry', null],
+  ['an entry with no finding', { rank: 0, text: 'STORED' }],
+  ['a finding with no type', entry({ priorityClass: 'safety' })],
+  ['a type and class this build does not know', entry({ type: 'new_lane', priorityClass: 'urgent' })],
+];
+/** These are still warnings. */
+const UNCLASSED: [string, unknown][] = [
+  ['an eating warning with no class', entry(eating)],
+  ['a burden warning with no class', entry(burden)],
+  ['a burden warning stored as an insight', entry({ ...burden, priorityClass: 'insight' })],
+];
+
+const saved: Record<string, unknown> = {};
+beforeAll(async () => {
+  mockDb = new DatabaseSync(':memory:');
+  mockDb.exec(BASE_SCHEMA_SQL);
+  await applyColumnUpgrades(async (sql) => { mockDb.exec(sql); });
+}, 60000);
+beforeEach(() => {
+  cancelPendingSignalRegens();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {}); // no trial table in this database
+  (supabase.functions.invoke as jest.Mock).mockReset().mockImplementation(() => new Promise(() => {}));
+  (supabase.from as jest.Mock).mockImplementation(() => {
+    let petId = '';
+    const chain: Record<string, unknown> = {
+      select: () => chain, order: () => chain, limit: () => chain,
+      eq: (_col: string, id: string) => { petId = id; return chain; },
+      maybeSingle: async () => ({
+        data: { signal_text: null, is_building: false, findings: saved[petId], coverage: [], engine_flags: null, generated_at: BUILT, expires_at: ago(-1) },
+        error: null,
+      }),
+    };
+    return chain;
+  });
+  usePetStore.setState({ pets: [PIXEL, MOCHI], activePet: PIXEL });
+  saved['pet-1'] = [];
+  saved['pet-2'] = [];
+});
+const open = async (node: React.ReactElement) => {
+  render(node);
+  await act(async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); });
+};
+const unread = () => screen.queryByText("Couldn't read everything in Pixel's Signal just now, so this isn't an all-clear.");
+const calm = () => screen.queryByText(NO_PATTERN_HEADLINE) ?? screen.queryByText(QUIET_TOO_EARLY_HEADER);
+const door = () => screen.queryByText(SIGNAL_DOOR_LABEL);
+
+describe('Home', () => {
+  it.each([...LOST, ['a list that is not one', undefined] as [string, unknown]])('%s alone is said to be unread, with the vet door: not calm, and no warning’s words', async (name, damaged) => {
+    saved['pet-1'] = name.startsWith('a list') ? 'damaged' : [damaged];
+    await open(<SignalZone />);
+    expect(unread()).toBeTruthy();
+    expect(calm()).toBeNull();
+    expect(door()).toBeTruthy();
+    expect(screen.queryByText(/STORED|undefined|NaN/)).toBeNull();
+  });
+
+  it.each(LOST.flatMap(([name, d]) => [[`${name}, then a warning`, [d, real]], [`a warning, then ${name}`, [real, d]]] as [string, unknown[]][]))('%s: the warning is drawn, and the line under it', async (_name, findings) => {
+    saved['pet-1'] = findings;
+    await open(<SignalZone />);
+    expect(screen.getByText(REAL_ASK)).toBeTruthy();
+    expect(unread()).toBeTruthy();
+    expect(door()).toBeTruthy();
+  });
+
+  it('beside an insight too, so the calm card never stands alone', async () => {
+    saved['pet-1'] = [steady, null];
+    await open(<SignalZone />);
+    expect(unread()).toBeTruthy();
+    expect(door()).toBeTruthy();
+  });
+
+  it.each(UNCLASSED.flatMap(([name, d]) => [[name, [d]], [`${name}, then a warning`, [d, real]], [`a warning, then ${name}`, [real, d]]] as [string, unknown[]][]))('%s is drawn as the warning it is', async (_name, findings) => {
+    saved['pet-1'] = findings;
+    await open(<SignalZone />);
+    expect(screen.getAllByText(/vet/i).length).toBeGreaterThanOrEqual(findings.length);
+    if (findings.length > 1) expect(screen.getByText(REAL_ASK)).toBeTruthy();
+    expect(unread()).toBeNull();
+  });
+
+  it('Try again rebuilds the saved set', async () => {
+    saved['pet-1'] = [null];
+    await open(<SignalZone />);
+    await act(async () => { fireEvent.press(screen.getByTestId('signal-unread-retry')); });
+    expect(supabase.functions.invoke).toHaveBeenCalledWith('generate-signal', expect.anything());
+  });
+
+  it('control: an empty set is quiet', async () => {
+    await open(<SignalZone />);
+    expect(unread()).toBeNull();
+    expect(calm()).toBeTruthy();
+  });
+});
+
+describe('the banner about another pet', () => {
+  it.each([...LOST, ...UNCLASSED].flatMap(([name, d]) => [[`${name}, then a warning`, [d, real]], [`a warning, then ${name}`, [real, d]]] as [string, unknown[]][]))('%s', async (_name, findings) => {
+    saved['pet-2'] = findings;
+    await open(<CrossPetSafetyBanner />);
+    expect(screen.getByLabelText(/^Mochi has /)).toBeTruthy();
+  });
+
+  it('a third pet’s damaged entry does not take it down', async () => {
+    usePetStore.setState({ pets: [PIXEL, { id: 'pet-3', name: 'Pip', species: 'cat' } as never, MOCHI] });
+    saved['pet-3'] = [null];
+    saved['pet-2'] = [real];
+    await open(<CrossPetSafetyBanner />);
+    expect(screen.getByLabelText(/^Mochi has /)).toBeTruthy();
+  });
+
+  it('a damaged entry alone puts no words in it', async () => {
+    saved['pet-2'] = [null];
+    await open(<CrossPetSafetyBanner />);
+    expect(screen.toJSON()).toBeNull();
+  });
+});
+
+describe('after a vet contact', () => {
+  it.each([...LOST, ...UNCLASSED])('%s counts as open', async (_name, damaged) => {
+    saved['pet-1'] = [damaged];
+    expect(await petHasOpenWarning('pet-1')).toBe(true);
+    saved['pet-1'] = [steady, damaged];
+    expect(await petHasOpenWarning('pet-1')).toBe(true);
+  });
+  it('so does a list that cannot be read, and a set that is only steady does not', async () => {
+    saved['pet-1'] = { not: 'a list' };
+    expect(await petHasOpenWarning('pet-1')).toBe(true);
+    cancelPendingSignalRegens();
+    saved['pet-1'] = [steady];
+    expect(await petHasOpenWarning('pet-1')).toBe(false);
+  });
+});

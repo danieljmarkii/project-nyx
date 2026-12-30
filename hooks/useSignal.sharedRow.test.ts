@@ -204,14 +204,21 @@ describe('useSignal follows the row every screen shares', () => {
     });
 
     it.each([
-      ['a warning', [warning, steady]],
-      ['a rise that is not safety class', [rising, steady]],
-      ['a warning stored without its class', [unclassed, steady]],
-      ['a warning stored without its type', [untyped, steady]],
-    ])('%s still draws, with its whole row', async (_loud, findings) => {
-      await anotherScreenReads(PET_A.id, built(5, findings), fails);
+      ['a warning', [warning, steady], [warning, steady]],
+      ['a rise that is not safety class', [rising, steady], [rising, steady]],
+      ['a warning stored without its class', [unclassed, steady], [warning, steady]],
+    ])('%s still draws, with its whole row', async (_loud, stored, findings) => {
+      await anotherScreenReads(PET_A.id, built(5, stored), fails);
       const { result } = await mount(useSignal);
-      expect(result.current).toMatchObject({ findings, answered: true, isLoading: false });
+      expect(result.current).toMatchObject({ findings, findingsUnreadable: false, answered: true, isLoading: false });
+    });
+
+    // CUL-3471: there is nothing in it to draw, so Home says it could not read it, and an old calm
+    // line beside it stays held.
+    it('a warning stored without its type is said to be unread', async () => {
+      await anotherScreenReads(PET_A.id, built(5, [untyped, steady]), fails);
+      const { result } = await mount(useSignal);
+      expect(result.current).toMatchObject({ findings: [], findingsUnreadable: true, isLoading: false });
     });
 
     it('a request to weigh again still shows, without the calm lines beside it', async () => {
@@ -231,13 +238,13 @@ describe('useSignal follows the row every screen shares', () => {
     });
 
     it.each([
-      ['a warning stored without its class', [unclassed]],
-      ['a request to weigh again', [recheck]],
-      ['a correlation', [correlation]],
-    ])('%s that lands while Home is in front is drawn at once', async (_what, findings) => {
+      ['a warning stored without its class', [unclassed], [warning]],
+      ['a request to weigh again', [recheck], [recheck]],
+      ['a correlation', [correlation], [correlation]],
+    ])('%s that lands while Home is in front is drawn at once', async (_what, stored, findings) => {
       await anotherScreenReads(PET_A.id, built(5, [stoodDown]), fails);
       const { result } = await mount(useSignal);
-      await anotherScreenReads(PET_A.id, built(0, findings), fails);
+      await anotherScreenReads(PET_A.id, built(0, stored), fails);
       expect(result.current.findings).toEqual(findings);
     });
 
@@ -250,8 +257,7 @@ describe('useSignal follows the row every screen shares', () => {
       }],
     ])('and when %s with its read hanging', (_when, sequence) => {
       it.each([
-        ['a warning stored without its class', [], [unclassed, steady], [unclassed, steady]],
-        ['a warning stored without its type', [], [untyped, steady], [untyped, steady]],
+        ['a warning stored without its class', [], [unclassed, steady], [warning, steady]],
         ['a request to weigh again', [], [stoodDown, recheck], [recheck]],
         ['a calm row, over a held request to weigh again', [recheck], [stoodDown], []],
       ])('%s from another screen shows what it asks', async (_what, first, lands, shown) => {
@@ -270,7 +276,7 @@ describe('useSignal follows the row every screen shares', () => {
     ])('%s it cannot read is held, never drawn', async (_what, row) => {
       await anotherScreenReads(PET_A.id, row, fails);
       const { result, focus } = await mount(useSignal);
-      expect(result.current.findings).toEqual([]);
+      expect(result.current).toMatchObject({ findings: [], findingsUnreadable: true });
       await focus(false);
       await anotherScreenReads(PET_A.id, built(1, [stoodDown]), fails);
       await focus(true);

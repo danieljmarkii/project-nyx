@@ -21,6 +21,7 @@ import { readNearBuild } from './readCopy';
 import { visitMovedNearBuild } from './vetVisits';
 import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushInFlight } from './signalUnseen';
 import { currentSignOutEpoch } from './signOutEpoch';
+import { readEntries } from './signalEntry';
 import { holdsWarning, withWarningsOf } from './signalKept';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
@@ -842,21 +843,14 @@ export interface SignalCacheRow {
    *  lines (`lib/screenMasking.ts`, CUL-1440). Absent on a row built without it, which reads as
    *  "not written under EN-10", the flag-off screen. */
   engineFlags?: unknown;
-  /** `findings` was not a list, so the empty one here is not "no findings" (CUL-3333). */
+  /** The saved list, or an entry in it, could not be read (`readEntries`): `findings` holds the
+   *  rest, and what is missing may be a warning, so this is never "no findings" (CUL-3333). */
   findingsUnreadable?: true;
 }
 
 // ── Cache read (RLS-scoped to the owner via the caller's session) ─────────────
 // The Edge Function does delete-then-insert per pet, so there is at most one row;
 // we still order by freshness and take one defensively.
-/** A weight warning stored without its class is still one, and the class is what draws it as one. */
-function withWeightClass(entry: CachedFinding): CachedFinding {
-  const f = entry?.finding;
-  if (f?.type !== 'weight_loss') return entry;
-  const stored: { priorityClass?: unknown } = f;
-  return stored.priorityClass === 'safety' ? entry : { ...entry, finding: { ...(f as WeightLossFinding), priorityClass: 'safety' } };
-}
-
 export async function readSignalCache(petId: string): Promise<SignalCacheRow | null> {
   // A read already in flight at sign-out must not write the outgoing account's row back
   // into the kept map after the wipe cleared it (rls-privacy-reviewer, CUL-1219).
@@ -874,16 +868,17 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     if (epoch === keptEpoch) keepAnswer(petId, null, asked);
     return null;
   }
+  const { findings, unreadable } = readEntries(data.findings);
   const row: SignalCacheRow = {
     signalText: (data.signal_text as string) ?? null,
     isBuilding: (data.is_building as boolean) ?? true,
-    findings: Array.isArray(data.findings) ? (data.findings as CachedFinding[]).map(withWeightClass) : [],
+    findings,
     coverage: Array.isArray(data.coverage) ? (data.coverage as CoverageDiagnostic[]) : [],
     generatedAt: (data.generated_at as string | null) ?? null,
     expiresAt: data.expires_at as string,
     engineFlags: (data as { engine_flags?: unknown }).engine_flags ?? null,
   };
-  if (!Array.isArray(data.findings)) row.findingsUnreadable = true;
+  if (unreadable) row.findingsUnreadable = true;
   if (epoch === keptEpoch) keepAnswer(petId, row, asked);
   return row;
 }

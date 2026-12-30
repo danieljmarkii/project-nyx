@@ -25,6 +25,7 @@ jest.mock('./getReady', () => {
 import { buildForAppointment } from './getReadyBuild';
 import { buildWorthRaising } from './getReady';
 import { loadDietTrialFacts } from './dietTrialFacts';
+import { readSignalCache } from './signal';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import type { Rundown } from './rundown';
 
@@ -46,4 +47,11 @@ describe('a page built with no pet (CUL-2982)', () => {
     expect(input.intakeDecline).toBe(floored);
     expect(input.intakeUnavailable).toBe(true);
   });
+});
+
+// CUL-3471: a saved set read only in part is never a quiet record on the page before a vet.
+it.each([[true, true], [undefined, false]])('findingsUnreadable %s: the Signal is said to be unread %s', async (findingsUnreadable, said) => {
+  (readSignalCache as jest.Mock).mockResolvedValueOnce({ findings: [], findingsUnreadable, generatedAt: null, engineFlags: null });
+  const out = await buildForAppointment({ petName: '' } as unknown as Rundown, 'pet-gone', 1, { current: 1 });
+  expect(out.signalUnavailable).toBe(said);
 });

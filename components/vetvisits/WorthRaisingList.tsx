@@ -167,7 +167,9 @@ export function WorthRaisingList({
                   false: the line says they are here, and from when (CUL-2952). */}
               {rows.some((r) => r.source === 'signal' && r.fromBefore)
                 ? signalFromBeforeLine(petName)
-                : `${petName}’s Signal couldn’t be read on this device, so anything it has flagged isn’t in this list.`}{' '}
+                : rows.some((r) => r.source === 'signal')
+                  ? `${petName}’s Signal couldn’t be read in full on this device, so this list may be missing something it has flagged.`
+                  : `${petName}’s Signal couldn’t be read on this device, so anything it has flagged isn’t in this list.`}{' '}
               The rundown below is from this device
               {intakeUnavailable ? '.' : ' and is complete.'}
             </ThemedText>
