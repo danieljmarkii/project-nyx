@@ -150,6 +150,7 @@ const EARNED = 3
 const RARE_DAYS = 14
 const RARE_MAX = 3
 const HABIT_DAYS = 4 * RARE_DAYS
+const NO_MARK = ' with no mark for how much was eaten'
 const MAX_NOTES = 8
 const MAX_MEDICINES = 4
 const MERGE_WITHIN_DAYS = 14
@@ -334,39 +335,48 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     }
     const total = (p: readonly Part[]) => p.reduce((sum, x) => sum + (x.n ?? 0), 0)
     const lately = left(recentIx), ever = left(startIx)
-    const fortnight = ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}`
+    /** Beside every window of the line, how many meals were logged in it, on how many of its days when a day
+     *  has none, and how many nobody marked. Few refused can mean few meals logged or marked, not more eaten,
+     *  and a dose a day hides the first from `cover` (CUL-3483; CUL-3512, ruled A by the PM 2026-12-30). Said
+     *  when nothing looks missing too: how many meals a pet should have had is not on record.
+     *  A treat is not a meal, so where treats are among what was left the words say so. */
+    const logged = (a: number): Part[] => {
+      const days = todayIx - a + 1, entered = loggedIn(a, todayIx)
+      const meals = of('meal', a), unmarked = of('unrated', a)
+      const fedDays = new Set(matching(meals, entries, tz).map(dayOf)).size
+      const open = entered < days ? ` (entries on ${count(entered)} of ${count(days)} days, ` : ' ('
+      // When every day with an entry has a meal, that gap is already said.
+      const on = fedDays < entered ? ` on ${count(fedDays)} of ${count(days)} days` : entered === days ? '' : entered === 1 ? ' on that day' : ' on those days'
+      if (n(meals) === 0) return [{ t: `${open}no meals logged)` }]
+      return [
+        { t: open }, { t: plural(n(meals), 'meal', 'meals'), n: n(meals), src: meals },
+        { t: ` logged${on}${n(of('treat_left', a)) > 0 ? ', apart from treats' : ''}` },
+        ...(n(unmarked) > 0 ? [{ t: ', ' }, { t: `${count(n(unmarked))}${NO_MARK}`, n: n(unmarked), src: unmarked }] : []),
+        { t: ')' },
+      ]
+    }
+    /** What the mark is of, once a line. */
+    const once = (parts: readonly Part[]): Part[] => {
+      const first = parts.findIndex((p) => p.t.endsWith(NO_MARK))
+      return parts.map((p, i) => (i > first && p.t.endsWith(NO_MARK) ? { ...p, t: `${count(p.n!)} with no mark` } : p))
+    }
     const burstIx = Math.max(startIx, todayIx - BURST_DAYS + 1)
     const burst = left(burstIx)
     // Said as part of the two weeks, or they would read as more meals on top.
     const those = lately.length === 1 ? burst.map((x) => ({ ...x, t: `${count(x.n!)} of them` })) : [{ t: 'of them ' }, ...burst]
-    const lastDays = (days: string): Part[] => (burst.length === 0 ? [] : [{ t: ', ' }, ...those, { t: ` since ${say(burstIx)}${days}` }])
-    // Few of them can mean few meals logged or marked, not more eaten, and a dose a day hides the
-    // first from `cover` (CUL-3483, adversarial passes 1 and 2). So the days with a meal are said when
-    // any had none, and so is every meal nobody marked.
-    const fedDays = new Set(entries.filter((e) => isMeal(e) && dayOf(e) >= burstIx).map(dayOf)).size
-    const mealDays = fedDays < todayIx - burstIx + 1 ? ` (meals logged on ${count(fedDays)} of ${count(todayIx - burstIx + 1)} days)` : ''
-    const unmarked = of('unrated', burstIx)
-    const beside: Part[] = n(unmarked) === 0 ? [] : [{ t: ', beside ' }, { t: `${plural(n(unmarked), 'meal', 'meals')} with no mark for how much was eaten`, n: n(unmarked), src: unmarked }]
+    const lastDays: Part[] = burst.length === 0 ? [] : [{ t: ', ' }, ...those, { t: ` since ${say(burstIx)}` }, ...logged(burstIx)]
+    const twoWeeks: Part[] = [...lately, { t: ` from ${range(recentIx, todayIx)}` }, ...logged(recentIx)]
+    const whole: Part[] = [...ever, { t: ` ${lately.length > 0 ? 'in all ' : ''}since ${say(startIx)}` }, ...logged(startIx)]
+    const older = total(ever) > total(lately)
     // Beside a weight warning nothing recent is left out, and the whole count leads: "1 in two weeks,
     // and 62 in all" reads as eating come back, and hiding the 1 hid real refusals (CUL-3474; ruled
-    // A by the PM 2026-12-29, ask 1784). The last three days are said however few they hold.
-    if (held.has('eating') && lately.length > 0) {
-      facts.push({
-        id: 'not_eaten', classes: ['sign'], required: true,
-        parts: [
-          ...(total(ever) > total(lately) ? [...ever, { t: ` in all since ${say(startIx)}${cover(startIx, todayIx)}, with ` }] : []),
-          ...lately, { t: fortnight }, ...lastDays(cover(burstIx, todayIx)),
-        ],
-      })
-    } else if (ever.length > 0) {
-      const whole: Part[] = [...ever, { t: ` ${lately.length > 0 ? 'in all ' : ''}since ${say(startIx)}${cover(startIx, todayIx)}` }]
-      facts.push({
-        id: 'not_eaten', classes: ['sign'], required: true,
-        parts: lately.length === 0 ? whole
-          // As a sign's last days are: two or more, of any kind together, straight after the two
-          // weeks they are part of (CUL-3483).
-          : [...lately, { t: fortnight }, ...(total(burst) >= BURST_MIN ? [...lastDays(mealDays), ...beside] : []), ...(total(ever) > total(lately) ? [{ t: ', and ' }, ...whole] : [])],
-      })
+    // A by the PM 2026-12-29, ask 1784). The last three days are said however few they hold. With no such
+    // warning they are said as a sign's are: two or more, of any kind together (CUL-3483).
+    if (ever.length > 0) {
+      const parts = lately.length === 0 ? whole
+        : held.has('eating') ? [...(older ? [...whole, { t: ', with ' }] : []), ...twoWeeks, ...lastDays]
+        : [...twoWeeks, ...(total(burst) >= BURST_MIN ? lastDays : []), ...(older ? [{ t: ', and ' }, ...whole] : [])]
+      facts.push({ id: 'not_eaten', classes: ['sign'], required: true, parts: once(parts) })
     }
     // Meals that stopped. Owed: no count of them is, and with a dose a day every other phrase says
     // "entries on all 14 days" over a pet nobody logged eating (adversarial pass 4, 3).

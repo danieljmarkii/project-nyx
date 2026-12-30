@@ -26,14 +26,14 @@ const withSummary = (...extra: string[]) => ({ ...GOOD, summary: [...GOOD.summar
 Deno.test('a good draft passes and is drawn from the facts', () => {
   const r = checkDraft(S, GOOD)
   assert(r.ok, JSON.stringify(r))
-  assertEquals(r.lines[0].text, 'Juniper had 1 meal refused from Dec 8 to 21.')
+  assertEquals(r.lines[0].text, 'Juniper had 1 meal refused from Dec 8 to 21 (29 meals logged).')
   assertEquals(r.lines[2].text, 'Juniper’s record also lists a food first logged on Nov 7.')
   assertEquals(r.lines[3], { text: 'You wrote “Left ear” about an itch on Dec 1.', also: CAUSE_LINE.food })
   assertEquals(r.quotes.map((q) => q.quote), ['Left ear'])
   assertEquals(r.answer.chapters, [{ from: '2026-11-14', to: '2026-12-21', name: 'On the diet trial', caveat: CAUSE_LINE.trial }])
   // Every number the owner can tap carries its count and its entries.
   const tapped = r.answer.summary.flat().filter((s) => s.n !== undefined)
-  assertEquals(tapped.map((s) => s.t), ['1 meal refused', '4 vomits', '3', '8', '4 vomits', '8'])
+  assertEquals(tapped.map((s) => s.t), ['1 meal refused', '29 meals', '4 vomits', '3', '8', '4 vomits', '8'])
   assert(tapped.every((s) => s.src && s.fact))
 })
 
@@ -193,7 +193,8 @@ Deno.test('whatever a pet is called, every fact can be said of it (CUL-3513)', (
     const s = named(name)
     const shown = name === 'A|B' ? 'your pet' : name
     assertEquals(s.petName, shown)
-    assert(textOf(s.facts.find((f) => f.id === 'not_eaten')!).endsWith('to 21'), 'the fact no longer ends on a day, so the test is vacuous')
+    assert(textOf(s.facts.find((f) => f.id === 'not_eaten')!).includes('to 21'), 'the fact no longer holds a day')
+    assert(s.facts.some((f) => /\b(?:Oct|Nov|Dec) \d+$/.test(textOf(f))), 'no fact ends on a day, so the test is vacuous')
     const owed = s.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`)
     for (const f of s.facts) for (const say of [`{pet} had {${f.id}}.`, `The record shows {${f.id}}, and {pet} was here.`, `{pet}'s record also lists {${f.id}}.`]) {
       const r = checkDraft(s, { summary: owed, more: [say], notes: [], chapters: [] })
