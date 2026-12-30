@@ -30,7 +30,9 @@ import { localDayIndexOf, toLocalDayKey } from './utils';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
-/** The engine folds a repeat of one vomit, or one photo, inside this. */
+/** The engine folds a repeat of one vomit inside this (`INCIDENT_RELOG_DEDUP_MS`), measured from the
+ *  first. */
+// same-minute-ok: the engine's repeat window for a burden count, not History's same-minute rule.
 const RELOG_MS = 60_000;
 /** The engine's lookbacks for the warnings that do not carry their own. */
 const EATING_DAYS = 14;
