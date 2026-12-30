@@ -1690,18 +1690,15 @@ function isInsight(type: string, payload: WarningFields, saved: string): boolean
  *  generate-signal), for a card that kept the words and lost the state. */
 const QUIET_STATES: readonly unknown[] = ['visit_booked', 'with_vet', 'recheck_booked']
 const QUIET_WORDS_RE = /\byour vet knows\b|\bvisit is booked\b|\bvisit has passed\b|\brecheck booked\b/i
-/** The signs the engine's other warnings name, as its sentences spell them (`SYMPTOM_LABEL`, phrasing.ts).
- *  Soft words with no readable type are kept only when they name one of these and nothing about eating.
- *  An intake card is worded softly only while a cat's 24 hours have not run out, so with the meal time
- *  gone its words cannot be repeated as they stand (CUL-3543). A model once worded those cards freely, so
- *  what cannot be told from one is taken as one. */
-const SIGN_WORDS_RE = /\bvomit|\bstools?\b|\bdiarrh|\bitching\b|\bscratching\b|\bskin irritation\b|\bcoughing\b|\bsneezing\b|\bweighed\b|\bweight(?=[:.])|\bdrop in weight\b/i
-const EATING_WORDS_RE = /\b(?:ate|eat\w*|refus\w*|turn\w* down|pass\w* on|leav\w*|left|finish\w*|meals?|dinner|breakfast|supper|food|bowl|intake|appetite|hungry)\b/i
+/** What every other soft warning has and an eating card does not: the sign it is about, or the weight it
+ *  fell from. A card with no readable type keeps its soft words only beside one of these, or when they are a
+ *  quiet card's (CUL-3543). An eating card is worded softly only while a cat's 24 hours have not run out, so
+ *  with the meal time gone those words may be a call by now. Told by fields, never by words about food: a
+ *  model once worded those cards freely, and no list of words held them. */
+export const NOT_EATING_FIELDS: readonly string[] = ['symptomType', 'highBefore']
 /** An ask at least as loud as the generic line's, which is then kept. The whole ask, since the sentence
  *  can hold a food's name: "Call of the Wild". */
 const FIRM_ASK_RE = /\bworth booking\b|\bcall (?:to )?your vet\b/i
-/** A sentence with the pet's name out of it, so a cat called Bowl or Callie is not read as a word. */
-const nameless = (text: string, petName: string): string => (petName.trim() === '' ? text : text.replaceAll(petName.trim(), ' '))
 
 /** The stand-down marker's own words (`templateStoodDown`): what was NOT logged, never a warning's. */
 const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i
@@ -1742,9 +1739,8 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     // With neither a class nor a known type, words that never mention a vet may not be a warning's
     // ("eats salmon most"), and the marker's words say what was NOT logged: the generic line stands in.
     const sure = known || f?.priorityClass === 'safety'
-    // Nor are soft words that may be about eating, once nothing says when the last meal was: they may be a call by now.
-    const words = nameless(saved, petName)
-    const stale = !FIRM_ASK_RE.test(words) && (EATING_WORDS_RE.test(words) || !SIGN_WORDS_RE.test(words))
+    // Nor are soft words that may be an eating card's, once nothing says when the last meal was.
+    const stale = !NOT_EATING_FIELDS.some((k) => k in payload) && !FIRM_ASK_RE.test(saved) && !QUIET_WORDS_RE.test(saved)
     const trusted = known || savedCalls || (!MARKER_WORDS_RE.test(saved) && !stale && (sure || /\bvet\b/i.test(saved)))
     const text = intakeSentenceAt(finding, petName, trusted ? saved : '', nowMs).trim()
     const says = (ask: string) => text.toLowerCase().includes(ask)
@@ -1757,7 +1753,7 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
     const care = payload as { careState?: { state?: unknown } | null }
-    const quiet = !saysCall && (QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(nameless(text, petName)))
+    const quiet = !saysCall && (QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text))
     return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, quiet }]
   })
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;

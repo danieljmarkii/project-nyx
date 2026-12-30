@@ -7,7 +7,7 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, mapEngineFindings, refusedRowsAnswer } from './index.ts'
-import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, findingsAt, INSIGHT_TYPES, leadingSafetyText, WARNING_ONLY_FIELDS, type AskDataContext } from './answer.ts'
+import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, findingsAt, INSIGHT_TYPES, leadingSafetyText, NOT_EATING_FIELDS, WARNING_ONLY_FIELDS, type AskDataContext } from './answer.ts'
 import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import type { Finding } from '../generate-signal/detection.ts'
 import { templateForFinding } from '../generate-signal/phrasing.ts'
@@ -69,12 +69,12 @@ const TABLE: Case[] = [
   { name: 'now said only in the words, after a call today', findings: [TODAY, without(NOW_CARD, 'tier')], lead: NOW_WORDS, types: ['incident_red_flag', 'incident_red_flag'] },
   { name: 'now said in the words over a tier that says today', findings: [safety('incident_red_flag', NOW_WORDS, { tier: 'call_today' }), TODAY], lead: NOW_WORDS, types: ['incident_red_flag', 'incident_red_flag'] },
   { name: 'no type, a wordless card whose tier is now', findings: [SOFT, card('', { priorityClass: 'safety', tier: 'call_now' })], lead: `${GENERIC} Call your vet now.`, types: ['safety_flag', 'symptom_worsening'] },
-  { name: 'no type, soft words, a tier that is today', findings: [SOFT, card(`${NAME}'s vomiting: a word with your vet.`, { priorityClass: 'safety', tier: 'today' })], lead: `${NAME}'s vomiting: a word with your vet. ${FLOOR_ASK.imperative}`, types: ['safety_flag', 'symptom_worsening'] },
+  { name: 'no type, soft words, a tier that is today', findings: [SOFT, card(`${NAME}: a word with your vet.`, { symptomType: 'vomit', priorityClass: 'safety', tier: 'today' })], lead: `${NAME}: a word with your vet. ${FLOOR_ASK.imperative}`, types: ['safety_flag', 'symptom_worsening'] },
   ...['0000-01-01', '0099-12-31', '2026-02-30', 7].map((on): Case => ({ name: `a booking on ${on} quiets nothing`, findings: [booked('2027-01-04', { careState: { state: 'with_vet' } }), booked(on)], lead: booked(on).text as string, types: ['symptom_chronicity', 'symptom_chronicity'] })),
   { name: 'neither type nor class, words that call', findings: [SOFT, card(NOW_WORDS, {})], lead: NOW_WORDS, types: ['safety_flag', 'symptom_worsening'] },
-  { name: 'neither type nor class, softer words about a vet', findings: [EATS, card(`${NAME}'s vomiting: a word with your vet.`, {})], lead: `${NAME}'s vomiting: a word with your vet.`, types: ['safety_flag', 'reflection'] },
+  { name: 'neither type nor class, softer words about a vet', findings: [EATS, card(`${NAME}: a word with your vet.`, { symptomType: 'vomit' })], lead: `${NAME}: a word with your vet.`, types: ['safety_flag', 'reflection'] },
   { name: 'neither type nor class, words that may be no warning', findings: [card(`${NAME} eats salmon most.`, {})], lead: GENERIC, types: ['safety_flag'] },
-  { name: 'a safety card with no type', findings: [card(SOFT.text, { priorityClass: 'safety' }), EATS], lead: SOFT.text as string, types: ['safety_flag', 'reflection'] },
+  { name: 'a safety card with no type', findings: [card(SOFT.text, { priorityClass: 'safety', symptomType: 'diarrhea' }), EATS], lead: SOFT.text as string, types: ['safety_flag', 'reflection'] },
   // ── damaged: the same class, one step out ──
   { name: 'an entry with nothing in it', findings: [null, SOFT], lead: SOFT.text as string, types: ['symptom_worsening', 'safety_flag'] },
   { name: 'only an entry with nothing in it', findings: [7], lead: GENERIC, types: ['safety_flag'] },
@@ -102,7 +102,7 @@ const TABLE: Case[] = [
   { name: 'a stood-down line that also calls', findings: [card(`${DOWN.text} Or ${FLOOR_ASK.inline}.`, { type: 'stood_down', priorityClass: 'safety' })], lead: `${DOWN.text} Or ${FLOOR_ASK.inline}.`, types: ['safety_flag'] },
   { name: 'a burden card with no class keeps its words', findings: [card(`${NAME} has vomited 4 times.`, { type: 'symptom_burden', tier: 'soon' })], lead: `${NAME} has vomited 4 times.`, types: ['symptom_burden'] },
   { name: 'a named warning that mentions an all-clear keeps its words', findings: [safety('symptom_chronicity', "A quiet week isn't an all-clear. Worth booking a vet visit.", { tier: 'firm' })], lead: "A quiet week isn't an all-clear. Worth booking a vet visit.", types: ['symptom_chronicity'] },
-  { name: 'two unnamed cards, one of them classed', findings: [card(`${NAME}'s vomiting: ask a vet.`, {}), card(`${NAME}'s vomiting: a word with your vet.`, { priorityClass: 'safety' })], lead: `${NAME}'s vomiting: a word with your vet.`, types: ['safety_flag', 'safety_flag'] },
+  { name: 'two unnamed cards, one of them classed', findings: [card(`${NAME}: ask a vet.`, { symptomType: 'vomit' }), card(`${NAME}: a word with your vet.`, { symptomType: 'vomit', priorityClass: 'safety' })], lead: `${NAME}: a word with your vet.`, types: ['safety_flag', 'safety_flag'] },
   { name: 'a burden card with no tier', findings: [SOFT, safety('symptom_burden', `${NAME} has vomited 4 times.`)], lead: `${NAME} has vomited 4 times. ${FLOOR_ASK.imperative}`, types: ['symptom_burden', 'symptom_worsening'] },
   { name: 'a care state over words that call', findings: [SOFT, safety('symptom_chronicity', `${NAME}: ${FLOOR_ASK.inline}.`, { careState: { state: 'with_vet' } })], lead: `${NAME}: ${FLOOR_ASK.inline}.`, types: ['symptom_chronicity', 'symptom_worsening'] },
   // ── damaged: CUL-3543, two things wrong at once ──
@@ -117,7 +117,7 @@ const TABLE: Case[] = [
   { name: 'a wordless call beside quiet words that call', findings: [safety('symptom_burden', '', { tier: 'today' }), safety('symptom_chronicity', `Your vet knows, and ${FLOOR_ASK.inline}.`, { careState: { state: 'with_vet' } })], lead: `Your vet knows, and ${FLOOR_ASK.inline}.`, first: `${GENERIC} ${FLOOR_ASK.imperative}`, types: ['symptom_burden', 'symptom_chronicity'] },
   // A warning under an insight's name.
   { name: 'an ongoing card renamed as an insight', findings: [EATS, card(`${NAME} has vomited most weeks since August.`, { type: 'reflection', priorityClass: 'insight', activeWeeks: 6 })], lead: GENERIC, types: ['reflection', 'reflection'] },
-  { name: 'the same, its words about a vet', findings: [card(SOFT.text, { ...SOFT.finding, type: 'reflection', priorityClass: 'insight', currentDays: 5 }), EATS], lead: SOFT.text as string, types: ['reflection', 'reflection'] },
+  { name: 'the same, its words about a vet', findings: [card(SOFT.text, { ...SOFT.finding, type: 'reflection', priorityClass: 'insight', symptomType: 'diarrhea', currentDays: 5 }), EATS], lead: SOFT.text as string, types: ['reflection', 'reflection'] },
   { name: 'only a warning’s tier is left of it', findings: [card(`${NAME}: worth booking a vet visit soon.`, { type: 'timing_story', priorityClass: 'insight', tier: 'soon' })], lead: `${NAME}: worth booking a vet visit soon.`, types: ['timing_story'] },
   { name: 'a warning renamed as a stood-down line, saved as an insight', findings: [card('Worth booking a vet visit.', { type: 'stood_down', priorityClass: 'insight', tier: 'firm' })], lead: 'Worth booking a vet visit.', types: ['safety_flag'] },
   { name: 'the same with a warning’s field, under the marker’s own words', findings: [card(DOWN.text, { ...DOWN.finding, activeWeeks: 6 })], lead: GENERIC, types: ['safety_flag'] },
@@ -126,7 +126,8 @@ const TABLE: Case[] = [
   { name: 'an intake card with nothing but its soft words', findings: [card(SOFT_LOW, undefined)], lead: GENERIC, types: ['safety_flag'] },
   { name: 'the same, still classed', findings: [card(SOFT_LOW, { priorityClass: 'safety' })], lead: GENERIC, types: ['safety_flag'] },
   { name: 'the same, a food turned down', findings: [EATS, card(`${NAME} just turned down salmon, which ${NAME} normally eats — worth keeping an eye on, and a word with your vet if it carries on.`, undefined)], lead: GENERIC, types: ['safety_flag', 'reflection'] },
-  { name: 'a card with no type whose soft words name no sign', findings: [card(`${NAME}: a word with your vet.`, { priorityClass: 'safety' })], lead: GENERIC, types: ['safety_flag'] },
+  { name: 'a vet-knows card with nothing but its words, alone', findings: [card(VET_KNOWS.text, undefined)], lead: VET_KNOWS.text as string, types: ['safety_flag'] },
+  { name: 'a card with no type and no sign beside its soft words', findings: [card(`${NAME}: a word with your vet.`, { priorityClass: 'safety' })], lead: GENERIC, types: ['safety_flag'] },
   { name: 'the same, its words asking to book', findings: [card(`${NAME} has eaten less than usual — worth booking a vet visit.`, undefined)], lead: `${NAME} has eaten less than usual — worth booking a vet visit.`, types: ['safety_flag'] },
   { name: 'the same, its words already a call', findings: [card(FIRMED, undefined)], lead: FIRMED, types: ['safety_flag'] },
   // ── not read ──
@@ -145,6 +146,7 @@ Deno.test('CUL-3527 — the insight names are the engine’s own, held by its ty
 })
 
 type Of<C extends Finding['priorityClass']> = Extract<Finding, { priorityClass: C }>
+type WarningOf<T extends Finding['type']> = Extract<Finding, { type: T }>
 type KeysOf<T> = T extends unknown ? keyof T : never
 const day = (daysAgo: number) => new Date(START - daysAgo * 24 * HOUR).toISOString()
 const kg = (v: number, confirmed: boolean) => ({ kg: v, occurredAt: day(3), source: 'clinic' as const, confirmed })
@@ -283,24 +285,23 @@ Deno.test('CUL-3543 — an intake card stripped to its words is the generic line
   }
 })
 
-Deno.test('CUL-3543 — nor in the words a model once gave it, and every other warning keeps its own', () => {
-  const stripped = (text: unknown) => [undefined, { priorityClass: 'safety' }].map((finding) => read([{ text, finding }]).lead)
-  // The shapes the old phrasing prompt asked for; the engine's cards are templates now.
+Deno.test('CUL-3543 — a card with no type keeps soft words only beside a field no eating card has', () => {
+  // An eating card given one of these fields fails the type check here.
+  type Shared = keyof WarningOf<'intake_decline'> & ('symptomType' | 'highBefore')
+  const none: [Shared] extends [never] ? true : false = true
+  assert.ok(none)
+  assert.deepEqual(NOT_EATING_FIELDS, ['symptomType', 'highBefore'])
+  // However a model once worded it, in the shapes the old phrasing prompt asked for.
   for (const text of [
     `${NAME} has been leaving more of her dinner than usual today, so keep an eye on her and have a word with your vet if it continues.`,
     `${NAME} just passed on the salmon she normally finishes, so it's worth keeping an eye on and mentioning to your vet.`,
-    `${NAME}'s intake has been lower than usual today — worth keeping an eye on, and a word with your vet.`,
-    `${NAME} hasn't touched the Weight Management kibble today. Worth a word with your vet.`,
-    `${NAME} vomited after turning down dinner. Worth a word with your vet.`,
-  ]) assert.deepEqual(stripped(text), [GENERIC, GENERIC], text)
-  // A pet's name is never read as a word about eating.
-  const bowl = "Bowl's vomiting has come back most weeks — worth a word with your vet."
-  assert.equal(leadingSafetyText(mapEngineFindings([{ findings: [{ text: bowl }] }])!, 'Bowl', START), bowl)
-  for (const e of [...LOUD, ...CARED].filter((x) => x.finding.type !== 'intake_decline')) {
-    const [bare, classed] = stripped(e.text)
-    assert.equal(classed, e.text)
-    // With no class either, words that never mention a vet are not trusted, as before.
-    assert.equal(bare, /\bvet\b/.test(String(e.text)) ? e.text : GENERIC)
+    `${NAME} barely touched the Sensitive Stool kibble. Worth a word with your vet.`,
+    `${NAME} vomited, then skipped dinner. Worth a word with your vet.`,
+  ]) for (const finding of [undefined, { priorityClass: 'safety' }, { species: 'cat', daysBelowBaseline: 1 }, { type: 'reflection', priorityClass: 'insight', refusedFoodLabel: 'x' }]) assert.equal(read([{ text, finding }]).lead, GENERIC, text)
+  for (const e of [...LOUD, ...CARED].filter((x) => !['intake_decline', 'incident_red_flag'].includes(String(x.finding.type)))) {
+    const { type: _t, ...rest } = e.finding
+    assert.ok(NOT_EATING_FIELDS.some((k) => k in rest))
+    assert.equal(read([{ text: e.text, finding: rest }]).lead!.startsWith(String(e.text)), true, String(e.text))
   }
 })
 
