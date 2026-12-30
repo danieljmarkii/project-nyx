@@ -73,6 +73,11 @@ export interface RecordChartInput {
   /** Weigh-ins only. A weight typed at setup is not one and is never passed (§2.2). */
   weighIns: readonly WeightReading[];
   looks: readonly LookDayRow[];
+  /** True only once the shared predicate answered that this pet is eating (`readLooksOpen`).
+   *  Otherwise, absent included, no *Nothing unusual* and no activity word is drawn, named or
+   *  spoken: a run of them is not a sign a pet that is not eating is well (floor item 12 of
+   *  docs/nyx-daily-look-requirements.md). A worry word always is. */
+  looksOpen?: boolean;
   /** The pet's species and sex, for a look word's own label. */
   lookPet: LookPetContext;
   /** A medicine's name by its `medicationItemId`, or by its regimen's id (`medicationId`) where
@@ -213,6 +218,10 @@ const addTo = (map: Map<string, string[]>, key: string, day: string): void => {
   else map.set(key, [day]);
 };
 
+/** The word may be drawn, named or spoken now. One this build does not know is never held: it may
+ *  be a worry, and what is said for it says nothing calm. */
+const wordShown = (input: RecordChartInput, key: string): boolean => input.looksOpen === true || lookWordKind(key) !== 'positive';
+
 /** Worries first, then nothing unusual, then things done, then the notes on entries (never a
  *  look's own note). A word is marked once a day. */
 function noticedRows(input: RecordChartInput, inRecord: (day: string) => boolean): Rows {
@@ -221,9 +230,11 @@ function noticedRows(input: RecordChartInput, inRecord: (day: string) => boolean
   let unnamed = false;
   for (const look of input.looks) {
     if (!inRecord(look.localDay)) continue;
-    if (look.outcome === 'nothing_unusual') nothing.add(look.localDay);
-    else if (look.words.length === 0) unnamed = true;
+    if (look.outcome === 'nothing_unusual') {
+      if (input.looksOpen === true) nothing.add(look.localDay);
+    } else if (look.words.length === 0) unnamed = true;
     for (const key of look.words) {
+      if (!wordShown(input, key)) continue;
       if (resolveWord(key, input.lookPet) === null) unnamed = true;
       else if (!marked.get(key)?.includes(look.localDay)) addTo(marked, key, look.localDay);
     }
@@ -249,9 +260,10 @@ function wordsOn(input: RecordChartInput, outside: (day: string) => boolean): st
   const out = new Set<string>();
   for (const look of input.looks) {
     if (!outside(look.localDay)) continue;
-    if (look.outcome === 'nothing_unusual') out.add('Nothing unusual');
-    else if (look.words.length === 0) out.add(UNKNOWN_WORD);
-    for (const key of look.words) out.add(resolveWord(key, input.lookPet)?.head ?? UNKNOWN_WORD);
+    if (look.outcome === 'nothing_unusual') {
+      if (input.looksOpen === true) out.add('Nothing unusual');
+    } else if (look.words.length === 0) out.add(UNKNOWN_WORD);
+    for (const key of look.words) if (wordShown(input, key)) out.add(resolveWord(key, input.lookPet)?.head ?? UNKNOWN_WORD);
   }
   return [...out];
 }
@@ -592,7 +604,9 @@ export function chartSpokenOf(input: RecordChartInput, day: string): string {
     const words = spoken === 'noticed' ? noticedRows(input, inWeek) : medicineRows(input, inWeek);
     drawn.push(...words.rows.map((r) => r.text), ...words.also);
     // The caption prints nothing under Noticed, and the hatch is only ever seen.
-    if (spoken === 'noticed' && week.hatched) drawn.push(drawn.length > 0 ? 'nothing else logged' : 'nothing logged');
+    // An answered look whose words are held is still not "nothing" (CUL-1244).
+    const looked = drawn.length > 0 || input.looks.some((l) => inWeek(l.localDay));
+    if (spoken === 'noticed' && week.hatched) drawn.push(looked ? 'nothing else logged' : 'nothing logged');
   }
   if (spoken === 'weight') {
     drawn.push(...weighInsOf(input, inWeek).map((w) => `${w.text} on ${recordDay(w.day, today)}`));

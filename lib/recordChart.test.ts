@@ -35,7 +35,7 @@ function inputOf(
   if (!view) throw new Error(`no ${key} view: ${views.map((v) => v.key).join()}`);
   return {
     facts, views, view, today, weeks: recordWeeksOf(facts, today), chapters: recordChaptersOf(facts, chapterInput, today),
-    visitDays: chapterInput.examDays, weighIns: [], looks: [], lookPet: { species: 'cat' }, medicineNames: new Map(), ...more,
+    visitDays: chapterInput.examDays, weighIns: [], looks: [], looksOpen: true, lookPet: { species: 'cat' }, medicineNames: new Map(), ...more,
   };
 }
 
@@ -229,6 +229,45 @@ describe('Noticed', () => {
     }));
     expect(all(l, (c) => c.words)).toHaveLength(4);
     expect(l.also).toBe('Also marked: Played, a word this version of the app can’t show yet');
+  });
+
+  // A run of calm looks is not a sign a pet that is not eating is well (CUL-3608).
+  describe.each([['not eating, or not known', { looksOpen: false }], ['not said', { looksOpen: undefined }]])('while the pet is %s', (_, held) => {
+    const marked = [
+      look('2026-12-30', ['lively']), look('2026-12-31', [], 'nothing_unusual'), // before the first entry
+      look('2027-01-02', ['played']), look('2027-01-03', ['played', 'hiding']), look('2027-01-04', [], 'nothing_unusual'),
+      look('2027-01-06', ['from_a_newer_version']), look('2027-01-21', ['jumped_high', 'limping']),
+    ];
+    const CALM = /nothing unusual|played|lively|jumped/i;
+    const saidBy = (l: RecordChartLayout) => [...l.labels, ...l.pinnedLabels].map((x) => x.text).concat(l.also ?? '').join(' | ');
+
+    it('no calm word is drawn or named, and every worry still is', () => {
+      const open = layoutOf(inputOf(facts, 'noticed', { looks: marked }));
+      expect(saidBy(open)).toMatch(/Nothing unusual.*Played.*Lively/);
+      const l = layoutOf(inputOf(facts, 'noticed', { looks: marked, ...held }));
+      expect(saidBy(l)).not.toMatch(CALM);
+      expect(all(l, (c) => c.wordsHollow)).toEqual([]);
+      const xs = (of: RecordChartLayout) => all(of, (c) => c.words).map((w) => w.x);
+      const worries = marked.map((m) => ({ ...m, words: m.words.filter((w) => w === 'hiding') })).filter((m) => m.words.length > 0);
+      expect(xs(l)).toEqual(xs(layoutOf(inputOf(facts, 'noticed', { looks: worries }))));
+      expect(xs(l)).toHaveLength(1);
+      expect(saidBy(l)).toMatch(/Hiding.*Your notes.*a word this version.*Marked after today: Limping/);
+      expect(all(l, (c) => c.notes)).toEqual(all(open, (c) => c.notes).map((n) => ({ ...n, y: expect.any(Number) })));
+    });
+
+    it('and none is spoken, in any week', () => {
+      const input = inputOf(facts, 'noticed', { looks: marked, ...held });
+      const said = input.weeks.map((w) => chartSpokenOf(input, w.range.toDay)).join(' | ');
+      expect(said).not.toMatch(CALM);
+      expect(said).toMatch(/Hiding/);
+    });
+
+    it('a week whose one look is held is not a week with nothing in it', () => {
+      const gap = factsOf([noted('2026-11-02', false), noted('2027-01-19', false)], TODAY, ['2026-12-08']);
+      const say = (marks: LookDayRow[]) => chartSpokenOf(inputOf(gap, 'noticed', { looks: marks, ...held }), '2026-12-09');
+      expect(say([look('2026-12-08', [], 'nothing_unusual')])).toMatch(/, nothing else logged$/);
+      expect(say([])).toMatch(/, nothing logged$/);
+    });
   });
 });
 
