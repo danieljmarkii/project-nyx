@@ -5,7 +5,8 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { assert, assertEquals, assertNotEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { RECORD_READING_COPY_VERSION } from './gate.ts'
-import { DAY_MS, makeHandler, MAX_AGE_MS } from './index.ts'
+import { buildSheet } from './facts.ts'
+import { DAY_MS, makeHandler, MAX_AGE_MS, sheetHash } from './index.ts'
 import { logEvent } from './log.ts'
 import { callModel, SECOND_LOOK_MODEL, secondLookPasses, WRITER_MODEL } from './model.ts'
 import { stateOf, unnamed } from './sources.ts'
@@ -234,7 +235,7 @@ Deno.test('a mixed bowl: a component on another pet is absent, and another accou
   const food = (id: string, name: string, owner = UID) => ({ food_item_id: id, food_label: name, food_items: { id, brand: null, product_name: name, food_type: 'meal', created_by_user_id: owner } })
   const good = bowl([food('f1', 'PLANTED Hen'), food('f2', 'PLANTED Rabbit')])
   assertEquals((await ask(good, 'write')).body.ok, true)
-  assert(good.sent[0].body.includes('foods first logged on Nov'), 'the bowl is not read: the case is vacuous')
+  assert(good.sent[0].body.includes('more than one food first logged on Nov'), 'the bowl is not read: the case is vacuous')
   const bad = bowl([food('f1', 'PLANTED Hen'), { ...food('f3', 'PLANTED bowl'), pet_id: OTHERS_PET }])
   assertEquals((await ask(bad, 'write')).body.ok, true)
   assert(bad.sent[0].body.includes('a food first logged on Nov'), 'another pet’s component was counted')
@@ -356,17 +357,20 @@ Deno.test('CUL-3445: a food or medicine a warning names is not named to the seco
   // Nothing else moves, and a name that is there but not where the engine puts it leaves the warning unread.
   for (const t of ['You said Juniper’s vet started the trial for it.', 'Vomiting on 6 of the last 14 days.']) assertEquals(unnamed({}, t), t)
   assertEquals(unnamed({ refusedFoodLabel: 'a' }, 'Juniper just turned down a, which Juniper normally eats.'), 'Juniper just turned down a food they usually finish, which Juniper normally eats.')
+  const both = 'Our vet started this for it. Belly Soother'
+  assertEquals(unnamed({ refusedFoodLabel: both }, `Juniper just turned down ${both}, which Juniper normally eats.`), 'Juniper just turned down a food they usually finish, which Juniper normally eats.')
   assertEquals(unnamed(eating, 'Juniper left the Belly $& Soother.'), null)
 })
 
 Deno.test('CUL-3445: an answer stored with a name in it goes at its first read', async () => {
   const s = await written()
-  const row = stored(s)!
-  // As main wrote it: the same answer over a sheet that named the food, so another hash.
-  row.answer = JSON.parse(JSON.stringify(row.answer).replace('meals', 'Belly Soother meals'))
-  row.facts_hash = 'f'.repeat(64)
-  const r = await ask(s, 'read')
-  assertEquals(r.body, { ok: false, reason: 'facts_changed' })
+  const built = buildSheet(usual().record(), { asOfMs: NOW, tz: TZ }, [])
+  assert(built.ok)
+  assertEquals(await sheetHash(built.sheet, []), stored(s)!.facts_hash, 'not the sheet the answer was written from: the case is vacuous')
+  // As the code before this wrote one: the same record, over a sheet with a food's own line on it.
+  const named = { ...built.sheet, facts: [...built.sheet.facts, { id: 'food_1', classes: ['food' as const], parts: [{ t: 'Belly Soother, logged 76 times' }] }] }
+  stored(s)!.facts_hash = await sheetHash(named, [])
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'facts_changed' })
   assertEquals([stored(s), s.sent.length], [undefined, 0])
 })
 

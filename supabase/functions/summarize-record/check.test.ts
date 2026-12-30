@@ -101,6 +101,18 @@ Deno.test('each rule, alone', () => {
   for (const junk of [null, 'x', 7, [], {}, { summary: 'x' }, { ...GOOD, summary: [7] }, { ...GOOD, notes: ['x'] }, { ...GOOD, chapters: [null] }]) assert(reasons(junk).length > 0, JSON.stringify(junk))
 })
 
+Deno.test('the lines with no name in them read as English after every opener (CUL-3445)', () => {
+  const p = new Pet().meals(60, 0).signs('vomit', [20, 9]).meal(9, 'A').meal(9, 'B').dose(12, 'A').dose(12, 'B')
+  const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
+  assert(r.ok)
+  const c = checkDraft(r.sheet, { summary: ['{pet} had {vomit_recent}.'], more: ['Worth telling your vet about is {new_food_1}.', 'Worth telling your vet about is {medicine_1_start}.', 'The record also lists {medicine_1}, and {medicine_2}.'], notes: [], chapters: [] })
+  assert(c.ok, JSON.stringify(c))
+  assertEquals(c.lines.slice(1).map((l) => l.text), [
+    'Worth telling your vet about is more than one food first logged on Dec 12.', 'Worth telling your vet about is more than one medicine first logged on Dec 9.',
+    'The record also lists a medicine first logged on Dec 9, 1 dose logged since then, and another medicine first logged on Dec 9, 1 dose logged since then.',
+  ])
+})
+
 Deno.test('nobody but the app speaks for the vet or the owner (adversarial pass 1, finding 6)', () => {
   for (const bad of [
     'Your vet wrote {note_1}.', 'Your vet noted {itch_total}.', 'Your vet has been telling {pet} about {itch_total}.', '{pet} is with your vet, and had {itch_total}.', '{itch_total} was worth mentioning to your vet.',

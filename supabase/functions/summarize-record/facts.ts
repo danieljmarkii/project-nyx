@@ -21,8 +21,9 @@
 // know leaves nothing out and yields no facts: `domainsOf` returns null.
 //
 // NO FOOD OR MEDICINE IS NAMED (CUL-3445, ruled A by the PM 2026-12-29). A typed name can be a promise
-// ("Belly Soother"), and no word list is whole. So none is on the sheet, and neither model nor the page
-// gets one: a food or a medicine is told by the day it was first logged, a trial by its dates. A food's
+// ("Belly Soother"), and no word list is whole. So no phrase holds one, and neither model nor the page is
+// given one to read. `src.drug`, which finds a dose's entries, is still its medicine's name, in lower case: the
+// phone counts by it, and it is in the stored answer, but it is never drawn or sent to a model. Instead a food or a medicine is told by the day it was first logged, a trial by its dates. A food's
 // protein is typed too. Every meal left and every dose not given is still counted.
 //
 // AS OF. The facts are built as the record stood at `asOfMs`, in one zone. A stored answer is
@@ -35,7 +36,7 @@ import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/ut
 import { kgToLbs } from '../../../lib/weightUnits.ts'
 import { latestVisitBefore } from '../../../lib/visitWindow.ts'
 import { collapseSameMinute } from '../../../lib/sameMinuteDuplicates.ts'
-import { dayIn, type Entry, isMeal, isUneaten, lastMealOwed, matching, MIN_DAYS, MIN_ENTRIES, type Span, type Src, takesDown } from '../../../lib/recordSummaryEntries.ts'
+import { dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastMealOwed, matching, MIN_DAYS, MIN_ENTRIES, type Span, type Src, takesDown } from '../../../lib/recordSummaryEntries.ts'
 import { petNameOf, quotable, type Sex } from './words.ts'
 
 // Which entries a count names is `lib/recordSummaryEntries.ts`: the phone runs the same rule before
@@ -295,6 +296,15 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const mealsIx = sinceIx ?? Math.max(startIx, todayIx - 27)
   const mealsWhen = sinceIx !== null ? 'since the last visit' : `from ${range(mealsIx, todayIx)}`
   const of = (kind: Extract<Src, { what: 'meals' }>['kind'], a: number): Src => ({ what: 'meals', kind, ...span(a, todayIx) })
+  /** Treats, or bowls left out, that were left. One rule counts refused and part eaten together, so how
+   *  many were refused is said beside it: no food's own line is left to say it (CUL-3445). */
+  const leftOf = (kind: 'treat_left' | 'bowl_left', a: number): Part[] => {
+    const src = of(kind, a), all = n(src)
+    if (all === 0) return []
+    const refused = matching(src, entries, tz).filter((e) => e.meal!.rating === 'refused').length
+    const words = `${kind === 'treat_left' ? plural(all, 'treat', 'treats') : `${plural(all, 'meal', 'meals')} from a bowl left out`} refused${refused === all ? '' : ' or not finished'}`
+    return [{ t: words, n: all, src }, ...(refused > 0 && refused < all ? [{ t: ` (${count(refused)} refused)` }] : [])]
+  }
   if (!held.has('eating')) {
     const meals = of('meal', mealsIx)
     if (n(meals) > 0) {
@@ -305,8 +315,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       if (on !== '') parts.push({ t: `${on},` })
       if (n(treats) > 0) parts.push({ t: ' and ' }, { t: plural(n(treats), 'treat', 'treats'), n: n(treats), src: treats })
       parts.push({ t: ` logged ${mealsWhen}${on === '' ? cover(mealsIx, todayIx) : ''}` })
-      if (n(of('treat_left', mealsIx)) > 0) parts.push({ t: ', ' }, { t: `${plural(n(of('treat_left', mealsIx)), 'treat', 'treats')} refused or not finished`, n: n(of('treat_left', mealsIx)), src: of('treat_left', mealsIx) })
-      if (n(of('bowl_left', mealsIx)) > 0) parts.push({ t: ', ' }, { t: `${plural(n(of('bowl_left', mealsIx)), 'meal', 'meals')} from a bowl left out refused or not finished`, n: n(of('bowl_left', mealsIx)), src: of('bowl_left', mealsIx) })
+      for (const kind of ['treat_left', 'bowl_left'] as const) if (n(of(kind, mealsIx)) > 0) parts.push({ t: ', ' }, ...leftOf(kind, mealsIx))
       if (n(refused) > 0) parts.push({ t: ', ' }, { t: `${plural(n(refused), 'meal', 'meals')} refused`, n: n(refused), src: refused })
       if (n(left) > 0) parts.push({ t: ', ' }, { t: `${plural(n(left), 'meal', 'meals')} not finished`, n: n(left), src: left })
       if (n(unrated) === n(meals)) parts.push({ t: ', with no mark for how much was eaten' })
@@ -319,16 +328,12 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // Every meal left on record, the last two weeks first and the whole record after. Always owed:
     // each window tried for it left older refusals somewhere no sentence could reach.
     const left = (a: number): Part[] => {
-      const said: Part[] = []
-      const add = (kind: Extract<Src, { what: 'meals' }>['kind'], one: string, many: string, words: string) => {
+      const said: Part[][] = [leftOf('treat_left', a), leftOf('bowl_left', a)]
+      for (const [kind, words] of [['unfinished', 'not finished'], ['refused', 'refused']] as const) {
         const src = of(kind, a)
-        if (n(src) > 0) said.push({ t: `${plural(n(src), one, many)} ${words}`, n: n(src), src })
+        if (n(src) > 0) said.unshift([{ t: `${plural(n(src), 'meal', 'meals')} ${words}`, n: n(src), src }])
       }
-      add('refused', 'meal', 'meals', 'refused')
-      add('unfinished', 'meal', 'meals', 'not finished')
-      add('treat_left', 'treat', 'treats', 'refused or not finished')
-      add('bowl_left', 'meal', 'meals', 'from a bowl left out refused or not finished')
-      return said.flatMap((p, i) => (i === 0 ? [p] : [{ t: ' and ' }, p]))
+      return said.filter((p) => p.length > 0).flatMap((p, i) => (i === 0 ? p : [{ t: ' and ' }, ...p]))
     }
     const total = (p: readonly Part[]) => p.reduce((sum, x) => sum + (x.n ?? 0), 0)
     const lately = left(recentIx), ever = left(startIx)
@@ -394,34 +399,52 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const newOn = [...firsts.values()].filter((d) => d >= startIx + RECENT_DAYS)
     ;[...new Set(newOn)].sort((a, b) => b - a).slice(0, 3).forEach((d, i) => {
       const one = newOn.filter((x) => x === d).length === 1
-      facts.push({ id: `new_food_${i + 1}`, classes: ['food'], week: key(weekOf(d)), title: one ? 'A food first logged' : 'Foods first logged', parts: [{ t: `${one ? 'a food' : 'foods'} first logged on ${say(d)}` }] })
+      facts.push({ id: `new_food_${i + 1}`, classes: ['food'], week: key(weekOf(d)), title: one ? 'A food first logged' : 'Foods first logged', parts: [{ t: `${one ? 'a food' : 'more than one food'} first logged on ${say(d)}` }] })
     })
   }
 
-  // Medicines: doses are logged, never "taken" (the page's own rule). The newest few, and any older
-  // one with a dose not given in full: that must not go unsaid because newer ones took its place.
+  // Medicines: doses are logged, never "taken" (the page's own rule). The newest few, and any older one
+  // with a dose not given in full or unconfirmed: that must not go unsaid because newer ones took its place.
   const drugs = new Map<string, number>()
-  for (const e of entries) if (e.dose && !drugs.has(e.dose.drugKey)) drugs.set(e.dose.drugKey, dayOf(e))
-  const started = new Set<number>()
+  const loose: Entry[] = []
+  for (const e of entries) {
+    // A dose with no medicine on record is a medicine of its own by its key. It takes no other's place
+    // and starts nothing (adversarial pass 1, B2).
+    if (e.dose?.drugKey === drugKeyOf(null, e.id)) loose.push(e)
+    else if (e.dose && !drugs.has(e.dose.drugKey)) drugs.set(e.dose.drugKey, dayOf(e))
+  }
   const doses = (drug: string, first: number, kind: 'logged' | 'short' | 'unmarked'): Src => ({ what: 'doses', drug, kind, ...span(first, todayIx) })
-  ;[...drugs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).filter(([k, d], i) => i < MAX_MEDICINES || n(doses(k, d, 'short')) > 0).forEach(([k, first], i) => {
+  const missed = (k: string, first: number): Part[] => ([['short', 'not given in full'], ['unmarked', 'unconfirmed']] as const).flatMap(([kind, words]) => {
+    const src = doses(k, first, kind)
+    return n(src) > 0 ? [{ t: ', ' }, { t: `${count(n(src))} ${words}`, n: n(src), src }] : []
+  })
+  const seen = new Map<number, number>()
+  const shown = [...drugs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).filter(([k, d], i) => i < MAX_MEDICINES || missed(k, d).length > 0)
+  shown.forEach(([k, first], i) => {
+    const nth = seen.get(first) ?? 0
+    seen.set(first, nth + 1)
+    const logged = doses(k, first, 'logged')
+    // Two on one day are told apart, or the second would read as the first said again.
+    const which = ['a', 'another', 'a third', 'a fourth'][nth] ?? 'one more'
+    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts: [{ t: `${which} medicine first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, { t: ' since then' }, ...missed(k, first)] })
+    // One there from the first days is not a start, as with foods: only the log is.
+    if (nth > 0 || first < startIx + RECENT_DAYS) return
     const one = [...drugs.values()].filter((d) => d === first).length === 1
-    const logged = doses(k, first, 'logged'), short = doses(k, first, 'short'), unmarked = doses(k, first, 'unmarked')
-    const parts: Part[] = [{ t: `${one ? 'a medicine' : 'one of the medicines'} first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, { t: ' since then' }]
-    if (n(short) > 0) parts.push({ t: ', ' }, { t: `${count(n(short))} not given in full`, n: n(short), src: short })
-    if (n(unmarked) > 0) parts.push({ t: ', ' }, { t: `${count(n(unmarked))} unconfirmed`, n: n(unmarked), src: unmarked })
-    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts })
-    if (started.has(first)) return
-    started.add(first)
-    facts.push({ id: `medicine_${i + 1}_start`, classes: ['medicine'], week: key(weekOf(first)), title: one ? 'A medicine first logged' : 'Medicines first logged', parts: [{ t: `${one ? 'a medicine' : 'medicines'} first logged on ${say(first)}` }] })
+    facts.push({ id: `medicine_${i + 1}_start`, classes: ['medicine'], week: key(weekOf(first)), title: one ? 'A medicine first logged' : 'Medicines first logged', parts: [{ t: `${one ? 'a medicine' : 'more than one medicine'} first logged on ${say(first)}` }] })
+  })
+  loose.filter((e) => e.dose!.adherence !== null && e.dose!.adherence !== 'given').forEach((e, i) => {
+    const day = dayOf(e), src: Src = { what: 'doses', drug: e.dose!.drugKey, kind: 'short', ...span(day, day) }
+    facts.push({ id: `medicine_${shown.length + i + 1}`, classes: ['medicine'], parts: [{ t: '1 dose', n: 1, src }, { t: `, not given in full on ${say(day)}, with no medicine recorded` }] })
   })
 
   // Trials: the app's one rule for when an unclosed trial stops being believed.
   const trials = trialDays(rec.trials, todayIx)
+  // With no name, two trials would both be "the diet trial".
+  const aTrial = trials.length > 1 ? 'a diet trial' : 'the diet trial'
   trials.slice(-2).forEach((t, i) => {
     const when = t.closed ? `from ${range(t.first, t.last!)}` : t.last !== null && t.last < todayIx ? `from ${say(t.first)}, with no end recorded` : `since ${say(t.first)}`
     facts.push({
-      id: `trial_${i + 1}`, classes: ['trial'], parts: [{ t: `the diet trial ${when}` }],
+      id: `trial_${i + 1}`, classes: ['trial'], parts: [{ t: `${aTrial} ${when}` }],
       ...(t.first >= startIx ? { week: key(weekOf(t.first)), title: 'The trial starts' } : {}),
     })
   })
@@ -468,7 +491,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // Only ever a trial. A food has no name here, and a heading can't say how many doses were given,
     // refused or beside another (adversarial pass 3, B1): the medicine's own fact says all of that.
     const inTrial = trials.some((t) => t.first <= a && (t.last === null || t.last >= b))
-    return { id, from: key(a), to: key(b), names: inTrial ? [{ id: `${id}_trial`, classes: ['trial'], parts: [{ t: 'the diet trial' }] }] : [] }
+    return { id, from: key(a), to: key(b), names: inTrial ? [{ id: `${id}_trial`, classes: ['trial'], parts: [{ t: aTrial }] }] : [] }
   })
 
   return { ok: true, sheet: { petName: petNameOf(rec.petName) ?? 'your pet', sex: rec.sex, today, facts, chapters, warned: warnings.length > 0 } }

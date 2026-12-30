@@ -191,12 +191,15 @@ export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: 
  *  `sourceSentence`), and each has its own words for when there is none: those stand in. Null when a
  *  food's name is there and that sentence is not: the warning is then unread. */
 export function unnamed(f: Record<string, unknown>, text: string): string | null {
-  const out = text.replace(/( vet started ).+( for it\.)/s, (all, a: string, b: string) => (all === `${a}the trial${b}` ? all : `${a}the medication${b}`))
+  // The food first: its name can hold anything, the other sentence's words too.
   const food = f.refusedFoodLabel
-  if (typeof food !== 'string' || food === '') return out
-  const said = `turned down ${food}, which`
-  if (out.includes(said)) return out.replace(said, 'turned down a food they usually finish, which')
-  return out.includes(food) ? null : out
+  let out = text
+  if (typeof food === 'string' && food !== '') {
+    const said = `turned down ${food}, which`
+    if (text.includes(said)) out = text.replace(said, 'turned down a food they usually finish, which')
+    else if (text.includes(food)) return null
+  }
+  return out.replace(/( vet started ).+( for it\.)/s, (all, a: string, b: string) => (all === `${a}the trial${b}` ? all : `${a}the medication${b}`))
 }
 
 /** A finding's flags and named states, one level down too, with no count, date or free text. How
