@@ -1413,8 +1413,8 @@ describe('a read that fails, and a record with nothing in it', () => {
       ['the medicines fail', 'medication_items_cache', false],
       ['the entries fail', 'look_outcome', false],
       ['the entries fail under a tap', 'look_outcome', true],
-      ['the bowls fail', 'intake_rating', false],
-    ])('a refusal takes the row down though %s', async (_what, table, tap) => {
+      ['the bowls fail, so nobody can say it eats', 'intake_rating', false],
+    ])('the row comes down though %s', async (_what, table, tap) => {
       jest.spyOn(console, 'error').mockImplementation(() => {});
       jest.spyOn(console, 'warn').mockImplementation(() => {});
       await open();
@@ -1431,6 +1431,43 @@ describe('a read that fails, and a record with nothing in it', () => {
       expect(screen.queryByTestId('record-chart-words-hollow')).toBeNull();
       expect(spoken()).not.toMatch(/unusual/i);
       jest.restoreAllMocks();
+    });
+
+    /** The eating check's own read of the bowls, and nothing the record reads. */
+    const isEatingRead = (sql: string) => sql.includes('m.event_id, m.food_item_id, m.intake_rating');
+    const holdEating = (): (() => void) => {
+      let letGo = (): void => {};
+      mockHold = { when: isEatingRead, gate: new Promise((r) => { letGo = r; }) };
+      return letGo;
+    };
+
+    it('nothing is drawn until the first answer, so a pet that eats never sees its looks held', async () => {
+      const letGo = holdEating();
+      await open();
+      expect(screen.queryByTestId('record-chart')).toBeNull();
+      await act(async () => letGo());
+      await settle();
+      await pick('noticed');
+      expect(screen.queryByTestId('record-chart-held')).toBeNull();
+      expect(spoken()).toMatch(/Nothing unusual/);
+    });
+
+    it('an older answer that comes back last never puts the row up again', async () => {
+      await open();
+      await pick('noticed');
+      const letGo = holdEating();
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      await settle();
+      mockHold = null;
+      [0, 1, 2].forEach((n) => refuse(n, NYX.id));
+      act(() => useEventStore.setState({ todayEvents: [] }));
+      await settle();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
+      // What the older ask reads when it is let go says the pet eats.
+      run("DELETE FROM meals WHERE intake_rating = 'refused'");
+      await act(async () => letGo());
+      await settle();
+      expect(screen.getByTestId('record-chart-held')).toBeTruthy();
     });
 
     it('one pet’s answer is never the other’s, either way round', async () => {
