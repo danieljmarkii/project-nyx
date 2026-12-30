@@ -47,8 +47,8 @@
 // not read lapses every answer written before the run (CUL-1663, ruled expire: the owner answers
 // once more), and so does a missing row, or one whose findings say nothing (CUL-1667, ruled A). A run that
 // skips the step carries each detected concern's lapse list forward (`careCarry`, CUL-2662) when its own prior
-// vouched (never with the key read as off; with the flags unread, only where EN-11 holds the concern
-// too, CUL-3569), so an incomplete read no longer voids every answer. The replay reads a trial's or course's end date, status and newest dose as they
+// vouched (never with the key read as off; with the flags unread, only where the run
+// can show the concern stayed, `vouchesUnread` in pipeline.ts, CUL-3569), so an incomplete read no longer voids every answer. The replay reads a trial's or course's end date, status and newest dose as they
 // stand TODAY, not as they stood on each past evening: a newer course that
 // lapsed over a dosing gap of more than 14 days and was dosed again reads as covering the gap, and
 // an end that synced late reads as on time. Both are quieter only with no prior row (the cache's
@@ -531,7 +531,7 @@ function loggedIn(logged: Set<number>, from: number, to: number): number {
  * enough that ⑦ stopped firing (its recency floor). An answer given before it belongs to an
  * earlier course and lapsed at that stand-down (§3.2, AC 14). Null when no episode is in the read.
  */
-export function courseStartMs(args: CareStateArgs, sign: SymptomType): number | null {
+export function courseStartMs(args: Pick<CareStateArgs, 'symptoms' | 'episodeGapHours' | 'recencyDaysFor'>, sign: SymptomType): number | null {
   const ms = collapseToEpisodeOnsets(
     args.symptoms.filter((e) => e.type === sign).map((e) => Date.parse(e.occurredAt)).filter((x) => Number.isFinite(x)).sort((x, y) => x - y),
     args.episodeGapHours,
@@ -1033,18 +1033,19 @@ export function readPriorMarkers(raw: unknown, legacyMs: number | null, tz: stri
 
 /**
  * CUL-3569: the markers a run whose flag read FAILED keeps: the prior row's, and a return this run is
- * the first to see. The cough and vomit pair is the one return the record cannot replay (`rebuiltMarker`):
- * the other sign's course is in this run's findings and was not in the prior row's, so a concern that
- * row had a care fact for is back. Without it the carry kept an answer alive through the turn, and a later answer
- * about an old visit quieted it. Dated by the other sign's newest log, never by the clock: an answer
+ * the first to see. The cough and vomit pair is the return the record does not replay for a live answer
+ * (`rebuiltMarker`): the other sign's course is in this run's findings and was not in the prior row's,
+ * or began after it (`pairTurnedAfter`'s two halves), so a concern that row had a care fact for is back.
+ * Unmarked, a later answer about an old visit quieted it. Dated by the other sign's newest log, never by the clock: an answer
  * about a day from then on has seen it, and two builds of one record write the same marker. Whether the
  * concern had been answered is not known here, so an unanswered one is marked too (louder).
  */
 export function unreadFlagMarkers(
   prior: ReadonlyMap<string, ReRaiseMarker>,
   rawPrior: unknown,
+  priorGeneratedAtMs: number | null,
   findings: readonly Finding[],
-  symptoms: readonly Pick<SymptomEvent, 'type' | 'occurredAt'>[],
+  record: Pick<CareStateArgs, 'symptoms' | 'episodeGapHours' | 'recencyDaysFor'>,
   nowMs: number,
   tz: string | undefined,
 ): Map<string, ReRaiseMarker> {
@@ -1055,9 +1056,13 @@ export function unreadFlagMarkers(
   const care = readPriorCare(rawPrior)
   for (const [sign, other] of [['vomit', 'cough'], ['cough', 'vomit']] as const) {
     if (!care.has(sign) && !prior.has(sign)) continue
-    if (chronicThen.has(other) || !findings.some((f) => f.type === 'symptom_chronicity' && f.symptomType === other)) continue
-    const ms = Math.max(...symptoms.filter((e) => e.type === other).map((e) => Date.parse(e.occurredAt)).filter((m) => m <= nowMs))
-    if (!Number.isFinite(ms)) continue
+    if (!findings.some((f) => f.type === 'symptom_chronicity' && f.symptomType === other)) continue
+    const logs = record.symptoms.filter((e) => e.type === other && Date.parse(e.occurredAt) <= nowMs)
+    const start = courseStartMs({ ...record, symptoms: logs }, other)
+    if (start === null) continue
+    const sameCourse = chronicThen.has(other) && priorGeneratedAtMs !== null && start <= priorGeneratedAtMs
+    if (sameCourse) continue
+    const ms = Math.max(...logs.map((e) => Date.parse(e.occurredAt)))
     const marker = laterMarker(prior.get(sign) ?? null, { ms, day: localDayIndex(ms, tz), dated: true, reason: 'pair' })
     if (marker) out.set(sign, marker)
   }

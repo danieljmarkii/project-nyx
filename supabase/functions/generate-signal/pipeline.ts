@@ -968,6 +968,7 @@ export function runSignalPipeline(
   //     quieter). Not without the logging facts either, for the same reason.
   const careFacts = args.careContextFacts
   const en9On = isEngineKeyOn(engineFlags, 'engines_v3_en9')
+  const recencyDaysFor = (sign: SymptomType) => chronicityFloorsFor(sign, rows.pet.species as Species, config.chronicity).ongoingRecencyDays
   const careStepRuns = !readIncomplete && careFacts !== null && en9On
   const stepped =
     careStepRuns
@@ -983,7 +984,7 @@ export function runSignalPipeline(
         nowMs,
         petName,
         episodeGapHours: config.symptomEpisodeGapHours,
-        recencyDaysFor: (sign) => chronicityFloorsFor(sign, rows.pet.species as Species, config.chronicity).ongoingRecencyDays,
+        recencyDaysFor,
         priorFindings: priorSignal?.findings ?? null,
         priorGeneratedAtMs: priorMs(priorSignal),
         priorReadFailed: args.priorReadFailed,
@@ -1001,12 +1002,16 @@ export function runSignalPipeline(
   //
   // CUL-3569: a flag read that did not answer is a skipped run too, never the key turned off. It
   // reads as every key off, so the step does not run, and the row it wrote forgot the return: a later
-  // answer about an old visit then quieted it. Both memories are read off the prior row alone, so an
-  // account whose rows never had one writes the row it always did.
+  // answer about an old visit then quieted it. Each stamp needs a care fact, a latch or a carry on the
+  // prior row, so an account whose rows never had one writes the row it always did.
   const keepsCareMemory = !careStepRuns && (en9On || !engineFlags.readOk)
   const priorMarkers = keepsCareMemory ? readPriorMarkers(priorSignal?.findings ?? null, priorMs(priorSignal) ?? nowMs, timezone) : null
   const priorLatches = priorMarkers && !engineFlags.readOk
-    ? unreadFlagMarkers(priorMarkers, priorSignal?.findings ?? null, stepped.map((r) => r.finding), symptomEvents, nowMs, timezone)
+    ? unreadFlagMarkers(priorMarkers, priorSignal?.findings ?? null, priorMs(priorSignal), stepped.map((r) => r.finding), {
+      symptoms: symptomEvents,
+      episodeGapHours: config.symptomEpisodeGapHours,
+      recencyDaysFor,
+    }, nowMs, timezone)
     : priorMarkers
   const withLatch = (f: Finding): Finding => {
     const sign = priorLatches ? concernSignOf(f) : null
@@ -1020,12 +1025,21 @@ export function runSignalPipeline(
   const priorCarry = keepsCareMemory
     ? priorCareCarry(priorSignal?.findings ?? null, priorMs(priorSignal), args.priorReadFailed)
     : null
-  // CUL-3569: with the flags unread this run detected on the default config, whose ④ fires sooner than
-  // EN-11's. A concern only the default holds may have left the set, which lapses its answers, so the
-  // carry vouches only for one EN-11's config holds too. (The latch is louder, so it needs no such test.)
+  // CUL-3569: a carry keeps answers alive, so with the flags unread it is given only where this run can
+  // show nothing was missed. Elsewhere the answers lapse and the card asks again, as before the carry.
+  //   • The concern stayed: this run detected on the default config, whose ④ fires sooner than EN-11's,
+  //     so EN-11's config has to hold the concern too.
+  //   • No return hides behind it: the cough and vomit pair's is the one the record does not replay, and
+  //     a later run may be first to see it, so a whole read has to hold no log of the other sign at all.
+  // (The latch is louder, so it needs neither test.)
   if (priorCarry && priorCarry.size > 0 && !engineFlags.readOk) {
     const heldEitherWay = new Set(detectWith(en11Config).map((r) => concernSignOf(r.finding)))
-    for (const sign of [...priorCarry.keys()]) if (!heldEitherWay.has(sign as SymptomType)) priorCarry.delete(sign)
+    const pairMayHaveTurned = (sign: SymptomType) => {
+      const other = sign === 'vomit' ? 'cough' : sign === 'cough' ? 'vomit' : null
+      return other !== null && (readIncomplete || symptomEvents.some((e) => e.type === other))
+    }
+    const vouchesUnread = (sign: SymptomType) => heldEitherWay.has(sign) && !pairMayHaveTurned(sign)
+    for (const sign of [...priorCarry.keys()]) if (!vouchesUnread(sign as SymptomType)) priorCarry.delete(sign)
   }
   const withCarry = (f: Finding): Finding => {
     const sign = priorCarry ? concernSignOf(f) : null

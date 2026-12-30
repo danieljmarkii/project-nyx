@@ -8,7 +8,7 @@
 // the record holds no trace of the return, so the row is the only memory of it (the cough and vomit
 // pair, or a care history that did not load).
 // Proven by mutation: gating `keepsCareMemory` on `en9On` alone reds the model and the row test;
-// dropping `en9On` and `readOk` from it reds the key-off test; removing the EN-11 vouch reds its own;
+// dropping `en9On` and `readOk` from it reds the key-off test; each half of `vouchesUnread` reds its own;
 // handing the prior markers on without `unreadFlagMarkers` reds the two tests on a turn a failed read is first to see.
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
@@ -67,7 +67,16 @@ const visitAnswer = (id: string, anchorOn: string, createdMs: number): AckFact =
 // incomplete read, both at once, an answer about a visit 12 days ago, an answer about one today.
 const STEPS = ['returns', 'full', 'flags unread', 'incomplete', 'both', 'old visit', 'visit today'] as const
 type Step = typeof STEPS[number]
-interface World { row: PriorSignal; acks: AckFact[]; /** The model. */ returned: boolean; answered: boolean }
+interface World {
+  row: PriorSignal
+  acks: AckFact[]
+  // The model. `live`: per answer not yet lapsed, whether it clears the return, and whether it came
+  // after the newest row. `vouched`: that row can say the concern never left. A run that read neither
+  // the flags nor the whole record cannot, so the next full run lapses every answer from before it.
+  returned: boolean
+  live: { clears: boolean; sinceRow: boolean }[]
+  vouched: boolean
+}
 
 Deno.test('CUL-3569: in every order of steps, a return is never forgotten and never cleared by an older visit', () => {
   let fulls = 0
@@ -86,7 +95,7 @@ Deno.test('CUL-3569: in every order of steps, a return is never forgotten and ne
           ...w,
           acks: [...w.acks, visitAnswer(`a${here.length}`, dayKey(old ? NOW_MS - 12 * DAY : NOW_MS), nowMs)],
           // An answer clears a return only from a visit on or after the day it came back.
-          answered: w.answered || !old || !w.returned,
+          live: [...w.live, { clears: !old || !w.returned, sinceRow: true }],
         }
       } else if (step === 'flags unread' || step === 'incomplete' || step === 'both') {
         const opts = { flags: step === 'incomplete' ? ON : UNREAD, nowMs, incomplete: step !== 'flags unread', acks: w.acks }
@@ -98,10 +107,11 @@ Deno.test('CUL-3569: in every order of steps, a return is never forgotten and ne
           assertStrictEquals(careStateOf(e.finding as never), null, label)
           assertStrictEquals(e.finding.raisedAgainLatch !== undefined, w.returned, `${label}: the latch`)
         }
-        next = { ...w, row: rowOf(run, nowMs) }
+        next = { ...w, row: rowOf(run, nowMs), vouched: w.vouched && step !== 'both', live: (w.vouched ? w.live : w.live.filter((a) => a.sinceRow)).map((a) => ({ ...a, sinceRow: false })) }
       } else {
         const run = go({ flags: ON, prior: w.row, nowMs, acks: w.acks })
-        const expected = w.answered ? 'with_vet' : w.returned && w.acks.length > 0 ? 'raised_again' : 'raised'
+        const live = w.vouched ? w.live : w.live.filter((a) => a.sinceRow)
+        const expected = live.some((a) => a.clears) ? 'with_vet' : w.returned && live.length > 0 ? 'raised_again' : 'raised'
         for (const e of concernsOf(run)) {
           fulls++
           quietEnds[expected]++
@@ -110,13 +120,13 @@ Deno.test('CUL-3569: in every order of steps, a return is never forgotten and ne
         const row = rowOf(run, nowMs)
         // The return itself: what the step writes on the evening it finds one.
         next = step === 'full'
-          ? { ...w, row }
-          : { ...w, returned: true, answered: false, row: withCare(row, { state: 'raised_again', reason: 'pair', raisedAgainAt: new Date(nowMs).toISOString(), raisedAgainOn: dayKey(nowMs) }) }
+          ? { ...w, row, vouched: true, live: live.map((a) => ({ ...a, sinceRow: false })) }
+          : { ...w, returned: true, vouched: true, live: live.map(() => ({ clears: false, sinceRow: false })), row: withCare(row, { state: 'raised_again', reason: 'pair', raisedAgainAt: new Date(nowMs).toISOString(), raisedAgainOn: dayKey(nowMs) }) }
       }
       walk(next, here)
     }
   }
-  walk({ row: rowOf(go({ flags: ON, prior: null }), NOW_MS), acks: [], returned: false, answered: false }, [])
+  walk({ row: rowOf(go({ flags: ON, prior: null }), NOW_MS), acks: [], returned: false, live: [], vouched: true }, [])
   assertStrictEquals(fulls > 500 && blind > 500, true, `only ${fulls} full and ${blind} blind cards`)
   assertStrictEquals(Object.values(quietEnds).every((n) => n > 50), true, `an outcome was hardly met: ${JSON.stringify(quietEnds)}`)
 })
@@ -125,15 +135,16 @@ const MARKER = { raisedAgainAt: new Date(NOW_MS - 5 * DAY).toISOString(), raised
 
 // Adversarial pass 1, B1 and B2: the return itself can begin during a failed read. A dog coughs every
 // three days and vomits now and then; the next vomit makes the vomiting chronic too, which brings the
-// answered cough back. That return is the one the record cannot replay.
+// answered cough back. That return is the one the record cannot replay. A second failed read has a vomit
+// to look at and no way to say what it brought back, so the answers lapse and the cough asks again.
 const PAIR_VOMITS = [-20, -16, -12, -9, -6]
 const PAIR_START = NOW_MS
 const pairDay = (d: number) => PAIR_START + d * DAY
-function pairGo(flags: EngineFlags, prior: PriorSignal | null, d: number, acks: AckFact[], turnedOn: number | null, incomplete = false) {
+function pairGo(flags: EngineFlags, prior: PriorSignal | null, d: number, acks: AckFact[], turnedOn: number | null, incomplete = false, vomits = PAIR_VOMITS) {
   const nowMs = pairDay(d)
   const events = [
     ...Array.from({ length: 24 }, (_, i) => ({ type: 'cough', d: -49.2 + i * 3 })),
-    ...[...PAIR_VOMITS, ...(turnedOn === null ? [] : [turnedOn])].map((x) => ({ type: 'vomit', d: x })),
+    ...[...vomits, ...(turnedOn === null ? [] : [turnedOn])].map((x) => ({ type: 'vomit', d: x })),
   ].filter((e) => e.d <= d)
   const like = COURSE.symptoms[0]
   const symptoms = events.map((e, i) => ({ ...like, id: `s${i}`, event_type: e.type, occurred_at: new Date(pairDay(e.d)).toISOString() }))
@@ -167,9 +178,47 @@ Deno.test('CUL-3569 adversarial B1, B2: a return first seen by a failed read is 
         assertEquals(coughOf(run).finding.raisedAgainLatch, { at: new Date(pairDay(3)).toISOString(), on: dayKey(pairDay(3)) })
         row = rowOf(run, pairDay(d))
       }
-      assertStrictEquals(coughState(pairGo(ON, row, 5, [first, answer], 3)), expected, `${blinds.length} failed reads, ${answer.id}`)
+      assertStrictEquals(coughState(pairGo(ON, row, 5, [first, answer], 3)), blinds.length === 1 ? expected : 'raised', `${blinds.length} failed reads, ${answer.id}`)
     }
   }
+})
+
+Deno.test('CUL-3569 adversarial pass 2 B1: the vomiting starting a NEW course brings the cough back too, though the row before held the old one', () => {
+  const vomits = [-36, -32, -28, -24, -20, -16, -12]
+  const first = about('first', 0, 0.1)
+  for (const blinds of [[4.05], [4.05, 4.6]]) {
+    let row = rowOf(pairGo(ON, null, 0, [], null, false, vomits), pairDay(0))
+    const calm = pairGo(ON, row, 1, [first], null, false, vomits)
+    assertEquals([coughState(calm), cardsOf(calm).some((e) => e.finding.type === 'symptom_chronicity' && e.finding.symptomType === 'vomit')], ['with_vet', true], 'control: both on the row')
+    row = rowOf(calm, pairDay(1))
+    for (const d of blinds) row = rowOf(pairGo(UNREAD, row, d, [], 4, false, vomits), pairDay(d))
+    assertStrictEquals(coughState(pairGo(ON, row, 5, [first, about('old', -10, 4.1)], 4, false, vomits)), blinds.length === 1 ? 'raised_again' : 'raised', `${blinds.length} failed reads`)
+  }
+})
+
+Deno.test('CUL-3569 adversarial pass 2 B2: a failed read that also missed the vomit vouches for nothing', () => {
+  const first = about('first', 0, 0.1)
+  let row = rowOf(pairGo(ON, rowOf(pairGo(ON, null, 0, [], null), pairDay(0)), 1, [first], null), pairDay(1))
+  for (const d of [4, 4.5]) row = rowOf(pairGo(UNREAD, row, d, [], null, true), pairDay(d))
+  // The vomit from day 3 reaches the server only now.
+  assertStrictEquals(coughState(pairGo(ON, row, 5, [first, about('old', -10, 4.1)], 3)), 'raised')
+})
+
+Deno.test('CUL-3569: a sign whose partner was logged at all gets no carry; an ongoing partner marks no return; a later marker is never replaced', () => {
+  const vomits = [-28, -24, -20, -16, -12, -9, -6, -2]
+  const start = rowOf(pairGo(ON, null, 0, [], null, false, vomits), pairDay(0))
+  const ongoing = pairGo(UNREAD, start, 1, [], null, false, vomits)
+  assertStrictEquals(cardsOf(ongoing).some((e) => e.finding.type === 'symptom_chronicity' && e.finding.symptomType === 'vomit'), true, 'control: the vomiting is ongoing')
+  const plain = coughOf(ongoing).finding
+  assertEquals([plain.careCarry, plain.raisedAgainLatch], [undefined, undefined], 'the vomiting was already ongoing on the row before')
+  // The return the partner's log would date (day 3) is earlier than the marker already held (day 3.5).
+  const calm = rowOf(pairGo(ON, null, 0, [], null), pairDay(0))
+  const held = { raisedAgainAt: new Date(pairDay(3.5)).toISOString(), raisedAgainOn: dayKey(pairDay(3.5)) }
+  const later = coughOf(pairGo(UNREAD, withCare(calm, held), 4, [], 3)).finding
+  assertEquals(later.raisedAgainLatch, { at: held.raisedAgainAt, on: held.raisedAgainOn })
+  // And a row with no care fact for the sign gets no marker from the turn.
+  const none = rowOf(pairGo(OFF, null, 0, [], null), pairDay(0))
+  assertStrictEquals(coughOf(pairGo(UNREAD, none, 4, [], 3)).finding.raisedAgainLatch, undefined)
 })
 
 Deno.test('CUL-3569: whatever a failed read is first to see, the next full run is never quieter than if every read had worked', () => {
@@ -211,7 +260,8 @@ Deno.test('CUL-3569: a failed flag read keeps both memories; a key read as off k
     assertStrictEquals(kept.length > 0, true)
     for (const e of kept) {
       assertEquals(e.finding.raisedAgainLatch, { at: MARKER.raisedAgainAt, on: MARKER.raisedAgainOn })
-      assertEquals(e.finding.careCarry, { lapsed: ['x'], reason: 'rate' })
+      // Vomiting, over a read that may have missed a cough: no vouch (adversarial pass 2, B2).
+      assertEquals(e.finding.careCarry, incomplete ? undefined : { lapsed: ['x'], reason: 'rate' })
     }
     for (const e of concernsOf(go({ flags: OFF, prior, incomplete }))) {
       assertEquals(['raisedAgainLatch' in e.finding, 'careCarry' in e.finding], [false, false])
