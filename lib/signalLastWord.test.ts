@@ -222,6 +222,19 @@ describe('Get ready', () => {
     expect(await says(building)).toEqual({ warnings: 0, unread: true });
   });
 
+  it('a read that never comes back: the kept warning, after one wait and not two', async () => {
+    await read(built(1, [warning]));
+    jest.useFakeTimers();
+    try {
+      const building = page();
+      await jest.advanceTimersByTimeAsync(4_000);
+      expect(mockAsks).toHaveLength(2);
+      expect(await says(building)).toEqual({ warnings: 1, unread: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('control: the server’s own empty row is, and no row ever read is not', async () => {
     let building = page();
     answer(0, none);

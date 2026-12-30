@@ -76,7 +76,7 @@ function answeredWithin<T>(read: Promise<T | null>, ms: number): Promise<T | nul
  * nothing in it is `[]`, the quiet page. A kept row that is not the server's last word gives its
  * warnings, and the page still says the Signal was not read in full (CUL-3528).
  */
-function signalForVisit(inHand: SignalInHand) {
+function signalForVisit(inHand: SignalInHand, answered: boolean) {
   const row = signalThatCounts(inHand);
   if (row === null) return null;
   return {
@@ -85,6 +85,8 @@ function signalForVisit(inHand: SignalInHand) {
     // Half the trial anchor (CUL-1364).
     generatedAt: row.generatedAt,
     engineFlags: row.engineFlags ?? null,
+    /** False when the read never came back: nothing after it waits on the same network. */
+    answered,
   };
 }
 
@@ -112,7 +114,7 @@ export async function buildForAppointment(
   const [signalRow, trialInput, recheckRead, petDeclines] = await Promise.all([
     // A read that failed, or has done neither by the bound (F7), leaves what this phone last read.
     answeredWithin(readSignalCacheOrLast(subjectId), SIGNAL_CACHE_WAIT_MS).then((read) =>
-      signalForVisit(read ?? { row: lastAnsweredSignal(subjectId)?.row ?? null, lastWord: false }),
+      signalForVisit(read ?? { row: lastAnsweredSignal(subjectId)?.row ?? null, lastWord: false }, read !== null),
     ),
     pet
       ? loadDietTrialFacts({
@@ -241,7 +243,7 @@ export async function buildForAppointment(
   // Bounded like the cache read (F7): the screen's loader reads the network again, and a stall
   // there costs the rows their composed sentence (each quotes its cached one), never the page.
   const screenSentences =
-    (findings ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
+    (findings && signalRow?.answered ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
     new Map<string, string>();
   if (loadIdRef.current !== myId) {
     return { rows: [], signalUnavailable: false, intakeUnavailable: false, trialUnavailable: false };

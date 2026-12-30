@@ -1,5 +1,7 @@
 import { placeSafetyRows, type WorthRaising, type WorthRaisingRow } from './getReady';
-import { intakeSentenceAt, isStoodDown, stoodDownExpired } from './signalCopy';
+import { findingIdentity } from './findingIdentity';
+import type { SignalFinding } from './signal';
+import { incidentAskLevel, intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warningUrgency } from './signalCopy';
 import { worthRaisingChangesAtMs } from './visitClock';
 
 // What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
@@ -60,6 +62,22 @@ function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
   const lines = flagLines(row);
   const said = new Set(flagLines(now));
   return !(lines.length > 0 && lines.every((l) => said.has(l)));
+}
+
+/** `now` asks for no less than `was`: by the urgency every surface sorts on, and by the finer steps
+ *  inside it (a firm ask over a soft one, a call now over a call today). */
+function asksNoLess(now: SignalFinding, was: SignalFinding, nowMs: number | undefined): boolean {
+  const photo = (f: SignalFinding) => (f.type === 'incident_red_flag' ? incidentAskLevel(f) : 0);
+  return warningUrgency(now, nowMs) <= warningUrgency(was, nowMs) && safetyAskLevel(now, nowMs) >= safetyAskLevel(was, nowMs) && photo(now) >= photo(was);
+}
+
+/** The same Signal finding is in the new answer, asking for no less. A Signal that was not read in
+ *  full can still state the warnings this phone holds (CUL-3528), in other words than last time. */
+function statedAgain(row: WorthRaisingRow, next: WorthRaising, clock: CarryClock | undefined): boolean {
+  const { finding, source } = row;
+  if (source !== 'signal' || !finding) return false;
+  const id = findingIdentity(finding);
+  return next.rows.some((r) => r.source === 'signal' && r.finding && findingIdentity(r.finding) === id && asksNoLess(r.finding, finding, clock?.nowMs));
 }
 
 /** The meds and weight answers are quoted from the rundown, which answered this time: an earlier
@@ -178,7 +196,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
     const unread = (r.source === 'signal' && next.signalUnavailable) || (r.source === 'intake' && next.intakeUnavailable);
     // Both the sentence as it was and as it would be carried: a carried intake row takes its
     // floor's words (CUL-2965), which a new row of the same decline may already say.
-    return unread && !said.has(r.text) && !said.has(carried(r, clock).text);
+    return unread && !statedAgain(r, next, clock) && !said.has(r.text) && !said.has(carried(r, clock).text);
   });
   if (kept.length === 0) return next;
   const carriedRows = kept.map((r) => withoutRundownAnswers(carried(r, clock)));
