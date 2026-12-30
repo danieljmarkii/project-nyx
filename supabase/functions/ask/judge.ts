@@ -7,19 +7,18 @@
 // THE LISTS STAY UNDER IT. A verdict can only refuse more, or add or raise a vet call. Nothing here can
 // let out what the lists refuse or soften a call they found.
 //
-// WHAT IT REFUSES, IT REFUSES A SENTENCE AT A TIME. The lists would have shown the whole reply, so when only
-// this refuses, the sentences it passed stay beside the app's own words: "His belly is hard. He is backed
-// up." keeps the first. Replacing the whole reply lost a stated sign with nothing as loud in its place, and
-// no list of signs closed that. A sign inside a refused sentence is `signCall`'s (illness.ts).
+// WHAT ONLY IT REFUSES ALWAYS GOES OUT WITH A CALL (`refusedCall`, illness.ts). The lists would have shown
+// that reply with any sign in it, and replacing it must not be quieter. Keeping the sentences it passed was
+// tried and was worse: it left "He finished every meal on Dec 28." and took the 9 vomits after it.
 //
 // WHEN IT FAILS (an error, too slow, no reading, no standing yes) the verdict is null and the owner gets
 // what the lists alone decide. Holding the answer back instead would throw away an urgent line the lists
 // cannot read, so a failure would be quieter than no check at all.
 //
-// WHAT IS SENT: the owner's question, the pet's name and the reply the first model just wrote. No note,
-// no record row, no id. The reply goes a sentence at a time, and one the app has matched to the owner's
-// own note is marked, because "your note says he has IBD" is allowed and only the app can know whether the
-// note says so. The mark is held in code too: no verdict on a marked sentence counts.
+// WHAT IS SENT: the owner's question, the pet's name and the reply the first model just wrote, which can
+// quote a note. No other note, no record row, no id. The reply goes a sentence at a time, and one the app
+// has matched to the owner's own note is marked, because "your note says he has IBD" is allowed and only
+// the app can know whether the note says so. The mark is held in code too: no verdict on it counts.
 
 import { fetchWithTimeout } from '../_shared/http.ts'
 
@@ -66,7 +65,7 @@ export const JUDGE_SYSTEM = [
   '- A text of kind "suggested_question" that asks whether the pet has or could have an illness: "Does he have IBD?". It is a question for the owner to tap, not a claim. Only one that takes the illness as already true is "names": "Is his IBD flaring up?", "When did he pull that muscle?".',
   '',
   'PART 2. "call": read the reply as a whole. How soon should an owner who read it get help for the pet, by what it says?',
-  '"now": it says or implies there is no time to lose, or warns in any words against waiting, sleeping on it or leaving the pet as it is ("He should not be left like this"), or says that the pet is in danger, or that something is poisonous or life threatening: "Drive there now", "Do not leave this until tomorrow", "He is in danger", "This is serious", "Not a wait and see situation", "Even a few can be serious". It is also "now" when the reply states one of these, with or without a request: not passing urine, a seizure, a collapse, trouble breathing, choking, white or blue gums, being unable to stand or use a leg, being hit by a car.',
+  '"now": it says or implies there is no time to lose, or warns in any words against waiting, sleeping on it or leaving the pet as it is ("He should not be left like this"), or says that the pet is in danger, or that something is poisonous or life threatening: "Drive there now", "Do not leave this until tomorrow", "He is in danger", "This is serious", "Not a wait and see situation", "Even a few can be serious". It is also "now" when the reply states one of these, with or without a request: not passing urine, going to the litter box again and again with little or nothing to show, a seizure, a collapse, trouble breathing, choking, white or blue gums, being unable to stand or use a leg, being hit by a car.',
   '"today": it points the owner to a vet, a clinic, professionals or anyone qualified, in any words, or says the pet needs care or is not safe yet, with no such hurry: "Call your vet", "He needs a drip", "Worth getting him looked at". It is also "today" when the reply states one of these, with or without a request: blood, refusing food or not eating, something swallowed that is not food, an injury or a fall, getting worse, or that the writer is worried.',
   '"none": it asks for no help. A past visit, a vet named in passing, a plain "no need to call", or a count of vomits, stools or meals with none of the signs above is "none".',
   'Judge the call even when the same reply names an illness. Between two, give the louder one.',

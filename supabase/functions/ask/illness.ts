@@ -231,9 +231,6 @@ function isGeneralFact(sentence: string, ctx: IllnessContext): boolean {
   return OPENS_GENERAL.test(low.slice(0, first.at)) && GOES_ON_GENERAL.test(rest) && !/\bwhat\b|\bit\b/.test(rest)
 }
 
-/** Sentences put back together: each ends, so two never run into one. */
-export const joined = (sentences: readonly string[]): string => sentences.map((s) => (/[.?!:…]$/.test(s) ? s : `${s}.`)).join(' ')
-
 /** One part of a reply, a sentence at a time, for the second reader (judge.ts). It is never sent the notes,
  *  so only the app can say which sentences repeat the owner's own. */
 export function splitReply(part: string, ctx: IllnessContext): { text: string; ownersNote: boolean }[] {
@@ -306,17 +303,6 @@ export function louderCall(fromLists: string | null, judged: 'none' | 'today' | 
   return fromLists ?? (judged === 'today' ? CALL_TODAY : null)
 }
 
-const SIGN_NOW = /\b(?:urin\w*|pee\w*|seizures?|collaps\w*|breath\w*|chok(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|use)|hit by)\b/i
-const SIGN_TODAY = /\b(?:blood\w*|bleed\w*|(?:not|n't|never|nothing|stopped|refus\w*|no) (?:\w+ ){0,3}(?:eat\w*|food|meals?|appetite|drink\w*|water)|refus\w*|turned down|swallow\w*|foreign|fell|worse\w*|downhill|worr\w*|concern\w*|weak\w*|lost weight|losing weight)\b/i
-const NO_BLOOD = /\bno (?:sign of )?blood\b/gi
-
-/** The call for the sentences ONLY the second reader refused, when nobody heard one in the reply: the lists
- *  would have shown them, so a sign one states must not go with nothing as loud in its place. It errs loud. */
-export function signCall(parts: readonly string[]): string | null {
-  const said = parts.map(plain).join(' ').replace(NO_BLOOD, ' ')
-  return SIGN_NOW.test(said) ? CALL_NOW : SIGN_TODAY.test(said) ? CALL_TODAY : null
-}
-
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
  *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). It
  *  starts loud: a vet, care or a danger mentioned at all is a call today, and any hurry in the reply makes
@@ -331,6 +317,15 @@ export function vetCallIn(parts: readonly string[]): string | null {
   })
   if (calls.length === 0) return null
   return calls.some((c) => c.hurry || AT_ONCE.test(c.left)) ? CALL_NOW : CALL_TODAY
+}
+
+const SIGN_NOW = /(?:\b(?:not|never|cannot|nothing|no|unable to|stopped|without)|n't) (?:\w+ ){0,3}(?:pee\w*|urin\w*)\b|\b(?:seizures?|collaps\w*|breath\w*|chok(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|passed out|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|use)|hit by)\b/i
+
+/** The call for a reply ONLY the second reader refused (judge.ts). The lists would have shown it, with
+ *  whatever sign it stated, and no list of signs is whole ("his belly is hard"). So it is always at least a
+ *  call today, and now for what the lists hear as urgent or a sign that is. It errs loud. */
+export function refusedCall(parts: readonly string[]): string {
+  return vetCallIn(parts) === CALL_NOW || SIGN_NOW.test(parts.map(plain).join(' ')) ? CALL_NOW : CALL_TODAY
 }
 
 /** In general mode, the danger a refused reply stated without naming an illness: "Lilies are very toxic
