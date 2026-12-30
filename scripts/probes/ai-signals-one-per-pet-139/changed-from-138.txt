@@ -1,0 +1,21 @@
+# Every way 138's own probe differs once 139 is applied (CUL-3520). run.sh fails on any other.
+# O1, O2, O3, O6: they put two rows in by plain inserts. The second is now refused.
+# P9: it counted no unique rule on the table. Now there is one.
+# The three "old insert" races, and the three "lands while a save waits": they expected the plain
+#   row beside the saved one. Now it is refused, or the save waits for it and judges it by its start.
+#   "a later row lands" ends on A: the save was there first, so the plain insert is refused though it
+#   started later. No server code writes that way; 139's header, BLIND SPOTS.
+# 138's two "old delete of two rows" races pass, but the rule refuses their second row, so here they
+#   are one delete of one row. With two rows they run in the "dropped" part.
+138 ran: 29 cases, 20 races
+FAIL | O1 two plain inserts still leave two rows, as today | want ok:A,B GOT 23505:duplicate key value violates unique constraint "ai_signals_one_per_pet"
+FAIL | O2 a save over two rows leaves one | want ok:C GOT 23505:duplicate key value violates unique constraint "ai_signals_one_per_pet"
+FAIL | O3 a save between two rows leaves the later | want ok:C GOT 23505:duplicate key value violates unique constraint "ai_signals_one_per_pet"
+FAIL | O6 two later rows, nobody holding them: the save stands down | want ok:B,C GOT 23505:duplicate key value violates unique constraint "ai_signals_one_per_pet"
+FAIL | P9 one policy, row security on, the function an invoker with an empty path, no new trigger or rule | want ok:ai_signals_owner ALL|true|false search_path=""|0|0 GOT ok:ai_signals_owner ALL|true|false search_path=""|0|1
+race FAIL: a save B, then an old insert A: want [1 A,B] got [0 B]
+race FAIL: an old insert A, then a save B: want [1 A,B] got [1 B]
+race FAIL: an old insert B, then a save A: want [1 A,B] got [1 B]
+race FAIL: a later row lands while a save waits: want [B] got [A]
+race FAIL: an older row lands while a save waits: want [A,B] got [B]
+race FAIL: a far future row lands while a save waits: want [B,future] got [B]
