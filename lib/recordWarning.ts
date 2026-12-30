@@ -26,7 +26,6 @@ import { ALL_TIME } from './historyWindows';
 import type { CachedFinding, SignalFinding, SignalSymptomType } from './signal';
 import { compareWarnings, isCallOnlyFinding, symptomWord, watchingGapRowFromHours } from './signalCopy';
 import { readEntry } from './signalEntry';
-import { foldIdentity } from './signalFold';
 import { askStandalone, signalHomeLabel, signalHomeLine, signalHomeLineFromScreen } from './signalHomeLine';
 import type { SignalRowScreen } from './signalLead';
 import { ALL_TYPES, filterFromTypeParam, type HistoryDoorRequest } from '../store/historyScopeStore';

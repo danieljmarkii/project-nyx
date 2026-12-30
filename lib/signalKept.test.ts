@@ -13,7 +13,7 @@ const row = (findings: CachedFinding[], over: Partial<SignalCacheRow> = {}): Sig
 const types = (r: SignalCacheRow) => r.findings.map((f) => f.finding.type);
 
 const refusal = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'dog', lastGoodMealIso: iso(-2) };
-const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' };
+const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'standard' };
 const firm = { ...chronic, tier: 'firm' };
 const watched = { ...firm, careState: { state: 'with_vet' } };
 const photo = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], flaggedIncidentCount: 1, mostRecentFlaggedIso: iso(-9) };

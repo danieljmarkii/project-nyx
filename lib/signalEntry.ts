@@ -37,25 +37,43 @@ export interface EntryRead {
   unreadable: boolean;
 }
 
+/** The tiers this build knows, loudest first. */
+const TIERS: Partial<Record<string, readonly string[]>> = {
+  symptom_burden: ['today', 'soon'],
+  symptom_chronicity: ['firm', 'standard'],
+  symptom_worsening: ['firm', 'standard', 'soft'],
+};
+
 const LOST: EntryRead = { entry: null, unreadable: true };
 
 /**
  * A warning that can still be said keeps its place: one lost field must not cost its ask. A photo's
  * flags that cannot be read become none, which the copy already says as "a possible red flag"
- * (`incidentFlagPhrase`), and a food label that is not text becomes no label. `partly` when what was
- * lost was part of the claim.
+ * (`incidentFlagPhrase`), and a food label that is not text becomes no label. A tier that cannot be
+ * read asks at its loudest, as a weight warning's does; a photo's keeps its shipped call today, since
+ * "a read says call your vet now" is a fact this phone does not hold. `partly` when what was lost was
+ * part of the claim, so the page also says it could not read everything.
  */
 function mended(finding: SignalFinding): { finding: SignalFinding; partly: boolean } {
+  const tier: unknown = (finding as { tier?: unknown }).tier;
+  const tiers = TIERS[finding.type];
+  if (tiers && !tiers.includes(tier as string)) return { finding: { ...finding, tier: tiers[0] } as SignalFinding, partly: true };
   if (finding.type === 'incident_red_flag') {
     const stored: unknown = finding.flags;
+    const oddTier = tier != null && tier !== 'call_now' && tier !== 'call_today';
     const flags = Array.isArray(stored) ? finding.flags.filter((kind) => kind === 'blood' || kind === 'foreign_material') : [];
     if (!Array.isArray(stored) || flags.length !== stored.length) return { finding: { ...finding, flags }, partly: true };
+    if (oddTier) return { finding, partly: true };
   }
   if (finding.type === 'intake_decline' && finding.refusedFoodLabel != null && typeof finding.refusedFoodLabel !== 'string') {
     return { finding: { ...(finding as IntakeDeclineFinding), refusedFoodLabel: null }, partly: false };
   }
   return { finding, partly: false };
 }
+
+/** A week's two counts are drawn as they stand, and one that is no number takes the screen down. */
+const countsUnreadable = (finding: SignalFinding): boolean =>
+  finding.type === 'reflection' && [finding.currentCount, finding.priorCount].some((n: unknown) => n != null && typeof n !== 'number');
 
 /** Reading a reading changes nothing, and an entry with nothing wrong comes back as itself. */
 export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRead {
@@ -67,9 +85,14 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   const known = given === 'safety' || given === 'insight';
   const priorityClass = Object.hasOwn(SAFETY_TYPES, type) ? 'safety' : known ? given : 'insight';
   const { finding, partly } = mended((given === priorityClass ? stored.finding : { ...stored.finding, priorityClass }) as SignalFinding);
-  // This build may not know what the class would have said, so only a rise is kept without one.
+  // This build may not know what the class would have said, so without one only a rise is kept, and a
+  // request to weigh again, which may be a loss (CUL-3463).
   const classless = !known && priorityClass === 'insight';
-  if (classless && !raises({ finding } as CachedFinding)) return LOST;
+  if (classless && finding.type !== 'weight_recheck' && !raises({ finding } as CachedFinding)) return LOST;
+  if (countsUnreadable(finding)) return LOST;
+  // Stored as calm, it is a warning here and calm to anything on the server that reads the class: the
+  // written summary would not have been told of it.
+  const miscast = given === 'insight' && priorityClass === 'safety';
 
   try {
     // What every screen asks of a finding before it draws one. One that throws here would take
@@ -79,12 +102,13 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
     const line = signalHomeLine(finding, null, nowMs);
     if (isBannerSafetyFinding(finding)) bannerCopy(finding, '', nowMs);
 
-    const rank = typeof stored.rank === 'number' && Number.isFinite(stored.rank) ? stored.rank : index;
+    // A warning whose place is lost leads: it is never put under a calm card by where it sat.
+    const rank = typeof stored.rank === 'number' && Number.isFinite(stored.rank) ? stored.rank : raises({ finding } as CachedFinding) ? -1 : index;
     // Without its sentence a warning is said from its own fields, in the words of Home's row.
     const text = typeof stored.text === 'string' ? stored.text : line === null ? '' : signalHomeLabel(line);
     if (text === '' && finding.type === 'stood_down') return LOST;
     const same = finding === stored.finding && rank === stored.rank && text === stored.text;
-    return { entry: same ? (raw as CachedFinding) : { ...(raw as CachedFinding), rank, text, finding }, unreadable: classless || partly };
+    return { entry: same ? (raw as CachedFinding) : { ...(raw as CachedFinding), rank, text, finding }, unreadable: classless || partly || miscast };
   } catch (e) {
     console.warn('[signal-entry] a saved finding could not be read:', e);
     return LOST;

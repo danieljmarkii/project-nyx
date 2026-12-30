@@ -26,7 +26,8 @@ it.each(Object.keys(SAFETY))('%s is a warning whatever class it was stored with'
   const whole = at({ type, priorityClass: 'safety', ...SAFETY[type] });
   expect(read(whole).entry).toBe(whole);
   for (const priorityClass of [undefined, null, 'insight', 'urgent', 7]) {
-    expect(read(at({ type, ...SAFETY[type], priorityClass }))).toEqual({ entry: whole, unreadable: false });
+    // Stored as calm, the server reads it as calm, so the page may not say its warnings are all known.
+    expect(read(at({ type, ...SAFETY[type], priorityClass }))).toEqual({ entry: whole, unreadable: priorityClass === 'insight' });
   }
 });
 
@@ -39,7 +40,8 @@ it.each([
   expect(read(raw)).toEqual({ entry: null, unreadable: true });
 });
 
-it.each([['a rise in the trial', rise], ['a shortening gap', { type: 'gap_shortening', symptomType: 'vomit' }]])('%s with no class is drawn, and said to be unread', (_name, finding) => {
+it.each([['a rise in the trial', rise], ['a shortening gap', { type: 'gap_shortening', symptomType: 'vomit' }],
+  ['a request to weigh again', { type: 'weight_recheck' }]])('%s with no class is drawn, and said to be unread', (_name, finding) => {
   expect(read(at(finding))).toEqual({ entry: at({ ...finding, priorityClass: 'insight' }), unreadable: true });
 });
 
@@ -58,10 +60,28 @@ it('an eating warning survives a food label that is not text', () => {
   expect(read(at({ ...refusal, refusedFoodLabel: 7 }))).toEqual({ entry: at(refusal), unreadable: false });
 });
 
-it('with no sentence a warning takes its row’s words, and with no rank its place', () => {
+it('with no sentence a warning takes its row’s words, and with no rank it leads', () => {
   const { entry } = read({ finding: refusal });
-  expect(entry).toMatchObject({ rank: 3, finding: refusal });
+  expect(entry).toMatchObject({ rank: -1, finding: refusal });
+  expect(read({ rank: null, text: 'x', finding: flat }).entry?.rank).toBe(3);
   expect(entry?.text).toMatch(/vet/);
+});
+
+it.each([['symptom_burden', 'today'], ['symptom_chronicity', 'firm'], ['symptom_worsening', 'firm']])('%s with a tier that cannot be read asks at its loudest, and is said to be unread', (type, tier) => {
+  for (const bad of [undefined, null, 7, 'zz', {}]) {
+    const out = read(at({ type, priorityClass: 'safety', ...SAFETY[type], tier: bad }));
+    expect(out).toMatchObject({ entry: { finding: { tier } }, unreadable: true });
+  }
+});
+
+it('a photo whose call cannot be read keeps its shipped ask and is said to be unread; one with no call is whole', () => {
+  const flag = { type: 'incident_red_flag', priorityClass: 'safety', ...SAFETY.incident_red_flag };
+  expect(read(at({ ...flag, tier: 7 }))).toMatchObject({ entry: { finding: { type: 'incident_red_flag' } }, unreadable: true });
+  expect(read(at(flag)).unreadable).toBe(false);
+});
+
+it('a week whose count is no number is not drawn', () => {
+  for (const over of [{ currentCount: {} }, { priorCount: '3' }]) expect(read(at({ ...flat, ...over }))).toEqual({ entry: null, unreadable: true });
 });
 
 describe('a list', () => {

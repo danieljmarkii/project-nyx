@@ -1569,12 +1569,13 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
   // device's decline answers on its own, whatever the other reads did (a positive fact in
   // hand is never downgraded to "unknown"). Otherwise an eating check that did not answer —
   // the trial read thrown, its decline read thrown (`notEatingFact` null, CUL-1972) or the
-  // device read thrown — is null, never "eating" (CUL-2006): the falling pair stays out.
+  // device read thrown — is null, never "eating" (CUL-2006): the falling pair stays out. So is a saved
+  // set that lost an entry, which may have been the not-eating card (CUL-3471).
   const trialNotEating = trialFacts ? notEatingFact(trialFacts) : null;
   const notEating: NotEatingFact =
     signalSaysNotEating(row?.findings ?? []) || trialNotEating === true || (deviceDecline?.length ?? 0) > 0
       ? true
-      : trialNotEating === null || deviceDecline === null
+      : trialNotEating === null || deviceDecline === null || row?.findingsUnreadable === true
         ? null
         : false;
   // THE SCREEN ANSWERS ONLY FOR A FINDING HOME WOULD DRAW (TS-9 · CUL-1305, adversarial pass).

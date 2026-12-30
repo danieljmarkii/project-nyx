@@ -34,6 +34,7 @@ import { NO_PATTERN_HEADLINE, QUIET_TOO_EARLY_HEADER } from '../../lib/signalCop
 import { supabase } from '../../lib/supabase';
 import { petHasOpenWarning } from '../../lib/vetContactMoment';
 import { usePetStore } from '../../store/petStore';
+import { useSyncStore } from '../../store/syncStore';
 import { CrossPetSafetyBanner } from './CrossPetSafetyBanner';
 import { SignalZone } from './SignalZone';
 
@@ -58,13 +59,15 @@ const LOST: [string, unknown][] = [
   ['an empty entry', null],
   ['an entry with no finding', { rank: 0, text: 'STORED' }],
   ['a finding with no type', entry({ priorityClass: 'safety' })],
+  ['a week whose count is no number', entry({ ...steady.finding, currentCount: {} })],
   ['a type and class this build does not know', entry({ type: 'new_lane', priorityClass: 'urgent' })],
 ];
-/** These are still warnings. */
-const UNCLASSED: [string, unknown][] = [
-  ['an eating warning with no class', entry(eating)],
-  ['a burden warning with no class', entry(burden)],
-  ['a burden warning stored as an insight', entry({ ...burden, priorityClass: 'insight' })],
+/** These are still warnings: what each asks, and whether the page also says it could not read everything. */
+const UNCLASSED: [string, unknown, RegExp, boolean][] = [
+  ['an eating warning with no class', entry(eating), /if it carries on/i, false],
+  ['a burden warning with no class', entry(burden), /worth booking a vet visit soon/i, false],
+  ['a burden warning stored as an insight', entry({ ...burden, priorityClass: 'insight' }), /worth booking a vet visit soon/i, true],
+  ['a burden warning with no tier', entry({ ...burden, priorityClass: 'safety', tier: undefined }), /worth a call to your vet today/i, true],
 ];
 
 const saved: Record<string, unknown> = {};
@@ -98,6 +101,7 @@ const open = async (node: React.ReactElement) => {
   render(node);
   await act(async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); });
 };
+const again = () => act(async () => { useSyncStore.getState().bumpSignalTick(); for (let i = 0; i < 30; i++) await Promise.resolve(); });
 const unread = () => screen.queryByText("Couldn't read everything in Pixel's Signal just now, so this isn't an all-clear.");
 const calm = () => screen.queryByText(NO_PATTERN_HEADLINE) ?? screen.queryByText(QUIET_TOO_EARLY_HEADER);
 const door = () => screen.queryByText(SIGNAL_DOOR_LABEL);
@@ -127,11 +131,42 @@ describe('Home', () => {
     expect(door()).toBeTruthy();
   });
 
-  it.each(UNCLASSED.flatMap(([name, d]) => [[name, [d]], [`${name}, then a warning`, [d, real]], [`a warning, then ${name}`, [real, d]]] as [string, unknown[]][]))('%s is drawn as the warning it is', async (_name, findings) => {
+  it.each(UNCLASSED.flatMap(([name, d, ask, says]) => [[name, [d], ask, says], [`${name}, then a warning`, [d, real], ask, says], [`a warning, then ${name}`, [real, d], ask, says]] as [string, unknown[], RegExp, boolean][]))('%s is drawn as the warning it is', async (_name, findings, ask, says) => {
     saved['pet-1'] = findings;
     await open(<SignalZone />);
-    expect(screen.getAllByText(/vet/i).length).toBeGreaterThanOrEqual(findings.length);
+    expect(screen.getByText(ask)).toBeTruthy();
     if (findings.length > 1) expect(screen.getByText(REAL_ASK)).toBeTruthy();
+    expect(unread() !== null).toBe(says);
+  });
+
+  it('a request to weigh again stored without its class is still asked', async () => {
+    saved['pet-1'] = [entry({ type: 'weight_recheck', loneLow: true, latest: { kg: 4, at: ago(48) }, highBefore: { kg: 5, at: ago(960) } })];
+    await open(<SignalZone />);
+    expect(screen.getByText(/Weigh again/i)).toBeTruthy();
+    expect(door()).toBeTruthy();
+  });
+
+  it('a warning whose rank is lost is drawn above the calm cards it was stored under', async () => {
+    saved['pet-1'] = [{ ...steady, rank: 1 }, { ...entry({ ...burden, priorityClass: 'safety' }), rank: null }];
+    await open(<SignalZone />);
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf('vet visit soon')).toBeGreaterThan(0);
+    expect(drawn.indexOf('vet visit soon')).toBeLessThan(drawn.indexOf('week over week'));
+  });
+
+  it('a warning in hand stays when the row is read again damaged, until one that can be read whole lands', async () => {
+    saved['pet-1'] = [real];
+    await open(<SignalZone />);
+    expect(unread()).toBeNull();
+    for (const damaged of [[null], 'damaged']) {
+      saved['pet-1'] = damaged;
+      await again();
+      expect(screen.getByText(REAL_ASK)).toBeTruthy();
+      expect(unread()).toBeTruthy();
+    }
+    saved['pet-1'] = [];
+    await again();
+    expect(screen.queryByText(REAL_ASK)).toBeNull();
     expect(unread()).toBeNull();
   });
 
@@ -164,6 +199,14 @@ describe('the banner about another pet', () => {
     expect(screen.getByLabelText(/^Mochi has /)).toBeTruthy();
   });
 
+  it('a warning in hand stays when the row is read again damaged', async () => {
+    saved['pet-2'] = [real];
+    await open(<CrossPetSafetyBanner />);
+    saved['pet-2'] = [null];
+    await again();
+    expect(screen.getByLabelText(/^Mochi has /)).toBeTruthy();
+  });
+
   it('a damaged entry alone puts no words in it', async () => {
     saved['pet-2'] = [null];
     await open(<CrossPetSafetyBanner />);
@@ -172,7 +215,7 @@ describe('the banner about another pet', () => {
 });
 
 describe('after a vet contact', () => {
-  it.each([...LOST, ...UNCLASSED])('%s counts as open', async (_name, damaged) => {
+  it.each([...LOST, ...UNCLASSED].map(([name, d]) => [name, d] as [string, unknown]))('%s counts as open', async (_name, damaged) => {
     saved['pet-1'] = [damaged];
     expect(await petHasOpenWarning('pet-1')).toBe(true);
     saved['pet-1'] = [steady, damaged];

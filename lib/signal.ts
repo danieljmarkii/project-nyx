@@ -912,6 +912,10 @@ const answerListeners = new Set<() => void>();
  * the stamp picks the row and never drops a warning: ONE COMES DOWN ONLY WHEN A ROW BUILT NO EARLIER
  * WAS ASKED FOR AFTER IT LANDED. Until then it stays with the later built row (`withWarningsOf`).
  * The price is loud: a slow reply can bring back a warning since resolved, until the next read.
+ *
+ * A row that could not be read in full takes nothing down either (CUL-3471): what it lost may be the
+ * very warning in hand. That stays until a row that can be read whole lands. The mixed row runs out
+ * when the new one does, so an older warning in it never makes every read ask for a rebuild.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
   const kept = lastAnsweredRows.get(petId);
@@ -922,6 +926,7 @@ function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): v
     if (older && !holdsWarning(row)) return;
     if (older) next = withWarningsOf(kept, row);
     else if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
+    else if (row.findingsUnreadable) next = { ...withWarningsOf(row, kept), expiresAt: row.expiresAt };
   }
   // A row that brings no warning does not make the ones it carries any newer.
   if (next === row || (row !== null && holdsWarning(row))) keptAt.set(petId, readsAsked);

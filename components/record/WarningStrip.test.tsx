@@ -382,6 +382,8 @@ describe('the summary’s slot (criterion 15)', () => {
     signal([cached({ ...chronic, priorityClass })]);
     await open();
     expect(screen.getByTestId('record-warning').props.accessibilityLabel).toMatch(/^Warning\. .*vomit/i);
+    // The server skips one stored as an insight, so a summary could be written without knowing of it.
+    if (priorityClass === 'insight') expect(shows()).toEqual({ strip: true, summary: false });
   });
 
   // Said or not: this phone read it, so the server wrote without knowing of it.
