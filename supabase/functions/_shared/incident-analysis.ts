@@ -59,6 +59,7 @@ import { checkedDownload, eventPhotoShape, isStorageKey, storageKeyRefusal, type
 import { isEngineKeyOn, type EngineFlags, type EngineKey } from './engineFlags.ts'
 import { readEngineFlags } from './engineFlagsRead.ts'
 import { photoNeedsTap, readAiBoundaryConsent, readConsentOnSince } from './aiConsent.ts'
+import { ACCOUNT_SCOPE, withMonthSpent } from './usageMonth.ts'
 import { buildIncidentStamps, stampIncidentWrite, type IncidentStamps } from './engineStamps.ts'
 // The ONE quiet-verdict list, shared with the phone (CUL-1277). Every guard below that
 // protects an escalation already in the RECORD reads it, so a verdict a later rule wrote
@@ -1813,10 +1814,13 @@ async function readGateConfig(
 }
 
 // Increment + read the caller's usage counters (§4.3). Null on RPC error →
-// treated as under-cap (fail-open). uid derived inside the RPC (B-252).
-async function recordUsage(
+// treated as under-cap (fail-open), and so is a month whose rows cannot be read. The month
+// counts only the asks the day let through (usageMonth.ts, CUL-3580). uid derived inside
+// the RPC (B-252).
+export async function recordUsage(
   client: SupabaseClient,
   functionKey: string,
+  caps: FunctionCaps,
 ): Promise<{ dayCount: number; monthCount: number } | null> {
   const { data, error } = await client.rpc('record_ai_usage', { p_function: functionKey, p_scope_id: null })
   if (error) {
@@ -1825,7 +1829,9 @@ async function recordUsage(
   }
   const row = (Array.isArray(data) ? data[0] : data) as { day_count?: number; month_count?: number } | null
   if (!row || typeof row.day_count !== 'number' || typeof row.month_count !== 'number') return null
-  return { dayCount: row.day_count, monthCount: row.month_count }
+  const counts = await withMonthSpent(client, functionKey, ACCOUNT_SCOPE, { dayCount: row.day_count, monthCount: row.month_count }, caps)
+  if (!counts) console.warn(`ai_usage(${functionKey}) could not be read — proceeding under cap`)
+  return counts
 }
 
 // ── Image handling ──────────────────────────────────────────────────────────────
@@ -2709,7 +2715,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         gate = { allow: false, reason: 'photo_predates_consent' }
       } else {
         const { flagEnabled, caps } = await readGateConfig(userClient, descriptor)
-        const counts = flagEnabled ? await recordUsage(userClient, descriptor.functionKey) : null
+        const counts = flagEnabled ? await recordUsage(userClient, descriptor.functionKey, caps) : null
         gate = resolveGateState(flagEnabled, counts, caps)
       }
     }

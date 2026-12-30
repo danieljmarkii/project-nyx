@@ -20,12 +20,14 @@
 //   4. The cap, last, because `record_ai_usage` INCREMENTS: a refused caller never spends
 //      a count. Through the caller's own client (the RPC derives the uid, B-252), scoped
 //      to the pet, and FAILING CLOSED (§7.2 step 2; privacy brief §J.1 row 4): an
-//      unknowable count is not a reason to send a clinic's paperwork.
+//      unknowable count is not a reason to send a clinic's paperwork. An ask the daily
+//      limit refused is not counted in the month (`_shared/usageMonth.ts`, CUL-3580).
 // Every reason is a code; the client draws its state. Nothing here logs a value.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { AI_CONSENT_SCOPE } from '../_shared/aiConsent.ts'
 import { resolveAllowlistFlag } from '../_shared/flags.ts'
+import { countsOf, type UsageCounts, withMonthSpent } from '../_shared/usageMonth.ts'
 
 export const VISIT_SUMMARY_FLAG = 'visit_summary'
 export const VISIT_SUMMARY_SCOPE = 'visit_summary'
@@ -88,16 +90,11 @@ export function consentGranted(result: { data: unknown; error: unknown } | null)
   return yes(AI_CONSENT_SCOPE, null) && yes(VISIT_SUMMARY_SCOPE, VISIT_SUMMARY_COPY_VERSION)
 }
 
-/** Step 4, pure over the RPC's POST-increment counters. Null counts are unknown: refused. */
-export function capDecision(
-  result: { data: unknown; error: unknown } | null,
-  caps: Caps,
-): 'ok' | 'cap_reached' | 'cap_unknown' {
-  if (!result || result.error) return 'cap_unknown'
-  const row = (Array.isArray(result.data) ? result.data[0] : result.data) as { day_count?: unknown; month_count?: unknown } | null
-  if (!row || typeof row.day_count !== 'number' || typeof row.month_count !== 'number') return 'cap_unknown'
+/** Step 4, pure over the POST-increment counts. Null counts are unknown: refused. */
+export function capDecision(counts: UsageCounts | null, caps: Caps): 'ok' | 'cap_reached' | 'cap_unknown' {
+  if (!counts) return 'cap_unknown'
   // record_ai_usage increments, then returns: the cap-th call is allowed, the next is not.
-  if (row.day_count > caps.daily || row.month_count > caps.monthly) return 'cap_reached'
+  if (counts.dayCount > caps.daily || counts.monthCount > caps.monthly) return 'cap_reached'
   return 'ok'
 }
 
@@ -151,8 +148,8 @@ export async function readConsent(admin: SupabaseClient, uid: string): Promise<b
 
 export async function recordUsage(user: SupabaseClient, petId: string, caps: Caps): Promise<'ok' | 'cap_reached' | 'cap_unknown'> {
   try {
-    const r = await user.rpc('record_ai_usage', { p_function: VISIT_SUMMARY_FUNCTION_KEY, p_scope_id: petId })
-    return capDecision(r, caps)
+    const raw = countsOf(await user.rpc('record_ai_usage', { p_function: VISIT_SUMMARY_FUNCTION_KEY, p_scope_id: petId }))
+    return capDecision(raw && await withMonthSpent(user, VISIT_SUMMARY_FUNCTION_KEY, petId, raw, caps), caps)
   } catch {
     return 'cap_unknown'
   }

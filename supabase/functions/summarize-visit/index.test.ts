@@ -34,9 +34,15 @@ function withPhoto(): FakeState {
   })
 }
 
+/** The caller's client also reads its own month of `ai_usage`, which ends in a `.limit()`. */
+function callerClient(state: FakeState): Json {
+  const c = fakeClient(state) as Json
+  return { ...c, from: (t: string) => Object.assign(c.from(t), { limit() { return this } }) }
+}
+
 async function call(state: FakeState, body: unknown, model: unknown = SEP16_FAITHFUL, status = 200) {
   const m = fakeModel(model, status)
-  const handler = makeHandler({ clients: () => ({ user: fakeClient(state), admin: fakeClient(state) }), fetchImpl: m.fetchImpl })
+  const handler = makeHandler({ clients: () => ({ user: callerClient(state), admin: fakeClient(state) }), fetchImpl: m.fetchImpl })
   const res = await handler(request(body))
   return { status: res.status, body: await res.json() as Json, sent: m.sent }
 }
@@ -86,19 +92,33 @@ Deno.test('gate · not entitled is its own reason, before the cap', async () => 
 })
 
 Deno.test('gate · the cap fails closed on an RPC error and on a missing count, and refuses past the cap', async () => {
-  for (const [rpcResult, reason] of [
-    [{ data: null, error: { message: 'x' } }, 'cap_unknown'],
-    [{ data: [{}], error: null }, 'cap_unknown'],
-    [{ data: [{ day_count: 6, month_count: 6 }], error: null }, 'cap_reached'],
-    [{ data: [{ day_count: 1, month_count: 21 }], error: null }, 'cap_reached'],
+  const used = (day: string, count: number) => ({ user_id: UID, function: 'visit_summary', scope_id: PET, day, count })
+  // Four full days and today's: 21 the daily limit let through.
+  const spent = [used('2026-12-05', 1), ...['04', '03', '02', '01'].map((d) => used(`2026-12-${d}`, 5))]
+  for (const [rpcResult, usage, reason] of [
+    [{ data: null, error: { message: 'x' } }, [], 'cap_unknown'],
+    [{ data: [{}], error: null }, [], 'cap_unknown'],
+    [{ data: [{ day_count: 6, month_count: 6 }], error: null }, [], 'cap_reached'],
+    [{ data: [{ day_count: 1, month_count: 21 }], error: null }, spent, 'cap_reached'],
+    // The month's rows are not all there: unknown, and refused (CUL-3580).
+    [{ data: [{ day_count: 1, month_count: 21 }], error: null }, spent.slice(0, 2), 'cap_unknown'],
   ] as const) {
     const state = withPhoto()
     state.rpcResult = rpcResult
+    state.tables.ai_usage = [...usage]
     const r = await call(state, { action: 'summarize', visit_id: VISIT, read: READ_ALL })
     assertEquals(r.body.reason, reason)
     assertEquals(r.sent.length, 0)
     assertEquals(state.tables.vet_visit_summaries.length, 0)
   }
+})
+
+Deno.test('gate · one day of twenty asks does not end the pet\'s month (CUL-3580)', async () => {
+  const state = withPhoto()
+  state.rpcResult = { data: [{ day_count: 1, month_count: 21 }], error: null }
+  state.tables.ai_usage = [['2026-12-02', 1], ['2026-12-01', 20]].map(([day, count]) => ({ user_id: UID, function: 'visit_summary', scope_id: PET, day, count }))
+  const r = await call(state, { action: 'summarize', visit_id: VISIT, read: READ_ALL })
+  assertEquals([r.body.ok, r.sent.length], [true, 1])
 })
 
 Deno.test('gate · the cap is the visit_summary row, scoped to the pet, through the caller\'s client', async () => {

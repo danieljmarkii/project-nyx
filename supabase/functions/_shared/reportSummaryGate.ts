@@ -53,6 +53,7 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { AI_CONSENT_SCOPE } from './aiConsent.ts'
 import { resolveAllowlistFlag } from './flags.ts'
+import { type UsageCounts, withMonthSpent } from './usageMonth.ts'
 
 export const REPORT_SUMMARY_SCOPE = 'report_summary'
 // The summary consent copy a yes must have been given against. Mirrors the client constant
@@ -139,10 +140,11 @@ export function resolveSummaryCaps(aiCaps: unknown): SummaryCaps {
   }
 }
 
-/** Step 3, pure. `counts` are what `record_ai_usage` returned AFTER incrementing, so the
- *  cap-th run returns count === cap and proceeds; null (RPC error) is refused. */
+/** Step 4, pure. `counts` are what `record_ai_usage` returned AFTER incrementing, so the
+ *  cap-th run returns count === cap and proceeds, with the month counting only the asks the day
+ *  let through (`usageMonth.ts`); null (a count or its rows could not be read) is refused. */
 export function capDecision(
-  counts: { dayCount: number; monthCount: number } | null,
+  counts: UsageCounts | null,
   caps: SummaryCaps,
 ): SummaryGate {
   if (!counts) return { allow: false, reason: 'cap_unknown' }
@@ -157,7 +159,8 @@ export interface SummaryGateIO {
   readConfig(): Promise<{ key: string; value: unknown }[] | null>
   /** True only when the pet exists and belongs to the verified uid; null when the read failed. */
   petOwned(): Promise<boolean | null>
-  recordUsage(): Promise<{ dayCount: number; monthCount: number } | null>
+  /** One more on the pet's count. `caps` is what decides which of the month's asks count. */
+  recordUsage(caps: SummaryCaps): Promise<UsageCounts | null>
 }
 
 /** The gate, in its pinned order. Never throws: a step that throws is a refusal at that
@@ -185,13 +188,14 @@ export async function runSummaryGate(io: SummaryGateIO, uid: string, opts: { spe
   if (!pet.allow) return pet
   if (!opts.spend) return { allow: true }
 
-  let counts: { dayCount: number; monthCount: number } | null = null
+  const caps = resolveSummaryCaps(config?.find((r) => r.key === 'ai_caps')?.value)
+  let counts: UsageCounts | null = null
   try {
-    counts = await io.recordUsage()
+    counts = await io.recordUsage(caps)
   } catch {
     counts = null
   }
-  return capDecision(counts, resolveSummaryCaps(config?.find((r) => r.key === 'ai_caps')?.value))
+  return capDecision(counts, caps)
 }
 
 /** Step 1 with its I/O. A read that errors or throws is a refusal marked unread. */
@@ -284,7 +288,7 @@ export function summaryGateIO(
       }
       return !!data
     },
-    recordUsage: async () => {
+    recordUsage: async (caps) => {
       const { data, error } = await userClient.rpc('record_ai_usage', {
         p_function: REPORT_SUMMARY_FUNCTION_KEY,
         p_scope_id: petId,
@@ -295,7 +299,11 @@ export function summaryGateIO(
       }
       const row = (Array.isArray(data) ? data[0] : data) as { day_count?: unknown; month_count?: unknown } | null
       if (!row || typeof row.day_count !== 'number' || typeof row.month_count !== 'number') return null
-      return { dayCount: row.day_count, monthCount: row.month_count }
+      const counts = await withMonthSpent(
+        userClient, REPORT_SUMMARY_FUNCTION_KEY, petId, { dayCount: row.day_count, monthCount: row.month_count }, caps,
+      )
+      if (!counts) console.warn('ai_usage(report_summary) could not be read; the summary is skipped')
+      return counts
     },
   }
 }

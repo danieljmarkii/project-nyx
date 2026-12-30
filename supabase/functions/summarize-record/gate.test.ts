@@ -1,68 +1,18 @@
 // The cap (CUL-3564): the month counts what the daily limit let through, and nothing else.
 //
-// Held with a MODEL: a small copy of `ai_usage` and of `record_ai_usage` (047's body) under the real
-// `recordUsage`, beside a plain tally of the asks a daily limit would let through. The tally never
-// looks at a row, so the two agree only if the rows are read right.
+// Held with a MODEL (`_shared/usageModel.testutil.ts`) under the real `recordUsage`, beside a plain
+// tally of the asks a daily limit would let through. The tally never looks at a row, so the two agree
+// only if the rows are read right. The other limits are held in `_shared/usageMonth.test.ts`.
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
-import { CAPS, type Caps, monthSpent, recordUsage, resolveConfig } from './gate.ts'
+import { daysIn, pad, PET, random, UID, UsageDb } from '../_shared/usageModel.testutil.ts'
+import { CAPS, type Caps, recordUsage, resolveConfig } from './gate.ts'
 
-const UID = '0a0a0a0a-0000-4000-8000-000000000001'
-const PET = '1a1a1a1a-0000-4000-8000-000000000001'
-type Usage = { user_id: string; function: string; scope_id: string; day: string; count: number }
-
-class Db {
-  rows: Usage[] = []
-  day = '2026-12-01'
-  /** Changes what the row read answers: a failure, a damaged row, a write that lands in between. */
-  answer: (rows: { day: unknown; count: unknown }[]) => unknown = (data) => ({ data, error: null })
-  reads = 0
-
-  bump(uid = UID, fn = 'record_summary', pet = PET): { day_count: number; month_count: number } {
-    const mine = () => this.rows.filter((r) => r.user_id === uid && r.function === fn && r.scope_id === pet)
-    let row = mine().find((r) => r.day === this.day)
-    if (!row) { row = { user_id: uid, function: fn, scope_id: pet, day: this.day, count: 0 }; this.rows.push(row) }
-    row.count++
-    return { day_count: row.count, month_count: mine().filter((r) => r.day >= `${this.day.slice(0, 7)}-01`).reduce((n, r) => n + r.count, 0) }
-  }
-
-  /** The caller's own client: `ai_usage_read_own` (031) shows it UID's rows and nobody else's. */
-  client(): SupabaseClient {
-    const from = (table: string) => {
-      assertEquals(table, 'ai_usage')
-      const want: [string, unknown][] = []
-      let newestFirst = false
-      const q = {
-        select: () => q,
-        eq: (c: string, v: unknown) => { want.push([c, v]); return q },
-        order: (c: string, o?: { ascending?: boolean }) => { newestFirst = c === 'day' && o?.ascending === false; return q },
-        limit: (n: number) => {
-          this.reads++
-          const hit = this.rows.filter((r) => r.user_id === UID && want.every(([c, v]) => (r as Record<string, unknown>)[c] === v)).sort((a, b) => (a.day < b.day ? -1 : 1))
-          if (newestFirst) hit.reverse()
-          return Promise.resolve(this.answer(hit.slice(0, n).map((r) => ({ day: r.day, count: r.count }))))
-        },
-      }
-      return q
-    }
-    const rpc = (_: string, a: { p_function: string; p_scope_id: string }) => Promise.resolve({ data: [this.bump(UID, a.p_function, a.p_scope_id)], error: null })
-    return { from, rpc } as unknown as SupabaseClient
-  }
+const KEY = 'record_summary'
+class Db extends UsageDb {
+  constructor() { super(KEY, PET) }
   ask(caps: Caps = CAPS) { return recordUsage(this.client(), PET, caps) }
-}
-
-const pad = (n: number) => String(n).padStart(2, '0')
-const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate()
-/** Seeded, so a failure is the same failure twice. */
-function random(seed: number): () => number {
-  let a = seed
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
 }
 
 Deno.test('the code’s own limits are the ruled ones: three a day, 93 a month', () => {
@@ -195,7 +145,11 @@ Deno.test('the limits are the setting’s: raised, lowered, off, and as producti
   assertEquals([await day({ daily: 5 }, 9), await day({ daily: 1 }, 9), await day({ daily: 0 }, 9), await day({ daily: 2.5 }, 9), await day({ monthly: 2 }, 9), await day({ monthly: 0 }, 9)], [5, 1, 0, 2, 2, 0])
 })
 
-Deno.test('the month counts each day at the limit it is asked under, and only its own month', () => {
-  const rows = [{ day: '2026-12-02', count: 10 }, { day: '2026-12-01', count: 1 }, { day: '2026-11-30', count: 50 }]
-  assertEquals([3, 1, 20, 2.5].map((daily) => monthSpent({ data: rows, error: null }, { day: 10, month: 11 }, daily)), [4, 2, 11, 3])
+Deno.test('an ask in just after midnight UTC still costs this one its place here, as it did before CUL-3580', async () => {
+  const db = new Db()
+  db.rows = [['01', 3], ['02', 6], ['05', 1]].map(([d, count]) => ({ user_id: UID, function: KEY, scope_id: PET, day: `2026-12-${d}`, count: count as number }))
+  db.day = '2026-12-05'
+  // This is the month's eighth ask of nine. Read with the 6th's row in, the 5th counts twice.
+  db.answer = (rows) => ({ data: [{ day: '2026-12-06', count: 1 }, ...rows], error: null })
+  assertEquals(await db.ask({ daily: 3, monthly: 9 }), 'cap_reached')
 })
