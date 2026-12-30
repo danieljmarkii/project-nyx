@@ -6085,18 +6085,25 @@ function lateEntryDay(
   return (Date.parse(day) - Date.parse(taken)) / 86_400_000 >= WEIGHT_LATE_ENTRY_DAYS ? day : null
 }
 
+/** One run's story, kept for its two readers: a long record is replayed to tell it (CUL-3478). */
+const weightStories = new WeakMap<DetectionInput, WeightStory>()
+
 /** The weight lane's story over the shell's record, or null when the lane is dark. */
 function weightStoryOf(input: DetectionInput): WeightStory | null {
+  const kept = weightStories.get(input)
+  if (kept) return kept
   if (!input.weight) return null
   const nowMs = Date.parse(input.now)
   if (!Number.isFinite(nowMs)) return null
-  return weightStory({
+  const story = weightStory({
     readings: input.weight.readings,
     nowMs,
     dateOfBirth: input.weight.dateOfBirth,
     plans: input.weight.plans ?? [],
     standDowns: input.weight.standDowns ?? [],
   })
+  weightStories.set(input, story)
+  return story
 }
 
 /** The two readings a weight card says, each with its local day and, when typed in late, that day. */

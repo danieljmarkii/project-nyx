@@ -849,6 +849,26 @@ describe('a loss the app raised outlives the window (CUL-3478, ruled A 2026-12-2
     for (const day of [366, 566, 1500]) expect([day, asOf(day, b4).row?.high.kg]).toEqual([day, 20]);
   });
 
+  // Adversarial pass 2's records.
+  it('an older, higher weight typed in late never ends a loss that is still going', () => {
+    const b1 = [on(0, 10, vet), on(30, 9.4, vet), on(200, 8.6, vet), on(250, 9.6, vet), on(450, 9.3, vet), on(60, 10.1, { ...vet, createdAt: at(400) })];
+    for (const day of [451, 900]) expect([day, asOf(day, b1).row?.tier]).toEqual([day, 'soft']);
+    const live = [on(0, 4.4), on(7, 4.4), on(30, 4.15), on(37, 4.15), on(200, 4.1), on(210, 4.1), on(100, 4.4, { ...vet, createdAt: at(400) })];
+    for (const day of [399, 401, 600]) expect([day, asOf(day, day < 400 ? live.slice(0, 6) : live).row?.high.kg]).toEqual([day, 4.4]);
+  });
+
+  it('a fall of exactly 5% that the birthday raises is held', () => {
+    const born = { dateOfBirth: '2024-04-05' };
+    const b2 = [on(0, 4.4, vet), on(20, 4.18, vet)];
+    expect(asOf(30, b2, born).row).toBeNull();
+    for (const day of [120, 364, 366, 900]) expect([day, asOf(day, b2, born).row?.high.kg]).toEqual([day, 4.4]);
+  });
+
+  it('two losses at once: the one said more quietly is kept as well', () => {
+    const b3 = [on(0, 10.05, vet), on(50, 9.2, vet), on(360, 10), on(364.5, 9.2)];
+    for (const day of [720, 800]) expect([day, asOf(day + 1, [...b3, on(day, 9.38)]).row?.high.kg]).toEqual([day, 10]);
+  });
+
   it('beside a loss still open, one low reading is never called the only one so far', () => {
     const s = asOf(520, [...raised, on(200, 4.39), on(210, 4.39), on(515, 4.12)]);
     expect(s.unconfirmed?.loneLow ?? false).toBe(false);
@@ -884,9 +904,10 @@ describe('a loss the app raised outlives the window (CUL-3478, ruled A 2026-12-2
   });
 
   it('a long record is still quick', () => {
-    const daily = Array.from({ length: 1500 }, (_, i) => on(i, i < 100 ? 4.4 : 4.1));
+    // A loss past 10%, where the single-high rule has the most to compare.
+    const daily = Array.from({ length: 1500 }, (_, i) => on(i, Math.round((5 - i * 0.0008 + (i % 7) * 0.02) * 100) / 100));
     const t0 = performance.now();
     expect(asOf(1500, daily).row).not.toBeNull();
-    expect(performance.now() - t0).toBeLessThan(5_000);
+    expect(performance.now() - t0).toBeLessThan(2_500);
   });
 });
