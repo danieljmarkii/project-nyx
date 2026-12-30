@@ -26,6 +26,7 @@ import {
 } from './visits.ts'
 import { sha256Hex } from '../summarize-visit/sources.ts'
 import type { StoredLine } from '../summarize-visit/validate.ts'
+import { JUDGE_MODEL } from './judge.ts'
 
 const PET = '11111111-1111-4111-8111-111111111111'
 const SEP = '22222222-2222-4222-8222-222222222222'
@@ -354,7 +355,9 @@ Deno.test('FIXTURE — one visit read twice renders each line once', async () =>
 
 Deno.test('FIXTURE — flag off: the tool is never offered and no visit table is read', async () => {
   const { sent, reads, body } = await ask(await septemberWorld(), SCRIPTS['reads the visit, quotes by id'], false)
-  for (const req of sent) {
+  // The last request is the second reader's (CUL-3558), which has no tools at all.
+  assert.equal(JSON.parse(sent[sent.length - 1]).model, JUDGE_MODEL)
+  for (const req of sent.slice(0, -1)) {
     const tools = (JSON.parse(req).tools as { name: string }[]).map((t) => t.name)
     assert.ok(!tools.includes('visit_summary'), 'tool offered while off')
     assert.doesNotMatch(JSON.parse(req).system, /VISIT SUMMARIES/)

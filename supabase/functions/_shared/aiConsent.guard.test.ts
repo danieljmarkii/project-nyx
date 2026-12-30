@@ -56,6 +56,12 @@ const RECORD_GATED: Record<string, string> = {
   'summarize-record/model.ts': 'Record\'s summary: readRecordReadingConsent (both scopes) → flag → ownership → cap → callModel',
 }
 
+// Ask's second reader (CUL-3558). It sends inside a question `ask/index.ts` already gated, so it holds no
+// gate of its own: `ask/index.ts` asks for the standing yes again right before it. Pinned below.
+const ASK_READER: Record<string, string> = {
+  'ask/judge.ts': 'Ask\'s second reader: mayStillSend (every yes the question runs on) → judgeReply, from one place',
+}
+
 // The endpoint, the key, and the two headers every Anthropic request must carry: a URL or
 // a key name can be built out of pieces, the mandatory `anthropic-version` header and the
 // `x-api-key` header far less plausibly (rls-privacy-reviewer, proved by mutation).
@@ -72,7 +78,19 @@ Deno.test('consent guard — every file that reaches Anthropic is registered, an
     if (rel === '_shared/aiConsent.ts') continue // the reader itself names neither
     if (REACHES_ANTHROPIC.test(blankComments(await Deno.readTextFile(url)))) found.push(rel)
   }
-  assertEquals(found.sort(), [...Object.keys(REGISTERED), ...Object.keys(SUMMARY_GATED), ...Object.keys(VISIT_SUMMARY_GATED), ...Object.keys(RECORD_GATED)].sort())
+  assertEquals(found.sort(), [...Object.keys(REGISTERED), ...Object.keys(SUMMARY_GATED), ...Object.keys(VISIT_SUMMARY_GATED), ...Object.keys(RECORD_GATED), ...Object.keys(ASK_READER)].sort())
+})
+
+Deno.test('consent guard — Ask\'s second reader: one fetch, one caller, and the standing yes right before it', async () => {
+  const index = await read('ask/index.ts')
+  assertEquals((await read('ask/judge.ts')).split('fetchWithTimeout(').length - 1, 1, 'a second fetch in judge.ts')
+  assertEquals(index.split('judgeReply(').length - 1, 1, 'a second way to the reader')
+  assert(/\(await mayStillSend\(visitResults\.length > 0\)\) \? await judgeReply\(/.test(index), 'the reader is sent to without asking again')
+  assert(/const mayStillSend = async \(visitRead: boolean\) =>\s*\(wordsAllowed \? await readNotesYes\(\) : await readAiBoundaryConsent\(serviceClient\(\), user\.id\)\)/.test(index), 'mayStillSend no longer asks for the yes')
+  for await (const url of sourceFiles(ROOT)) {
+    const rel = url.pathname.slice(ROOT.pathname.length)
+    if (rel !== 'ask/index.ts' && rel !== 'ask/judge.ts') assert(!(await read(rel)).includes('judgeReply('), `${rel} calls the reader`)
+  }
 })
 
 Deno.test('consent guard — Record\'s summary: both yeses for the verified uid, before the flag, the pet, the cap and any model call', async () => {
