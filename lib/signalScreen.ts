@@ -1509,12 +1509,14 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
   const pets = usePetStore.getState().pets;
   const petName = resolveRecordPetName(pets, petId);
   // Offline, the last row this process read stands in, and says when it was written
-  // (CUL-1219): the episodes, photos and days below are all the phone's own.
+  // (CUL-1219): the episodes, photos and days below are all the phone's own. So does the row the
+  // server has said it no longer holds: neither is its last word (CUL-3528).
   const read = await readSignalCacheOrLast(petId);
+  const { row } = read;
   // The kept row speaks only for a pet this account's list holds: a link carrying another
-  // pet's id never opens from memory (rls-privacy-reviewer, CUL-1219). Online, RLS decides.
-  if (read.fromLast && !pets.some((p) => p.id === petId)) throw new Error('offline, and the pet is not in this account’s list');
-  const { row, fromLast } = read;
+  // pet's id never opens from memory (rls-privacy-reviewer, CUL-1219). A row that is the server's
+  // last word was given under RLS.
+  if (!read.lastWord && !pets.some((p) => p.id === petId)) throw new Error('not the server’s last word, and the pet is not in this account’s list');
   // CUL-1213: two findings answering to one identity is a route that cannot say which it
   // meant, so the screen refuses to pick rather than drawing one card's evidence under the
   // other's title.
@@ -1669,7 +1671,7 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
     status: 'ready',
     model,
     petName,
-    asOfLine: fromLast ? asOfLineOf(row?.generatedAt ?? null, nowMs) : null,
+    asOfLine: !read.lastWord ? asOfLineOf(row?.generatedAt ?? null, nowMs) : null,
     ...(tileVerdicts === null ? { verdictsUnanswered: true } : {}),
   };
 }

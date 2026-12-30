@@ -13,7 +13,7 @@
 // door, and Home's gap warnings are last. One hidden behind another was on no part of the page.
 //
 // WHAT "KNOWN" TAKES. The written summary shows only beside warnings that are known: a Signal
-// that was read, was built, has not run out (an expired one may be hiding a call that has since
+// that was read, is the server's last word (`SignalInHand`, CUL-3528), was built, has not run out (an expired one may be hiding a call that has since
 // fallen due), and holds nothing the strip does not say. Home's vomiting-gap warning keeps it away
 // though the strip says it: this phone read it, so the server wrote without knowing of it.
 // A warning already in hand is drawn whatever its age, as Home draws it.
@@ -91,11 +91,12 @@ export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () =
   // This tab's own reads and rebuilds; what they answer lands in the row below, as Home's do.
   useSignal();
   const nowMs = useMinuteNow();
-  const row = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)) ?? null;
+  const inHand = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId));
+  const row = inHand?.row ?? null;
   const { said, unsaid } = liveWarnings(row?.findings ?? [], nowMs);
   const gap = useGapWarning(true);
   const gapClear = gap.answered && !gap.failed && gap.text === null;
-  const known = row !== null && row.generatedAt !== null && !row.findingsUnreadable && !isSignalCacheStale(row, nowMs) && !unsaid && gapClear;
+  const known = row !== null && inHand?.lastWord === true && row.generatedAt !== null && !row.findingsUnreadable && !isSignalCacheStale(row, nowMs) && !unsaid && gapClear;
 
   const setKnown = useRecordWarningStore((s) => s.setKnown);
   useEffect(() => {

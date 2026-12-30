@@ -29,7 +29,7 @@ jest.mock('../../lib/db', () => ({
 jest.mock('../../lib/signal', () => ({
   ...jest.requireActual('../../lib/signal'),
   readSignalCache: jest.fn(async () => null),
-  readSignalCacheOrLast: jest.fn(async () => ({ row: null, fromLast: false })),
+  readSignalCacheOrLast: jest.fn(async () => ({ row: null, lastWord: true, fromLast: false })),
   isSignalCacheStale: jest.fn(() => false),
   regenerateSignal: jest.fn(),
   readSignalsAndRefresh: jest.fn(),

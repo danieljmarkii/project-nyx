@@ -21,7 +21,7 @@ import { readNearBuild } from './readCopy';
 import { visitMovedNearBuild } from './vetVisits';
 import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushInFlight } from './signalUnseen';
 import { currentSignOutEpoch } from './signOutEpoch';
-import { readEntries } from './signalEntry';
+import { raises, readEntries } from './signalEntry';
 import { holdsWarning, withWarningsOf } from './signalKept';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
@@ -849,8 +849,8 @@ export interface SignalCacheRow {
 }
 
 // ── Cache read (RLS-scoped to the owner via the caller's session) ─────────────
-// The Edge Function does delete-then-insert per pet, so there is at most one row;
-// we still order by freshness and take one defensively.
+// The Edge Function swaps a pet's row in one step (CUL-3500), so there is at most one and "no row"
+// is rare; we still order by freshness and take one defensively.
 export async function readSignalCache(petId: string): Promise<SignalCacheRow | null> {
   // A read already in flight at sign-out must not write the outgoing account's row back
   // into the kept map after the wipe cleared it (rls-privacy-reviewer, CUL-1219).
@@ -893,19 +893,51 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // Account state in JS memory, so it is cleared with the regen state in
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
-const lastAnsweredRows = new Map<string, SignalCacheRow | null>();
+const lastAnsweredRows = new Map<string, SignalInHand>();
 /** How many reads had been asked when each kept row's warnings last landed: a later number was asked
  *  after them. */
 const keptAt = new Map<string, number>();
+/** The same count when each kept row itself last landed, and when the server last said "no row". */
+const landedAt = new Map<string, number>();
+const emptyAt = new Map<string, number>();
+/** The build the server last said it no longer has. */
+const goneBuild = new Map<string, string>();
 let readsAsked = 0;
 const answerListeners = new Set<() => void>();
+
+/** A pet's kept row, and the one question every screen asks of it (CUL-3528). */
+export interface SignalInHand {
+  row: SignalCacheRow | null;
+  /** The server's last word: false once it has said "no row" since. Then the row is old, and a newer
+   *  warning may exist that nobody here has read, so a screen takes only what `signalThatCounts`
+   *  gives it. A read that could not reach the server answers false too, for its caller alone: the
+   *  shared row is still the last thing the server said. */
+  lastWord: boolean;
+}
+
+/**
+ * What a screen may draw of a pet's kept row. All of it when it is the server's last word. If not,
+ * only its warnings, and its request to weigh again, which is an ask and not calm: an old calm line
+ * is not today's answer. The calm lines stay only where that same build is already on this screen
+ * (`onScreen`), so losing the connection never blanks what the owner is reading.
+ */
+export function signalThatCounts({ row, lastWord }: SignalInHand, onScreen: SignalCacheRow | null = null): SignalCacheRow | null {
+  if (row === null || lastWord || sameBuild(row, onScreen)) return row;
+  return { ...row, signalText: null, coverage: [], findings: row.findings.filter((f) => raises(f) || f.finding.type === 'weight_recheck') };
+}
+
+/** What it says is compared too: a kept row can gain another build's warning and lose it again, and
+ *  a row already cut to its asks is not the whole of it. */
+const sameBuild = (row: SignalCacheRow, other: SignalCacheRow | null): boolean =>
+  other !== null && row.generatedAt !== null && row.generatedAt === other.generatedAt && saidBy(row) === saidBy(other);
+const saidBy = ({ findings, coverage, signalText }: SignalCacheRow): string => JSON.stringify([findings, coverage, signalText]);
 
 /**
  * Two reads of one pet can answer out of order, so the row the server BUILT last is kept, never the
  * one that landed last: a slow read must not put an older row back over the warning a newer one
  * brought (CUL-3333). Rows of one age, or undated, go by which landed last. "No row" never
- * replaces a row: the server deletes a pet's row and then writes its next one, so a read between the
- * two finds nothing while the warning still stands. A kept row still runs out on its own expiry.
+ * replaces a row, and never takes a warning down: it only makes the row no longer the server's last
+ * word (`SignalInHand`). A kept row still runs out on its own expiry.
  *
  * A row is stamped when its build STARTED, so when two builds overlap the one stamped earlier can be
  * the server's last word (CUL-3465), and reads in flight together can be served in either order. So
@@ -918,24 +950,48 @@ const answerListeners = new Set<() => void>();
  * when the new one does, so an older warning in it never makes every read ask for a rebuild.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
-  const kept = lastAnsweredRows.get(petId);
+  const held = lastAnsweredRows.get(petId);
+  const kept = held?.row ?? null;
+  if (row === null) {
+    emptyAt.set(petId, readsAsked);
+    // Asked before the kept row landed, it may be from before that build was written.
+    if (kept?.generatedAt && asked > (landedAt.get(petId) ?? 0)) goneBuild.set(petId, kept.generatedAt);
+    keep(petId, { row: kept, lastWord: kept === null });
+    return;
+  }
+  // Asked before "no row" landed, it may be the very row the server deleted. So is the build it said
+  // was gone, whenever that was asked for.
+  const current = asked > (emptyAt.get(petId) ?? 0) && (row.generatedAt === null || row.generatedAt !== goneBuild.get(petId));
   let next = row;
-  if (kept) {
-    if (row === null) return;
+  let lastWord = current;
+  let base = row;
+  if (held && kept) {
     const older = Date.parse(row.generatedAt ?? '') < Date.parse(kept.generatedAt ?? '');
-    if (older && !holdsWarning(row)) return;
-    if (older) next = withWarningsOf(kept, row);
-    else if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
+    // The kept row is not what the server holds, and this is: a calm one gives way whatever its stamp.
+    const replaces = current && !held.lastWord && !holdsWarning(kept);
+    if (older && !replaces) {
+      if (!holdsWarning(row)) return;
+      base = kept;
+      next = withWarningsOf(kept, row);
+      lastWord = held.lastWord;
+    } else if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
     else if (row.findingsUnreadable) next = { ...withWarningsOf(row, kept), expiresAt: row.expiresAt };
   }
+  if (base === row) landedAt.set(petId, readsAsked);
   // A row that brings no warning does not make the ones it carries any newer.
-  if (next === row || (row !== null && holdsWarning(row))) keptAt.set(petId, readsAsked);
-  if (kept && next === kept) return;
+  if (next === row || holdsWarning(row)) keptAt.set(petId, readsAsked);
+  keep(petId, { row: next, lastWord });
+}
+
+function keep(petId: string, next: SignalInHand): void {
+  const held = lastAnsweredRows.get(petId);
+  if (held && held.row === next.row && held.lastWord === next.lastWord) return;
   lastAnsweredRows.set(petId, next);
   answerListeners.forEach((heard) => heard());
 }
 
-/** Calls back whenever any pet's kept row changes, sign-out's wipe included. Returns the undo. */
+/** Calls back whenever any pet's kept row changes, or stops being the server's last word, sign-out's
+ *  wipe included. Returns the undo. */
 export function onSignalAnswered(heard: () => void): () => void {
   answerListeners.add(heard);
   return () => answerListeners.delete(heard);
@@ -943,8 +999,7 @@ export function onSignalAnswered(heard: () => void): () => void {
 /** Bumped by every wipe: a read that started under an earlier epoch keeps nothing. */
 let keptEpoch = 0;
 
-export interface SignalCacheRead {
-  row: SignalCacheRow | null;
+export interface SignalCacheRead extends SignalInHand {
   /** True when the network read threw and `row` is the last one this process answered. */
   fromLast: boolean;
   /** The server answered "no row" and `row` is the one kept from before: a rebuild is due. */
@@ -957,18 +1012,20 @@ export async function readSignalCacheOrLast(petId: string): Promise<SignalCacheR
   try {
     const row = await readSignalCache(petId);
     // A slow read answers with the row that superseded it, so every caller holds the kept one.
-    const kept = lastAnsweredRows.get(petId) ?? row;
-    return { row: kept, fromLast: false, ...(row === null && kept !== null ? { serverEmpty: true as const } : {}) };
+    // Nothing kept is a sign-out mid-read: an answer for the account that left, never the last word.
+    const held = lastAnsweredRows.get(petId) ?? { row, lastWord: false };
+    return { ...held, fromLast: false, ...(row === null && held.row !== null ? { serverEmpty: true as const } : {}) };
   } catch (e) {
-    if (!lastAnsweredRows.has(petId)) throw e;
-    return { row: lastAnsweredRows.get(petId) ?? null, fromLast: true };
+    const held = lastAnsweredRows.get(petId);
+    if (!held) throw e;
+    return { row: held.row, lastWord: false, fromLast: true };
   }
 }
 
-/** The last row ANY surface read for this pet in this process, now and with no read: null when
- *  the read answered "no row", undefined when none has answered. Record's warning strip draws
+/** The last row ANY surface read for this pet in this process, now and with no read: a null row
+ *  when the read answered "no row", undefined when none has answered. Record's warning strip draws
  *  from it (CUL-3333), so what Home has read is never missing one tab over. */
-export function lastAnsweredSignal(petId: string): SignalCacheRow | null | undefined {
+export function lastAnsweredSignal(petId: string): SignalInHand | undefined {
   return lastAnsweredRows.get(petId);
 }
 
@@ -1340,6 +1397,9 @@ export function cancelPendingSignalRegens(): void {
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
   keptAt.clear();
+  landedAt.clear();
+  emptyAt.clear();
+  goneBuild.clear();
   answerListeners.forEach((heard) => heard());
   readRebuiltRows.clear();
   keptEpoch += 1;

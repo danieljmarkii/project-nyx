@@ -120,7 +120,7 @@ import { TRIAL_OVERRUN_GRACE_DAYS } from '../../lib/dietTrial';
 import { applyColumnUpgrades, BASE_SCHEMA_SQL } from '../../lib/localSchema';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
-import { cancelPendingSignalRegens } from '../../lib/signal';
+import { cancelPendingSignalRegens, readSignalCache } from '../../lib/signal';
 import { loadAiConsent, useAiConsentStore } from '../../store/aiConsentStore';
 import { useAuthStore } from '../../store/authStore';
 import { useEventStore } from '../../store/eventStore';
@@ -297,6 +297,21 @@ describe('criterion 15: beside warnings that are known, or not at all', () => {
     await settle();
     expect(has('record-summary')).toBe(false);
     expect(has('record-chart-pin')).toBe(false);
+  });
+
+  it('nor is one read beside a Signal the server no longer has, whoever says the warnings are known (CUL-3528)', async () => {
+    const view = await open();
+    expect(renderHook(() => useWrittenByAi(NYX.id)).result.current).not.toBeNull();
+    view.unmount();
+    act(() => useRecordWarningStore.setState({ knownFor: NYX.id }));
+    const { result } = renderHook(() => useWrittenByAi(NYX.id));
+    expect(result.current).not.toBeNull();
+    mockSignal = null;
+    await act(async () => { await readSignalCache(NYX.id); });
+    expect(result.current).toBeNull();
+    mockSignal = signal([], new Date(NOW.getTime() + 60_000));
+    await act(async () => { await readSignalCache(NYX.id); });
+    expect(result.current).toBeNull();
   });
 
   it.each<[string, () => void]>([
