@@ -95,7 +95,7 @@ import { localDayIndex } from '../../../lib/utils.ts'
 import type { VisitBlock } from './visits.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
-import { compareAsks, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
+import { compareAsks, intakeMeetsCatFloor, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
 
 // ── Model & loop bounds ─────────────────────────────────────────────────────────
 
@@ -623,7 +623,7 @@ export function dispatchTool(name: string, rawInput: unknown, ctx: AskDataContex
       case 'medications':
         return ok(medications(ctx.regimens, ctx.doses, wp))
       case 'engine_findings':
-        return ok(engineFindings(ctx.engineFindingsRaw))
+        return ok(engineFindings(findingsAt(ctx.engineFindingsRaw, ctx.petName, ctx.nowMs)))
       default:
         return { ok: false, result: { error: `Unknown tool: ${name}` } }
     }
@@ -1556,11 +1556,36 @@ export const GENERIC_SAFETY_LEAD =
  *  A concern the vet knows about (EN-9, CUL-1417; care-state spec §3.3, AC 7) still leads when it is
  *  the only one, and never ahead of a raised one, whatever order the cache holds. */
 export function leadingSafetyText(
-  raw: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null | undefined,
+  raw: AskDataContext['engineFindingsRaw'] | undefined,
   petName: string,
   nowMs: number,
 ): string | null {
-  const cards = (raw ?? []).flatMap((f) => {
+  const cards = safetyCardsAt(raw, petName, nowMs)
+  if (cards.length === 0) return null
+  // A call now sets the call for the whole class, wherever the saved order put it.
+  const top = cards.filter((f) => f.urgency === cards[0].urgency)
+  const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
+  const worded = top.find((f) => f.owes === owes && f.text !== '')
+  return sentenceOf(worded ?? { text: '', said: false }, owes, petName)
+}
+
+type RawFinding = NonNullable<AskDataContext['engineFindingsRaw']>[number]
+
+interface SafetyCardAt extends WarningFields {
+  raw: RawFinding
+  /** Its sentence at the time of the answer; '' when the cache holds no words. */
+  text: string
+  urgency: number
+  /** The call this card owes the owner, or null. */
+  owes: string | null
+  /** Whether its own words already make that call. */
+  said: boolean
+}
+
+/** Every saved safety card read at `nowMs`, the one that asks for the most first. The one reading
+ *  behind both the safety line and what the model is handed (`findingsAt`, CUL-3519). */
+function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): SafetyCardAt[] {
+  const cards = (raw ?? []).flatMap((f): SafetyCardAt[] => {
     const payload = (typeof f?.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
     const finding = { ...payload, type: f?.type }
     if (f?.priorityClass !== 'safety' && warningKind(finding) === UNKNOWN_KIND) return []
@@ -1569,20 +1594,44 @@ export function leadingSafetyText(
     const saysCall = CALL_ASKS.some(says)
     const watched = isWatchedPayload(finding.type, finding)
     const urgency = !watched && saysCall ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
-    // The call this card owes the owner, and whether its own words already make it.
     const callsNow = finding.type === 'incident_red_flag' && finding.tier === 'call_now'
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
-    return [{ ...finding, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall }]
+    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall }]
   })
-  if (cards.length === 0) return null
-  // The sort is stable: a tie keeps the engine's order.
-  cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency))
-  // A call now sets the call for the whole class, wherever the saved order put it.
-  const top = cards.filter((f) => f.urgency === cards[0].urgency)
-  const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
-  const worded = top.find((f) => f.owes === owes && f.text !== '')
-  const lead = worded?.text ?? GENERIC_SAFETY_LEAD.replace('{pet}', petName)
-  return owes !== null && worded?.said !== true ? `${lead} ${owes}` : lead
+  // The sort is stable: a tie keeps the engine's order, a call now ahead of a call today.
+  const today = (f: SafetyCardAt) => (f.owes === CALL_NOW ? 0 : 1)
+  return cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency) || today(a) - today(b))
+}
+
+/** A card's words, with the call after them when it owes one its words do not make. */
+function sentenceOf(card: Pick<SafetyCardAt, 'text' | 'said'>, owes: string | null, petName: string): string {
+  const words = card.text !== '' ? card.text : GENERIC_SAFETY_LEAD.replace('{pet}', petName)
+  return owes !== null && !card.said ? `${words} ${owes}` : words
+}
+
+/** The saved findings as `engineFindings` relays them to the model (CUL-3519): every safety card in
+ *  the words and the order the owner reads at `nowMs`, then everything else as saved. The model is
+ *  told to repeat a warning verbatim, so handed the saved line it said "a word with your vet if it
+ *  carries on" under a safety line that said to call today.
+ *
+ *  `noGoodMeal24h` is the one other field read again, because a stale `false` contradicts the
+ *  sentence: it is true once the clock says so, and a saved `false` is left out for every species,
+ *  with the dated `lastGoodMealIso` beside it. The engine's other counts stay as of its run. */
+export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): RawFinding[] {
+  const cards = safetyCardsAt(raw, petName, nowMs)
+  const read = new Set(cards.map((c) => c.raw))
+  const relayed = cards.map((c): RawFinding => {
+    const saved = (typeof c.raw?.payload === 'object' && c.raw.payload !== null ? c.raw.payload : {}) as Record<string, unknown>
+    const { noGoodMeal24h, ...fields } = saved
+    // The meal's own age, never the all-refused card's call, which a meal eaten hours ago can stand beside.
+    const unfed = noGoodMeal24h === true || intakeMeetsCatFloor({ ...c, allRefused: false }, nowMs)
+    return {
+      type: c.type,
+      priorityClass: 'safety',
+      payload: { ...fields, ...(unfed ? { noGoodMeal24h: true } : {}), text: sentenceOf(c, c.owes, petName) },
+    }
+  })
+  return [...relayed, ...(raw ?? []).filter((f) => !read.has(f))]
 }
 
 const CALL_NOW = `${TIER_WORDS.call_now.label}.`
