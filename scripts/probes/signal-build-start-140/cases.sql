@@ -14,8 +14,8 @@ BEGIN PERFORM probe('W ' || who, who, sub, 'SELECT public.signal_build_start()',
 \o /dev/null
 -- ── N
 SELECT probe('N1 what it is', 'postgres', NULL, 'SELECT 1',
-  $c$SELECT string_agg(concat_ws('|', pg_get_function_identity_arguments(oid), pg_get_function_result(oid), provolatile, prosecdef, array_to_string(proconfig, ',')), ' and ') FROM pg_proc WHERE proname = 'signal_build_start'$c$,
-  'ok:|timestamp with time zone|v|f|search_path=""');
+  $c$SELECT string_agg(concat_ws('|', pg_get_function_identity_arguments(oid), pg_get_function_result(oid), provolatile, prosecdef, array_to_string(proconfig, ','), proacl::text), ' and ') FROM pg_proc WHERE proname = 'signal_build_start'$c$,
+  'ok:|timestamp with time zone|v|f|search_path=""|{postgres=X/postgres,authenticated=X/postgres}');
 -- One statement, one transaction: now() and statement_timestamp() stand still in it.
 SELECT probe('N2 it moves on inside one statement', 'authenticated', a(),
   $s$DO $d$ DECLARE one timestamptz := public.signal_build_start(); BEGIN PERFORM pg_sleep(0.02); IF public.signal_build_start() - one < interval '20 ms' THEN RAISE 'it stood still'; END IF; END $d$$s$, 'SELECT 1', 'ok:1');
@@ -35,16 +35,16 @@ SELECT probe('W a new role gets nothing from PUBLIC', 'probe_nobody', NULL, 'SEL
 
 -- ── I. Each "today" case is the fault itself: if one stops failing, the probe proves nothing.
 SELECT probe('I1 today: a fast server starts first, lands last, and wins', 'authenticated', a(),
-  $s$DO $d$ BEGIN PERFORM built('warning', clock_timestamp()); PERFORM built('calm', clock_timestamp() + interval '3 min'); END $d$$s$, 'SELECT shown(a1())', 'ok:calm');
+  $s$DO $d$ DECLARE older timestamptz := clock_timestamp() + interval '3 min'; BEGIN PERFORM pg_sleep(0.002); PERFORM built('warning', clock_timestamp()); PERFORM built('calm', older); END $d$$s$, 'SELECT shown(a1())', 'ok:calm');
 SELECT probe('I1 a start from here: the older one is refused', 'authenticated', a(),
   $s$DO $d$ DECLARE older timestamptz := public.signal_build_start(); newer timestamptz;
      BEGIN PERFORM pg_sleep(0.002); newer := public.signal_build_start(); PERFORM built('warning', newer); IF built('calm', older) <> 'newer_kept' THEN RAISE 'it saved'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:warning');
 SELECT probe('I2 today: two builds one ms after a fast row, the older lands last', 'authenticated', a(),
   $s$DO $d$ DECLARE fast timestamptz := clock_timestamp() + interval '1 min'; BEGIN PERFORM built('fast', fast);
      PERFORM built('warning', fast + interval '1 ms'); PERFORM built('calm', fast + interval '1 ms'); END $d$$s$, 'SELECT shown(a1())', 'ok:calm');
-SELECT probe('I2 starts a tenth of a millisecond apart: the older one is refused', 'authenticated', a(),
+SELECT probe('I2 behind a row started here, two starts about a millisecond apart: the older is refused', 'authenticated', a(),
   $s$DO $d$ DECLARE older timestamptz; newer timestamptz; BEGIN PERFORM built('first', public.signal_build_start());
-     older := public.signal_build_start(); PERFORM pg_sleep(0.0001); newer := public.signal_build_start();
+     older := public.signal_build_start(); PERFORM pg_sleep(0.001); newer := public.signal_build_start();
      PERFORM built('warning', newer); PERFORM built('calm', older); END $d$$s$, 'SELECT shown(a1())', 'ok:warning');
 SELECT probe('I3 today: a server two hours slow has its warning refused', 'authenticated', a(),
   $s$DO $d$ BEGIN PERFORM built('calm', clock_timestamp()); PERFORM built('warning', clock_timestamp() - interval '2 hours'); END $d$$s$, 'SELECT shown(a1())', 'ok:calm');

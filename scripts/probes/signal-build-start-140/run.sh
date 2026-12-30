@@ -25,18 +25,21 @@ sql postgres "CREATE DATABASE $db TEMPLATE probe_as138_base"
 one "$db" "$root/supabase/migrations/138_ai_signals_one_row.sql"
 one "$db" "$root/supabase/migrations/139_ai_signals_one_per_pet.sql"
 
-# Every function, table, policy, rule and grant in public, but 140's own function.
+# Everything in public but 140's own function: functions, tables, triggers, policies,
+# rules, rows, and the grants on each, on the schema and by default.
 shape() { sql "$db" "SELECT md5(string_agg(x, E'\n' ORDER BY x)) FROM (
   SELECT pg_get_functiondef(oid) || coalesce(proacl::text, '') || coalesce(obj_description(oid), '') FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname <> 'signal_build_start'
   UNION ALL SELECT relname || relrowsecurity || coalesce(relacl::text, '') FROM pg_class WHERE relnamespace = 'public'::regnamespace
   UNION ALL SELECT to_jsonb(p)::text FROM pg_policies p UNION ALL SELECT conname || pg_get_constraintdef(oid) FROM pg_constraint
+  UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal
+  UNION ALL SELECT nspname || coalesce(nspacl::text, '') FROM pg_namespace WHERE nspname = 'public' UNION ALL SELECT to_jsonb(d)::text FROM pg_default_acl d
   UNION ALL SELECT to_jsonb(s)::text FROM public.ai_signals s) t(x)"; }
 was="$(shape)"
-one "$db" "$m140"
+one "$db" "$m140"; echo "applied: 140"
 say "undone: 140 changes nothing else" "$(shape)" "$was"
 
 # race: eight sessions, 40 builds each. A build asks for its start, waits, then saves.
-# Two can share a microsecond (1 in 320, once). Neither is older, so either may stand.
+# Two can share a microsecond (one pair in 320 builds, in one of the first runs). Neither is older, so either may stand.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 for s in $(seq 8); do
   { echo "SELECT set_config('request.jwt.claim.sub', '$A', false) \\g /dev/null"; echo "SET ROLE authenticated;"
@@ -46,7 +49,7 @@ for s in $(seq 8); do
       echo "SELECT 'answer ' || public.save_ai_signal('$P', :'at', :'at', false, '[]', '[]', NULL, NULL, NULL);"
     done; } | psql -X -q -At -v ON_ERROR_STOP=1 -d "$db" >"$tmp/$s" 2>&1 &
 done; wait
-say "race: 320 builds landing in any order leave the last to start" "$(sql "$db" "SELECT count(*) || ' ' || max(signal_text) FROM public.ai_signals WHERE pet_id = '$P'")" "1 $(sed -n 's/^start //p' "$tmp"/* | sort | tail -1)"
+say "race: 320 builds landing in any order leave the last to start" "$(sql "$db" "SELECT count(*) || ' ' || max(signal_text COLLATE \"C\") FROM public.ai_signals WHERE pet_id = '$P'")" "1 $(sed -n 's/^start //p' "$tmp"/* | LC_ALL=C sort | tail -1)"
 say "race: every build is answered, and an older one was refused" "$(cat "$tmp"/* | grep -cE '^answer (saved|newer_kept)$') $([ -n "$(grep -h newer_kept "$tmp"/*)" ] && echo yes)" "320 yes"
 sql "$db" "DELETE FROM public.ai_signals WHERE pet_id = '$P'"
 

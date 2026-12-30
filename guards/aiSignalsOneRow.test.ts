@@ -8,18 +8,18 @@ import { stripSqlComments } from './sqlComments';
 // row, and never puts an older build over a newer one.
 // CUL-3520 (migration 139): a pet has one saved Signal by rule, and the save waits for a row in its
 // way and decides again instead of failing.
-// CUL-3535 (migration 140): `signal_build_start` answers with the database's time, the one clock a
-// build's start comes from, so the save's order is not a server's own.
+// CUL-3535 (migration 140): `signal_build_start` answers with the database's time, so a build's
+// start can come from one clock and the save's order is not a server's own.
 //
-// The behaviour is proven on PG16 replays (scripts/probes/ai-signals-one-row-138/ and
-// ai-signals-one-per-pet-139/, signal-build-start-140/: the cases, races and a mutation set each),
-// which CI does not run.
+// The behaviour is proven on PG16 replays (scripts/probes/: ai-signals-one-row-138,
+// ai-signals-one-per-pet-139 and signal-build-start-140; the cases, races and a mutation set
+// each), which CI does not run.
 // This is CI's half:
 //   1. each file's statements are exactly the ones its replay proved, by hash. A migration does not
 //      change once applied; a change before then re-runs the replay and then moves the hash.
 //   2. 139's save is 138's plus the loop, so 138's mutation proof still speaks for the rest.
 //   3. no LATER migration names either function or the rule, takes away the table or columns it
-//      writes, or grants every function at once.
+//      writes, or grants or revokes every function at once.
 // A deliberate later change is a migration that updates this file, with its own pin.
 //
 // STATED BLIND SPOTS (C-38): text, not a database; dynamic SQL and a change made by hand in the
@@ -27,13 +27,14 @@ import { stripSqlComments } from './sqlComments';
 // narrower UPDATE policy on pets (the save locks the pet through it), a new required column, or a
 // changed expires_at default (the save writes its own 24 hours). Nor a second unique rule on
 // ai_signals: the save steps aside for any of them, so it would end in its own error. Nor a drop of
-// pets or of the schema.
+// pets or of the schema, a grant of one role to another, or a name spelled in Unicode escapes.
 
 const DIR = join(__dirname, '..', 'supabase', 'migrations');
-const PROVEN: Record<number, { file: string; hash: string }> = {
-  138: { file: '138_ai_signals_one_row.sql', hash: 'ce4691052e874488dbdae34f4a563cf393a9aaac953f762189194db663c65d15' },
-  139: { file: '139_ai_signals_one_per_pet.sql', hash: 'ba9b31a79fcd5717543c2706a39d6288a775c761fb1e8c7058f99efe88a48816' },
-  140: { file: '140_signal_build_start.sql', hash: '31183c842bfa654d197c0229fe416704747f953f6c67bea9e546ab108f001e6c' },
+/** `value` is one inside a body: a hash that skipped bodies would miss it. */
+const PROVEN: Record<number, { file: string; hash: string; value: string }> = {
+  138: { file: '138_ai_signals_one_row.sql', hash: 'ce4691052e874488dbdae34f4a563cf393a9aaac953f762189194db663c65d15', value: '5 minutes' },
+  139: { file: '139_ai_signals_one_per_pet.sql', hash: 'ba9b31a79fcd5717543c2706a39d6288a775c761fb1e8c7058f99efe88a48816', value: '5 minutes' },
+  140: { file: '140_signal_build_start.sql', hash: '31183c842bfa654d197c0229fe416704747f953f6c67bea9e546ab108f001e6c', value: 'clock_timestamp' },
 };
 const PINNED = Object.keys(PROVEN).map(Number);
 const LAST = 140;
@@ -67,6 +68,7 @@ export function laterProblems(sql: string): string[] {
   if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${TABLE}\s+(?:RENAME\s+TO|SET\s+SCHEMA)\b`, 'i').test(sql)) out.push('moves ai_signals');
   if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${TABLE}\s+DISABLE\s+ROW\s+LEVEL\b`, 'i').test(sql)) out.push('turns row security off');
   if (/\bGRANT\s+(?:EXECUTE|ALL)[^;]*\bON\s+ALL\s+(?:FUNCTIONS|ROUTINES)\s+IN\s+SCHEMA\b/i.test(sql)) out.push('grants every function');
+  if (/\bREVOKE\b[^;]*\bON\s+ALL\s+(?:FUNCTIONS|ROUTINES)\s+IN\s+SCHEMA\b/i.test(sql)) out.push('revokes every function');
   return out;
 }
 
@@ -117,7 +119,8 @@ describe('migrations 138 to 140: one saved Signal per pet, swapped in one step, 
   it.each(PINNED)('the hash of %i reads statements, not comments or spacing', (n) => {
     const { sql } = only(n)[0];
     expect(hashOf(sql.replace(/\n/g, '\n  '))).toBe(PROVEN[n].hash);
-    expect(hashOf(sql.replace('SECURITY INVOKER', 'SECURITY DEFINER').replace('5 minutes', '6 minutes'))).not.toBe(PROVEN[n].hash);
+    expect(sql).toContain(PROVEN[n].value);
+    expect(hashOf(sql.replace(PROVEN[n].value, 'other'))).not.toBe(PROVEN[n].hash);
   });
 
   it.each([
@@ -127,6 +130,7 @@ describe('migrations 138 to 140: one saved Signal per pet, swapped in one step, 
     'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon;',
     'DROP FUNCTION public.signal_build_start();',
     'CREATE OR REPLACE FUNCTION public.signal_build_start() RETURNS timestamptz LANGUAGE sql AS $$ SELECT now() $$;',
+    'REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM authenticated;',
     'ALTER TABLE public.ai_signals DROP CONSTRAINT IF EXISTS ai_signals_one_per_pet;',
     'DROP TABLE IF EXISTS public.ai_signals;',
     'ALTER TABLE public.ai_signals DROP COLUMN pet_id;',

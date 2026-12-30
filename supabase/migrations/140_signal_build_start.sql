@@ -33,8 +33,13 @@
 --   * A build that cannot get an answer goes on with its own server's clock (the
 --     ruling, A), and carries the old risk for that one build.
 --   * Two builds that do share one: neither is older, and the last to finish is saved.
---   * This clock can itself be set back, by a restore for one. A row saved before
---     that is then dated ahead, and 138's five minutes decides what it blocks.
+--   * A build that starts one ms after a row dated ahead (the plan's one exception)
+--     can share that start with another build behind the same row.
+--   * This clock can itself be set back (a time sync step, a move to another host).
+--     A build that started before the step then looks later than one that started
+--     after it: running, it can replace that one; saved, it refuses it until this
+--     clock catches up, or at once past 138's five minutes. Every server's clock had
+--     this fault. Now one does.
 --
 -- Migration Safety Pre-flight:
 --   Destructive:  n  (one new function; nothing calls it when this applies).

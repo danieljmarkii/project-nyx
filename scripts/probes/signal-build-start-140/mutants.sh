@@ -23,6 +23,9 @@ mutants=(
   'anyone may call it|s/FROM PUBLIC, anon/FROM anon/'
   'nobody may call it|s/GRANT EXECUTE.*?;\n//'
   'it takes a pet|s/CREATE FUNCTION public\.signal_build_start\(\)/CREATE FUNCTION public.signal_build_start(p_pet_id uuid DEFAULT NULL)/; s/FUNCTION public\.signal_build_start\(\) (FROM|TO|IS)/FUNCTION public.signal_build_start(uuid) $1/g'
+  'a caller may pass it on|s/TO authenticated;/TO authenticated WITH GRANT OPTION;/'
+  'later functions are open to all|s/\z/ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO PUBLIC;\n/'
+  'callers may create in public|s/\z/GRANT CREATE ON SCHEMA public TO authenticated;\n/'
   'it touches the save|s/\z/GRANT EXECUTE ON FUNCTION public.save_ai_signal(uuid, timestamptz, text, boolean, jsonb, jsonb, jsonb, text[], text, timestamptz) TO anon;\n/'
   'it turns row security off|s/\z/ALTER TABLE public.ai_signals DISABLE ROW LEVEL SECURITY;\n/'
 )
@@ -36,7 +39,7 @@ one() {
   if PROBE_TAG="m$i" MIGRATION_140="$tmp/$i.sql" "$here/run.sh" >"$tmp/$i.log" 2>&1; then
     [ "$name" = REAL ] && echo "pass: the real migration" || echo "FAIL: the probe passed a mutant: $name"
   elif [ "$name" = REAL ]; then echo "FAIL: the real migration does not pass"; grep -E 'FAIL|ERROR' "$tmp/$i.log" || true
-  elif grep -q 'syntax error' "$tmp/$i.log"; then echo "FAIL: mutant is not SQL: $name"
+  elif ! grep -q '^applied: 140' "$tmp/$i.log"; then echo "FAIL: mutant does not apply: $name"
   else echo "pass: probe caught: $name ($(grep -E 'FAIL|ERROR: ' "$tmp/$i.log" | head -1 | tr -s ' ' | cut -c1-130))"; fi
 }
 export -f one
