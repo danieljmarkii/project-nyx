@@ -277,6 +277,16 @@ Deno.test('CUL-3569: a card carried beside one this run vouched for does not tak
   assertEquals(cards.map((e) => [e.finding.type, e.finding.careCarry]), [['symptom_chronicity', { lapsed: [], reason: null, unread: true }], ['symptom_worsening', undefined]])
 })
 
+Deno.test('CUL-3569: a failed run dates the return by the log the other sign turned on, so a visit between that and its newest log clears it', () => {
+  const vomits = [...PAIR_VOMITS, 3, 6, 9]
+  const first = about('first', 0, 0.1)
+  const row = rowOf(pairGo(ON, rowOf(pairGo(ON, null, 0, [], null, false, vomits), pairDay(0)), 1, [first], null, false, vomits), pairDay(1), ON)
+  const failed = pairGo(UNREAD, row, 10, [], null, false, vomits)
+  assertStrictEquals((coughOf(failed).finding.raisedAgainLatch as Loose).on, dayKey(pairDay(3)))
+  const after = (visit: AckFact) => coughState(pairGo(ON, rowOf(failed, pairDay(10)), 11, [first, visit], null, false, vomits))
+  assertEquals([after(about('seen', 5, 10.1)), after(about('old', -10, 10.1))], ['with_vet', 'raised_again'])
+})
+
 // The second look's four histories, each beside the same one with every flag read answering.
 const EVERY_THIRD_FROM_3 = Array.from({ length: 16 }, (_, i) => 3 + i * 3)
 for (const [name, vomits, steps] of [
