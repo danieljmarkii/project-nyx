@@ -154,6 +154,15 @@ describe('Home', () => {
     expect(drawn.indexOf('vet visit soon')).toBeLessThan(drawn.indexOf('week over week'));
   });
 
+  it('a rise whose rank is lost never goes above a warning', async () => {
+    const rise = { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial', trialDayNumber: 20, targetDurationDays: 56, trialLoggedDays: 18, baselineLoggedDays: 40, baselineWindowDays: 49, pooledTrialCount: 9, pooledBaselineCount: 2 };
+    saved['pet-1'] = [entry({ ...burden, priorityClass: 'safety', tier: 'today', persistenceArm: true }), { rank: null, text: 'placeholder', finding: rise }];
+    await open(<SignalZone />);
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf('call to your vet today')).toBeGreaterThan(0);
+    expect(drawn.indexOf('call to your vet today')).toBeLessThan(drawn.indexOf('Diet trial, day 20'));
+  });
+
   it('a warning in hand stays when the row is read again damaged, until one that can be read whole lands', async () => {
     saved['pet-1'] = [real];
     await open(<SignalZone />);

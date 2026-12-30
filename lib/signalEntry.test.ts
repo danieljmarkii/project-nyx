@@ -49,6 +49,13 @@ it('a lane a later server adds is no damage', () => {
   for (const priorityClass of ['safety', 'insight']) expect(read(at({ type: 'new_lane', priorityClass }))).toMatchObject({ unreadable: false });
 });
 
+it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a type named %s never throws, nor takes the list with it', (type) => {
+  const w = at(refusal);
+  for (const priorityClass of ['safety', 'insight', undefined]) {
+    expect(readEntries([at({ type, priorityClass }), w], NOW).findings).toContain(w);
+  }
+});
+
 it('a photo’s call survives flags that cannot be read', () => {
   const flag = { type: 'incident_red_flag', priorityClass: 'safety', ...SAFETY.incident_red_flag, tier: 'call_now' };
   for (const [flags, kept] of [[undefined, []], [7, []], [['blood', null], ['blood']]]) {
@@ -63,7 +70,8 @@ it('an eating warning survives a food label that is not text', () => {
 it('with no sentence a warning takes its row’s words, and with no rank it leads', () => {
   const { entry } = read({ finding: refusal });
   expect(entry).toMatchObject({ rank: -1, finding: refusal });
-  expect(read({ rank: null, text: 'x', finding: flat }).entry?.rank).toBe(3);
+  // A rise ranked with the insights keeps its place: ahead of a warning it would take the lead card.
+  for (const calm of [flat, { ...rise, priorityClass: 'insight' }]) expect(read({ rank: null, text: 'x', finding: calm }).entry?.rank).toBe(3);
   expect(entry?.text).toMatch(/vet/);
 });
 

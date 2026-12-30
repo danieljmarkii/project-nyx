@@ -56,7 +56,7 @@ const LOST: EntryRead = { entry: null, unreadable: true };
  */
 function mended(finding: SignalFinding): { finding: SignalFinding; partly: boolean } {
   const tier: unknown = (finding as { tier?: unknown }).tier;
-  const tiers = TIERS[finding.type];
+  const tiers = Object.hasOwn(TIERS, finding.type) ? TIERS[finding.type] : undefined;
   if (tiers && !tiers.includes(tier as string)) return { finding: { ...finding, tier: tiers[0] } as SignalFinding, partly: true };
   if (finding.type === 'incident_red_flag') {
     const stored: unknown = finding.flags;
@@ -84,17 +84,18 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   const given = stored.finding.priorityClass;
   const known = given === 'safety' || given === 'insight';
   const priorityClass = Object.hasOwn(SAFETY_TYPES, type) ? 'safety' : known ? given : 'insight';
-  const { finding, partly } = mended((given === priorityClass ? stored.finding : { ...stored.finding, priorityClass }) as SignalFinding);
+  const classed = (given === priorityClass ? stored.finding : { ...stored.finding, priorityClass }) as SignalFinding;
   // This build may not know what the class would have said, so without one only a rise is kept, and a
   // request to weigh again, which may be a loss (CUL-3463).
   const classless = !known && priorityClass === 'insight';
-  if (classless && finding.type !== 'weight_recheck' && !raises({ finding } as CachedFinding)) return LOST;
-  if (countsUnreadable(finding)) return LOST;
+  if (classless && classed.type !== 'weight_recheck' && !raises({ finding: classed } as CachedFinding)) return LOST;
+  if (countsUnreadable(classed)) return LOST;
   // Stored as calm, it is a warning here and calm to anything on the server that reads the class: the
   // written summary would not have been told of it.
   const miscast = given === 'insight' && priorityClass === 'safety';
 
   try {
+    const { finding, partly } = mended(classed);
     // What every screen asks of a finding before it draws one. One that throws here would take
     // the screen, and the warnings beside it, down with it.
     findingIdentity(finding);
@@ -102,8 +103,9 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
     const line = signalHomeLine(finding, null, nowMs);
     if (isBannerSafetyFinding(finding)) bannerCopy(finding, '', nowMs);
 
-    // A warning whose place is lost leads: it is never put under a calm card by where it sat.
-    const rank = typeof stored.rank === 'number' && Number.isFinite(stored.rank) ? stored.rank : raises({ finding } as CachedFinding) ? -1 : index;
+    // A warning whose place is lost leads: it is never put under a calm card by where it sat. Only a
+    // warning: a rise ranked with the insights would go above one.
+    const rank = typeof stored.rank === 'number' && Number.isFinite(stored.rank) ? stored.rank : finding.priorityClass === 'safety' ? -1 : index;
     // Without its sentence a warning is said from its own fields, in the words of Home's row.
     const text = typeof stored.text === 'string' ? stored.text : line === null ? '' : signalHomeLabel(line);
     if (text === '' && finding.type === 'stood_down') return LOST;
