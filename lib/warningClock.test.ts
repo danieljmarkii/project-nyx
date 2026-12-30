@@ -35,10 +35,12 @@ const CARDS: Record<string, object> = {
   'chronic, a visit booked': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.', bookedVisit: { on: '2027-01-04', appointmentId: 'a', passed: false } } },
   'chronic, a booking that cannot be read': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.' } },
   'chronic, a booking on no real day': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.', bookedVisit: { on: '2026-02-30', appointmentId: 'a', passed: false } } },
-  'a type not known': { type: 'constructor' },
+  'a type not known': { type: 'constructor', symptomType: 'vomit' },
   worse: { type: 'symptom_worsening', symptomType: 'itch', tier: 'firm', trigger: 'more_episodes', currentCount: 5, priorCount: 2, currentDays: 4, priorDays: 2, windowDays: 7 },
 };
 const NAMES = Object.keys(CARDS);
+/** `leadingSafetyText` over saved cards, each a warning. */
+const askLeads = (cards: { text: string; finding: object }[]) => leadingSafetyText(cards.map(({ text, finding }) => ({ type: (finding as { type?: unknown }).type, priorityClass: 'safety', payload: { text, ...finding } })), 'Luna', NOW);
 const PAIRS = NAMES.flatMap((a) => NAMES.filter((b) => b !== a).map((b) => [a, b] as const));
 
 describe.each([['before her 24 hours run out', NOW], ['after', NOW + 5 * HOUR]])('Ask and Home lead with the same card, %s', (_when, nowMs) => {
@@ -51,4 +53,14 @@ describe.each([['before her 24 hours run out', NOW], ['after', NOW + 5 * HOUR]])
     const calls = warningUrgency(home.finding, nowMs) === WARNING_URGENCY.call && !said.includes(FLOOR_ASK.inline);
     expect(leadingSafetyText(asked, 'Luna', nowMs)).toBe(calls ? `${said} ${FLOOR_ASK.imperative}` : said);
   });
+});
+
+// Where the two part on purpose (CUL-3543): with no name Ask knows and no sign, the words may be an eating
+// card's whose 24 hours have run out, so Ask says its own line and sends the owner to Home for the card.
+it('a type not known with no sign: Ask gives the generic line, and nothing quiet speaks for it', () => {
+  const bare = { text: 'a type not known.', finding: { type: 'constructor' } };
+  for (const cards of [[bare], [bare, { text: 'Your vet knows.', finding: CARDS['chronic, the vet knows'] }], [bare, { text: 'Booked.', finding: CARDS['chronic, a booking that cannot be read'] }]]) {
+    expect(askLeads(cards)).toMatch(/^The Signal has a safety flag up for Luna/);
+  }
+  expect(askLeads([bare, { text: 'worse.', finding: CARDS.worse }])).toBe('worse.');
 });
