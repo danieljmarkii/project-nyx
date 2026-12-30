@@ -108,7 +108,7 @@ import {
   type TrialRefusalRun,
   type TrialSpecies,
 } from './dietTrial';
-import { milestoneNote, trialDecisionChoices, trialDeclineVetLine, type TrialOutcome } from './dietTrialCompletion';
+import { milestoneNote, trialDecisionChoices, trialDeclineVet, type TrialOutcome, type TrialVetAsk } from './dietTrialCompletion';
 import { type TrialProteinSource } from './trialProtein';
 import { proteinTrialLabel } from './trialProteinPicker';
 import { dayKeyFromIndex, localDayIndexOf, toLocalDayKey } from './utils';
@@ -532,9 +532,29 @@ export type TrialCardState =
 export type TrialCardLineRole =
   | 'lead' | 'fact' | 'qualifier' | 'caveat' | 'note' | 'forward' | 'flag' | 'teach';
 
-export interface TrialCardLine {
-  role: TrialCardLineRole;
-  text: string;
+/** A `flag` line names what it asks of the owner (CUL-3515): null where it states a fact and asks
+ *  for nothing. Required, so a new safety line cannot be added without it. Never drawn. */
+export type TrialCardLine =
+  | { role: 'flag'; text: string; ask: TrialVetAsk | null }
+  | { role: Exclude<TrialCardLineRole, 'flag'>; text: string };
+
+/** The loudest ask among a card's safety lines, or null with none. A line whose ask nobody named
+ *  is a call, and so is a set that only states facts: neither may place a warning lower. */
+export function loudestAsk(lines: readonly TrialCardLine[]): TrialVetAsk | null {
+  const asks = lines.flatMap((l) => (l.role === 'flag' ? [l.ask] : []));
+  if (asks.length === 0) return null;
+  const softer = asks.every((a) => a === null || a === 'asks') && asks.includes('asks');
+  return softer ? 'asks' : 'call';
+}
+
+/**
+ * What both refusal notes ask (CUL-3515): `pastRefusalNote` below, and `trialViabilityNote`, whose
+ * file the Edge Functions ship, so its words are held to this by `trialRecheck.test.ts` instead.
+ * The past note's call is conditional ("if she still isn't eating"), and the condition may be true
+ * now, so a cat's is a call there too.
+ */
+export function trialRefusalAsk(species: TrialSpecies): TrialVetAsk {
+  return species === 'cat' ? 'call' : 'asks';
 }
 
 /** Actions are declared by the model but rendered ONLY when the surface passes a
@@ -1118,7 +1138,7 @@ export function pastRefusalNote(
   population: TrialRefusalPopulation,
 ): string {
   const call =
-    species === 'cat'
+    trialRefusalAsk(species) === 'call'
       ? 'a cat that isn’t eating needs a call today, whatever the trial is doing'
       : 'it’s worth a call to your vet';
   const tail = ' Rating the next few meals tells Culprit. Culprit isn’t reading this trial as a clean run.';
@@ -1924,8 +1944,8 @@ function pushRegisterBody(
       // CUL-54 (R2): the stale range fact speaks in the dated past tense.
       if (refusalIsPastTense(input, refusal) && refusal.history) {
         const today = toLocalDayKey(new Date(input.nowMs));
-        lines.push({ role: 'flag', text: pastRefusalHeadline(refusal, refusal.history, today) });
-        lines.push({ role: 'flag', text: pastRefusalNote(input.petName, species, refusal.population) });
+        lines.push({ role: 'flag', text: pastRefusalHeadline(refusal, refusal.history, today), ask: null });
+        lines.push({ role: 'flag', text: pastRefusalNote(input.petName, species, refusal.population), ask: trialRefusalAsk(species) });
         return;
       }
       // CUL-57 (R4): the worse case leads, above the share sentence it leaves alone.
@@ -1936,8 +1956,8 @@ function pushRegisterBody(
       // the same way, so it suppresses the line too (the second pass).
       const ended = isTerminalTrial(input) || Boolean(input.trial?.endedAt);
       const runLine = ended ? null : refusalRunLine(refusal, input.nowMs);
-      if (runLine) lines.push({ role: 'flag', text: runLine });
-      lines.push({ role: 'flag', text: trialViabilityHeadline(refusal) });
+      if (runLine) lines.push({ role: 'flag', text: runLine, ask: null });
+      lines.push({ role: 'flag', text: trialViabilityHeadline(refusal), ask: null });
       lines.push({
         role: 'flag',
         // THE POPULATION TRAVELS WITH THE FACT (B-530). When food identity misses,
@@ -1946,6 +1966,7 @@ function pushRegisterBody(
         // above already widened its noun for the same reason. Passing the field
         // rather than re-deriving it is what keeps the two sentences agreeing.
         text: trialViabilityNote(input.petName, species, refusal.population),
+        ask: trialRefusalAsk(species),
       });
       return;
     }
@@ -2500,13 +2521,15 @@ function activeCard(
  *  the clinical lane that outranks it. */
 function pushDeclineLines(lines: TrialCardLine[], input: TrialCardInput): void {
   if (!input.intakeDeclineHeadline) return;
-  lines.push({ role: 'flag', text: input.intakeDeclineHeadline });
+  lines.push({ role: 'flag', text: input.intakeDeclineHeadline, ask: null });
+  // No live check passed (CUL-2694): the trial line holds the floor for every cat, as it did,
+  // until it can re-read the 24 h by the clock the way the Signal does.
+  const vet = trialDeclineVet(input.species, input.intakeDeclineFacts?.[0] ?? null, input.petName);
   lines.push({
     role: 'flag',
+    ask: vet.ask,
     text:
-      // No live check passed (CUL-2694): the trial line holds the floor for every cat, as it did,
-      // until it can re-read the 24 h by the clock the way the Signal does.
-      trialDeclineVetLine(input.species, input.intakeDeclineFacts?.[0] ?? null, input.petName) +
+      vet.text +
       // "isn't showing the trial numbers" was true only while this branch
       // rendered none. Adding the off-diet floor to it — correct, and this PR's
       // own change — made it a flat false statement rendered directly above a

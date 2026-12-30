@@ -415,12 +415,10 @@ export function buildWorthRaising(input: WorthRaisingInput): WorthRaising {
   const safety = mergeIntake(
     signal.filter((s) => s.row.isSafety),
     input.intakeDecline,
+    // A trial row carrying a safety register (a refusal, or the ask under a decline) joins the band.
+    trial?.isSafety ? trial : null,
     input.nowMs,
   );
-  // A trial row carrying a safety register (a refusal, or the ask under a decline) joins
-  // the band, after the clinical lane's rows: the trial's own register is ordered below
-  // `detectIntakeDecline` everywhere both fire (`dietTrialCard`, `stateFor`).
-  if (trial?.isSafety) safety.push(trial);
   const rows = [...safety, ...optional.slice(0, WORTH_RAISING_CAP)];
 
   // ONE VOMITING COMPARISON PER PAGE, ONLY WHEN THEY ARE ONE (adversarial passes, TS-8;
@@ -613,6 +611,7 @@ const DEVICE_DECLINE_KIND = 1;
 function mergeIntake(
   signalSafety: readonly SignalEntry[],
   local: readonly LocalIntakeDecline[],
+  trial: WorthRaisingRow | null,
   nowMs: number,
 ): WorthRaisingRow[] {
   // The Signal's intake declines AS RETURNED — the rows this list prints.
@@ -630,14 +629,15 @@ function mergeIntake(
     return floor ? { ...s, row: { ...s.row, text: `${s.row.text.trimEnd()}${floor.signalTail}` } } : s;
   });
   const survivors = local.filter((l) => !signalIntake.some((f) => sameDecline(l, f))).map(intakeRow);
-  return placeSafetyRows([...firmed.map((s) => s.row), ...survivors], nowMs);
+  return placeSafetyRows([...firmed.map((s) => s.row), ...survivors, ...(trial ? [trial] : [])], nowMs);
 }
 
 /**
  * The one placement of Get ready's safety rows, the way Home orders its cards (`compareWarnings`):
  * the ask, then the kind, then the trigger among declines (PM ruling A, CUL-3491). The build calls
  * it, and so does a page that puts its rows to the clock (`lib/worthRaisingCarry.ts`, CUL-3506):
- * a row whose words firm to the call takes the call's place. Every row given comes back.
+ * a row whose words firm to the call takes the call's place. The trial's row goes in last
+ * (`placeTrialRow`). Every row given comes back.
  */
 export function placeSafetyRows(rows: readonly WorthRaisingRow[], nowMs?: number): WorthRaisingRow[] {
   // Stable: the Signal's rows arrive in Home's order, so only a row firmed since can move, and two
@@ -659,17 +659,36 @@ export function placeSafetyRows(rows: readonly WorthRaisingRow[], nowMs?: number
     );
     placed.splice(at === -1 ? placed.length : at, 0, d);
   }
-  // The trial's own safety row closes the band, as the build puts it (vet-visits spec §4.1 B1,
-  // ruling 4), except that placing the rows again never lowers it: a cat's trial refusal asks for a
-  // call today, so a row that asks for less and stood under it stays under it (adversarial pass 1).
-  const out = placed.map((p) => p.row);
-  rows.forEach((row, i) => {
-    if (row.source === 'signal' || row.source === 'intake') return;
-    const under = new Set(rows.slice(i + 1));
-    const at = placed.findIndex((p) => p.urgency !== WARNING_URGENCY.call && under.has(p.row));
-    out.splice(at === -1 ? out.length : at, 0, row);
-  });
-  return out;
+  for (const row of rows) if (row.source !== 'signal' && row.source !== 'intake') placeTrialRow(placed, row);
+  return placed.map((p) => p.row);
+}
+
+/**
+ * The trial's own safety row, by its ask (CUL-3515, PM ruling A of 2026-12-30): after every row that
+ * asks as urgently, over every row that asks for less, and under every eating row whatever that one
+ * asks, since the eating row is the fact the trial speaks about (vet-visits spec §4.1 B1, ruling 4).
+ * It depends on the ask alone, never on where the row stood, so the build and the carry agree.
+ *
+ * A softer eating row can sit under a card that asks for less than the trial: meals refused and then
+ * vomiting ranks below a burden or weight card asking the same (`warningKind`). It is lifted to stand
+ * over the trial. Only a row that does not call drops, where leaving the trial under both would put a
+ * call today under a card that books.
+ */
+function placeTrialRow(placed: PlacedRow[], row: WorthRaisingRow): void {
+  // An ask nobody named is a call: a row is never set lower on something this page could not see.
+  const urgency = WARNING_URGENCY[row.recheck?.ask ?? 'call'];
+  const first = placed.findIndex((p) => p.urgency > urgency);
+  const softer = first === -1 ? [] : placed.splice(first);
+  placed.push(
+    ...softer.filter((p) => isEatingRow(p.row)),
+    { row, urgency, kind: DEVICE_DECLINE_KIND, trigger: 0, earlier: row.fromBefore ? 1 : 0 },
+    ...softer.filter((p) => !isEatingRow(p.row)),
+  );
+}
+
+/** A decline, the Signal's or the device's. */
+function isEatingRow(row: WorthRaisingRow): boolean {
+  return row.source === 'intake' || row.finding?.type === 'intake_decline';
 }
 
 function placeOf(row: WorthRaisingRow, nowMs: number | undefined): PlacedRow {

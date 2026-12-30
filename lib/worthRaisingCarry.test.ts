@@ -195,10 +195,10 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
   const clock = (nowMs: number) => ({ petName: 'CAT', nowMs });
   const order = (w: WorthRaising) => w.rows.map((r) => r.text.split(/[ .]/)[0]);
   const page = answer({ rows: [PHOTO, BURDEN, CAT, BOOKS, TRIAL, COURSE] });
-  const FIRMED = ['PHOTO', 'CAT', 'BURDEN', 'BOOKS', 'TRIAL', 'Cerenia'];
+  const FIRMED = ['PHOTO', 'CAT', 'BURDEN', 'TRIAL', 'BOOKS', 'Cerenia'];
 
   it('atTheClock: the cat keeps her place before the mark and leads the burden card after it', () => {
-    expect(order(atTheClock(page, clock(NOW)))).toEqual(['PHOTO', 'BURDEN', 'CAT', 'BOOKS', 'TRIAL', 'Cerenia']);
+    expect(order(atTheClock(page, clock(NOW)))).toEqual(['PHOTO', 'BURDEN', 'CAT', 'TRIAL', 'BOOKS', 'Cerenia']);
     const late = atTheClock(page, clock(LATER));
     expect(late.rows[1].text).toMatch(/call your vet today\.$/);
     expect(order(late)).toEqual(FIRMED);
@@ -211,7 +211,6 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
 
   it('carryUnanswered: the same place when the Signal did not answer', () => {
     const out = carryUnanswered(page, answer({ rows: [TRIAL, COURSE], signalUnavailable: true }), clock(LATER));
-    // The trial row is the current answer's, so the carried card that only books joins under it.
     expect(order(out)).toEqual(['PHOTO', 'CAT', 'BURDEN', 'TRIAL', 'BOOKS', 'Cerenia']);
     expect(atTheClock(out, clock(LATER)).rows).toEqual(out.rows);
   });
@@ -233,6 +232,20 @@ describe('a re-timed row is placed again: the ask, then the kind (CUL-3506)', ()
     expect(order(atTheClock(first, clock(LATER)))).toEqual(want);
     expect(order(carryUnanswered(first, next, clock(LATER)))).toEqual(want);
     expect(order(allFromBefore(first, clock(LATER)))).toEqual(want);
+  });
+
+  // CUL-3515: a row whose finding cannot be read is placed as a call, so the trial stays under it.
+  it('the trial row follows a carried row with no finding to read, and a dog’s goes under a card that books', () => {
+    const unread = row({ id: 'signal-u', text: 'UNREAD.' });
+    const dogs = { ...TRIAL, recheck: { title: 'TRIAL.', subline: null, questions: [], isSafety: true, ask: 'asks' as const } };
+    const carry = (trial: WorthRaisingRow) =>
+      carryUnanswered(answer({ rows: [unread, BOOKS] }), answer({ rows: [trial], signalUnavailable: true }), clock(NOW));
+    expect(order(carry(TRIAL))).toEqual(['UNREAD', 'TRIAL', 'BOOKS']);
+    expect(order(carry(dogs))).toEqual(['UNREAD', 'BOOKS', 'TRIAL']);
+    for (const t of [TRIAL, dogs]) {
+      const out = carry(t);
+      expect(order(atTheClock({ ...out, rows: [...out.rows].reverse() }, clock(LATER)))).toEqual(order(out));
+    }
   });
 
   it('two device rows on a tie: the current one leads', () => {

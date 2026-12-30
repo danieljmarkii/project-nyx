@@ -578,7 +578,16 @@ export function densityLine(facts: TrialOutcomeFacts, petName: string): string {
  * says the predicate is unmet; no caller passes it yet, so every cat keeps the floor until the line can re-check the clock (CUL-2694). A dog is deferential
  * (Pattern 11); any other species follows the Signal's "every species but a dog" refusal rule.
  */
-export function trialDeclineVetLine(
+export function trialDeclineVetLine(...args: Parameters<typeof trialDeclineVet>): string {
+  return trialDeclineVet(...args).text;
+}
+
+/** What a trial's safety line asks of the owner: a call today, or a softer word with the vet
+ *  (CUL-3515). The keys are `WARNING_URGENCY`'s. Set beside the words, never read off them. */
+export type TrialVetAsk = 'call' | 'asks';
+
+/** `trialDeclineVetLine` with its ask, from the one branch that picks the words. */
+export function trialDeclineVet(
   species: 'dog' | 'cat' | 'other' | null | undefined,
   fact: { trigger?: string | null; allRefused?: boolean } | null | undefined,
   petName: string,
@@ -586,8 +595,12 @@ export function trialDeclineVetLine(
    *  predicate is unmet (false): a partial card can still be 37 h without a Most or All meal
    *  (adversarial pass on CUL-2667), so an unchecked cat keeps the floor. */
   catNoGoodMeal24h?: boolean,
-): string {
-  const deferential = 'A pet going off their food is worth a call to your vet, whatever the trial is doing.';
+): { text: string; ask: TrialVetAsk } {
+  const deferential = {
+    text: 'A pet going off their food is worth a call to your vet, whatever the trial is doing.',
+    ask: 'asks' as const,
+  };
+  const callToday = (who: string) => ({ text: `A ${who} that stops eating needs a call today, whatever the trial is doing.`, ask: 'call' as const });
   if (species === 'dog') return deferential;
   const partial =
     !!fact &&
@@ -598,10 +611,13 @@ export function trialDeclineVetLine(
   // cat has the conditional pointer, because only a cat's floor is defined by its meals.
   // CUL-2680 (adversarial pass 1, F1): the Signal floors any species but a dog that meets D3, so a
   // partial decline here does too unless the check says unmet (false); unchecked keeps the floor.
-  if (species !== 'cat') return partial && catNoGoodMeal24h === false ? deferential : 'A pet that stops eating needs a call today, whatever the trial is doing.';
-  if (!partial || catNoGoodMeal24h !== false) return 'A cat that stops eating needs a call today, whatever the trial is doing.';
+  if (species !== 'cat') return partial && catNoGoodMeal24h === false ? deferential : callToday('pet');
+  if (!partial || catNoGoodMeal24h !== false) return callToday('cat');
   const name = petName.trim() || 'your cat';
-  return `Worth keeping an eye on, and a word with your vet if it carries on. If ${name} goes a day without a full meal, ${FLOOR_ASK.inline}, whatever the trial is doing.`;
+  return {
+    text: `Worth keeping an eye on, and a word with your vet if it carries on. If ${name} goes a day without a full meal, ${FLOOR_ASK.inline}, whatever the trial is doing.`,
+    ask: 'asks',
+  };
 }
 
 export function buildOutcomeSheet(args: {

@@ -675,6 +675,7 @@ describe('rundownToPlainText', () => {
           title: 'Rabbit trial · day 23 of 56',
           subline: 'Royal Canin Rabbit · since Nov 9 · ends Jan 4',
           isSafety: true,
+          ask: 'call' as const,
           questions: [
             {
               key: 'eating' as const,
