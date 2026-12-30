@@ -158,6 +158,18 @@ describe('BookedFace: the record has not answered (C-12)', () => {
     expect(screen.getByText(/Signal couldn’t be read on this device/)).toBeTruthy();
     expect(screen.getByText(/couldn’t check how Nyx has been eating/)).toBeTruthy();
   });
+
+  // CUL-3471: read in part, a current row is never called an earlier one, whatever is carried beside it.
+  it.each([
+    ['a current row', [{}], /couldn’t be read in full on this device, so this list may be missing something/],
+    ['a current row and a carried one', [{}, { fromBefore: true }], /couldn’t be read in full on this device/],
+    ['a carried row alone', [{ fromBefore: true }], /were read earlier/],
+  ])('a Signal that could not be read, over %s', (_name, given, line) => {
+    const rows = given.map((over, i) => ({ id: `signal-${i}`, text: `${SAFETY} ${i}`, detail: null, source: 'signal', sourceLabel: 'from the Signal', ...over })) as WorthRaising['rows'];
+    render(<BookedFace {...props({ worthRaising: { rows, signalUnavailable: true, intakeUnavailable: false } })} />);
+    expect(screen.getByText(line)).toBeTruthy();
+    if (!given.every((r) => 'fromBefore' in r)) expect(screen.queryByText(/isn’t in this list|read earlier/)).toBeNull();
+  });
 });
 
 describe('BookedFace: the reminder’s state and its door (CV-12.1)', () => {

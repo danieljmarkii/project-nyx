@@ -367,16 +367,23 @@ describe('the summary’s slot (criterion 15)', () => {
     ['a safety finding with no words', [cached(unknown)], false],
     ['the same beside one with words', [cached(unknown, 0), cached(chronic, 1)], true],
     ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], true],
-    ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
     ['a type and a class this build does not know', [cached({ type: 'someday_loss', tier: 'firm' })], false],
     ['an entry that is nothing', [null], false],
     ['an entry with no finding', [{ rank: 0, text: 'x' }, cached(chronic, 1)], true],
-    ['a photo finding with no flags', [cached({ ...redFlag, flags: undefined })], false],
+    ['a photo finding with no flags, said without naming one', [cached({ ...redFlag, flags: undefined })], true],
   ])('%s keeps the summary away, and never takes the page down', async (_name, findings, strip) => {
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     signal(findings);
     await open();
     expect(shows()).toEqual({ strip, summary: false });
+  });
+
+  it.each([['no class', undefined], ['the class of an insight', 'insight']])('a safety type stored with %s is said as the warning it is (CUL-3471)', async (_name, priorityClass) => {
+    signal([cached({ ...chronic, priorityClass })]);
+    await open();
+    expect(screen.getByTestId('record-warning').props.accessibilityLabel).toMatch(/^Warning\. .*vomit/i);
+    // The server skips one stored as an insight, so a summary could be written without knowing of it.
+    if (priorityClass === 'insight') expect(shows()).toEqual({ strip: true, summary: false });
   });
 
   // Said or not: this phone read it, so the server wrote without knowing of it.

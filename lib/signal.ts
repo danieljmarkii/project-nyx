@@ -21,6 +21,7 @@ import { readNearBuild } from './readCopy';
 import { visitMovedNearBuild } from './vetVisits';
 import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushInFlight } from './signalUnseen';
 import { currentSignOutEpoch } from './signOutEpoch';
+import { readEntries } from './signalEntry';
 import { holdsWarning, withWarningsOf } from './signalKept';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
@@ -842,21 +843,14 @@ export interface SignalCacheRow {
    *  lines (`lib/screenMasking.ts`, CUL-1440). Absent on a row built without it, which reads as
    *  "not written under EN-10", the flag-off screen. */
   engineFlags?: unknown;
-  /** `findings` was not a list, so the empty one here is not "no findings" (CUL-3333). */
+  /** The saved list, or an entry in it, could not be read (`readEntries`): `findings` holds the
+   *  rest, and what is missing may be a warning, so this is never "no findings" (CUL-3333). */
   findingsUnreadable?: true;
 }
 
 // ── Cache read (RLS-scoped to the owner via the caller's session) ─────────────
 // The Edge Function does delete-then-insert per pet, so there is at most one row;
 // we still order by freshness and take one defensively.
-/** A weight warning stored without its class is still one, and the class is what draws it as one. */
-function withWeightClass(entry: CachedFinding): CachedFinding {
-  const f = entry?.finding;
-  if (f?.type !== 'weight_loss') return entry;
-  const stored: { priorityClass?: unknown } = f;
-  return stored.priorityClass === 'safety' ? entry : { ...entry, finding: { ...(f as WeightLossFinding), priorityClass: 'safety' } };
-}
-
 export async function readSignalCache(petId: string): Promise<SignalCacheRow | null> {
   // A read already in flight at sign-out must not write the outgoing account's row back
   // into the kept map after the wipe cleared it (rls-privacy-reviewer, CUL-1219).
@@ -874,16 +868,17 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     if (epoch === keptEpoch) keepAnswer(petId, null, asked);
     return null;
   }
+  const { findings, unreadable } = readEntries(data.findings);
   const row: SignalCacheRow = {
     signalText: (data.signal_text as string) ?? null,
     isBuilding: (data.is_building as boolean) ?? true,
-    findings: Array.isArray(data.findings) ? (data.findings as CachedFinding[]).map(withWeightClass) : [],
+    findings,
     coverage: Array.isArray(data.coverage) ? (data.coverage as CoverageDiagnostic[]) : [],
     generatedAt: (data.generated_at as string | null) ?? null,
     expiresAt: data.expires_at as string,
     engineFlags: (data as { engine_flags?: unknown }).engine_flags ?? null,
   };
-  if (!Array.isArray(data.findings)) row.findingsUnreadable = true;
+  if (unreadable) row.findingsUnreadable = true;
   if (epoch === keptEpoch) keepAnswer(petId, row, asked);
   return row;
 }
@@ -917,6 +912,10 @@ const answerListeners = new Set<() => void>();
  * the stamp picks the row and never drops a warning: ONE COMES DOWN ONLY WHEN A ROW BUILT NO EARLIER
  * WAS ASKED FOR AFTER IT LANDED. Until then it stays with the later built row (`withWarningsOf`).
  * The price is loud: a slow reply can bring back a warning since resolved, until the next read.
+ *
+ * A row that could not be read in full takes nothing down either (CUL-3471): what it lost may be the
+ * very warning in hand. That stays until a row that can be read whole lands. The mixed row runs out
+ * when the new one does, so an older warning in it never makes every read ask for a rebuild.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
   const kept = lastAnsweredRows.get(petId);
@@ -927,6 +926,7 @@ function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): v
     if (older && !holdsWarning(row)) return;
     if (older) next = withWarningsOf(kept, row);
     else if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
+    else if (row.findingsUnreadable) next = { ...withWarningsOf(row, kept), expiresAt: row.expiresAt };
   }
   // A row that brings no warning does not make the ones it carries any newer.
   if (next === row || (row !== null && holdsWarning(row))) keptAt.set(petId, readsAsked);

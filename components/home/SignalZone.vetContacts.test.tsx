@@ -109,6 +109,7 @@ function state(findings: CachedFinding[]): SignalState {
   return {
     petId: 'pet-1',
     findings,
+    findingsUnreadable: false,
     coverage: [],
     signalText: null,
     petName: 'Pixel',

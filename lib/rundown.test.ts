@@ -775,6 +775,14 @@ describe('rundownToPlainText', () => {
       expect(text).toContain('How Pixel has been eating couldn’t be checked when this was copied.');
     });
 
+    it('a Signal read only in part keeps its rows and says the list may be short (CUL-3471)', () => {
+      const flagged = { text: 'Pixel has eaten less.', detail: null, sourceLabel: 'from the Signal', source: 'signal' };
+      const text = rundownToPlainText(rundown, [], { rows: [flagged], signalUnavailable: true, intakeUnavailable: false });
+      expect(text).toContain('Pixel has eaten less.');
+      expect(text).toContain('Pixel’s Signal couldn’t be read in full when this was copied, so this list may be missing something it has flagged.');
+      expect(text).not.toContain('isn’t in this list');
+    });
+
     it('rows that had not answered are named as missing, never left out in silence', () => {
       const text = rundownToPlainText(rundown, [], { rows: [], signalUnavailable: false, intakeUnavailable: false, unread: true });
       expect(text).toContain('Pixel’s record couldn’t be read in full when this was copied, so this list may be missing things.');

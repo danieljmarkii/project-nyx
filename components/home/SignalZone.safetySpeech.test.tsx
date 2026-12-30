@@ -103,6 +103,7 @@ function signalState({ displayState: _ignored, ...over }: Over = {}): SignalStat
     petId: 'pet-1',
     findings: [],
     coverage: [],
+    findingsUnreadable: false,
     signalText: null,
     petName: 'Nyx',
     isLoading: false,

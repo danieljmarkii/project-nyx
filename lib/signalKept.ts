@@ -10,25 +10,10 @@
 import { careStateQuietsAsk } from './careState';
 import { findingIdentity } from './findingIdentity';
 import type { CachedFinding, IncidentRedFlagFinding, IntakeDeclineFinding, SignalCacheRow, SignalFinding } from './signal';
+import { raises, readEntries } from './signalEntry';
 import { incidentAskLevel, incidentCallOf, safetyAskLevel, safetyLeadOrder, warningUrgency } from './signalCopy';
 
-/** A finding that raises something: a warning, or one of the two rises ranked with the insights. */
-export function raises(cached: CachedFinding): boolean {
-  const f = cached?.finding;
-  if (f?.type === 'trial_response') return f.comparisonDirection === 'more_during_trial';
-  // The engine emits `gap_shortening` and this build's types do not list it (`lib/signalTitle.ts`).
-  const type: string | undefined = f?.type;
-  return f?.priorityClass === 'safety' || type === 'gap_shortening';
-}
-
-const readable = (cached: CachedFinding): boolean => typeof cached?.finding?.type === 'string';
-
 const UNPLACED = 9;
-
-/** `raises`, a safety type stored without its class, and any class this build does not know: each
- *  may be a warning, so none is dropped. */
-const mayWarn = (cached: CachedFinding): boolean =>
-  raises(cached) || cached.finding.priorityClass !== 'insight' || safetyLeadOrder(cached.finding, undefined) < UNPLACED;
 
 /** A line about things going well, or gone quiet. It never sits in a mixed row beside a warning
  *  its own build did not see. */
@@ -141,20 +126,22 @@ function place(cached: CachedFinding, nowMs: number): number {
 
 /** True when the row holds anything `withWarningsOf` would carry. */
 export function holdsWarning(row: SignalCacheRow): boolean {
-  return row.findingsUnreadable === true || row.findings.some((f) => !readable(f) || mayWarn(f));
+  const { findings, unreadable } = readEntries(row.findings);
+  return row.findingsUnreadable === true || unreadable || findings.some(raises);
 }
 
 /** `base` with every warning of `other` it lacks, or holds in quieter form. `base` itself when
  *  there is none, so a repeated read changes nothing. */
 export function withWarningsOf(base: SignalCacheRow, other: SignalCacheRow, nowMs = Date.now()): SignalCacheRow {
-  const held = base.findings.filter(readable);
+  const [mine, others] = [readEntries(base.findings, nowMs), readEntries(other.findings, nowMs)];
+  const held = mine.findings;
   let changed = false;
-  for (const theirs of other.findings) {
-    if (!readable(theirs) || !mayWarn(theirs)) continue;
+  for (const theirs of others.findings) {
+    if (!raises(theirs)) continue;
     const key = findingIdentity(theirs.finding);
     const at = held.findIndex((f) => findingIdentity(f.finding) === key);
     if (at < 0) held.push(theirs);
-    else if (!mayWarn(held[at])) held[at] = theirs;
+    else if (!raises(held[at])) held[at] = theirs;
     else {
       const ours = held[at];
       const { lead, finding } = oneFinding(ours.finding, theirs.finding);
@@ -164,7 +151,7 @@ export function withWarningsOf(base: SignalCacheRow, other: SignalCacheRow, nowM
     changed = true;
   }
   // A warning that cannot be read is still one: the page may not say its warnings are all known.
-  const unreadable = other.findingsUnreadable === true || !other.findings.every(readable);
+  const unreadable = other.findingsUnreadable === true || others.unreadable;
   if (!changed && (!unreadable || base.findingsUnreadable)) return base;
 
   const findings = held
@@ -176,6 +163,6 @@ export function withWarningsOf(base: SignalCacheRow, other: SignalCacheRow, nowM
     findings,
     // Whichever runs out first, so the rebuild that settles the two is never put off.
     expiresAt: Date.parse(base.expiresAt) <= Date.parse(other.expiresAt) ? base.expiresAt : other.expiresAt,
-    ...(unreadable || base.findingsUnreadable || !base.findings.every(readable) ? { findingsUnreadable: true as const } : {}),
+    ...(unreadable || base.findingsUnreadable || mine.unreadable ? { findingsUnreadable: true as const } : {}),
   };
 }

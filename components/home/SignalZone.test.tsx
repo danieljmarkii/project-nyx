@@ -119,6 +119,7 @@ function signalState(
     petId: 'pet-1',
     findings: [],
     coverage: [],
+    findingsUnreadable: false,
     signalText: null,
     petName: 'Nyx',
     isLoading: false,

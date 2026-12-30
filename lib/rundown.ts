@@ -625,6 +625,8 @@ export interface RaisedForText {
     text: string;
     detail: string | null;
     sourceLabel: string;
+    /** `'signal'` for a row the Signal's own saved set gave. */
+    source?: string;
     /** The trial row's recheck questions (`WorthRaisingRow.recheck`), printed under it. */
     recheck?: TrialRecheck;
   }>;
@@ -695,7 +697,11 @@ export function rundownToPlainText(
       lines.push(`${rundown.petName}’s record couldn’t be read in full when this was copied, so this list may be missing things.`);
     }
     if (raised.signalUnavailable) {
-      lines.push(`${rundown.petName}’s Signal couldn’t be read when this was copied, so anything it has flagged isn’t in this list.`);
+      lines.push(
+        raised.rows.some((r) => r.source === 'signal')
+          ? `${rundown.petName}’s Signal couldn’t be read in full when this was copied, so this list may be missing something it has flagged.`
+          : `${rundown.petName}’s Signal couldn’t be read when this was copied, so anything it has flagged isn’t in this list.`,
+      );
     }
     if (raised.intakeUnavailable) {
       lines.push(`How ${rundown.petName} has been eating couldn’t be checked when this was copied. Tell the vet what you’ve seen at the bowl.`);

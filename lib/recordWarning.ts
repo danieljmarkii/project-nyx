@@ -25,7 +25,7 @@ import { dayOfInstant, filterNoun } from './historyDays';
 import { ALL_TIME } from './historyWindows';
 import type { CachedFinding, SignalFinding, SignalSymptomType } from './signal';
 import { compareWarnings, isCallOnlyFinding, symptomWord, watchingGapRowFromHours } from './signalCopy';
-import { foldIdentity } from './signalFold';
+import { readEntry } from './signalEntry';
 import { askStandalone, signalHomeLabel, signalHomeLine, signalHomeLineFromScreen } from './signalHomeLine';
 import type { SignalRowScreen } from './signalLead';
 import { ALL_TYPES, filterFromTypeParam, type HistoryDoorRequest } from '../store/historyScopeStore';
@@ -39,34 +39,16 @@ export interface LiveWarnings {
   unsaid: boolean;
 }
 
-/** Every safety type the client knows. One stored as an insight is unreadable, not calm. */
-const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['type'], true> = {
-  incident_red_flag: true,
-  intake_decline: true,
-  symptom_burden: true,
-  symptom_chronicity: true,
-  symptom_worsening: true,
-  weight_loss: true,
-};
-
 type Read = 'not a warning' | 'unsaid' | 'said';
 
-/** One stored entry. The column is a cache a client can write, so its shape is not assumed. */
-function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
-  const finding = entry?.finding as SignalFinding | null | undefined;
-  const type: unknown = finding?.type;
-  if (!finding || typeof type !== 'string' || type === 'gap_shortening') return 'unsaid';
-  // A class that is neither of the two is unreadable, whatever the type: this build may not know it.
-  if (finding.priorityClass === 'insight') return type in SAFETY_TYPES ? 'unsaid' : 'not a warning';
-  if (finding.priorityClass !== 'safety') return 'unsaid';
-  try {
-    foldIdentity(finding);
-    if (warningWords(finding, null, nowMs) === null) return 'unsaid';
-    return 'said';
-  } catch (e) {
-    console.warn('[record-warning] a safety finding could not be read:', e);
-    return 'unsaid';
-  }
+/** What the strip does with an entry, once `readEntry` has read it: the reading every screen shares. */
+function readOf(raw: CachedFinding | null | undefined, nowMs: number): { f: CachedFinding | null; read: Read } {
+  const { entry: f, unreadable } = readEntry(raw, 0, nowMs);
+  // The engine emits `gap_shortening` and this build's types do not list it; `gapWarnings` says it.
+  const type: string | undefined = f?.finding.type;
+  if (f === null || unreadable || type === 'gap_shortening') return { f, read: 'unsaid' };
+  if (f.finding.priorityClass === 'insight') return { f, read: 'not a warning' };
+  return { f, read: warningWords(f.finding, null, nowMs) === null ? 'unsaid' : 'said' };
 }
 
 /**
@@ -75,9 +57,9 @@ function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
  * the banner sort by). By kind inside each, as Home does (`compareWarnings`), then the server's rank.
  */
 export function liveWarnings(findings: readonly CachedFinding[], nowMs: number): LiveWarnings {
-  const reads = findings.map((f) => ({ f, read: readOf(f, nowMs) }));
+  const reads = findings.map((f) => readOf(f, nowMs));
   const said = reads
-    .flatMap(({ f, read }) => (read === 'said' ? [f] : []))
+    .flatMap(({ f, read }) => (f && read === 'said' ? [f] : []))
     .sort((a, b) => compareWarnings(a.finding, b.finding, nowMs) || a.rank - b.rank);
   return { said, unsaid: reads.some((r) => r.read === 'unsaid') };
 }

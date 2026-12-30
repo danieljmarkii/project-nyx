@@ -1769,6 +1769,12 @@ describe('CUL-1216 — the loader reads the not-eating register for the ROUTE’
           await expect(loadSignalScreen('pet-1', identity)).rejects.toThrow(/not answered/);
         });
 
+        it('nor over a saved set that lost an entry, which may have been the not eating card (CUL-3471)', async () => {
+          mockReadSignalCache.mockResolvedValue({ ...falling(), findingsUnreadable: true });
+          mockReadIntakeDecline.mockResolvedValue([]);
+          await expect(loadSignalScreen('pet-1', identity)).rejects.toThrow(/not answered/);
+        });
+
         it('a check that threw raises nothing: a finding that is not a falling pair is ready, with no safety face', async () => {
           mockReadSignalCache.mockResolvedValue({ findings: [cachedOf(postprandial())] });
           mockReadIntakeDecline.mockResolvedValue(null);

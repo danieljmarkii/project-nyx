@@ -2771,7 +2771,7 @@ export type BannerSafetyFinding =
   | SymptomChronicityFinding
   | SymptomWorseningFinding;
 
-function isBannerSafetyFinding(f: SignalFinding): f is BannerSafetyFinding {
+export function isBannerSafetyFinding(f: SignalFinding): f is BannerSafetyFinding {
   // Type-narrow via the explicit allow-list. All four are priorityClass 'safety' by
   // construction (asserted in the tests); the type union is the contract here.
   return (

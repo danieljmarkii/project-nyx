@@ -1,6 +1,7 @@
 // What two rows of one pet's Signal say together when their builds overlapped (CUL-3465).
 import type { CachedFinding, SignalCacheRow } from './signal';
-import { holdsWarning, raises, withWarningsOf } from './signalKept';
+import { raises } from './signalEntry';
+import { holdsWarning, withWarningsOf } from './signalKept';
 
 const NOW = Date.parse('2026-12-29T17:00:00Z');
 const HOUR = 3_600_000;
@@ -12,7 +13,7 @@ const row = (findings: CachedFinding[], over: Partial<SignalCacheRow> = {}): Sig
 const types = (r: SignalCacheRow) => r.findings.map((f) => f.finding.type);
 
 const refusal = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'dog', lastGoodMealIso: iso(-2) };
-const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' };
+const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'standard' };
 const firm = { ...chronic, tier: 'firm' };
 const watched = { ...firm, careState: { state: 'with_vet' } };
 const photo = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], flaggedIncidentCount: 1, mostRecentFlaggedIso: iso(-9) };
@@ -55,7 +56,6 @@ describe('withWarningsOf', () => {
   });
 
   it.each([['a rise in the trial', rise], ['a shortening gap', { type: 'gap_shortening', priorityClass: 'insight' }],
-    ['a class this build does not know', { type: 'new_lane', priorityClass: 'urgent' }],
     ['a safety type stored without its class', { ...refusal, priorityClass: 'insight' }]])('carries %s', (_name, finding) => {
     expect(both([], [finding]).findings).toHaveLength(1);
   });
@@ -165,7 +165,8 @@ describe('withWarningsOf', () => {
     expect(withWarningsOf(row([], { expiresAt: iso(0.5) }), other, NOW).expiresAt).toBe(iso(0.5));
   });
 
-  it.each([['a list that is not one', row([], { findingsUnreadable: true })], ['an entry with nothing in it', row([null as unknown as CachedFinding])]])('%s leaves the mixed row unreadable, never calm', (_name, other) => {
+  it.each([['a list that is not one', row([], { findingsUnreadable: true })], ['an entry with nothing in it', row([null as unknown as CachedFinding])],
+    ['a class this build does not know', row([entry({ type: 'new_lane', priorityClass: 'urgent' })])]])('%s leaves the mixed row unreadable, never calm', (_name, other) => {
     expect(holdsWarning(other)).toBe(true);
     const mixed = withWarningsOf(row([entry(correlation)]), other, NOW);
     expect(mixed).toMatchObject({ findingsUnreadable: true });

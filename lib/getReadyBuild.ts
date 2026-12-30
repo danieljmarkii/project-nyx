@@ -106,7 +106,7 @@ export async function buildForAppointment(
         // `row.findings` is already `[]` when the engine ran and found nothing, so the
         // genuinely-quiet record still renders mock B1b. The row's `generated_at` rides with
         // them: it is half the trial anchor (CUL-1364).
-        .then((row) => (row ? { findings: row.findings, generatedAt: row.generatedAt, engineFlags: row.engineFlags ?? null } : null))
+        .then((row) => (row ? { findings: row.findings, unreadable: row.findingsUnreadable === true, generatedAt: row.generatedAt, engineFlags: row.engineFlags ?? null } : null))
         // A throw is the other unreadable case (offline, or a failed request).
         .catch(() => null),
       // And a read that has done neither by the bound is the third (F7).
@@ -236,7 +236,9 @@ export async function buildForAppointment(
     // a pet with no trial has no trial register, so without this its falling vomit
     // pair printed beside "has eaten less than usual today".
     // And a check that did not answer withholds too (CUL-1972): unknown is not eating.
+    // And a saved set that lost an entry: what it lost may have been the not eating card (CUL-3471).
     withholdFallingVomit:
+      signalRow?.unreadable === true ||
       (trialInput ? isAnimalNotEating(trialInput) : true) || intakeDecline.length > 0 || intakeUnavailable,
     trialStrip: trialInput ? resolveTrialStrip(trialInput) : null,
     trialScreen,
@@ -258,7 +260,10 @@ export async function buildForAppointment(
   });
   // CUL-2954: when a page left open must rebuild, read over the findings BEFORE masking, so a
   // row masked now never hides the instant its wording would move.
-  return { ...raised, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+  // A saved set read only in part (CUL-3471) keeps the rows it could read and is still said to be
+  // unread, so an empty list never passes for a quiet record.
+  const signalUnavailable = raised.signalUnavailable || signalRow?.unreadable === true;
+  return { ...raised, signalUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
 }
 
 /**
