@@ -16,9 +16,9 @@ function sheet(): Sheet {
 const S = sheet()
 const GOOD = {
   summary: ['{pet} had {not_eaten}.', 'The record shows {vomit_visit}, and also {vomit_recent}.'],
-  more: ["{pet}'s record also lists {food_1}.", 'You wrote {note_1}.'],
+  more: ["{pet}'s record also lists {new_food_1}.", 'You wrote {note_1}.'],
   notes: [{ fact: 'vomit_peak', text: 'She had {vomit_peak}.' }],
-  chapters: [{ id: 'c2', name: 'On {c2_food}' }],
+  chapters: [{ id: 'c2', name: 'On {c2_trial}' }],
 }
 const reasons = (d: unknown): string[] => { const r = checkDraft(S, d); return r.ok ? [] : r.reasons }
 const withSummary = (...extra: string[]) => ({ ...GOOD, summary: [...GOOD.summary, ...extra] })
@@ -27,10 +27,10 @@ Deno.test('a good draft passes and is drawn from the facts', () => {
   const r = checkDraft(S, GOOD)
   assert(r.ok, JSON.stringify(r))
   assertEquals(r.lines[0].text, 'Juniper had 1 meal refused from Dec 8 to 21.')
-  assertEquals(r.lines[2].text, 'Juniper’s record also lists Fieldstone Rabbit Dry, logged 77 times since the last visit, 1 refused.')
+  assertEquals(r.lines[2].text, 'Juniper’s record also lists a food first logged on Nov 7.')
   assertEquals(r.lines[3], { text: 'You wrote “Left ear” about an itch on Dec 1.', also: CAUSE_LINE.food })
   assertEquals(r.quotes.map((q) => q.quote), ['Left ear'])
-  assertEquals(r.answer.chapters, [{ from: '2026-11-14', to: '2026-12-21', name: 'On Fieldstone Rabbit Dry', caveat: CAUSE_LINE.food }])
+  assertEquals(r.answer.chapters, [{ from: '2026-11-14', to: '2026-12-21', name: 'On the diet trial', caveat: CAUSE_LINE.trial }])
   // Every number the owner can tap carries its count and its entries.
   const tapped = r.answer.summary.flat().filter((s) => s.n !== undefined)
   assertEquals(tapped.map((s) => s.t), ['1 meal refused', '4 vomits', '3', '8', '4 vomits', '8'])
@@ -42,7 +42,7 @@ Deno.test('criterion 17: one number, date or name outside the facts refuses the 
     '{pet} had {itch_total}, 4.', '{pet} had four of {itch_total}.', '{pet} had {itch_total} twice.', '{pet} had both and a dozen {itch_total}.', '{pet} had ４ and {itch_total}.', '{pet} had ② and {itch_total}.', '{pet} had IV, {itch_total}.',
     '{pet} had {itch_total} on Dec 3.', '{pet} had {itch_total} in May.', '{pet} had {itch_total} on Monday.', '{pet} had {itch_total} at noon.', '{pet} had {itch_total} last week.',
     'Nyx had {itch_total}.', 'Apoquel, and {itch_total}.', '{pet} had chicken and {itch_total}.', 'Dr Lee noted {itch_total}.',
-    '{pet} had {itch_totals}.', '{pet} had {vomit_count}.', '{pet} had {c2_food}.', '{pet} had { itch_total }.', '{pet} had {ITCH_total}.', '{pet} had {{itch_total}}.',
+    '{pet} had {itch_totals}.', '{pet} had {vomit_count}.', '{pet} had {c2_trial}.', '{pet} had { itch_total }.', '{pet} had {ITCH_total}.', '{pet} had {{itch_total}}.',
   ]) {
     assert(reasons(withSummary(bad)).length > 0, bad)
     assert(reasons({ ...GOOD, more: [bad] }).length > 0, bad)
@@ -70,7 +70,7 @@ Deno.test('each rule, alone', () => {
   broke(withSummary('He had {itch_total}.'), /"he" is not an allowed word/)
   broke(withSummary('The record is here.'), /names no fact/)
   broke(withSummary('{pet} is here.'), /names no fact/)
-  broke(withSummary('{pet} had {itch_total}, and the record lists {food_1}.'), /shares a sentence/)
+  broke(withSummary('{pet} had {itch_total}, and the record lists {new_food_1}.'), /shares a sentence/)
   broke(withSummary('{pet} had {weight}, and also {medicine_1}.'), /shares a sentence/)
   broke(withSummary('{pet} had {not_eaten}, and also {trial_1}.'), /shares a sentence/)
   broke(withSummary('{pet} had {itch_total} with {vomit_total}.'), /"with" is not an allowed word/)
@@ -88,17 +88,29 @@ Deno.test('each rule, alone', () => {
   broke({ ...GOOD, notes: [{ fact: 'itch_total', text: '{pet} had {itch_total}.' }] }, /not one a chart note may use/)
   broke({ ...GOOD, notes: [{ fact: 'vomit_peak', text: '{pet} had {itch_total}.' }] }, /must include/)
   broke({ ...GOOD, notes: [GOOD.notes[0], GOOD.notes[0]] }, /already has a note/)
-  broke({ ...GOOD, chapters: [{ id: 'c9', name: 'On {c2_food}' }] }, /unknown id/)
-  broke({ ...GOOD, chapters: [{ id: 'c1', name: 'On {c2_food}' }] }, /own slots/)
+  broke({ ...GOOD, chapters: [{ id: 'c9', name: 'On {c2_trial}' }] }, /unknown id/)
+  broke({ ...GOOD, chapters: [{ id: 'c1', name: 'On {c2_trial}' }] }, /own slots/)
   broke({ ...GOOD, chapters: [{ id: 'c2', name: 'A better time' }] }, /own slots/)
-  broke({ ...GOOD, chapters: [{ id: 'c2', name: 'A good time on {c2_food}' }] }, /not allowed/)
-  broke({ ...GOOD, chapters: [{ id: 'c2', name: '5 weeks on {c2_food}' }] }, /not allowed/)
+  broke({ ...GOOD, chapters: [{ id: 'c2', name: 'A good time on {c2_trial}' }] }, /not allowed/)
+  broke({ ...GOOD, chapters: [{ id: 'c2', name: '5 weeks on {c2_trial}' }] }, /not allowed/)
   broke({ ...GOOD, chapters: [GOOD.chapters[0], GOOD.chapters[0]] }, /named twice/)
   // The one word that would turn two true facts into a cause, with every other word allowed.
   broke(withSummary('{pet} had {itch_total} after {vomit_total}.'), /"after" is not an allowed word/)
   // The lead's checker is asked too, and says so beside the word list.
   assert(reasons(withSummary('{pet} had {itch_total}, and is better.')).some((x) => /the words around the slots hold banned words/.test(x)))
   for (const junk of [null, 'x', 7, [], {}, { summary: 'x' }, { ...GOOD, summary: [7] }, { ...GOOD, notes: ['x'] }, { ...GOOD, chapters: [null] }]) assert(reasons(junk).length > 0, JSON.stringify(junk))
+})
+
+Deno.test('the lines with no name in them read as English after every opener (CUL-3445)', () => {
+  const p = new Pet().meals(60, 0).signs('vomit', [20, 9]).meal(9, 'A').meal(9, 'B').dose(12, 'A').dose(12, 'B')
+  const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
+  assert(r.ok)
+  const c = checkDraft(r.sheet, { summary: ['{pet} had {vomit_recent}.'], more: ['Worth telling your vet about is {new_food_1}.', 'Worth telling your vet about is {medicine_1_start}.', 'The record also lists {medicine_1}, and {medicine_2}.'], notes: [], chapters: [] })
+  assert(c.ok, JSON.stringify(c))
+  assertEquals(c.lines.slice(1).map((l) => l.text), [
+    'Worth telling your vet about is more than one food first logged on Dec 12.', 'Worth telling your vet about is more than one medicine first logged on Dec 9.',
+    'The record also lists medicine 1 of 2 first logged on Dec 9, 1 dose logged since then, and medicine 2 of 2 first logged on Dec 9, 1 dose logged since then.',
+  ])
 })
 
 Deno.test('nobody but the app speaks for the vet or the owner (adversarial pass 1, finding 6)', () => {
@@ -133,7 +145,7 @@ Deno.test('under a warning a food or medicine carries the cause line with no sig
   const r = checkDraft(warned, { ...GOOD, more: [], summary: [...GOOD.summary] })
   assert(r.ok && r.lines.every((l, i) => i > 1 || l.also === null))
   const bare: Sheet = { ...warned, facts: warned.facts.map((f) => ({ ...f, required: undefined })) }
-  const d = { summary: ['Worth telling your vet about is {food_1}.'], more: ['{pet} had {medicine_1}.'], notes: [], chapters: [] }
+  const d = { summary: ['Worth telling your vet about is {new_food_1}.'], more: ['{pet} had {medicine_1}.'], notes: [], chapters: [] }
   const under = checkDraft(bare, d), alone = checkDraft({ ...bare, warned: false }, d)
   assert(under.ok && alone.ok)
   assertEquals(under.lines.map((l) => l.also), [CAUSE_LINE.food, CAUSE_LINE.any])
@@ -145,14 +157,14 @@ Deno.test('the cause line is code’s: wherever the two stand in one part, once,
   const last = (p: { t: string }[][]) => p[p.length - 1].map((s) => s.t).join('')
   const none = lines({ ...GOOD, more: ['{pet} had {itch_total}.'] })
   assert(!Object.values(CAUSE_LINE).includes(last(none.summary)) && !Object.values(CAUSE_LINE).includes(last(none.more)))
-  assertEquals(last(lines(withSummary('The record lists {food_1}.')).summary), CAUSE_LINE.food)
+  assertEquals(last(lines(withSummary('The record lists {new_food_1}.')).summary), CAUSE_LINE.food)
   assertEquals(last(lines(withSummary('The record lists {medicine_1}.')).summary), CAUSE_LINE.medicine)
   assertEquals(last(lines(withSummary('The record lists {trial_1}.')).summary), CAUSE_LINE.trial)
-  assertEquals(last(lines(withSummary('The record lists {trial_1}, and {food_1}.')).summary), CAUSE_LINE.any)
+  assertEquals(last(lines(withSummary('The record lists {trial_1}, and {new_food_1}.')).summary), CAUSE_LINE.any)
   // The sign is above "Read the rest" and the food below it: both are on screen once it opens.
-  assertEquals(last(lines({ ...GOOD, more: ['The record lists {food_1}.'] }).more), CAUSE_LINE.food)
+  assertEquals(last(lines({ ...GOOD, more: ['The record lists {new_food_1}.'] }).more), CAUSE_LINE.food)
   // Said once is enough while nothing new joins.
-  const both = lines({ ...withSummary('The record lists {food_1}.'), more: ['{pet} had {itch_total}.'] })
+  const both = lines({ ...withSummary('The record lists {new_food_1}.'), more: ['{pet} had {itch_total}.'] })
   assertEquals(last(both.more).includes('cause'), false)
   const med = S.facts.find((f) => f.id === 'medicine_1_start')!
   assertEquals(lines({ ...GOOD, notes: [{ fact: med.id, text: `The record shows {${med.id}}.` }] }).notes[0].caveat, CAUSE_LINE.medicine)

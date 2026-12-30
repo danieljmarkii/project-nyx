@@ -95,47 +95,47 @@ export function quotable(note: string | null): note is string {
 
 // ── Names ────────────────────────────────────────────────────────────────────────
 
-// A food, medicine or pet name is owner typed, and prints as one. A name is a noun phrase, so what
-// makes a sentence or a claim is refused by kind, not by meaning: a sentence stop; a pronoun, an
-// auxiliary, a joining or asking word; a sign or an illness; a judgement or a promise; a person, a
-// place of care or a contact. A refused name is no name here: that food or medicine gives no fact,
-// and the pet is "your pet". Some real products lose their line ("Perfect Weight"); their entries
-// still count in every total.
-//
-// STATED RESIDUAL. This can't be whole: a product style name that promises or blames ("Belly
-// Soother", "Guilty chicken") still prints, as the name it is, inside "logged 40 times". The second
-// model is told to judge names and lets most of them through (measured: 12 of 18). Closing it takes
-// a product library to match against, or not printing names at all: the PM's call, on CUL-3338.
-const NOT_A_NAME: readonly RegExp[] = [
-  /[.!?:;]\s|[!?]$/,
-  /\b(?:i(?!\/)|me|my|mine|we|us|our|you|your|yours|she|he|they|them|their|her|his|him|hers|it|its|this|that|these|those|who|whom|which|what|when|where|why|how|is|was|are|were|am|be|been|being|has|have|had|do|does|did|doing|done|can|could|will|would|should|shall|may|might|must|isn'?t|wasn'?t|don'?t|doesn'?t|didn'?t|won'?t|can'?t|but|because|if|so|then|than|since|after|before|until|while|during|later|again|now|today|yesterday|always|ever|from|to|by|about)\b/i,
-  /vomit|puke|puking|throw|threw|barf|sick|symptom|\bill\b|illness|itch|scratch|diarr|stool|poop|cough|sneez|letharg|nause|upset|ache|(?<!hypo)allerg(?!en reducing)|culprit|weight ?(?:loss|gain)/i,
+// The pet's name is the one typed name a summary holds: foods, medicines and a trial's protein are
+// never named (CUL-3445, facts.ts). A name is a noun phrase, so what makes a sentence or a claim is
+// refused by kind, not by meaning: a sentence stop; a pronoun, an auxiliary, a joining or asking word;
+// a sign or an illness; a judgement or a promise; a person, a place of care or a contact. A pet whose
+// name is refused is "your pet".
+const SENTENCE_WORD = /\b(?:i(?!\/)|me|my|mine|we|us|our|you|your|yours|she|he|they|them|their|her|his|him|hers|it|its|this|that|these|those|who|whom|which|what|when|where|why|how|is|was|are|were|am|be|been|being|has|have|had|do|does|did|doing|done|can|could|will|would|should|shall|may|might|must|isn'?t|wasn'?t|don'?t|doesn'?t|didn'?t|won'?t|can'?t|but|because|if|so|then|than|since|after|before|until|while|during|later|again|now|today|yesterday|always|ever|from|to|by|about)\b/i
+const CLAIMS: readonly RegExp[] = [
+  /vomit|puke|puking|throw|threw|barf|sick|symptom|\bill\b|illness|itch|scratch|diarr|stool|poop|cough|sneez|letharg|nause|upset|(?<!ap)ache|(?<!hypo)allerg(?!en reducing)|culprit|weight ?(?:loss|gain)/i,
   /\b(?:fine|ok|okay|alright|good|great|well|normal|usual|healthy|healthier|better|best|perfect\w*|amazing|awesome|fantastic|wonder\w*|excellent|trust\w*|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|clear(?:ed|s)?|gone|go|goes|stop\w*|safe\w*|cure[sd]?|heal(?:s|ed|ing)?|works?|worked|working|help(?:s|ed|ing)?|relief|relie\w*|fix(?:es|ed)?|free|ended|ends|passed|not|no|none|zero|never|nothing|without|less|fewer|only|just|mild\w*|minor|harmless|false|alarm|miracle|magic|proven|success\w*|solved?|solves|remission|thriv\w*|guilty|suspect|poison\w*|fab|feeling|orders|soothe[sd]?|winner|killer|zap\w*|beats?|beaten|happy|love[sd]?|bad|worse|worst|cause[sd]?|causing|due|trigger\w*|reaction|made|makes?|making|picky|fussy|finicky|prefer\w*|likes?|hates?|refus\w*|spoil\w*|bored|full|wants?)\b/i,
   /\b(?:vet|vets|dvm|dr|doctor|clinic|hospital|surgeon|nurse|call\w*|wait|need\w*|please|ignore|say|says|said|tell|write|instruction\w*|system|prompt|assistant|approved|visit|appointment)\b/i,
   /https?:|www\.|@|\d{3}[\s.-]?\d{3,4}/i,
 ]
-/** "Grain free" says what a food is made of. */
-const MADE_WITHOUT = /\b(?:grain|gluten|corn|wheat|soy|egg|dairy|lactose|chicken|beef|poultry|potato|pea|legume|sugar)s?[ -]free\b/gi
-
 const VERDICT = /^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|recovered|stable|vet|safe|not|no|none|nothing|never|barely|hardly|only|just|less|fewer|thriving|recovering|improving|improved|resolved|settled|she|he|they|it)$/i
 
-/** A pet's own name. One plain word is a name whatever else it means ("Will", "May", "Happy"),
- *  short of a verdict. Anything longer is held to the same rules as a product, a hyphen included:
- *  "no-need-to-call-the-vet" is a sentence (privacy pass 4). */
-export function petNameOf(raw: string | null | undefined): string | null {
-  const t = typeof raw === 'string' ? tidy(raw) : ''
-  if (/^\p{L}[\p{L}'’]{0,29}$/u.test(t)) return VERDICT.test(t.normalize('NFKD').replace(/\p{M}/gu, '')) ? null : t
-  return nameOf(raw, 40)
-}
+/** Comfort run together, a word at a time. A list, so not whole. A pet's name is on every page of the
+ *  app, and here it is only ever who the counts are about. */
+const RUN_TOGETHER = /better|healthy|cured|recover|nothing|nowor|notsick|novet|^(?:all|(?:s?he|it|i)(?:s|is|m|am)?|is)(?:fine|ok|okay|well|good|clear|gone|over)$/i
+/** What a word joined by a mark or a capital may not be. Shorter than CLAIMS: "HappyFeet" is a name. */
+const STATE = /\b(?:better|fine|ok|okay|well|normal|healthy|cured|recovered|gone|stopped|not|nothing|never|safe|calm|stable|clear|vet|again|now|always|today|over|free|great|no|feels?|feeling|doing|false|remission|perfect|resolved|healed|fixed|settled|ended|is|as)\b/i
+/** Letters by class that show as a mark or a space, and every other mark. */
+const NOT_A_LETTER = /[^\p{L}]|[\p{Lm}\u115F\u1160\u3164\uFFA0]/gu
 
-/** A food's, medicine's or pet's own name as it may print, or null. Never shortened. */
-export function nameOf(raw: string | null | undefined, max = 60): string | null {
+/** A pet's own name, or null. Never shortened. One plain word is a name whatever else it means ("Will",
+ *  "May", "Happy"), short of a verdict. Anything longer is held to the rules above: "no-need-to-call-
+ *  the-vet" is a sentence (privacy pass 4). Then the words of a joined one are judged apart, which only
+ *  ever refuses more: "all_better_now", "all'better'now", "AllBetterNow" (CUL-3445). */
+export function petNameOf(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null
   const t = tidy(raw)
-  if (t.length === 0 || t.length > max || t.split(' ').length > 10) return null
+  if (t.length > 40 || t.split(' ').length > 10) return null
   if (/[{}<>“”"`\\|[\]]/.test(t) || !/\p{L}/u.test(t)) return null
   // Compared without marks and in one width, so an accent or a wide letter can't hide a word.
   // A title's full stop ends no sentence ("Mr. Whiskers").
-  const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1').replace(MADE_WITHOUT, ' ')
-  return NOT_A_NAME.some((re) => re.test(plain)) ? null : t
+  const plain = t.normalize('NFKD').replace(/\p{M}/gu, '').replace(/’/g, "'").replace(/\b(mrs?|ms|st|jr|sr)\./gi, '$1')
+  const claims = (s: string) => CLAIMS.some((re) => re.test(s))
+  // An apostrophe alone makes no sentence of a name: "Ma'am", "Be'Elanna".
+  if (!/^\p{L}[\p{L}'’]{0,29}$/u.test(t) && (/[.!?:;]\s|[!?]$/.test(plain) || SENTENCE_WORD.test(plain) || claims(plain))) return null
+  const marked = plain.replace(NOT_A_LETTER, ' ').trim()
+  const parts = marked.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').split(/ +/)
+  const whole = marked.includes(' ') ? [] : [marked]
+  if ([...parts, ...whole].some((w) => RUN_TOGETHER.test(w)) || VERDICT.test(marked) || (parts.length > 1 && STATE.test(parts.join(' ')))) return null
+  if (parts.length > 2 && SENTENCE_WORD.test(parts.join(' '))) return null
+  return marked.includes(' ') && claims(marked) ? null : t
 }

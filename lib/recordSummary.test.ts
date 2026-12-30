@@ -268,7 +268,7 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
 describe('the decoder', () => {
   const good = () => {
     const s = sheetOf(new Pet().meals(40, 0).signs('vomit', [20, 19, 18, 9]))!;
-    const r = checkDraft(s, { summary: ['{pet} had {vomit_recent}.'], more: ['The record shows {food_1}.'], notes: [{ fact: 'vomit_peak', text: 'The record shows {vomit_peak}.' }], chapters: [] });
+    const r = checkDraft(s, { summary: ['{pet} had {vomit_recent}.'], more: ['The record shows {meals}.'], notes: [{ fact: 'vomit_peak', text: 'The record shows {vomit_peak}.' }], chapters: [] });
     if (!r.ok) throw new Error(r.reasons.join());
     return JSON.parse(JSON.stringify(r.answer));
   };
@@ -327,10 +327,10 @@ it('there is enough to write about at ten entries over two weeks', () => {
 describe('names and notes', () => {
   const drawn: Drawn = {
     asOfDay: '2026-12-19', unsaidMealMs: null, summary: [], more: [],
-    chapters: [{ from: '2026-05-14', to: '2026-07-25', name: 'On Harbor Whitefish Pate', caveat: 'It doesn’t show the food was the cause.' }, { from: '2026-10-21', to: '2026-12-19', name: 'The rabbit trial', caveat: null }],
+    chapters: [{ from: '2026-05-14', to: '2026-07-25', name: 'On the diet trial', caveat: 'It doesn’t show the trial was the cause.' }, { from: '2026-10-21', to: '2026-12-19', name: 'The diet trial', caveat: null }],
     notes: [
       { week: '2026-10-18', title: 'The most in any week', body: [{ t: '6 vomits' }], caveat: null, signs: ['vomit'] },
-      { week: '2026-07-26', title: 'The trial starts', body: [{ t: 'the rabbit trial' }], caveat: null, signs: [] },
+      { week: '2026-07-26', title: 'The trial starts', body: [{ t: 'the diet trial' }], caveat: null, signs: [] },
     ],
   };
   const chapters = [
@@ -340,8 +340,8 @@ describe('names and notes', () => {
   ];
   it('a name goes to the chapter with both its dates, and always says who named it and what it doesn’t show', () => {
     const named = namedChapters(chapters, drawn);
-    expect(named.map((c) => c.name)).toEqual(['On Harbor Whitefish Pate', 'The rabbit trial', 'The rabbit trial']);
-    expect(named.map((c) => c.aside)).toEqual(['Named by AI. It doesn’t show the food was the cause.', undefined, 'Named by AI.']);
+    expect(named.map((c) => c.name)).toEqual(['On the diet trial', 'The rabbit trial', 'The diet trial']);
+    expect(named.map((c) => c.aside)).toEqual(['Named by AI. It doesn’t show the trial was the cause.', undefined, 'Named by AI.']);
     const moved = [{ ...chapters[0], range: { fromDay: '2026-05-14', toDay: '2026-07-24' } }, ...chapters.slice(1)];
     expect(namedChapters(moved, drawn)[0].name).toBe('Before the trial');
     expect(namedChapters(chapters, null)).toBe(chapters);

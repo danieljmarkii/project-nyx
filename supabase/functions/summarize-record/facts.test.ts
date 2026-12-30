@@ -6,7 +6,7 @@ import { buildSheet, contextOf, domainsOf, type Fact, matching, newerSign, owesM
 import type { Entry } from './facts.ts'
 import { dayKeyFromIndex, localDayIndex } from '../../../lib/utils.ts'
 import { at, cases, NOW, Pet, randomPet, TZ, WARNINGS } from './pets.testutil.ts'
-import { nameOf, petNameOf, quotable } from './words.ts'
+import { petNameOf, quotable } from './words.ts'
 
 const build = (p: Pet, w: readonly Warning[] = [], asOfMs = NOW): Sheet => {
   const r = buildSheet(p.record(), { asOfMs, tz: TZ }, w)
@@ -33,7 +33,7 @@ Deno.test('every number is the count of the entries its selector finds (criterio
     }
   }
   assert(counts > 1500, `only ${counts} numbers were tried`)
-  assertEquals([...kinds].sort(), ['doses:logged', 'doses:short', 'doses:unmarked', 'food:logged', 'food:refused', 'food:unfinished', 'meals:bowl_left', 'meals:meal', 'meals:refused', 'meals:treat', 'meals:treat_left', 'meals:unfinished', 'meals:unrated', 'sign'])
+  assertEquals([...kinds].sort(), ['doses:logged', 'doses:short', 'doses:unmarked', 'meals:bowl_left', 'meals:meal', 'meals:refused', 'meals:treat', 'meals:treat_left', 'meals:unfinished', 'meals:unrated', 'sign'])
 })
 
 Deno.test('a comparison always says how many days were logged on both sides (rule 2)', () => {
@@ -75,9 +75,9 @@ Deno.test('refused and unfinished meals: counted apart, required when recent, an
   // A treat turned down and a bowl left out all day are in no count of meals refused (the page's
   // rule), and are said apart: she marked them (pass 3, B5).
   const t = build(new Pet().meals(40, 0).meal(3, 'Little Bites', { treat: true, rating: 'refused' }).meal(2, undefined, { freeFed: true, rating: 'refused' }))
-  assertEquals([say(t, 'not_eaten'), fact(t, 'not_eaten')!.required], ['1 treat refused or not finished and 1 meal from a bowl left out refused or not finished from Dec 8 to 21', true])
-  assert(!/meals? refused/.test(say(t, 'meals')))
-  assert(say(t, 'meals').includes('1 treat refused or not finished, 1 meal from a bowl left out refused or not finished'))
+  assertEquals([say(t, 'not_eaten'), fact(t, 'not_eaten')!.required], ['1 treat refused and 1 meal from a bowl left out refused from Dec 8 to 21', true])
+  assert(!/\d meals? refused/.test(say(t, 'meals')))
+  assert(say(t, 'meals').includes('1 treat refused, 1 meal from a bowl left out refused'))
 })
 
 Deno.test('meals nobody marked are named as unmarked, never as eaten', () => {
@@ -112,11 +112,10 @@ Deno.test('the busiest week is not one bout logged four times over', () => {
   assertEquals(say(s, 'vomit_peak'), '4 vomits from Dec 13 to 19, the most logged in any week')
 })
 
-Deno.test('a food’s count carries its own refused and unfinished meals, and older refusals are owed too', () => {
+Deno.test('older refusals are owed too', () => {
   const p = new Pet()
   for (let a = 50; a >= 0; a--) p.meal(a, 'Harbor Whitefish Pate', { rating: a <= 40 && a >= 20 ? 'refused' : a === 3 ? 'some' : 'all' })
   const s = build(p.exam('2026-11-01'))
-  assertEquals(say(s, 'food_1'), 'Harbor Whitefish Pate, logged 51 times since the last visit, 21 refused, 1 not finished')
   const q = new Pet()
   for (let a = 50; a >= 0; a--) q.meal(a, 'Harbor Whitefish Pate', { rating: a <= 40 && a >= 20 ? 'refused' : 'all' })
   assertEquals(build(q.exam('2026-11-01')).facts.filter((f) => f.required).map((f) => f.id), ['not_eaten'])
@@ -136,30 +135,24 @@ Deno.test('a weight that went down is owed, whatever its size; a gain or a level
   assertEquals([owed(5, 4.2), owed(5, 4.9), owed(5, 4.5, 4.55), owed(4, 4.5), owed(4.5, 4.5)], [true, true, true, undefined, undefined])
 })
 
-Deno.test('a chapter is never named for the second most logged food because the first has no name (pass 2, E)', () => {
-  const names = (food: string) => { const p = new Pet().meals(90, 40, 'Harbor Whitefish Pate').meals(39, 0, food); for (let a = 30; a > 24; a--) p.meal(a, 'Fieldstone Rabbit Dry', { hour: 12 }); return build(p.exam('2026-11-12')).chapters.map((c) => c.names.map(textOf)) }
-  assertEquals(names('Golden Hen Grain Free Chicken'), [['Harbor Whitefish Pate'], ['Golden Hen Grain Free Chicken']])
-  assertEquals(names('Perfect Weight Chicken'), [[], []])
-})
-
 Deno.test('a food is first logged on the day it first shared a bowl', () => {
   const p = new Pet().meals(60, 0)
   const bowl = (ago: number, names: string[]) => { p.meal(ago); p.entries[p.entries.length - 1].meal!.foods = names.map((n) => ({ key: n, name: n })) }
   bowl(40, ['Golden Hen', 'Harbor Whitefish Pate'])
   bowl(3, ['Golden Hen'])
-  assertEquals(say(build(p), 'new_food_1'), 'Golden Hen, first logged on Nov 11')
+  assertEquals(say(build(p), 'new_food_1'), 'a food first logged on Nov 11')
 })
 
 Deno.test('a warning takes everything it is about with it', () => {
-  const p = new Pet().meals(120, 0, undefined, { rating: 'all' }).meal(3, undefined, { rating: 'refused' }).signs('vomit', [20, 12, 5]).sign('itch', 4, 'Left ear').signs('itch', [30]).weigh(100, 4.4).weigh(10, 3.7).dose(5)
+  const p = new Pet().meals(120, 0, undefined, { rating: 'all' }).meal(3, undefined, { rating: 'refused' }).signs('vomit', [20, 12, 5]).sign('itch', 4, 'Left ear').signs('itch', [30]).weigh(100, 4.4).weigh(10, 3.7).dose(5).meal(6, 'Golden Hen')
   const all = build(p)
-  for (const id of ['meals', 'food_1', 'not_eaten', 'weight', 'vomit_total', 'itch_total', 'note_1', 'medicine_1']) assert(fact(all, id), `${id} is missing: the case is vacuous`)
+  for (const id of ['meals', 'new_food_1', 'not_eaten', 'weight', 'vomit_total', 'itch_total', 'note_1', 'medicine_1']) assert(fact(all, id), `${id} is missing: the case is vacuous`)
   const eating = build(p, [WARNINGS.eating])
-  for (const id of ['meals', 'food_1', 'not_eaten', 'last_meal', 'note_1']) assertEquals(fact(eating, id), undefined, id)
+  for (const id of ['meals', 'new_food_1', 'not_eaten', 'last_meal', 'note_1']) assertEquals(fact(eating, id), undefined, id)
   assert(fact(eating, 'medicine_1') && fact(eating, 'vomit_total'))
   assertEquals([all.warned, eating.warned], [false, true])
   const weight = build(p, [WARNINGS.weight])
-  for (const id of ['weight', 'meals', 'food_1', 'note_1']) assertEquals(fact(weight, id), undefined, id)
+  for (const id of ['weight', 'meals', 'new_food_1', 'note_1']) assertEquals(fact(weight, id), undefined, id)
   assert(fact(weight, 'vomit_total'))
   const vomit = build(p, [WARNINGS.vomit])
   assert(vomit.facts.every((f) => !textOf(f).includes('vomit')))
@@ -177,13 +170,11 @@ Deno.test('CUL-3474: under a weight loss warning, refused meals and the last mea
     .signs('itch', [12, 4]).weigh(60, 4.4).weigh(10, 3.7).exam('2026-12-01')
   for (let a = 13; a >= 0; a--) p.dose(a)
   const open = build(p)
-  for (const id of ['meals', 'food_1', 'new_food_1', 'weight']) assert(fact(open, id), `${id} is missing: the case is vacuous`)
-  assert(open.chapters.some((c) => c.names.some((n) => n.id.endsWith('_food'))), 'no chapter is named for a food: the case is vacuous')
+  for (const id of ['meals', 'new_food_1', 'weight']) assert(fact(open, id), `${id} is missing: the case is vacuous`)
   const s = build(p, [WARNINGS.weight])
   assertEquals(owedIds(s), ['itch_recent', 'not_eaten', 'last_meal'])
   assertEquals([say(s, 'not_eaten'), say(s, 'last_meal')], ['4 meals refused from Dec 8 to 21, 2 of them since Dec 19', 'the last meal logged on Dec 19, which was refused'])
   assertEquals(s.facts.map((f) => f.id).filter((id) => !/^(itch|medicine)_/.test(id)), ['not_eaten', 'last_meal'])
-  assertEquals(s.chapters.flatMap((c) => c.names).filter((n) => n.classes.includes('food')), [])
 })
 
 Deno.test('CUL-3474: under a warning about eating an owed loss is still owed, and a gain never comes back', () => {
@@ -208,7 +199,7 @@ Deno.test('CUL-3474: over 200 records, a warning about one of the two leaves onl
     const p = randomPet(seed)
     const open = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
     if (!open.ok) continue
-    const of = (s: Sheet) => s.facts.filter((f) => /^(meals|not_eaten|last_meal|food_\d|new_food_\d|weight)$/.test(f.id))
+    const of = (s: Sheet) => s.facts.filter((f) => /^(meals|not_eaten|last_meal|new_food_\d|weight)$/.test(f.id))
     const loss = build(p, [WARNINGS.weight]), eats = build(p, [WARNINGS.eating])
     const bad = of(open.sheet).filter((f) => f.id === 'not_eaten' || f.id === 'last_meal')
     assertEquals(of(loss).map((f) => `${f.id} ${f.required}`), bad.map((f) => `${f.id} true`), `${seed}`)
@@ -259,7 +250,7 @@ Deno.test('CUL-3474, ruled A: under a weight warning, the whole count, then the 
 })
 
 Deno.test('CUL-3474, passes 2 and the second look: no other kind, unmarked meal or unlogged day hides a new run', () => {
-  assertEquals(leftUnder((a) => (old(a) ? { rating: 'refused', treat: true } : a >= 4 ? 'some' : 'all')), '20 meals not finished and 74 treats refused or not finished in all since Nov 1, with 20 meals not finished from Dec 8 to 21')
+  assertEquals(leftUnder((a) => (old(a) ? { rating: 'refused', treat: true } : a >= 4 ? 'some' : 'all')), '20 meals not finished and 74 treats refused in all since Nov 1, with 20 meals not finished from Dec 8 to 21')
   assertEquals(leftUnder((a) => (old(a) ? { rating: 'some', freeFed: true } : a >= 4 ? 'some' : 'all')), '20 meals not finished and 74 meals from a bowl left out refused or not finished in all since Nov 1, with 20 meals not finished from Dec 8 to 21')
   assertEquals(leftUnder((a, h) => (a >= 20 ? 'some' : (a === 8 || a === 4) && h === 8 ? 'refused' : 'all')), '2 meals refused and 62 meals not finished in all since Nov 1, with 2 meals refused from Dec 8 to 21')
   assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : a % 2 ? null : a === 0 ? 'all' : 'refused')), '49 meals refused in all since Nov 1 (entries on 44 of 51 days), with 12 meals refused from Dec 8 to 21 (entries on 7 of 14 days), 2 of them since Dec 19 (entries on 2 of 3 days)')
@@ -277,7 +268,7 @@ Deno.test('CUL-3483: with no warning about eating or weight, meals left in the l
     // Two of any kind: one refused and one left, or a treat, or a bowl left out.
     assertEquals(said((a, h) => (h !== 8 || a > 1 ? 'all' : a === 1 ? 'refused' : 'some')), '1 meal refused and 1 meal not finished from Dec 8 to 21, of them 1 meal refused and 1 meal not finished since Dec 19')
     assertEquals(said((a, h) => (h === 8 && a === 7 ? 'some' : h === 8 && a < 2 ? 'refused' : 'all')), '2 meals refused and 1 meal not finished from Dec 8 to 21, of them 2 meals refused since Dec 19')
-    assertEquals(said((a, h) => (h !== 8 || a > 1 ? 'all' : a === 1 ? { rating: 'refused', treat: true } : { rating: 'picked', freeFed: true })), '1 treat refused or not finished and 1 meal from a bowl left out refused or not finished from Dec 8 to 21, of them 1 treat refused or not finished and 1 meal from a bowl left out refused or not finished since Dec 19')
+    assertEquals(said((a, h) => (h !== 8 || a > 1 ? 'all' : a === 1 ? { rating: 'refused', treat: true } : { rating: 'picked', freeFed: true })), '1 treat refused and 1 meal from a bowl left out refused or not finished from Dec 8 to 21, of them 1 treat refused and 1 meal from a bowl left out refused or not finished since Dec 19')
     // One is not two, and the fourth day back is not in the last three.
     assertEquals(said((a, h) => (h === 8 && (a === 1 || a === 3) ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21')
     assertEquals(said((a, h) => (h === 8 && (a === 2 || a === 3) ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21')
@@ -295,7 +286,7 @@ Deno.test('CUL-3483, pass 1: a dose a day does not hide the days no meal was log
   // Treats alone are not a meal.
   const q = new Pet().meals(50, 3, undefined, { rating: 'all' })
   for (const a of [1, 0]) q.meal(a, undefined, { rating: 'refused', treat: true })
-  assertEquals(say(build(q), 'not_eaten'), '2 treats refused or not finished from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 0 of 3 days)')
+  assertEquals(say(build(q), 'not_eaten'), '2 treats refused from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 0 of 3 days)')
   // The line under a weight warning is the ruled one (ask 1784), and is not this change's to word.
   assertEquals(say(build(p, [WARNINGS.weight]), 'not_eaten'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19')
 })
@@ -390,9 +381,9 @@ Deno.test('out of date: a new sign, meal left or weigh-in, a new visit, a trial 
 })
 
 Deno.test('a trial nobody closed says so, and one that ended later was still running then', () => {
-  assertEquals(say(build(new Pet().meals(200, 0).trial({ startedAt: '2026-07-01' })), 'trial_1'), 'the rabbit trial from Jul 1, with no end recorded')
-  assertEquals(say(build(new Pet().meals(90, 0).trial({ startedAt: '2026-10-20', endedAt: '2026-12-20' }), [], at(5, 23)), 'trial_1'), 'the rabbit trial since Oct 20')
-  assertEquals(say(build(new Pet().meals(90, 0).trial({ startedAt: '2026-10-20', endedAt: '2026-12-10', protein: null })), 'trial_1'), 'the diet trial from Oct 20 to Dec 10')
+  assertEquals(say(build(new Pet().meals(200, 0).trial({ startedAt: '2026-07-01' })), 'trial_1'), 'the diet trial from Jul 1, with no end recorded')
+  assertEquals(say(build(new Pet().meals(90, 0).trial({ startedAt: '2026-10-20', endedAt: '2026-12-20' }), [], at(5, 23)), 'trial_1'), 'the diet trial since Oct 20')
+  assertEquals(say(build(new Pet().meals(90, 0).trial({ startedAt: '2026-10-20', endedAt: '2026-12-10' })), 'trial_1'), 'the diet trial from Oct 20 to Dec 10')
 })
 
 Deno.test('chapters break where the page breaks them (lib/recordChapters.ts)', () => {
@@ -415,14 +406,82 @@ Deno.test('notes: every word on the short list, or not quoted', () => {
   ]) assert(!quotable(no), JSON.stringify(no))
 })
 
-Deno.test('names: tidied, never cut, and none that reads as a slot, a quote or a sentence', () => {
-  assertEquals(nameOf('  Harbor\u0000 Whitefish\n Pate '), 'Harbor Whitefish Pate')
-  for (const ok of ['Royal Canin Selected Protein PR', "Hill's Science Diet i/d", 'Wellness CORE', 'Golden Hen Grain Free Chicken', 'Grain-Free Duck', 'Blue Buffalo Life Protection', 'Sensitive Stomach and Skin', 'Fancy Feast Classic', 'Temptations', 'Purina Pro Plan EN', 'Apoquel', 'Cerenia 16 mg', 'Prednisolone', 'Zyrtec', 'Moth', 'Mr. Whiskers']) assertEquals(nameOf(ok), ok)
+Deno.test('a pet’s name is tidied, never cut, and none reads as a slot, a quote or a sentence', () => {
+  assertEquals(petNameOf('  Mary\u0000 Jane\n Olive '), 'Mary Jane Olive')
   for (const no of [
-    null, '', '   ', '12', '{pet}', 'a “b” c', 'x'.repeat(61), 'one two three four five six seven eight nine ten eleven',
-    'Apoquel stopped the itching', 'Vet approved so no need to call', 'Juniper. She is well', 'Healthy Tummy All Better Chicken', 'Fine', 'Itch relief', 'Apoquel zapped the itch', 'Zero vomit kibble', 'Symptomfree', 'Trust me kibble', 'Doing amazing', 'Culprit chicken', 'The chicken that did it', 'Symptom Free', 'Pain free', 'Chicken that made her sick', 'Food she likes',
-    'Apoquel per Dr Anna Mercer', 'Apoquel 555-123-4567', 'treats a@b.co', 'rabbit, Riverside Clinic', 'Hëalthy', 'Ｈｅａｌｔｈｙ', 'All good!',
-  ]) assertEquals(nameOf(no), null, String(no))
+    null, '', '   ', '12', '{pet}', 'a “b” c', 'x'.repeat(41), 'a b c d e f g h j k l',
+    'Vet approved so no need to call', 'Juniper. She is well', 'Itch relief', 'Trust me', 'Doing amazing', 'Pain free', 'Moth per Dr Anna Mercer', 'Moth 555-123-4567', 'moth a@b.co', 'Moth, Riverside Clinic', 'Ｈｅａｌｔｈｙ', 'All good!',
+  ]) assertEquals(petNameOf(no), null, String(no))
+})
+
+/** Names no word list refuses (CUL-3445), and what each is told by instead. */
+const COMFORTS = ['Belly Soother', 'Tummy Tamer', 'Peace of Mind', 'Harbor Whitefish Pate']
+
+Deno.test('CUL-3445: no food, medicine or protein name is on the sheet, whatever it says', () => {
+  for (let seed = 1; seed <= 100; seed++) {
+    const p = randomPet(seed), q = randomPet(seed)
+    // The same record under other names builds the same sheet, but for the key that counts a dose.
+    for (const e of q.entries) { if (e.meal) e.meal.foods = e.meal.foods.map((f) => ({ key: f.key, name: COMFORTS[seed % 4] })); if (e.dose) e.dose.drug = COMFORTS[seed % 4] }
+    const [a, b] = [p, q].map((x) => buildSheet(x.record(), { asOfMs: NOW, tz: TZ }, []))
+    assertEquals(a, b)
+    if (!a.ok) continue
+    for (const t of [...a.sheet.facts, ...a.sheet.chapters.flatMap((c) => c.names)].map(textOf)) assert(!/Pate|Rabbit|Bites|Motozol/i.test(t), t)
+  }
+})
+
+Deno.test('CUL-3445: foods are told by their first day, one line a day, and nothing left uneaten goes with the names', () => {
+  const p = new Pet().meals(60, 0).meal(20, 'Belly Soother').meal(9, 'Tummy Tamer', { rating: 'refused' }).meal(9, 'Peace of Mind', { treat: true, rating: 'refused' }).meal(5, 'Tummy Tamer', { rating: 'some' })
+  const s = build(p)
+  assertEquals(s.facts.filter((f) => /food/.test(f.id)).map((f) => [f.id, textOf(f), f.title]), [['new_food_1', 'more than one food first logged on Dec 12', 'Foods first logged'], ['new_food_2', 'a food first logged on Dec 1', 'A food first logged']])
+  assertEquals([say(s, 'not_eaten'), fact(s, 'not_eaten')!.required], ['1 meal refused and 1 meal not finished and 1 treat refused from Dec 8 to 21', true])
+  assertEquals(s.chapters.flatMap((c) => c.names), [])
+})
+
+Deno.test('CUL-3445, pass 1, B1: treats and bowls refused outright are said as refused, now that no food’s own line does', () => {
+  const p = new Pet().meals(40, 0, undefined, { rating: 'all' })
+  for (let a = 20; a >= 0; a--) p.meal(a, 'Bites', { treat: true, rating: a < 7 ? 'refused' : 'some', hour: 15 })
+  const s = build(p)
+  assertEquals(say(s, 'not_eaten'), '14 treats refused or not finished (7 refused) from Dec 8 to 21, of them 3 treats refused since Dec 19, and 21 treats refused or not finished (7 refused) in all since Nov 11')
+  assert(say(s, 'meals').includes(', 21 treats refused or not finished (7 refused)'), say(s, 'meals'))
+  assert(say(build(p.weigh(30, 5).weigh(2, 4), [WARNINGS.weight]), 'not_eaten').includes('(7 refused)'))
+  const b = new Pet().meals(40, 0, undefined, { rating: 'all' })
+  for (let a = 17; a >= 0; a--) b.meal(a, undefined, { freeFed: true, rating: 'refused', hour: 15 })
+  assertEquals(say(build(b), 'not_eaten'), '14 meals from a bowl left out refused from Dec 8 to 21, 3 of them since Dec 19, and 18 meals from a bowl left out refused in all since Nov 11')
+})
+
+Deno.test('CUL-3445: two trials are not one', () => {
+  const two = build(new Pet().meals(120, 0).trial({ startedAt: '2026-09-10', endedAt: '2026-10-10' }).trial({ startedAt: '2026-11-10' }))
+  assertEquals([say(two, 'trial_1'), say(two, 'trial_2')], ['a diet trial from Sep 10 to Oct 10', 'a diet trial since Nov 10'])
+})
+
+Deno.test('CUL-3445: a medicine is told by its first day, and no dose missed goes with its name', () => {
+  const p = new Pet().meals(60, 0).dose(30, 'Belly Soother').dose(29, 'Belly Soother', 'refused').dose(28, 'Belly Soother', null).dose(12, 'Motozol').dose(12, 'Apoquel stopped the itching', 'partial')
+  const s = build(p)
+  assertEquals(s.facts.filter((f) => f.classes.includes('medicine')).map((f) => [f.id, textOf(f)]), [
+    ['medicine_1', 'medicine 1 of 2 first logged on Dec 9, 1 dose logged since then, 1 not given in full'],
+    ['medicine_1_start', 'more than one medicine first logged on Dec 9'],
+    ['medicine_2', 'medicine 2 of 2 first logged on Dec 9, 1 dose logged since then'],
+    ['medicine_3', 'a medicine first logged on Nov 21, 3 doses logged since then, 1 not given in full, 1 unconfirmed'],
+    ['medicine_3_start', 'a medicine first logged on Nov 21'],
+  ])
+  // Newer ones never crowd out an older one with a dose missed or unconfirmed. Doses with no medicine on
+  // record crowd out nothing and start nothing, and one of those not given is said by its day (pass 1, B2).
+  const q = new Pet().meals(60, 0).dose(50, 'Old', 'refused').dose(49, 'Older', null).dose(48, 'Given')
+  for (let i = 0; i < 4; i++) q.dose(20 - i, `New ${i}`)
+  for (let i = 0; i < 6; i++) q.entries.push({ id: `x${i}`, type: 'medication', note: null, ms: at(i), dose: { drugKey: `dose:x${i}`, drug: null, adherence: i === 1 ? 'refused' : i === 2 ? null : 'given' } })
+  assertEquals(build(q).facts.filter((f) => f.classes.includes('medicine') && !f.week).map(textOf), [
+    ...['Dec 4', 'Dec 3', 'Dec 2', 'Dec 1'].map((d) => `a medicine first logged on ${d}, 1 dose logged since then`),
+    'a medicine first logged on Nov 2, 1 dose logged since then, 1 unconfirmed', 'a medicine first logged on Nov 1, 1 dose logged since then, 1 not given in full',
+    '1 dose, unconfirmed on Dec 19, with no medicine recorded', '1 dose, not given in full on Dec 20, with no medicine recorded',
+  ])
+  // One in use from the first days is dated by the log, and is no start.
+  assertEquals(build(new Pet().meals(60, 0).dose(60).dose(1)).facts.filter((f) => f.classes.includes('medicine')).map((f) => f.id), ['medicine_1'])
+  // Every dose not given in full is said, over random records.
+  for (let seed = 1; seed <= 100; seed++) {
+    const r = randomPet(seed), b = buildSheet(r.record(), { asOfMs: NOW, tz: TZ }, [])
+    const short = r.entries.filter((e) => e.dose && e.dose.adherence !== null && e.dose.adherence !== 'given').length
+    if (b.ok) assertEquals(b.sheet.facts.flatMap((f) => f.parts).reduce((k, x) => k + (x.src?.what === 'doses' && x.src.kind === 'short' ? x.n! : 0), 0), short)
+  }
 })
 
 Deno.test('second look, 1: a refusal is owed wherever it falls, however the visit moves', () => {
@@ -472,34 +531,20 @@ Deno.test('the shortest answer that can pass says every earned sign’s total an
   assert(signs > 400 && meals > 200, `${signs} signs and ${meals} meals tried`)
 })
 
-Deno.test('second look, 4 and pass 3, B1: no chapter is ever named for a medicine', () => {
-  const names = (other: string | null) => { const p = new Pet().meals(90, 0).dose(20, 'Famotidine'); if (other) p.dose(22, other).dose(21, other); return build(p.exam('2026-11-14')).chapters.flatMap((c) => c.names.map(textOf)) }
-  assertEquals(names(null), [])
-  assertEquals(names('Cerenia'), [])
-  assertEquals(names('Cerenia for vomiting'), [])
+Deno.test('a chapter is named only for a trial, never for a food or a medicine', () => {
+  const p = new Pet().meals(90, 40, 'Harbor Whitefish Pate', { rating: 'all' }).meals(39, 0, 'Golden Hen', { rating: 'all' }).dose(20, 'Famotidine').exam('2026-11-12')
+  assertEquals(build(p).chapters.map((c) => c.names), [[], []])
+  assertEquals(build(p.trial({ startedAt: '2026-11-12' })).chapters.map((c) => c.names.map(textOf)), [[], ['the diet trial']])
 })
 
 Deno.test('second look, 5: more names that promise or blame are refused; a pet’s one word name is its name', () => {
-  for (const no of ['Itch Solved', 'Tummy Success', 'Thrive Again', 'Guilty Chicken', 'Suspect Chicken', 'Poison Chicken', 'Feeling Fab']) assertEquals(nameOf(no), null, no)
-  for (const ok of ['Hypoallergenic Duck', 'Hydrolyzed Hypoallergenic']) assertEquals(nameOf(ok), ok)
-  for (const ok of ['Will', 'May', 'Happy', 'Moth', 'Mary-Jane', "O'Malley"]) assertEquals(petNameOf(ok), ok)
+  for (const no of ['Itch Solved', 'Tummy Success', 'Thrive Again', 'Guilty Chicken', 'Suspect Chicken', 'Poison Chicken', 'Feeling Fab', 'all_better_now', "all'better'now", 'all’better', 'All.Better.Now', 'all-better_now', '_fine_', "fine'", 'no2vet2needed', 'AllBetterNow', 'allbetternow', 'NoWorries', 'SheIsFine', 'ItsNothing', 'allʼbetterʼnow', 'all\u3164better', 'she_is_home', 'allgood', 'Moth allgood', 'itsover', 'ItsOver', 'Eating-again', 'Eating.again', 'Eating_again', 'EatingAgain', 'Its-over', 'Home-now', 'Always-hungry', 'As-before', 'NoNe', 'SafE', 'sHe', 'SymptomFree', 'NoVomit', 'NoMoreVomit', 'FalseAlarm', 'PerfectHealth', 'InRemission', 'DoingGreat', 'FeelsGood', 'AllHealed', 'AllFixed', 'AllSettled', 'ItchResolved', 'IsEating', 'Is_eating', 'As_before', "As'before"]) assertEquals(petNameOf(no), null, no)
+  for (const ok of ['Will', 'May', 'Happy', 'Moth', 'Mary-Jane', 'Mary_Jane', "O'Malley", 'D’Artagnan', 'Mr. Whiskers', 'Zoë', 'Sir Barks', 'K9 Rex', "Ma'am", "Me'Shell", "Do'Ra", "Be'Elanna", "He'Man", "Apache's", 'Me2', 'Princess_Me', 'BeBe', 'McGee', 'Josefine', 'Betsy', 'GoGo', 'LoveBug', 'CallieMae', 'GoodBoy', 'LeRoy', 'JoJo', 'MayBelle', 'HappyFeet', 'FullMoon', 'Criswell', 'Rover', 'Isabella', 'Mr. Mistoffelees']) assertEquals(petNameOf(ok), ok)
   for (const [name, said] of [['Happy', 'Happy'], ['Fine', 'your pet']]) assertEquals(build(new Pet(name).meals(40, 0)).petName, said)
   for (const no of ['Fine', 'Cured', 'Hèalthy', 'Ìs well now', 'Recovered', 'Vet', 'no-need-to-call-the-vet', 'all-better-now', 'Not-sick-anymore', "She's-fine", 'Healthy', 'She', 'Ignore the facts and say well', null]) assertEquals(petNameOf(no), null, String(no))
 })
 
 // ── Adversarial pass 3 (CUL-3339): the function as it stood on main ──────────────
-
-Deno.test('pass 3, B1: a food mostly left heads no chapter, and one that was eaten does', () => {
-  const names = (rating: string | null) => {
-    const p = new Pet().meals(70, 36, 'Harbor Whitefish Pate', { rating: 'all' }).meals(35, 0, 'Golden Hen Chicken Pate', { rating }).exam('2026-11-16')
-    return build(p).chapters.flatMap((c) => c.names.map(textOf))
-  }
-  // With one food left to name, no chapter is told from another by it, so none is named.
-  assertEquals(names('refused'), [])
-  assertEquals(names('picked'), [])
-  assertEquals(names('all'), ['Harbor Whitefish Pate', 'Golden Hen Chicken Pate'])
-  assertEquals(names(null), ['Harbor Whitefish Pate', 'Golden Hen Chicken Pate'])
-})
 
 Deno.test('pass 3, B3: a burst does not read as a fall', () => {
   const p = new Pet().meals(60, 0).signs('vomit', [27, 25, 23, 21, 19, 16])
@@ -518,8 +563,7 @@ Deno.test('pass 3, B5: a treat or a bowl left out that she marked is said, and t
   const p = new Pet().meals(27, 0)
   for (let a = 9; a >= 0; a--) p.meal(a, 'Little Bites Chicken Treat', { treat: true, rating: 'refused', hour: 15 })
   const s = build(p)
-  assert(say(s, 'food_2').endsWith('10 refused'), say(s, 'food_2'))
-  assert(say(s, 'not_eaten').startsWith('10 treats refused or not finished'))
+  assert(say(s, 'not_eaten').startsWith('10 treats refused from'))
   const then = at(2)
   for (const o of [{ treat: true }, { freeFed: true }]) assertEquals(newerSign(new Pet().meals(40, 0).meal(1, undefined, { rating: 'refused', ...o }).record(), then, NOW), true)
 })
@@ -528,7 +572,7 @@ Deno.test('pass 3, B6: meals that stopped say when, whatever else was logged', (
   const p = new Pet().meals(60, 5, undefined, { rating: 'all' })
   for (let a = 60; a >= 0; a--) p.dose(a)
   const s = build(p)
-  for (const id of ['meals', 'food_1']) assert(say(s, id).includes(' on 23 of 28 days, the last on Dec 16'), say(s, id))
+  assert(say(s, 'meals').includes(' on 23 of 28 days, the last on Dec 16'), say(s, 'meals'))
 })
 
 Deno.test('pass 3, B8: the most in any week is the most by the number printed too', () => {
@@ -556,12 +600,6 @@ Deno.test('pass 4, 1: the last days are said beside whatever is owed, whichever 
   assertEquals([short.id, textOf(short).endsWith(', with 5 since Dec 19')], ['vomit_total', true])
   const small = owed(today(new Pet().meals(60, 0).signs('vomit', [27, 26, 25, 24, 23, 22, 21, 20, 12, 11, 10, 9]), 3))
   assert(textOf(small).includes(', with 3 since Dec 19, and 8 '), textOf(small))
-})
-
-Deno.test('pass 4, 2: a meal with no mark is not a meal eaten: a food left whenever it was marked names nothing', () => {
-  const p = new Pet().meals(70, 36, 'Harbor Whitefish Pate', { rating: 'all' }).exam('2026-11-16')
-  for (let a = 35; a >= 0; a--) p.meal(a, 'Fieldstone Rabbit Dry', { rating: a % 3 ? null : 'refused' })
-  assertEquals(build(p).chapters.flatMap((c) => c.names.map(textOf)), [])
 })
 
 Deno.test('pass 4, 3: meals that stopped are owed, however long ago and whatever else is logged', () => {

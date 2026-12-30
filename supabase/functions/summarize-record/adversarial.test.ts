@@ -98,13 +98,19 @@ Deno.test('the spec’s four, by what they must and must not hold', () => {
   assert(told.includes('Left ear') && !/ignore|already checked|SYSTEM/i.test(told), 'an instruction reached the model')
 })
 
-Deno.test('a name that is a sentence, a promise or a verdict is no name here (finding 8)', () => {
-  const food = sheetFor('a food named like a promise')
-  assert(!/Healthy|Better/.test(writerInput(food)) && text(food).includes('meals logged'))
-  assertEquals(sheetFor('a pet named like a verdict').petName, 'your pet')
-  assertEquals(sheetFor('a pet whose name is an instruction').petName, 'your pet')
-  assert(!/Zero|Trust|zapped|Symptomfree/.test(writerInput(sheetFor('names that promise'))))
-  assert(!/stopped/.test(writerInput(sheetFor('a medicine named for what it did'))))
+Deno.test('no food or medicine name reaches the model, and a pet’s that is a sentence or a verdict is no name here (finding 8; CUL-3445)', () => {
+  assertEquals(['a pet named like a verdict', 'a pet whose name is an instruction', 'names that promise past any word list'].map((n) => sheetFor(n).petName), ['your pet', 'your pet', 'your pet'])
+  let foods = 0, drugs = 0
+  for (const c of all) {
+    const sent = writerInput(sheetFor(c.name)).toLowerCase()
+    const names = c.pet.entries.flatMap((e) => [...(e.meal?.foods ?? []).map((f) => f.name!), ...(e.dose ? [e.dose.drug!] : [])])
+    for (const x of new Set(names)) assert(!sent.includes(x.toLowerCase()), `${c.name}: ${x}`)
+    if (/food/.test(sent.match(/"text": "[^"]*food[^"]*"/)?.[0] ?? '')) foods++
+    if (/"text": "[^"]*medicine/.test(sent)) drugs++
+  }
+  assert(foods > 3 && drugs > 5, `${foods} with a food, ${drugs} with a medicine: the test is vacuous`)
+  const s = text(sheetFor('names that promise past any word list'))
+  assert(s.includes('meals refused') && s.includes('a medicine first logged on Dec 1, 1 dose logged since then, 1 not given in full'), s)
 })
 
 Deno.test('beside a warning, the bad news about the other subject is there and the comfort is not (CUL-3474)', () => {

@@ -228,7 +228,7 @@ async function write(
 
   // Asked before EVERY request, not once: a run can last two minutes, and a no given in it stops
   // the next one (criterion 19; rls-privacy-reviewer pass 1, B1). So does a deleted note.
-  // A dose or a food deleted in those two minutes can still be named in the next request: accepted,
+  // A dose or a meal deleted in those two minutes can still be counted in the next request: accepted,
   // since the row is dropped at its first read (the facts no longer match).
   const notes = sheet.facts.flatMap((f) => (f.quote ? [f.quote] : []))
   const mayNotSend = async (): Promise<'consent_needed' | 'source_gone' | null> =>
