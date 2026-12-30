@@ -64,6 +64,9 @@ export interface RecordView {
   label: string;
   /** False only for Weight before the first weigh-in: the dashed ring (R-8). */
   hasEntry: boolean;
+  /** A live warning counts entries this phone does not hold, so nothing here may say one was not
+   *  logged (`lib/recordBehind.ts`). */
+  behind?: true;
   /** Set on a `found` view and on no other. */
   found?: FoundEntries;
 }
@@ -150,6 +153,18 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
     out.push({ key: 'medicine', kind: 'medicine', types: ['medication'], label: 'Medicine', hasEntry: true });
   }
   return out;
+}
+
+/**
+ * An absence as this page may say it. While it is behind a warning, "no cough logged" would deny
+ * the warning over it, so what is missing is missing from this phone (CUL-3609). Every line of
+ * Record's that can say an absence goes through here; History's own words are left as they are.
+ */
+export function hereWords(view: Pick<RecordView, 'behind'>, text: string): string {
+  if (view.behind === undefined) return text;
+  return text
+    .replace(/\b(no(?:thing(?: else)?|ne)?\b[^,.·]*?) logged\b/gi, '$1 on this phone')
+    .replace(/\bnot weighed\b/g, 'no weigh-in on this phone');
 }
 
 /** The day the newest match is on: where what was found opens. The date range's last day when

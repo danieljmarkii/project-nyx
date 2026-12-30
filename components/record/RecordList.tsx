@@ -63,7 +63,7 @@ import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
 import { Skeleton } from '../ui/Skeleton';
 import { RecordCountLine } from './RecordCountLine';
 import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } from './RecordDay';
-import { EntriesFailed, EntriesWaiting, FailedLine, NewerAbove, NothingInView, StateScroll } from './RecordStates';
+import { BehindLines, EntriesFailed, EntriesWaiting, FailedLine, NewerAbove, NothingInView, StateScroll } from './RecordStates';
 import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
 import { WeightView } from './WeightView';
@@ -474,6 +474,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
             onePage || list?.atNewest ? (
               <>
                 {top}
+                <BehindLines lines={page.short} />
                 {asking && view.found === undefined ? null : view.found === undefined ? (
                   <>
                     {view.kind === 'all' && !onePage ? <SummaryBelow petId={data.petId} /> : null}
@@ -482,7 +483,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
                   </>
                 ) : list !== null ? (
                   // Until the next ask is read, what the last one found is never said.
-                  <FoundHead data={data} found={view.found} />
+                  <FoundHead data={data} view={view} found={view.found} />
                 ) : null}
                 {onePage && list !== null && !list.atNewest && sections.length > 0 ? (
                   <NewerAbove day={recordDay(sectionRangeOf(sections[0].model).toDay, today) ?? ''} label={view.found === undefined ? 'Go to today' : 'Go to the newest entry'} onPress={toNewest} />
@@ -496,7 +497,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
             list === null ? (
               waiting
             ) : view.found !== undefined ? (
-              <FoundNothing data={data} found={view.found} />
+              <FoundNothing data={data} view={view} found={view.found} />
             ) : view.kind === 'weight' ? (
               <WeightView petId={data.petId} petName={petName} setupKg={setupKg} />
             ) : (

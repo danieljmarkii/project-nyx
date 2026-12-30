@@ -30,7 +30,7 @@ import {
 import type { HistoryRow } from './historyQueries';
 import type { ChapterBreak, RecordChapter } from './recordChapters';
 import { spanDatesText, type RecordCountFacts } from './recordCounts';
-import { actsAs, viewFiltersOf, type FoundEntries, type RecordView } from './recordViews';
+import { actsAs, hereWords, viewFiltersOf, type FoundEntries, type RecordView } from './recordViews';
 
 export type RecordSection =
   | { kind: 'day'; day: string }
@@ -150,7 +150,7 @@ function foundSectionsOf(facts: RecordCountFacts, view: RecordView, found: Found
 /** 'Nov 17 to 24, no vomit logged', 'Aug 9 to 22, nothing logged'. */
 export function gapTextOf(s: Extract<RecordSection, { fromDay: string }>, view: RecordView, today: string): string {
   const dates = spanDatesText({ fromDay: s.fromDay, toDay: s.toDay }, today);
-  return `${dates}, ${s.kind === 'unlogged' ? 'nothing logged' : noneOf(view)}`;
+  return `${dates}, ${hereWords(view, s.kind === 'unlogged' ? 'nothing logged' : noneOf(view))}`;
 }
 
 function noneOf(view: RecordView): string {
@@ -164,6 +164,10 @@ function noneOf(view: RecordView): string {
 /** A day header's counts: History's, each of the view's kinds in turn, then the day's total and
  *  what it carries once. */
 export function headerPartsOf(f: DayFacts, view: RecordView, opts: { isToday: boolean; hasItems: boolean }): DayHeaderPart[] {
+  return countedPartsOf(f, view, opts).map((part) => ({ ...part, text: hereWords(view, part.text) }));
+}
+
+function countedPartsOf(f: DayFacts, view: RecordView, opts: { isToday: boolean; hasItems: boolean }): DayHeaderPart[] {
   const filters = viewFiltersOf(view);
   if (filters.length === 1) return dayHeaderOf(f, filters[0], { ...opts, search: view.found !== undefined && view.found.search !== null });
   const logged = filters.filter((filter) => (dayCountFor(f, filter) ?? 0) > 0);

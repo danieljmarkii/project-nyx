@@ -64,6 +64,7 @@ import {
 import { readFoundView } from '../lib/recordFound';
 import { pendingView, type FindAsk, type RecordView } from '../lib/recordViews';
 import type { Pet } from '../store/petStore';
+import { useBehindWarnings } from './useBehindWarnings';
 import { mayCarryRead } from '../lib/spineNode';
 import { readAnalysisRows } from '../lib/spineReads';
 import { pullToRefresh } from '../lib/sync';
@@ -103,6 +104,8 @@ export interface RecordPage {
   refreshing: boolean;
   /** The last re-read failed, so what is on screen may be missing something. */
   behind: boolean;
+  /** What a live warning counts that this phone does not hold, in words: empty when nothing. */
+  short: readonly string[];
   /** Rows whose photo is being read right now. */
   working: ReadonlySet<string>;
   /** Show a view, keeping the place in time when `day` is given. */
@@ -116,6 +119,8 @@ export interface RecordPage {
   retry: () => void;
   refresh: () => Promise<boolean>;
 }
+
+const marked = (view: RecordView): RecordView => ({ ...view, behind: true });
 
 const NO_IDS: ReadonlySet<string> = new Set();
 
@@ -533,10 +538,19 @@ export function useRecordPage(pet: Pet): RecordPage {
     return ok;
   }, [reload]);
 
+  // Everything drawn is told at once, the chart's caption included. Reads go on over the page as it is.
+  const short = useBehindWarnings(petId, page?.data.facts.population ?? null);
+  const behindWarning = short.length > 0;
+  const read = page?.data ?? null;
+  const on = page?.view ?? null;
+  const drawn = useMemo(() => (read !== null && behindWarning ? { ...read, views: read.views.map(marked) } : read), [read, behindWarning]);
+  const drawnView = useMemo(() => (on !== null && behindWarning ? marked(on) : on), [on, behindWarning]);
+
   return {
     status: page ? 'ready' : failed ? 'failed' : 'loading',
-    data: page?.data ?? null,
-    view: page?.view ?? null,
+    data: drawn,
+    view: drawnView,
+    short,
     list: page?.list ?? null,
     listFailed,
     growFailed,
