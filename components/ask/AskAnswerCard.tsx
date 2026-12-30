@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, type LayoutChangeEvent } from 'react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { AskAnswerComponent } from './AskAnswerComponent';
 import { AskChip } from './AskChip';
@@ -45,11 +45,13 @@ interface Props {
   onOpenVisitSummary?: (visitId: string) => void;
   /** A call line from a visit with no summary opens that visit's page (CUL-3082). */
   onOpenVisitPage?: (visitId: string) => void;
+  /** Where the card landed, for the screen that scrolls to it. */
+  onLayout?: (e: LayoutChangeEvent) => void;
 }
 
 const NO_OPEN = () => undefined;
 
-export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQuote = NO_OPEN, onOpenVisitSummary = NO_OPEN, onOpenVisitPage = NO_OPEN }: Props) {
+export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQuote = NO_OPEN, onOpenVisitSummary = NO_OPEN, onOpenVisitPage = NO_OPEN, onLayout }: Props) {
   const prov = body.provenance;
   const trialWindowOffered = useHistoryTrialOffered(tapThroughNeedsTrialWindow(prov?.tapThrough));
   const reach: AskHistoryReach = { trialWindowOffered, recordOpen: useAllowlistFlag('record') };
@@ -57,7 +59,7 @@ export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQ
   const goLabel = tapThroughLabel(prov?.tapThrough, reach);
 
   return (
-    <View style={styles.wrap}>
+    <View style={styles.wrap} onLayout={onLayout}>
       {/* 1. Leading safety card — the relayed engine finding, VERBATIM, on its own calm
           safety surface above the answer (§7.2). No net-new label copy: the finding text
           is the engine's own validated string, and any eyebrow above a safety finding is

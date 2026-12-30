@@ -40,6 +40,9 @@ import {
   sanitizeFollowups,
   strayNumerals,
   validateAnswer,
+  trimLongDetail,
+  stoppedOnNumber,
+  markUnfinished,
   careNamesFrom,
   screenProvenanceZero,
   planPhotoRead,
@@ -160,6 +163,41 @@ Deno.test('validateAnswer: rejects a causal claim in data mode (associational on
   const r = validateAnswer({ text: 'The chicken caused her vomiting.', allowedNumerals: new Set(), mode: 'data' })
   assert.equal(r.ok, false)
   assert.equal((r as { reason: string }).reason, 'causal')
+})
+
+Deno.test('trimLongDetail: cuts nothing it cannot read as an offer (CUL-3511)', () => {
+  const start = 'It was a long walk. '.repeat(35).trim()
+  for (const offer of ['Want me to show his meals this week?', 'Would you like me to pull up the timeline?', 'I can also count more days.']) assert.equal(trimLongDetail('', `${start} ${offer}`), start, offer)
+  for (const kept of [
+    'I can also see blood.', 'I can show you he stopped eating.', 'Want me to show the blood entries?', 'Would you like me to line up the record for your vet?', 'I can list 3 days of refused meals.',
+    'Want me to count meals he left?', 'I can show no meals this week.', 'Want me to show this week, since he has not eaten?', 'I can show', 'Want me to show the day Nyx collapsed?',
+  ]) assert.equal(trimLongDetail('', `${start} ${kept}`), `${start} ${kept}`, kept)
+  // Never the whole reply.
+  const only = 'I can show more meals. '.repeat(40).trim()
+  assert.equal(trimLongDetail('x'.repeat(700), only), 'I can show more meals.')
+})
+
+Deno.test('a cut-off reply: one that stops on a number fails, any other keeps every word (CUL-3511)', () => {
+  for (const text of ['He vomited 1', 'She weighs 4.', 'It was at 10:', 'Logged on 12/1', 'He vomited six', 'He ate 0', 'He finished 0 of 14', 'He finished 0 of', 'He finished 0 out of']) {
+    for (const field of ['headline', 'detail', 'clarifier']) assert.equal(stoppedOnNumber({ first: 'x', [field]: text }), true, text)
+    assert.equal(stoppedOnNumber({ detail: text, followups: [] }), false, 'finished before the cut')
+  }
+  for (const [text, out] of [
+    ['He finished 0 of 14 meals and', 'He finished 0 of 14 meals and…'], ['One of them had blood', 'One of them had blood…'], ['He has not eaten,', 'He has not eaten…'], ['Call your vet today.', 'Call your vet today.'], ['Which day?', 'Which day?'], ['', ''],
+  ]) {
+    assert.equal(stoppedOnNumber({ detail: text }), false, text)
+    assert.equal(markUnfinished('detail', text, { headline: 'h', detail: text }), out, text)
+    assert.equal(markUnfinished('detail', text, { detail: text, headline: 'h' }), text, 'another field was last')
+  }
+  // The unfinished end was screened out, so what is left was finished.
+  assert.equal(markUnfinished('detail', 'It was Dec 28.', { detail: 'It was Dec 28. The note is' }), 'It was Dec 28.')
+  // The second look: ten dates took 76 seconds.
+  for (const slow of ['12/16, '.repeat(800) + 'and', '2026-12-05, '.repeat(500) + 'and', '1'.repeat(6000) + 'x', '1 of '.repeat(1200) + 'x', ' '.repeat(6000) + 'x']) {
+    const t0 = performance.now()
+    stoppedOnNumber({ detail: slow })
+    markUnfinished('detail', slow, { detail: slow })
+    assert.ok(performance.now() - t0 < 500, slow.slice(0, 12))
+  }
 })
 
 Deno.test('validateAnswer: rejects an exclamation mark (nyx-voice)', () => {

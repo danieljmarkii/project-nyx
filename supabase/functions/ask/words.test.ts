@@ -8,7 +8,7 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, runAskLoop } from './index.ts'
-import { buildDeflection, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE, withWarningsInHand } from './answer.ts'
+import { buildDeflection, CUT_OFF_LINE, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE, withWarningsInHand } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 type Row = Record<string, unknown>
@@ -255,10 +255,10 @@ Deno.test('CUL-3468 — what follows a denial never lands on the blood before it
 
 // rls-privacy pass 2, blocking 2: the two exits the first fix missed.
 const DB = { from: () => { throw new Error('no read expected') } } as unknown as Parameters<typeof runAskLoop>[0]
-async function loop(wordsAllowed: boolean, block: Row, general: boolean) {
+async function loop(wordsAllowed: boolean, block: Row, general: boolean, stop_reason = 'tool_use', onSend: () => void = () => {}) {
   const ctx = { nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: null, trialStartMs: null, trial: null, events: [], meals: [], weights: [], regimens: [], doses: [], arrangements: [], reads: [], freeFedFoodIds: new Set<string>(), engineFindingsRaw: [], wordsAllowed }
   const real = globalThis.fetch
-  globalThis.fetch = (() => Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', ...block }] }))) as typeof fetch
+  globalThis.fetch = (() => { onSend(); return Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', ...block }], stop_reason })) }) as typeof fetch
   try { return (await runAskLoop(DB, ctx, 'What happened?', [], general, 'key', 'model', undefined, () => Promise.resolve(true))).body } finally { globalThis.fetch = real }
 }
 
@@ -288,11 +288,11 @@ Deno.test('CUL-3468 — a clarifying question loses its denial, and one with not
   assert.equal(await ask(true, both), both)
 })
 
-// Pass 2: the stand-in is longer than the denial, and a reply over 600 characters is dropped whole.
+// Pass 2: the stand-in is longer than the denial, and a reply over 600 characters was once dropped whole (until CUL-3511).
 Deno.test('CUL-3468 — the stand-in never costs a long reply its warning', opts, async () => {
   const warning = 'He has not eaten since Tuesday, so call your vet today.'
   const long = (n: number) => { const start = 'The note is blank. There was a walk. The note is blank. '; return `${start}${'The walk was long. '.repeat(40).slice(0, n - start.length - warning.length - 2)}. ${warning}` }
-  for (const n of [590, 600]) {
+  for (const n of [590, 600, 660]) {
     assert.equal(long(n).length, n)
     const asked = await loop(false, { name: 'decline', input: { reason: 'ambiguous', clarifier: long(n) } }, false)
     const general = await loop(false, { name: 'provide_answer', input: { headline: long(n), detail: '' } }, true)
@@ -314,8 +314,86 @@ Deno.test('CUL-3468 — the stand-in never costs a long reply its warning', opts
   const spaced = own.replace('walk. ', 'walk.\n\n')
   assert.equal(spaced.length, 601)
   assert.ok((await loop(false, { name: 'provide_answer', input: { headline: spaced, detail: '' } }, true)).headline.includes(warning))
-  // The model's own words keep their limit.
-  assert.equal((await loop(false, { name: 'provide_answer', input: { headline: long(660), detail: '' } }, true)).headline.includes(warning), false)
+})
+
+// CUL-3511: a long reply is shown, not thrown away.
+const say = (name: string, input: Row, words = true) => loop(words, { name, input }, true)
+Deno.test('CUL-3511 — a long reply keeps its warning, wherever it sits and however it is worded', opts, async () => {
+  const filler = 'He had a walk in the park that day. '.repeat(20)
+  for (const warning of ['He has not eaten since Tuesday, so call your vet today.', 'He is drooling and hiding.', 'I can also see blood in his last vomit.', 'Want me to show the vet his last week?']) {
+    for (const detail of [`${filler}${warning}`, `${warning} ${filler.trim()}`, `${filler}${warning} ${filler.trim()}`]) {
+      const body = await say('provide_answer', { headline: 'Here is his week.', detail })
+      assert.equal(body.detail, detail)
+      assert.equal(body.outcome, 'general')
+      const asked = await say('decline', { reason: 'ambiguous', clarifier: `${detail} Which day did you mean?` })
+      assert.equal(asked.detail, `${detail} Which day did you mean?`)
+    }
+  }
+})
+
+Deno.test('CUL-3511 — only a closing offer is cut, only from a long reply', opts, async () => {
+  const filler = 'He had a walk in the park that day. '.repeat(16)
+  const warning = 'He has not eaten since Tuesday.'
+  const offers = ' Want me to show his meals this week? I can also list more days.'
+  const long = await say('provide_answer', { headline: 'Here is his week.', detail: `${filler}${warning}${offers}` })
+  assert.equal(long.detail, `${filler}${warning}`)
+  const short = await say('provide_answer', { headline: 'Here is his week.', detail: `${warning}${offers}` })
+  assert.equal(short.detail, `${warning}${offers}`)
+  // An offer with something after it stays, and so does a clarifying question that reads like one.
+  const kept = `${filler}Want me to show his meals this week? ${warning}`
+  assert.equal((await say('provide_answer', { headline: 'Here is his week.', detail: kept })).detail, kept)
+  const question = `${filler}${warning} Want me to count this week?`
+  assert.equal((await say('decline', { reason: 'ambiguous', clarifier: question })).detail, question)
+})
+
+Deno.test('CUL-3511 — a long reply that breaks another screen is still refused', opts, async () => {
+  const filler = 'He had a walk in the park that day. '.repeat(20)
+  for (const bad of ["He's fine.", 'He is just picky.', 'He has pancreatitis.', 'Nothing to worry about!']) {
+    for (const detail of [`${filler}${bad}`, `${bad} ${filler}`]) {
+      assert.equal((await say('provide_answer', { headline: 'Here is his week.', detail })).detail, buildDeflection('general', 'Biscuit').detail)
+      assert.equal((await say('decline', { reason: 'ambiguous', clarifier: detail })).detail, buildDeflection('ambiguous', 'Biscuit').detail)
+    }
+  }
+  // A number no look-up returned, in an answer built from the record.
+  const { body } = await ask([], [], false, { headline: 'Here is his week.', detail: `${filler}He vomited 97 times.`, photo: false }, QUIET)
+  assert.equal(body.outcome, 'unsupported')
+})
+
+Deno.test('CUL-3511 — one model request, and a reply its output limit cut off says so', opts, async () => {
+  const filler = 'He had a walk in the park that day. '.repeat(20)
+  let requests = 0
+  const run = async (stop: string, block: Row, words: boolean) => (requests = 0, await loop(words, block, true, stop, () => requests++))
+  const answer = { name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}He vomited, and one of them had` } }
+  const clarify = { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}Which of the` } }
+  for (const block of [answer, clarify]) {
+    const text = String((block.input as Row).detail ?? (block.input as Row).clarifier)
+    assert.equal((await run('max_tokens', block, true)).detail, `${text}… ${CUT_OFF_LINE}`)
+    assert.equal(requests, 1)
+    assert.equal((await run('max_tokens', block, false)).detail, `${text}… ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
+    assert.equal((await run('tool_use', block, true)).detail, text)
+  }
+  // Stopped on a number, which may be half of one ("12" cut to "1"): failed, never shown and never edited.
+  const again = buildDeflection('llm_unavailable', 'Biscuit').detail
+  for (const end of ['He vomited 1', 'He finished 0 of 14', 'Since the visit he has vomited on 0 of', 'He vomited six']) {
+    for (const block of [{ name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}${end}` } }, { name: 'provide_answer', input: { detail: 'He ate.', headline: end } }, { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}${end}` } }]) {
+      assert.equal((await run('max_tokens', block, true)).detail, again, end)
+    }
+  }
+  // Refused by another screen, or nothing arrived: a failed reply, so the owner is told to try again.
+  for (const input of [{ headline: 'Here is his week.', detail: `${filler}He is fine and` }, {}]) {
+    assert.equal((await run('max_tokens', { name: 'provide_answer', input }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail)
+  }
+  // Adversarial pass 2: the screens read the reply as it was written.
+  for (const denial of ['There is no note', 'You did not write anything']) {
+    assert.equal((await run('max_tokens', { name: 'provide_answer', input: { headline: 'Here is his week.', detail: `He vomited on Dec 28. ${denial}` } }, false)).detail, `He vomited on Dec 28. ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
+    assert.equal((await run('max_tokens', { name: 'decline', input: { reason: 'ambiguous', clarifier: `He vomited on Dec 28. ${denial}` } }, false)).detail, `He vomited on Dec 28. ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)
+  }
+  // Only the field being written is tidied, whichever it was.
+  const chips = await run('max_tokens', { name: 'provide_answer', input: { headline: 'Here is his week.', detail: 'He has not eaten since Dec 28.', followups: ['When'] } }, true)
+  assert.equal(chips.detail, `He has not eaten since Dec 28. ${CUT_OFF_LINE}`)
+  assert.equal((await run('max_tokens', { name: 'decline', input: {} }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail)
+  // The app's own question was not cut off.
+  assert.equal((await run('max_tokens', { name: 'decline', input: { reason: 'ambiguous' } }, true)).detail, buildDeflection('ambiguous', 'Biscuit').detail)
 })
 
 Deno.test('CUL-3340 — without a yes no tool promises a note', () => {

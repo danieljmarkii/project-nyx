@@ -24,8 +24,8 @@
 //     Rejects: exclamation marks; the reassurance lexicon (never reassure — the n=1
 //     spine, G2); "picky"/fussy verdicts (intake ≠ preference, G7); causal claims in data
 //     mode (associational only); AND — the D2/§5.4 mechanism — ANY numeral in the answer
-//     that does not trace to a tool result (the model never does arithmetic). One
-//     re-phrase, then a deterministic template fallback (an answer is never blank or
+//     that does not trace to a tool result (the model never does arithmetic). A
+//     refusal gets a deterministic template fallback (an answer is never blank or
 //     unguarded — §7.3 / §2 hard rule).
 //
 //   • DEFLECTIONS (§7.4) — the designed, warm, never-an-error deflection templates the
@@ -1418,12 +1418,11 @@ export type ValidateResult = { ok: true } | { ok: false; reason: string }
 
 /** Gate the model's phrasing. Never-reassure and never-"picky" apply in EVERY mode (the
  *  n=1 spine is not mode-dependent). Causal + numeral-subset apply in data mode. Returns a
- *  reason so the loop can feed a targeted re-phrase instruction before falling back. */
+ *  reason for the log; the caller answers a refusal with a designed deflection. */
 export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
   const t = (params.text ?? '').trim()
   if (t.length < 4) return { ok: false, reason: 'empty' }
-  // Less the app's own stand-in and its space: put in after the model wrote, it must not cost a warning (CUL-3468).
-  if (t.replaceAll(`${WORDS_UNREAD_HEADLINE} `, '').length > 600) return { ok: false, reason: 'too_long' }
+  // Length is never a refusal (CUL-3511): it threw a warning away with the rest. See `trimLongDetail`.
   if (t.includes('!')) return { ok: false, reason: 'exclamation' } // nyx-voice Pattern 4
   // Never reassure (G2) — unconditional. A recall/count is a factual recount, never a
   // wellness verdict; absence of a red flag is never "she's fine".
@@ -1454,6 +1453,59 @@ export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
     if (stray.length > 0) return { ok: false, reason: `unverified_number:${stray[0]}` }
   }
   return { ok: true }
+}
+
+// ── A long reply (CUL-3511) ───────────────────────────────────────────────────────
+
+/** What a reply aims to stay under, headline and detail together. A target, never a refusal. */
+export const LONG_REPLY_CHARS = 600
+
+// An offer from the app, and nothing else: every word is on this list, so no sign, number, name,
+// medicine or vet can be in it. Adding a word is a clinical change: one that can describe the pet lets
+// a warning be cut.
+const OFFER_RE =
+  /^(?:want me to|would you like me to|i can(?: also)?) (?:show|count|list|pull up|line up|put together|compare)(?: (?:you|the|his|her|their|all|more|of|for|by|from|meals|counts|entries|days|day|dates|week|month|this|last|record|history|timeline))+[.?]$/i
+
+/** Shortens a long reply by its closing offers alone. Whatever is not surely an offer is kept, and
+ *  everything before it, so a reply can stay long: an owner can read a long answer, and cannot read a
+ *  warning that was cut. Only the end is cut, so no sentence is left pointing at one that went. */
+export function trimLongDetail(headline: string, detail: string): string {
+  let out = detail
+  while (`${headline} ${out}`.trim().length > LONG_REPLY_CHARS) {
+    const last = /(?<=[.?!])\s+([^.?!]+[.?])$/.exec(out)
+    if (!last || !OFFER_RE.test(last[1])) break
+    out = out.slice(0, last.index)
+  }
+  return out
+}
+
+/** Said under a reply the model's output limit cut off: its missing end may have held a warning. */
+export const CUT_OFF_LINE = 'This answer was cut off, so part of it may be missing.'
+
+// A reply that stops on a number may hold half of it: "12 times" cut to "1", "sixteen" to "six", "0 of" with
+// no whole. Two simple ends, no repeats inside repeats: a list of dates once hung a cleverer pattern.
+const ENDS_ON_NUMBER_RE = /(?:\d[.,:/-]?|\d (?:of|out|out of)|\b(?:four|six|seven|eight|nine|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))$/i
+
+/** The field the model was writing when it stopped: they arrive in the order they were written. */
+function lastWritten(input: Record<string, unknown> | undefined): { field: string; text: string } | null {
+  const last = Object.entries(input ?? {}).at(-1)
+  return last && typeof last[1] === 'string' ? { field: last[0], text: last[1].trim() } : null
+}
+
+/** A cut-off reply that stopped on a number is a failed one. The number is never edited out: "finished 0
+ *  of 14" without it says he ate (CUL-3511, the second look). */
+export function stoppedOnNumber(input: Record<string, unknown> | undefined): boolean {
+  const last = lastWritten(input)
+  return last !== null && ['headline', 'detail', 'clarifier'].includes(last.field) && ENDS_ON_NUMBER_RE.test(last.text)
+}
+
+/** Marks a sentence the cut left unfinished with "…". Every word stays, since it may be the sign. Call it
+ *  AFTER the screens, which know a denial by its end; one they took out leaves nothing to mark. */
+export function markUnfinished(field: string, text: string, input: Record<string, unknown> | undefined): string {
+  const last = lastWritten(input)
+  if (last?.field !== field || !/[^.?!"'”’)]$/.test(last.text)) return text
+  const end = last.text.split(/(?<=[.?!])\s+/).at(-1) ?? ''
+  return text.endsWith(end) ? `${text.replace(/[,;:]$/, '')}…` : text
 }
 
 // ── Numeral-subset machinery (D2/§5.4) ────────────────────────────────────────────

@@ -12,7 +12,7 @@ import * as assert from 'node:assert/strict'
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { runAskLoop, withSafetyLead } from './index.ts'
 import type { AskAnswerBody, AskDataContext } from './answer.ts'
-import { MODEL_TOOLS, modelTools, VISIT_TOOL } from './answer.ts'
+import { CUT_OFF_LINE, MODEL_TOOLS, modelTools, VISIT_TOOL } from './answer.ts'
 import {
   ASK_VISIT_FLAG,
   MAX_LATER_SCAN,
@@ -133,7 +133,7 @@ function ctx(): AskDataContext & { recordIncomplete: string[] } {
   }
 }
 
-type Turn = { name: string; input: Record<string, unknown> }
+type Turn = { name: string; input: Record<string, unknown>; stop?: string }
 
 const logs: string[] = []
 
@@ -153,7 +153,7 @@ async function withModel(script: Turn[], run: () => Promise<AskAnswerBody>): Pro
   globalThis.fetch = ((_url: unknown, init?: { body?: unknown }) => {
     sent.push(String(init?.body ?? ''))
     const t = script[Math.min(i++, script.length - 1)]
-    return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'tool_use', id: `t${i}`, name: t.name, input: t.input }] })))
+    return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'tool_use', id: `t${i}`, name: t.name, input: t.input }], stop_reason: t.stop })))
   }) as typeof fetch
   try {
     return { body: await run(), sent }
@@ -1000,4 +1000,14 @@ Deno.test('projectLines — a concern line (the owner\'s own worry, CUL-3098) ne
   const p = projectLines([{ source: 'notes', kind: 'concern', quote: worry, start: 0, end: worry.length }], SEP)
   assert.deepEqual([...p.calls, ...p.lines], [])
   assert.equal(p.withheld, 1)
+})
+
+// CUL-3511: the picked lines come last in the reply, so a reply cut off can lose them.
+Deno.test('a visit answer whose reply was cut off says so, in the app’s own words alone', async () => {
+  const [read, said] = SCRIPTS['reads the visit, quotes by id']
+  const cut = { ...said, input: { headline: 'She is 1', detail: 'fine' }, stop: 'max_tokens' }
+  const { body } = await ask(await septemberWorld(), [read, cut])
+  assert.equal(body.detail, CUT_OFF_LINE)
+  assert.doesNotMatch(ownerText(body), /She is|fine/)
+  assert.equal((await ask(await septemberWorld(), [read, said])).body.detail, '')
 })

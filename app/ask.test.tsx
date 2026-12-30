@@ -38,6 +38,7 @@ jest.mock('../lib/ask', () => ({
 }));
 
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { ScrollView } from 'react-native';
 import { router } from 'expo-router';
 import AskScreen from './ask';
 import { askQuestion, loadAskSuggestions } from '../lib/ask';
@@ -207,5 +208,41 @@ describe('Ask: a tapped suggestion that may quote a note', () => {
     expect((askQuestion as jest.Mock).mock.calls.map(([p]) => p.mayQuoteNotes)).toEqual([false, marked]);
     const users = useAskStore.getState().askTurns().filter((t) => t.role === 'user');
     expect(users.map((t) => t.mayQuoteNotes === true)).toEqual([false, marked]);
+  });
+});
+
+// CUL-3511: a long answer is shown whole, so landing at its end would put its warning off the screen.
+describe('Ask: where the screen lands', () => {
+  const body = { outcome: 'answer', headline: 'A long one.', detail: 'More.', substantive: true, component: null, provenance: null, safetyLead: 'Call your vet today.', readLine: null, followups: [], conversationCredited: true, generalMode: false };
+  const layoutAt = (y: number) => ({ nativeEvent: { layout: { x: 0, y, width: 300, height: 2000 } } });
+
+  it('meets an answer at its top, once, and a question at the end', () => {
+    jest.useFakeTimers();
+    try {
+      mockedSuggestions.mockImplementation(() => ({ total: 1, chips: [], hasLooks: false }));
+      render(<AskScreen />);
+      const instance = screen.UNSAFE_getByType(ScrollView).instance ?? {};
+      const scrollTo = jest.fn();
+      const scrollToEnd = jest.fn();
+      Object.assign(instance, { scrollTo, scrollToEnd });
+
+      act(() => useAskStore.getState().pushQuestion('How is Nyx eating?'));
+      act(() => { jest.advanceTimersByTime(100); });
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+
+      act(() => useAskStore.getState().resolveAnswer(body as never));
+      fireEvent(screen.getByText('Call your vet today.'), 'layout', layoutAt(240));
+      fireEvent(screen.getByText('Call your vet today.'), 'layout', layoutAt(260));
+      act(() => { jest.advanceTimersByTime(100); });
+      expect(scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ y: 240 }));
+      expect(scrollToEnd).toHaveBeenCalledTimes(1);
+
+      act(() => useAskStore.getState().pushQuestion('And this week?'));
+      act(() => { jest.advanceTimersByTime(100); });
+      expect(scrollToEnd).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

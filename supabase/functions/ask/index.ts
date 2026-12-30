@@ -22,7 +22,7 @@
 //   PRE-model cap gate (§9: per-conversation bound + the monthly conversation-credit cap,
 //   read-not-incremented — D9) → increment ask_message (COST grain, every model call) →
 //   fetch the working set (RLS-scoped) → Sonnet tool-loop (the four-way plan contract) →
-//   validateAnswer (one re-phrase → template fallback) → on a SUBSTANTIVE answer commit
+//   validateAnswer (a refusal → template fallback) → on a SUBSTANTIVE answer commit
 //   ask_conversation (VALUE grain, D9) → typed 200.
 //
 // SAFETY: never-reassure / intake-≠-preference / no-diagnosis are enforced structurally by
@@ -69,6 +69,10 @@ import {
   redactReadForModel,
   SCRUBBED_READ_HEADLINE,
   validateAnswer,
+  trimLongDetail,
+  CUT_OFF_LINE,
+  stoppedOnNumber,
+  markUnfinished,
   careNamesFrom,
   screenProvenanceZero,
   collectNumerals,
@@ -385,6 +389,7 @@ export async function runAskLoop(
     // Terminal tools win: if the model asked to answer or decline, handle that now.
     const terminal = blocks.find((b) => b.name === 'provide_answer' || b.name === 'decline')
     if (terminal) {
+      const cutOff = data.stop_reason === 'max_tokens'
       for (const b of blocks) {
         const name = b.name ?? ''
         if (RECALL_TOOLS.has(name)) unheard.push({ name, result: dispatchTool(name, b.input, ctx).result })
@@ -399,16 +404,24 @@ export async function runAskLoop(
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
         const asked = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
         // CUL-3468: the same cut an answer gets. Nothing left means the app's own question is asked.
-        const clarifier = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : asked
-        const declined = buildDeflection(normalizeDeclineReason(reason), petName, clarifier)
+        const left = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : (asked?.trim() ?? null)
+        // Marked only once it has passed, so the screens read it as it was written.
+        const clarifier = cutOff && left !== null && screenedClarifier(left) !== null ? markUnfinished('clarifier', left, terminal.input) : left
+        // Cut off before it said why, or on a number: a failed reply, not a question the record can't answer.
+        const failed = cutOff && (typeof terminal.input?.reason !== 'string' || stoppedOnNumber(terminal.input))
+        const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
+        const declined = buildDeflection(why, petName, clarifier)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
-        const said = inItsWords ? { ...declined, detail: `${declined.detail} ${WORDS_UNREAD_LINE}` } : declined
+        const asks = cutOff && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
+          ? { ...declined, detail: `${declined.detail} ${CUT_OFF_LINE}` }
+          : declined
+        const said = inItsWords ? { ...asks, detail: `${asks.detail} ${WORDS_UNREAD_LINE}` } : asks
         // A decline is the app's fixed words, so every warning in hand is said beside it (CUL-2209).
         return done(withWarningsInHand(said, [...captured, ...unheard], ctx, !wordsAllowed && !inItsWords))
       }
-      // provide_answer — validate → maybe re-phrase → maybe template fallback.
-      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard))
+      // provide_answer — validate → maybe template fallback.
+      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -496,8 +509,8 @@ export async function runAskLoop(
 
 // Validate the model's provide_answer against the captured tool results; on failure, fall
 // back to a deterministic deflection (never an unguarded model sentence). One-shot here (the
-// loop's cost is bounded); the §7.3 "one re-phrase" is folded into the same guarantee — an
-// answer is never blank or unguarded. A DATA answer (used ≥1 data tool) is numeral-checked;
+// loop's cost is bounded): the model is never asked again, and an answer is never blank or
+// unguarded. A long reply is not a failure (CUL-3511): it is shown, less any closing offer. A DATA answer (used ≥1 data tool) is numeral-checked;
 // an UNGROUNDED answer routes to general mode when enabled, else the general deflection.
 function finalizeAnswer(
   terminal: ClaudeContentBlock,
@@ -509,6 +522,8 @@ function finalizeAnswer(
   visitResults: readonly VisitRecallResult[],
   // Asked for in the turn that ended the question: for the warnings and the photo line, nothing else.
   unheard: readonly Captured[],
+  // The reply hit the model's output limit, so its end is missing.
+  cutOff: boolean,
 ): AskAnswerBody {
   const petName = ctx.petName
   const input = terminal.input ?? {}
@@ -558,8 +573,8 @@ function finalizeAnswer(
     headlineOut = dropWordsDenials(headlineOut, detailOut !== '')
     if (!headlineOut && !detailOut) headlineOut = WORDS_UNREAD_HEADLINE
   }
-  const combined = `${headlineOut} ${detailOut}`.trim()
   const care = careNamesFrom(captured, { ...ctx, question })
+  const combined = `${headlineOut} ${detailOut}`.trim()
   const verdict = validateAnswer({
     text: combined,
     allowedNumerals,
@@ -567,21 +582,31 @@ function finalizeAnswer(
     safety: sawSafetyFinding,
     care,
   })
+  const halfNumber = cutOff && stoppedOnNumber(input)
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
   // Once a visit was read the prose may only point at it: no run of a line's words (headline,
   // detail or a chip) and no wellness or absence word (adversarial pass 1, B1).
   // CUL-3032 pass 2, B1: once a visit was read, no model words reach the owner (visitHeadline
   // replaces them below), so the restate and wellness screens no longer gate the answer.
-  if (!verdict.ok && visitResults.length === 0) {
+  if ((!verdict.ok || halfNumber) && visitResults.length === 0) {
     // The reason CODE only: `unverified_number:<n>` carries a number the model wrote, which after a
     // visit read can be a value from the owner's notes (rls-privacy-reviewer, CUL-3032 blocking 1).
-    console.warn(`ask: answer failed validation (${verdict.ok ? 'ok' : verdict.reason.split(':')[0]}) — using deflection fallback`)
+    console.warn(`ask: answer failed validation (${verdict.ok ? 'cut_off' : verdict.reason.split(':')[0]}) — using deflection fallback`)
     // A failed model sentence never reaches the owner (never blank, never unguarded). Route to
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
     // included (§7.2 — safety leads, never dropped; the A4 adversarial #6 fix).
-    return withWarningsInHand(buildDeflection(isGeneral ? 'general' : 'unsupported', petName), opened, ctx, wordsUnread)
+    // A reply that was cut off was a failed one, so the owner is told to try again, not that the
+    // record can't answer it.
+    return withWarningsInHand(buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : 'unsupported', petName), opened, ctx, wordsUnread)
   }
+
+  // After the gate, so the screens read the whole reply (CUL-3511).
+  if (cutOff) {
+    headlineOut = markUnfinished('headline', headlineOut, input)
+    detailOut = markUnfinished('detail', detailOut, input)
+  }
+  detailOut = trimLongDetail(headlineOut, detailOut)
 
   // Server-built provenance + component from the FEATURED tool result (never model-authored
   // numbers, so the denominator/window is present by construction — AC-8).
@@ -598,7 +623,7 @@ function finalizeAnswer(
   // a filter over them either missed a "no blood in either one" or deleted a refused meal (CUL-2209).
   if (photo.warnings.length > 0) {
     const its = [headlineOut === SCRUBBED_READ_HEADLINE ? '' : headlineOut, detailOut].filter(Boolean)
-    detailOut = its.map((t, i) => (i < its.length - 1 && !/[.?:]$/.test(t) ? `${t}.` : t)).join(' ')
+    detailOut = its.map((t, i) => (i < its.length - 1 && !/[.?:…]$/.test(t) ? `${t}.` : t)).join(' ')
     // The card's "not from the record" label would cover the warning too, so it goes on the words it is
     // true of.
     if (isGeneral && detailOut) detailOut = `General guidance, not from ${petName}'s record: ${detailOut}`
@@ -612,7 +637,8 @@ function finalizeAnswer(
   // when there is one: "no blood flagged" is where an unread note matters most, and that line also
   // survives beside a visit.
   const readLine = wordsUnread && photoLine ? `${photoLine} ${WORDS_UNREAD_LINE}` : photoLine
-  const withWordsLine = (d: string) => wordsUnread && !photoLine ? `${d} ${WORDS_UNREAD_LINE}`.trim() : d
+  const withFixedLines = (d: string) =>
+    [d, cutOff ? CUT_OFF_LINE : '', wordsUnread && !photoLine ? WORDS_UNREAD_LINE : ''].filter(Boolean).join(' ')
 
   const general = isGeneral && photo.warnings.length === 0
   const outcome: AskOutcome = general ? 'general' : sawSafetyFinding ? 'relayed_safety' : 'answer'
@@ -624,7 +650,8 @@ function finalizeAnswer(
       outcome,
       substantive: isSubstantiveOutcome(outcome),
       headline: visitHeadline(visitResults, (visit?.quotes.length ?? 0) > 0, petName),
-      detail: '',
+      // The lines the model picked come last in its reply, so a cut can lose them.
+      detail: cutOff ? CUT_OFF_LINE : '',
       component: null,
       provenance: null,
       safetyLead: null,
@@ -640,7 +667,7 @@ function finalizeAnswer(
     outcome,
     substantive: isSubstantiveOutcome(outcome),
     headline: headlineOut || detailOut,
-    detail: withWordsLine(headlineOut ? detailOut : ''),
+    detail: withFixedLines(headlineOut ? detailOut : ''),
     component,
     provenance,
     safetyLead: null, // attached structurally by the handler from the engine's live findings
