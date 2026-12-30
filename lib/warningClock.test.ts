@@ -56,11 +56,11 @@ describe.each([['before her 24 hours run out', NOW], ['after', NOW + 5 * HOUR]])
 });
 
 // Where the two part on purpose (CUL-3543): with no name Ask knows and no sign, the words may be an eating
-// card's whose 24 hours have run out, so Ask says its own line and sends the owner to Home for the card.
-it('a type not known with no sign: Ask gives the generic line, and nothing quiet speaks for it', () => {
+// card's whose 24 hours have run out, so Ask says its own line after them.
+it('a type not known with no sign: Ask adds the generic line, and nothing quiet speaks for it', () => {
   const bare = { text: 'a type not known.', finding: { type: 'constructor' } };
   for (const cards of [[bare], [bare, { text: 'Your vet knows.', finding: CARDS['chronic, the vet knows'] }], [bare, { text: 'Booked.', finding: CARDS['chronic, a booking that cannot be read'] }]]) {
-    expect(askLeads(cards)).toMatch(/^The Signal has a safety flag up for Luna/);
+    expect(askLeads(cards)).toMatch(/^a type not known\. The Signal has a safety flag up for Luna/);
   }
   expect(askLeads([bare, { text: 'worse.', finding: CARDS.worse }])).toBe('worse.');
 });

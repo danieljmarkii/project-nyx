@@ -1623,10 +1623,11 @@ export function leadingSafetyText(
   const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
   // A card known to be a warning is spoken for by its own kind, never by words that may not be one's.
   const asking = top.filter((f) => f.owes === owes)
-  // Nor does a quiet card speak for one that asks and has no words (CUL-3543): "a vet visit is booked"
-  // would be all the owner reads of it.
-  const lostWords = top[0].urgency !== WARNING_URGENCY.vetKnows && asking.some((f) => f.text === '')
-  const worded = (asking.some((f) => f.sure) ? asking.filter((f) => f.sure) : asking).find((f) => f.text !== '' && !(lostWords && f.quiet))
+  // Nor does a quiet card speak for one that asks and has no words, or stale ones (CUL-3543): "a vet visit
+  // is booked" would be all the owner reads of it.
+  const lostWords = top[0].urgency !== WARNING_URGENCY.vetKnows && asking.some((f) => f.text === '' || f.stale)
+  const speakers = lostWords ? asking.filter((f) => !f.quiet) : asking
+  const worded = (speakers.some((f) => f.sure) ? speakers.filter((f) => f.sure) : speakers).find((f) => f.text !== '')
   return sentenceOf(worded ?? { text: '', said: false }, owes, petName)
 }
 
@@ -1643,6 +1644,8 @@ interface SafetyCardAt extends WarningFields {
   said: boolean
   /** Its type or its class says it is a warning, so its words are a warning's. */
   sure: boolean
+  /** Its words may be out of date, so the generic line follows them. */
+  stale: boolean
   /** Its words say the vet has it or a visit is booked, and do not call. */
   quiet: boolean
 }
@@ -1690,15 +1693,14 @@ function isInsight(type: string, payload: WarningFields, saved: string): boolean
  *  generate-signal), for a card that kept the words and lost the state. */
 const QUIET_STATES: readonly unknown[] = ['visit_booked', 'with_vet', 'recheck_booked']
 const QUIET_WORDS_RE = /\byour vet knows\b|\bvisit is booked\b|\bvisit has passed\b|\brecheck booked\b/i
-/** What every other soft warning has and an eating card does not: the sign it is about, or the weight it
- *  fell from. A card with no readable type keeps its soft words only beside one of these, or when they are a
- *  quiet card's (CUL-3543). An eating card is worded softly only while a cat's 24 hours have not run out, so
- *  with the meal time gone those words may be a call by now. Told by fields, never by words about food: a
- *  model once worded those cards freely, and no list of words held them. */
-export const NOT_EATING_FIELDS: readonly string[] = ['symptomType', 'highBefore']
-/** An ask at least as loud as the generic line's, which is then kept. The whole ask, since the sentence
- *  can hold a food's name: "Call of the Wild". */
-const FIRM_ASK_RE = /\bworth booking\b|\bcall (?:to )?your vet\b/i
+/** The quiet sentences whole, as the engine writes them: enough on their own to say whose they are. */
+const QUIET_SENTENCE_RE = /, your vet knows\.(?: |$)|^A vet visit is booked for [^.]+\. Worth mentioning |: the [^.]+ visit has passed, and how it went isn't recorded yet\.$/
+/** What every other soft warning has and an eating card does not: the sign it is about, the weight it
+ *  fell from, or a tier. With no readable type, no such field and no call, soft words may be an eating card's, which is
+ *  worded softly only while a cat's 24 hours have not run out: they may be a call by now. So the generic line
+ *  is said after them (CUL-3543, PM ruling A, 2026-12-30: never in their place, which lost what they named).
+ *  Told by fields, never by words about food: no list of words holds what a model once wrote. */
+export const NOT_EATING_FIELDS: readonly string[] = ['symptomType', 'highBefore', 'tier']
 
 /** The stand-down marker's own words (`templateStoodDown`): what was NOT logged, never a warning's. */
 const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i
@@ -1739,10 +1741,10 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     // With neither a class nor a known type, words that never mention a vet may not be a warning's
     // ("eats salmon most"), and the marker's words say what was NOT logged: the generic line stands in.
     const sure = known || f?.priorityClass === 'safety'
-    // Nor are soft words that may be an eating card's, once nothing says when the last meal was.
-    const stale = !NOT_EATING_FIELDS.some((k) => k in payload) && !FIRM_ASK_RE.test(saved) && !QUIET_WORDS_RE.test(saved)
-    const trusted = known || savedCalls || (!MARKER_WORDS_RE.test(saved) && !stale && (sure || /\bvet\b/i.test(saved)))
-    const text = intakeSentenceAt(finding, petName, trusted ? saved : '', nowMs).trim()
+    const trusted = saved.trim() !== '' && (known || savedCalls || (!MARKER_WORDS_RE.test(saved) && (sure || /\bvet\b/i.test(saved))))
+    const stale = trusted && !known && !savedCalls && !NOT_EATING_FIELDS.some((k) => k in payload) && !QUIET_SENTENCE_RE.test(saved)
+    const words = !trusted ? '' : stale ? `${saved.trim()} ${GENERIC_SAFETY_LEAD.replace('{pet}', petName)}` : saved
+    const text = intakeSentenceAt(finding, petName, words, nowMs).trim()
     const says = (ask: string) => text.toLowerCase().includes(ask)
     const saysCall = CALL_ASKS.some(says)
     const calls = saysCall || tierCalls
@@ -1753,8 +1755,8 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
     const care = payload as { careState?: { state?: unknown } | null }
-    const quiet = !saysCall && (QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text))
-    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, quiet }]
+    const quiet = !saysCall && !stale && (QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text))
+    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, stale, quiet }]
   })
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
   // of the cards the engine writes only a red flag says now, and it is the first kind already.
