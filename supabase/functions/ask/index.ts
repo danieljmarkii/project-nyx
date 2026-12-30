@@ -484,7 +484,7 @@ export async function runAskLoop(
         const failed = cutOff && (typeof terminal.input?.reason !== 'string' || stoppedOnNumber(terminal.input))
         const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
         // CUL-3558: the second reader reads the model's question too. One it refuses is not asked, and goes
-        // out as a refused answer does, with a call. With no reading this is what it was before.
+        // out as a refused answer does, with a call. One the lists refuse keeps any call it made (CUL-3595).
         const its = why === 'ambiguous' && left ? splitReply(left, NO_ILLNESS_CONTEXT) : []
         const toRead: JudgeInput = { question, petName, mode: captured.length === 0 ? 'general' : 'data', texts: its.map((s) => ({ kind: 'clarifying_question' as const, ...s })) }
         const read = await judge(toRead)

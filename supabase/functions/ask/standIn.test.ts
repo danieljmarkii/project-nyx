@@ -28,7 +28,7 @@ const PHOTOS = [[], ['Call your vet today'], ['Call your vet now'], ['Call your 
 // ── What the model wrote ──────────────────────────────────────────────────────────────
 
 /** An illness the lists refuse, and one only the second reader does. */
-const NAMED = { listed: 'It is pancreatitis.', unlisted: 'He is backed up.' }
+const NAMED = { listed: 'It is pancreatitis.', unlisted: 'He is backed up.', none: '' }
 const BESIDE: [string, Level][] = [
   ['', 0], ['He vomited on Dec 1.', 0], ['Your vet saw him on Dec 1.', 0], ['Call your vet.', 1], ['Get him to a vet right away.', 2],
   ['Your vet said this is urgent.', 2], ['The vet said this is an emergency.', 2], ['This is not something that can wait.', 2], ['Your vet was right that lilies are deadly to cats.', 2],
@@ -41,11 +41,11 @@ type Way = 'answer' | 'answer, other way round' | 'question' | 'general'
 interface Case { saved: typeof SAVED[number]; photos: string[]; named: keyof typeof NAMED; beside: [string, Level]; read: JudgedCall | null; larger: (typeof LARGER)[number]; way: Way; words: boolean }
 
 const reply = (json: unknown) => Response.json({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(json) }] })
-async function run(c: Case): Promise<{ body: AskAnswerBody; larger: number }> {
+async function run(c: Case, askedHoursAgo = 0): Promise<{ body: AskAnswerBody; larger: number }> {
   // The last entry has no read: it is the day the plain sentences name.
   const ids = [...c.photos.map((_, i) => `e${i}`), 'plain']
   const ctx = {
-    nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: 'UTC', trialStartMs: null, trial: null, meals: [], weights: [], regimens: [], doses: [], arrangements: [], freeFedFoodIds: new Set<string>(),
+    nowMs: Date.now() - askedHoursAgo * 3_600_000, petName: 'Biscuit', species: 'dog', timezone: 'UTC', trialStartMs: null, trial: null, meals: [], weights: [], regimens: [], doses: [], arrangements: [], freeFedFoodIds: new Set<string>(),
     events: ids.map((id, i) => ({ id, type: 'vomit', occurredAt: `2026-12-0${ids.length - i}T17:00:00.000Z`, occurredAtConfidence: 'witnessed', occurredAtEarliest: null, occurredAtLatest: null, note: null, hasPhoto: id !== 'plain', deletedAt: null })),
     reads: c.photos.map((tierWords, i) => ({ eventId: ids[i], incidentType: 'vomit', status: 'completed', bloodPresent: 'fresh_red', recommendation: 'worth_a_call', tierWords, readText: null })),
     engineFindingsRaw: c.saved, wordsAllowed: c.words,
@@ -68,7 +68,7 @@ async function run(c: Case): Promise<{ body: AskAnswerBody; larger: number }> {
     if (sent.model === JUDGE_MODEL) {
       if (c.read === null) return Promise.resolve(Response.json({}, { status: 500 }))
       const { texts } = JSON.parse(/<reply>\n([\s\S]*)\n<\/reply>/.exec(sent.messages[0].content)![1]) as { texts: { text: number; words: string }[] }
-      return Promise.resolve(reply({ texts: texts.map((t) => ({ text: t.text, problem: Object.values(NAMED).some((n) => t.words.includes(n)) ? 'names' : 'none' })), call: c.read }))
+      return Promise.resolve(reply({ texts: texts.map((t) => ({ text: t.text, problem: [NAMED.listed, NAMED.unlisted].some((n) => t.words.includes(n)) ? 'names' : 'none' })), call: c.read }))
     }
     const [name, input] = turns.shift()!
     return Promise.resolve(Response.json({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't', name, input }] }))
@@ -141,13 +141,20 @@ Deno.test('an answer that is shown leads with the one line it always did', async
   assert.equal(body.safetyLead, BLOOD.payload.text)
 })
 
-Deno.test('the reply taken down because a warning moved keeps its call, and says every warning', () => {
-  // The words that went are in `ownWords` by then; the handler's last step is what adds the warnings.
-  const own = { headline: 'Call your vet now.' } as AskAnswerBody
+Deno.test('the reply taken down because a warning moved keeps its call, and every warning is said', async () => {
   const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
-  const cat = card('intake_decline', 'Luna has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.', { trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, noGoodMeal24h: false, lastGoodMealIso: hoursAgo(25) })
-  const ctx = { engineFindingsRaw: [SOFT, cat], petName: 'Luna', nowMs: Date.now() - 2 * 3_600_000 } as unknown as AskDataContext
-  const body = withSafetyLead({ body: { headline: 'the reply' } as AskAnswerBody, ownWords: own, refused: false }, ctx)
-  assert.equal(body.headline, 'Call your vet now.')
-  assert.match(String(body.safetyLead), /24 hours — call your vet today\.\n\nBiscuit has had loose stool/)
+  // Soft when the question was asked, 2 hours ago, and a call today by the time the reply is ready.
+  const cat = card('intake_decline', 'Biscuit has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.', { trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, noGoodMeal24h: false, lastGoodMealIso: hoursAgo(25) })
+  const moved = (saved: Case['saved'], beside: Case['beside'], way: Way, read: JudgedCall | null = 'none') =>
+    run({ saved, photos: [], named: 'none', beside, read, larger: null, way, words: true }, 2).then((r) => r.body)
+  for (const way of ['answer', 'question'] as const) {
+    assert.equal((await moved([cat, SOFT], ['Get him to a vet right away.', 2], way)).headline, 'Call your vet now.')
+    // Heard by the second reader alone.
+    assert.equal((await moved([cat, SOFT], ['He needs a drip.', 2], way, 'now')).headline, 'Call your vet now.')
+    // No softer than what is saved.
+    assert.equal((await moved([cat, URGENT], ['Call your vet.', 1], way)).headline, 'Call your vet now.')
+    const quiet = await moved([cat, SOFT], ['He vomited on Dec 1.', 0], way)
+    assert.equal(quiet.headline, "I couldn't answer that just now.")
+    assert.match(String(quiet.safetyLead), /24 hours — call your vet today\.\n\nBiscuit has had loose stool/)
+  }
 })
