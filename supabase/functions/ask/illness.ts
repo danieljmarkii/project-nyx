@@ -8,6 +8,9 @@
 // The sentences beside it may not tie the illness to the pet or call it mild. Refusing is the safe
 // side: the owner gets the app's own reply, every warning the app holds, and any vet call the refused
 // reply made (`vetCallIn`).
+//
+// These lists are the floor. A second model reads each finished reply for what it means (judge.ts,
+// CUL-3558) and can only refuse more, or add or raise a call.
 
 import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { TIER_WORDS } from '../../../lib/incidentTierWords.ts'
@@ -228,6 +231,12 @@ function isGeneralFact(sentence: string, ctx: IllnessContext): boolean {
   return OPENS_GENERAL.test(low.slice(0, first.at)) && GOES_ON_GENERAL.test(rest) && !/\bwhat\b|\bit\b/.test(rest)
 }
 
+/** The sentences of a reply that repeat the owner's own note, for the second reader (judge.ts): it is
+ *  never sent the notes, so only the app can say which these are. */
+export function ownersNoteSentences(parts: readonly string[], ctx: IllnessContext): string[] {
+  return parts.flatMap((p) => sentencesOf(plain(p))).filter((s) => isOwnersNote(setAside(s, ctx), ctx))
+}
+
 /** Whether an answer names an illness in any way but the two allowed. `parts` are its headline and its
  *  detail, apart, so one's "your note says" never covers the other's guess. */
 export function namesPetsIllness(parts: readonly string[], ctx: IllnessContext, mode: 'data' | 'general'): boolean {
@@ -284,6 +293,16 @@ const ALREADY_SEEN = new RegExp(
 const STILL_TO_DO = /\b(?:should|must|needs?|have to|has to|ought|please|get|take|bring|go|see|book|rush|ring|phone|contact|have (?:him|her|them|he|your|a|the)|(?<!a )(?<!the )call|today|tonight|now|immediate\w*|asap|hours?|right away|straight ?away|at once|as soon as)\b/i
 const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight ?away|at once|emergency|urgent\w*|urgency|er|asap|soon\w*|tonight|rush|hurry|quickly|promptly|fast|hours?|minutes?|(?:can't|cannot|can not|won't|shouldn't|not) wait|${DANGER})\b`, 'i')
 
+const CALL_NOW = `${TIER_WORDS.call_now.label}.`
+const CALL_TODAY = FLOOR_ASK.imperative
+
+/** The call to say when the lists and the second reader each heard one, or neither: the louder wins, so
+ *  the reader can add or raise a call and never lower one. */
+export function louderCall(fromLists: string | null, judged: 'none' | 'today' | 'now'): string | null {
+  if (judged === 'now') return CALL_NOW
+  return fromLists ?? (judged === 'today' ? CALL_TODAY : null)
+}
+
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
  *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). It
  *  starts loud: a vet, care or a danger mentioned at all is a call today, and any hurry in the reply makes
@@ -297,7 +316,7 @@ export function vetCallIn(parts: readonly string[]): string | null {
     return ALREADY_SEEN.test(left) && !STILL_TO_DO.test(left.replace(ALREADY_SEEN, ' ')) ? [] : [{ left, hurry }]
   })
   if (calls.length === 0) return null
-  return calls.some((c) => c.hurry || AT_ONCE.test(c.left)) ? `${TIER_WORDS.call_now.label}.` : FLOOR_ASK.imperative
+  return calls.some((c) => c.hurry || AT_ONCE.test(c.left)) ? CALL_NOW : CALL_TODAY
 }
 
 /** In general mode, the danger a refused reply stated without naming an illness: "Lilies are very toxic

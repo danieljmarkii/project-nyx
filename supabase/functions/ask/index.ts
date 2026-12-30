@@ -22,7 +22,7 @@
 //   PRE-model cap gate (§9: per-conversation bound + the monthly conversation-credit cap,
 //   read-not-incremented — D9) → increment ask_message (COST grain, every model call) →
 //   fetch the working set (RLS-scoped) → Sonnet tool-loop (the four-way plan contract) →
-//   validateAnswer (a refusal → template fallback) → on a SUBSTANTIVE answer commit
+//   validateAnswer + the second reader (judge.ts; either refusing → template fallback) → on a SUBSTANTIVE answer commit
 //   ask_conversation (VALUE grain, D9) → typed 200.
 //
 // SAFETY: never-reassure / intake-≠-preference / no-diagnosis are enforced structurally by
@@ -90,6 +90,7 @@ import {
   resolveAskCaps,
   computeResetsAt,
   type AskDataContext,
+  type ValidateResult,
   type AskTurn,
   type AskAnswerBody,
   type AskOutcome,
@@ -124,7 +125,8 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { dangerIn, illnessContextFrom, vetCallIn } from './illness.ts'
+import { dangerIn, illnessContextFrom, louderCall, ownersNoteSentences, vetCallIn } from './illness.ts'
+import { judgeReply, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
@@ -353,6 +355,10 @@ export async function runAskLoop(
   const inOurWords = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): AskAnswerBody =>
     withWarningsInHand(buildDeflection(reason, petName), [...captured, ...unheard], ctx, !wordsAllowed)
   const ended = (reason: Parameters<typeof inOurWords>[0]): LoopResult => done(inOurWords(reason))
+  // CUL-3558: the second reader. A no that landed while the answer was written stops it like any other
+  // request; the lists then decide alone, as they do whenever it gives no verdict.
+  const judge = async (input: JudgeInput): Promise<JudgeVerdict | null> =>
+    input.texts.length > 0 && (await mayStillSend(visitResults.length > 0)) ? await judgeReply(input, apiKey) : null
   let sawSafetyFinding = false
   // Per-message scoped-recall budget (rls-privacy A4 residual a). Once the whole question has
   // surfaced this many scoped events (across all recall-family calls), further recall calls
@@ -424,11 +430,19 @@ export async function runAskLoop(
         // CUL-3468: the same cut an answer gets. Nothing left means the app's own question is asked.
         const left = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : (asked?.trim() ?? null)
         // Marked only once it has passed, so the screens read it as it was written.
-        const clarifier = cutOff && left !== null && screenedClarifier(left) !== null ? markUnfinished('clarifier', left, terminal.input) : left
+        const marked = cutOff && left !== null && screenedClarifier(left) !== null ? markUnfinished('clarifier', left, terminal.input) : left
         // Cut off before it said why, or on a number: a failed reply, not a question the record can't answer.
         const failed = cutOff && (typeof terminal.input?.reason !== 'string' || stoppedOnNumber(terminal.input))
         const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
-        const declined = buildDeflection(why, petName, clarifier)
+        // CUL-3558: the second reader reads the model's question too. One it refuses is not asked, and a
+        // refused one keeps the vet call it made, as a refused answer does.
+        const read = why === 'ambiguous' && left
+          ? await judge({ question, petName, mode: 'general', texts: [{ kind: 'clarifying_question', text: left }], ownWords: [] })
+          : null
+        const clarifier = read?.illness[0] ? null : marked
+        const asksAgain = buildDeflection(why, petName, clarifier)
+        const call = why === 'ambiguous' && left && screenedClarifier(clarifier) === null ? louderCall(vetCallIn([left]), read?.call ?? 'none') : null
+        const declined = call ? { ...asksAgain, headline: call, detail: `${asksAgain.headline} ${asksAgain.detail}` } : asksAgain
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const itsQuestion = declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
         const inItsWords = !wordsAllowed && itsQuestion
@@ -440,7 +454,7 @@ export async function runAskLoop(
         return done(withWarningsInHand(said, [...captured, ...unheard], ctx, !wordsAllowed && !inItsWords), itsQuestion)
       }
       // provide_answer — validate → maybe template fallback.
-      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff))
+      return done(await finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, judge))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -531,7 +545,7 @@ export async function runAskLoop(
 // loop's cost is bounded): the model is never asked again, and an answer is never blank or
 // unguarded. A long reply is not a failure (CUL-3511): it is shown, less any closing offer. A DATA answer (used ≥1 data tool) is numeral-checked;
 // an UNGROUNDED answer routes to general mode when enabled, else the general deflection.
-function finalizeAnswer(
+async function finalizeAnswer(
   terminal: ClaudeContentBlock,
   captured: Captured[],
   ctx: AskDataContext,
@@ -543,14 +557,15 @@ function finalizeAnswer(
   unheard: readonly Captured[],
   // The reply hit the model's output limit, so its end is missing.
   cutOff: boolean,
-): AskAnswerBody {
+  judge: (input: JudgeInput) => Promise<JudgeVerdict | null>,
+): Promise<AskAnswerBody> {
   const petName = ctx.petName
   const input = terminal.input ?? {}
   const headline = typeof input.headline === 'string' ? input.headline.trim() : ''
   const detail = typeof input.detail === 'string' ? input.detail.trim() : ''
   const featureName = typeof input.feature_tool === 'string' ? (input.feature_tool as string) : null
   // Sanitize model-authored follow-up chips (A4 adversarial #5 — they were unguarded).
-  const followups = sanitizeFollowups(input.followups).filter((f) => ctx.wordsAllowed === true || !asksAboutWords(f))
+  let followups = sanitizeFollowups(input.followups).filter((f) => ctx.wordsAllowed === true || !asksAboutWords(f))
 
   // An answer is "grounded" iff the model actually read ≥1 tool result this turn. An
   // ungrounded answer (no tool calls) is a general-knowledge answer — permitted only in
@@ -594,15 +609,29 @@ function finalizeAnswer(
   }
   const care = careNamesFrom(captured, { ...ctx, question })
   const combined = `${headlineOut} ${detailOut}`.trim()
-  const verdict = validateAnswer({
+  const illness = illnessContextFrom(captured, petName, question)
+  const listed = validateAnswer({
     text: combined,
     allowedNumerals,
     mode,
     safety: sawSafetyFinding,
     care,
     parts: [headlineOut, detailOut],
-    illness: illnessContextFrom(captured, petName, question),
+    illness,
   })
+  // CUL-3558: what the reply means, read by a second model whatever the lists said, since a refused reply
+  // can still hold a call they cannot read. Beside a visit no word of the model's is shown, so none is read.
+  const parts = ([['headline', headlineOut], ['detail', detailOut]] as const).filter(([, text]) => text !== '')
+  const read = visitResults.length > 0 ? null : await judge({
+    question,
+    petName,
+    mode,
+    texts: [...parts.map(([kind, text]) => ({ kind, text })), ...followups.map((text) => ({ kind: 'suggested_question' as const, text }))],
+    ownWords: ownersNoteSentences([headlineOut, detailOut], illness),
+  })
+  if (read) followups = followups.filter((_, i) => !read.illness[parts.length + i])
+  // The lists' refusal stands whatever the reader said, and their reason leads unless only it refused.
+  const verdict: ValidateResult = listed.ok && read?.illness.slice(0, parts.length).includes(true) ? { ok: false, reason: 'diagnosis' } : listed
   const halfNumber = cutOff && stoppedOnNumber(input)
   // CUL-3032: the answer's own prose never restates a visit line (it renders apart, dated).
   // Once a visit was read the prose may only point at it: no run of a line's words (headline,
@@ -623,7 +652,7 @@ function finalizeAnswer(
     // call it made, in the app's words, and a stated danger ("lilies are toxic to cats") stays.
     const named = !verdict.ok && verdict.reason === 'diagnosis'
     const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : named ? 'clinical_judgment' : 'unsupported', petName)
-    const call = vetCallIn([headlineOut, detailOut])
+    const call = louderCall(vetCallIn([headlineOut, detailOut]), read?.call ?? 'none')
     const danger = named && isGeneral ? dangerIn([headlineOut, detailOut]).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
     const said = call || danger.length > 0
       ? { ...refusal, headline: call ?? danger[0], detail: [...(call ? danger : danger.slice(1)), refusal.headline, refusal.detail].join(' ') }

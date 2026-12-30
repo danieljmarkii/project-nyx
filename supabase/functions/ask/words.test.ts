@@ -10,6 +10,9 @@ import * as assert from 'node:assert/strict'
 import { handler, runAskLoop } from './index.ts'
 import { buildDeflection, CUT_OFF_LINE, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE, withWarningsInHand } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
+import { JUDGE_MODEL } from './judge.ts'
+
+const toJudge = (body: unknown): boolean => (JSON.parse(String(body)) as { model?: unknown }).model === JUDGE_MODEL
 
 type Row = Record<string, unknown>
 const UID = '11111111-1111-4111-8111-111111111111'
@@ -47,7 +50,7 @@ function columns(select: string): string[] {
   return [...out, cur].map((c) => c.trim().split(/[!(:]/)[0]).filter(Boolean)
 }
 
-interface Run { sent: string[]; selects: string[]; body: Row; consentKeys: string[] }
+interface Run { sent: string[]; judged: string[]; selects: string[]; body: Row; consentKeys: string[] }
 interface Say { headline: string; detail: string; photo?: boolean }
 // A live safety finding, so every reply can be checked for it.
 const SAFETY = { rank: 1, text: 'Biscuit has had loose stool on 5 of the last 7 days — worth a word with your vet.', finding: { type: 'symptom_worsening', priorityClass: 'safety' } }
@@ -57,6 +60,7 @@ async function ask(consent: Row[] | 'fails' | (() => Row[] | 'fails'), conversat
   const sent: string[] = []
   const selects: string[] = []
   const consentKeys: string[] = []
+  const judged: string[] = []
   let live = false // the photo read Ask runs itself has written its row
   const tool = (name: string, input: Row) => ({ type: 'tool_use', id: `t-${name}-${sent.length}`, name, input })
   // Every tool that can carry an entry's words, then an answer.
@@ -75,6 +79,8 @@ async function ask(consent: Row[] | 'fails' | (() => Row[] | 'fails'), conversat
   const net = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     if (url.hostname === 'api.anthropic.com') {
+      // The second reader (CUL-3558) is kept apart, and given no reading: the lists decide alone here.
+      if (toJudge(init?.body)) { judged.push(String(init?.body)); return Response.json({}, { status: 500 }) }
       sent.push(String(init?.body))
       onSend(sent.length)
       return Response.json({ content: script[sent.length - 1], stop_reason: 'tool_use' })
@@ -112,7 +118,7 @@ async function ask(consent: Row[] | 'fails' | (() => Row[] | 'fails'), conversat
       method: 'POST', headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
       body: JSON.stringify({ pet_id: PET, question: 'What happened last time?', conversation, timezone: 'America/New_York', ...asked }),
     }))
-    return { sent, selects, body: await res.json(), consentKeys }
+    return { sent, judged, selects, body: await res.json(), consentKeys }
   } finally {
     globalThis.fetch = real.fetch
     Deno.env.get = real.env
@@ -142,9 +148,11 @@ const NO: [string, Row[], boolean?][] = [
 ]
 for (const [name, consent, readingFails] of NO) {
   Deno.test(`CUL-3340 — ${name}: Ask answers, and none of the words is fetched or sent`, opts, async () => {
-    const { sent, selects, body, consentKeys } = await ask(consent, BEFORE, readingFails)
-    // The two yeses, then the standing one again before each of the three requests (CUL-3456).
-    assert.deepEqual(consentKeys, Array(5).fill('service'))
+    const { sent, judged, selects, body, consentKeys } = await ask(consent, BEFORE, readingFails)
+    // The two yeses, then the standing one again before each of the four requests (CUL-3456, CUL-3558).
+    assert.deepEqual(consentKeys, Array(6).fill('service'))
+    assert.equal(judged.length, 1)
+    for (const mark of [...FIELDS, EARLIER, 'When did Biscuit last vomit?']) assert.ok(!judged[0].includes(mark), `${mark} reached the second reader`)
     assert.equal(body.outcome, 'answer')
     assert.equal(sent.length, 3)
     for (const b of sent) {
@@ -258,7 +266,7 @@ const DB = { from: () => { throw new Error('no read expected') } } as unknown as
 async function loop(wordsAllowed: boolean, block: Row, general: boolean, stop_reason = 'tool_use', onSend: () => void = () => {}) {
   const ctx = { nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: null, trialStartMs: null, trial: null, events: [], meals: [], weights: [], regimens: [], doses: [], arrangements: [], reads: [], freeFedFoodIds: new Set<string>(), engineFindingsRaw: [], wordsAllowed }
   const real = globalThis.fetch
-  globalThis.fetch = (() => { onSend(); return Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', ...block }], stop_reason })) }) as typeof fetch
+  globalThis.fetch = ((_: unknown, init?: RequestInit) => { if (toJudge(init?.body)) return Promise.resolve(Response.json({}, { status: 500 })); onSend(); return Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', ...block }], stop_reason })) }) as typeof fetch
   try { return (await runAskLoop(DB, ctx, 'What happened?', [], general, 'key', 'model', undefined, () => Promise.resolve(true))).body } finally { globalThis.fetch = real }
 }
 
