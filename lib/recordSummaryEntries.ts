@@ -22,6 +22,8 @@ export interface Entry {
   meal?: { foods: readonly { key: string; name: string | null }[]; treat: boolean; rating: string | null; freeFed: boolean };
   dose?: { drugKey: string; drug: string | null; adherence: string | null };
   kg?: number;
+  /** Marked or typed on what a photo showed. The server's alone: this phone keeps no copy of those. */
+  marked?: { blood: boolean; colour: boolean; foreign: boolean };
 }
 
 export interface Span { from: string; to: string }
@@ -57,10 +59,50 @@ const isLeft = (e: Entry): boolean => {
   return rating !== null && RATED.has(rating) && !FINISHED.has(rating);
 };
 
-/** An entry an answer written before it would hide: a sign, food left, or a weigh-in.
- *  Ordinary entries don't take an answer down. */
-export function takesDown(e: Entry, isSign: (type: string) => boolean): boolean {
-  return isSign(e.type) || e.type === 'weight_check' || isLeft(e);
+/** Refused, missed or given in part. One nobody confirmed is not known to be any of them, and is said as
+ *  itself: the app leaves a dose unconfirmed when the food it was in was not finished. */
+export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== null && e.dose.adherence !== 'given';
+
+/** What an owner's note can say of blood, or of what looks like it (CUL-3585). */
+export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
+// "Bloodwork" and "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
+const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
+  ['blood', /bl+(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
+  ['red', /\b(?:red(?:d?ish|ness|dened)?|pink(?:ish)?|maroon|burgundy|crimson|scarlet|rust(?:y|[\s-]colou?red)?|raspberry|wine[\s-]colou?red)\b/i],
+  ['black', /\b(?:black(?:ish|ened)?|tar(?:ry|[\s-]?like)?)\b/i],
+  ['grounds', /\bcoff?ee?[\s-]*(?:grounds?|colou?red)\b|\bground\s+coff?ee?\b/i],
+];
+/** Where a color is as likely a bowl, a pill or an ear. */
+const COLOUR_CAN_BE_ELSEWHERE: ReadonlySet<string> = new Set(['meal', 'medication', 'weight_check', 'itch', 'lethargy']);
+const COLOUR = '(?:red|reddish|pink|pinkish|black|blackish)';
+/** A note that is only a color and a thing that has one: "Red, itchy ears", "Ears are red", "Black bowl". The
+ *  WHOLE note, because every rule that read a part of one hid something ("Stool was black, swollen belly",
+ *  "Red bumps in stool"): one word more, and the color is said. */
+const ONLY_A_COLOURED_THING: readonly RegExp[] = [
+  new RegExp(`^(?:(?:her|his|their|the|a|both|left|right) )*${COLOUR}(?:,? (?:and )?(?:itchy|sore|dry|swollen|irritated|inflamed|hot))* (?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?|legs?|bumps?|rash|coat|fur|bowls?|dish|plate|couch|sofa|carpet|rug|blanket|towel|toys?|collar|leash|harness|crate|car|pills?|capsules?|tablets?|bottles?|labels?)\\.?$`, 'i'),
+  new RegExp(`^(?:(?:her|his|their|the|both|left|right|front|back|inner|inside) )*(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?)(?: (?:is|are|was|were|looks?|looked|a|bit|little|very|really|still|quite|itchy|sore|swollen|hot))* ${COLOUR}\\.?$`, 'i'),
+];
+
+/** Read off the raw note, whatever kind of entry holds it. */
+export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
+  const note = (e.note ?? '').normalize('NFKC');
+  // As typed ("bLOOD"), and with words run together pulled apart ("RedStreaks", "red_streaks").
+  const read = [note, note.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replace(/_/g, ' ')];
+  const letGo = COLOUR_CAN_BE_ELSEWHERE.has(e.type) && ONLY_A_COLOURED_THING.some((re) => re.test(note.trim()));
+  const said = BLOOD_WORDS.filter(([sign, re]) => !(letGo && (sign === 'red' || sign === 'black')) && read.some((t) => re.test(t))).map(([sign]) => sign);
+  // "Bright red blood" is one thing, not two.
+  return said.includes('blood') ? said.filter((sign) => sign !== 'red') : said;
+}
+
+/** The kinds of entry that can be ordinary. Any other is a sign, a weigh-in, one under Other, or a kind
+ *  this build does not know. */
+const CAN_BE_ORDINARY = new Set(['meal', 'medication', 'stool_normal']);
+
+/** An entry an answer written before it would hide. Only a meal, a dose or a formed stool with nothing
+ *  wrong on it, and no dose in doubt, leaves the words standing, so a kind added later takes them down until somebody says
+ *  otherwise (CUL-3585). */
+export function takesDown(e: Entry): boolean {
+  return !CAN_BE_ORDINARY.has(e.type) || isLeft(e) || (!!e.dose && e.dose.adherence !== 'given') || bloodIn(e).length > 0 || !!e.marked;
 }
 
 /** A meal, whatever was eaten of it. Treats alone are not one. */
@@ -105,11 +147,14 @@ export function trialDays(trials: readonly Trial[], todayIx: number): TrialDays[
   return out.sort((a, b) => a.first - b.first);
 }
 
+/** Is there a visit on this very day? The last one is then not the last (CUL-3585). */
+export const visitedOn = (exams: readonly string[], dayIx: number): boolean => exams.some((d) => localDayIndexOf(d) === dayIx);
+
 /** The visit and trials an answer speaks from. "Since the last visit" is false after the next one.
  *  A new day alone can move it, so the phone asks this too, as its clock moves (CUL-3504). */
 export function contextOf(c: RecordContext, ms: number, tz: string): string {
   const todayIx = localDayIndex(ms, tz);
-  return JSON.stringify([latestVisitBefore(c.exams, dayKeyFromIndex(todayIx)), trialDays(c.trials, todayIx).map((t) => [t.first, t.closed ? t.last : null, t.last !== null && t.last < todayIx])]);
+  return JSON.stringify([latestVisitBefore(c.exams, dayKeyFromIndex(todayIx)), visitedOn(c.exams, todayIx), trialDays(c.trials, todayIx).map((t) => [t.first, t.closed ? t.last : null, t.last !== null && t.last < todayIx])]);
 }
 
 /** The phone raises an eating warning to "call today" by the clock alone, with no new finding
@@ -152,7 +197,7 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
         return src.kind === 'logged' ? true : isLeft(e) && (src.kind === 'refused') === (e.meal.rating === 'refused');
       case 'doses':
         if (e.dose?.drugKey !== src.drug) return false;
-        return src.kind === 'logged' ? true : src.kind === 'unmarked' ? e.dose.adherence === null : e.dose.adherence !== null && e.dose.adherence !== 'given';
+        return src.kind === 'logged' ? true : src.kind === 'unmarked' ? e.dose.adherence === null : isShort(e);
       case 'meals':
         if (!e.meal) return false;
         if (src.kind === 'treat') return e.meal.treat;

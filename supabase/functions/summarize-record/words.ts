@@ -74,6 +74,16 @@ const NOTE_WORDS: ReadonlySet<string> = new Set((
 const BODY = 'ears?|paws?|legs?|belly|tummy|chest|neck|face|chin|cheek|eyes?|nose|lips?|tail|rump|hips?|shoulder|elbows?|armpits?|groin|toes?|pads?|side|front|back|hind'
 const RIGHT_SIDE = new RegExp(`\\bright (?:${BODY})\\b`, 'g')
 
+/** Pairs of listed words that together say something none of them does (CUL-3585): a wet nose is what
+ *  people call a well one, and a chewed rug is something eaten. */
+const ODD_PAIRS: readonly (readonly [RegExp, RegExp])[] = [
+  [/\bnose\b/, /\bwet\b/],
+  [/\b(?:chewing|biting|licking)\b/, /\b(?:rug|carpet|floor|bed|couch|sofa|crate|stairs)\b/],
+]
+
+/** Fur is where a pet licks, or a hairball's excuse ("Lots of fur"): it counts only straight after the first. */
+const LICKED_FUR = /\b(?:licking|chewing|biting|scratching|rubbing|belly|chest|neck|face|leg|paw|tail|side|back)(?: (?:at|the|her|his|their|its))* fur\b/g
+
 /** One line, no control or format characters, single spaces. */
 export function tidy(s: string): string {
   return s.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()
@@ -90,6 +100,8 @@ export function quotable(note: string | null): note is string {
   if (t.length < 3 || t.length > NOTE_MAX || tidy(t) !== t || !/^[A-Za-z ,.&-]+$/.test(t)) return false
   const words: string[] = t.toLowerCase().replace(RIGHT_SIDE, 'left ').match(/[a-z]+/g) ?? []
   if (words.includes('right')) return false
+  if (words.join(' ').replace(LICKED_FUR, '').split(' ').includes('fur')) return false
+  if (ODD_PAIRS.some(([a, b]) => a.test(words.join(' ')) && b.test(words.join(' ')))) return false
   return words.length > 0 && words.every((w) => NOTE_WORDS.has(w))
 }
 

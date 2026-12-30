@@ -16,9 +16,12 @@
 //   2. the page's warning is known, and is the same one the answer was written beside;
 //   3. every quoted entry is live and still says its quote;
 //   4. the facts, rebuilt from the live record as of the answer's own moment, hash the same;
-//   5. no newer symptom, meal left or weigh-in, and the same last visit and trials;
+//   5. nothing newer it would hide (`takesDown`: all but an ordinary meal, dose or stool), and the same
+//      last visit and trials;
 //   6. the facts built now require nothing the answer was not asked for (the last meal's date), and
 //      no meal has come since an answer that gives that date.
+// The line on a note of blood rests on an entry `note_quotes` does not name, so deleting that entry leaves
+// the line stored until the next request finds the facts changed. It is never served stale.
 // A failure of 1, 3 or 4 means the row holds words that are no longer true or allowed, so it is
 // deleted (that version only). 2, 5 and 6 only hide it: the words were true when written.
 //

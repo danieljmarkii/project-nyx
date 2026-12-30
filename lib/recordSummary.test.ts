@@ -28,7 +28,7 @@ interface Pet {
   meal(ago: number, food?: string, o?: Rating): Pet;
   sign(type: string, ago: number, note?: string | null, hour?: number): Pet;
   signs(type: string, agos: readonly number[]): Pet;
-  dose(ago: number): Pet;
+  dose(ago: number, drug?: string, adherence?: string | null): Pet;
   weigh(ago: number, kg: number): Pet;
   exam(day: string): Pet;
   trial(t: { startedAt: string; endedAt?: string | null; targetDurationDays?: number | null }): Pet;
@@ -45,7 +45,7 @@ const sheetOf = (p: Pet): Sheet | null => {
   return r.ok ? r.sheet : null;
 };
 /** Every fact on the sheet, each as its own line: wider than any answer the model could write. */
-const everyFact = (s: Sheet): Answer => ({ summary: s.facts.map((f) => f.parts.map((x): Seg => ({ ...x }))), more: [], chapters: [], notes: [] });
+const everyFact = (s: Sheet): Answer => ({ summary: [...s.facts, ...s.told].map((f) => f.parts.map((x): Seg => ({ ...x }))), more: [], chapters: [], notes: [] });
 const draw = (a: Answer, entries: readonly SummaryEntry[], over: { nowMs?: number; asOf?: number; tz?: string; eatingWarned?: boolean; context?: RecordContext } = {}): Drawn | null =>
   drawnOf(a, over.asOf ?? NOW, entries, { nowMs: over.nowMs ?? NOW, tz: over.tz ?? TZ, today: TODAY, eatingWarned: over.eatingWarned ?? false, context: over.context ?? { exams: [], trials: [] } });
 
@@ -74,7 +74,7 @@ describe('criterion 20: a number is exactly what it opens', () => {
     expect(numbers).toBeGreaterThan(1000);
   });
 
-  const usual = () => new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [30, 20, 9, 4]).dose(6).weigh(30, 4).weigh(5, 4.2).sign('itch', 8, 'Left ear');
+  const usual = () => new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [30, 20, 9, 4]).dose(6, 'Motozol', 'refused').sign('other', 7).weigh(30, 4).weigh(5, 4.2).sign('itch', 8, 'Left ear');
   it.each<[string, (e: SummaryEntry[]) => SummaryEntry[]]>([
     ['a vomit removed', (e) => e.filter((x) => x.id !== e.find((y) => y.type === 'vomit')!.id)],
     ['a vomit moved to another week', (e) => e.map((x) => (x.type === 'vomit' && x.ms === at(4, 14) ? { ...x, ms: at(18) } : x))],
@@ -122,6 +122,14 @@ describe('an answer that would now hide something is not drawn', () => {
     ['a vomit since', (x) => x.sign('vomit', 0), false],
     ['a meal picked at since', (x) => x.meal(0, undefined, { rating: 'picked' }), false],
     ['a treat refused since', (x) => x.meal(0, 'Little Bites', { treat: true, rating: 'refused' }), false],
+    ['a dose given since', (x) => x.dose(0), true],
+    ['a dose refused since', (x) => x.dose(0, 'Motozol', 'refused'), false],
+    ['a dose nobody confirmed since', (x) => x.dose(0, 'Motozol', null), false],
+    ['a dose missed since', (x) => x.dose(0, 'Motozol', 'missed'), false],
+    ['an entry under Other since', (x) => x.sign('other', 0, 'Seizure'), false],
+    ['a formed stool since', (x) => x.sign('stool_normal', 0), true],
+    ['a formed stool with a note of blood since', (x) => x.sign('stool_normal', 0, 'Some blood'), false],
+    ['a kind of entry this build does not know, since', (x) => x.sign('limp', 0), false],
     ['a weigh-in since', (x) => x.weigh(0, 4), false],
   ])('%s', (_name, more, stands) => {
     const { pet, answer } = base();
@@ -142,6 +150,17 @@ describe('an answer that would now hide something is not drawn', () => {
     const noMeals = { ...answer, summary: answer.summary.filter((l) => !l.some((s) => s.src?.what === 'meals' || s.src?.what === 'food')) };
     expect(draw(noMeals, phone(pet), { asOf })).not.toBeNull();
     expect(draw(noMeals, edited, { asOf })).toBeNull();
+  });
+
+  it('a dose changed to refused since is told from one that was vouched for (CUL-3585)', () => {
+    const { pet, answer } = base();
+    const was = phone(pet.dose(6));
+    const now = was.map((e) => (e.dose ? { ...e, dose: { ...e.dose, adherence: 'refused' }, touchedMs: NOW - 1000 } : e));
+    const s = { asOfMs: asOf, tz: TZ };
+    const c: RecordContext = { exams: [], trials: [] };
+    expect(draw(answer, was, { asOf })).not.toBeNull();
+    expect(draw(answer, now, { asOf })).toBeNull();
+    expect(stillVouched({ ...s, vouched: vouchedOf(was, c, s) }, now, c)).toBe(false);
   });
 
   it('three days on, whatever was logged', () => {
@@ -281,7 +300,8 @@ describe('the visit and trials it speaks from, moved by the clock (CUL-3504)', (
     ['a visit a month ago', (p) => p.exam('2026-11-20'), null],
     ['a visit today', (p) => p.exam('2026-11-20').exam('2026-12-21'), 3],
     ['a first visit today', (p) => p.exam('2026-12-21'), 3],
-    ['a visit saved for tomorrow', (p) => p.exam('2026-11-20').exam('2026-12-22'), 27],
+    // On its own day it is the last one (CUL-3585).
+    ['a visit saved for tomorrow', (p) => p.exam('2026-11-20').exam('2026-12-22'), 3],
     ['an open trial with weeks to go', (p) => p.trial({ startedAt: '2026-12-01' }), null],
     ['a trial that ended', (p) => p.trial({ startedAt: '2026-11-01', endedAt: '2026-12-10' }), null],
     ['a trial with no end planned', (p) => p.trial({ startedAt: '2026-11-22', targetDurationDays: null }), null],
