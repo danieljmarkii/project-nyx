@@ -1,5 +1,5 @@
 import { findingIdentity } from './findingIdentity';
-import { carriesFloorAsk, placeSafetyRows, type WorthRaising, type WorthRaisingRow } from './getReady';
+import { carriesFloorAsk, placeSafetyRows, sameSavedDecline, type WorthRaising, type WorthRaisingRow } from './getReady';
 import { intakeSentenceAt, isStoodDown, stoodDownExpired } from './signalCopy';
 import { withWarningsBeside } from './signalKept';
 import { worthRaisingChangesAtMs } from './visitClock';
@@ -122,11 +122,12 @@ function changesAt(
 /** Of an earlier Signal row and one the new answer prints about the same warning, which are said
  *  (CUL-3560): the one that asks for more, then says more, then is the new answer's. One saved card twice
  *  is the row the owner has already read, unless the new answer states it as current. Both where neither
- *  stands for the other (two photos), and where the earlier one alone carries a call the eating check
+ *  stands for the other (two photos, two foods refused), and where the earlier one alone carries a call the eating check
  *  added, over an older count: the call is never the one dropped. */
 function saidOf(before: WorthRaisingRow, now: WorthRaisingRow, clock: CarryClock | undefined): { before: boolean; now: boolean } {
   const [b, n] = [before.finding, now.finding];
   if (!b || !n || findingIdentity(b) !== findingIdentity(n)) return { before: true, now: true };
+  if (b.type === 'intake_decline' && n.type === 'intake_decline' && !sameSavedDecline(b, n)) return { before: true, now: true };
   const oneCard = JSON.stringify(b) === JSON.stringify(n);
   const [bCalls, nCalls] = [carriesFloorAsk(carried(before, clock).text), carriesFloorAsk(now.text)];
   if (bCalls && !nCalls) return { before: true, now: !oneCard };

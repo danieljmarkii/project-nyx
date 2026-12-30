@@ -117,6 +117,8 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   // Whether the newest build is still out, and what the phone held when the one drawn was built.
   const building = useRef(false);
   const drawnKey = useRef<string | null>(null);
+  // A Signal rebuilt on the server that this phone could not read while a build was out.
+  const unheard = useRef(false);
   const signalTick = useSyncStore((s) => s.signalTick);
 
   const id = appointment?.id ?? null;
@@ -127,6 +129,7 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
     if (!id || !petId) return;
     const mine = ++loadId.current;
     building.current = true;
+    unheard.current = false;
     // EVERY build says it is running, the first and each one on the way back. The rows on
     // screen stay (they are the last answer), with the reading cue over them: a list drawn
     // as current while a rebuild is out could be missing what was logged a minute ago.
@@ -203,10 +206,12 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
     if (now !== null && now !== drawnKey.current) void loadRecord();
   }, [petId, loadRecord]);
 
-  // And once a build is drawn, for a Signal that was still moving when it stopped asking.
+  // And once a build is drawn, for a Signal that moved after it last asked, or could not be read.
   useEffect(() => {
-    if (recordState !== 'loading') rebuildIfMoved();
-  }, [recordState, rebuildIfMoved]);
+    if (recordState === 'loading') return;
+    if (unheard.current && focused.current) void loadRecord();
+    else rebuildIfMoved();
+  }, [recordState, worthRaising, rebuildIfMoved, loadRecord]);
 
   // On focus: back from Settings the reminder's state is re-read, and back from the report
   // or a log the record's rows are rebuilt.
@@ -226,7 +231,7 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
   );
 
   // A Signal was rebuilt on the server. Its answer is heard above; one that cannot be read is a gap the
-  // page has to say, which its own build does.
+  // page has to say, which its own build does: after the one that is out, never in place of it.
   const heardTick = useRef(signalTick);
   useEffect(() => {
     if (heardTick.current === signalTick) return;
@@ -234,7 +239,9 @@ export function useBookedVisit({ appointment, petName }: Args): BookedVisitState
     if (!id || !petId || !focused.current) return;
     let over = false;
     void askSignalAgain(petId).then((answered) => {
-      if (!answered && !over && focused.current) void loadRecord();
+      if (answered || over || !focused.current) return;
+      if (building.current) unheard.current = true;
+      else void loadRecord();
     });
     return () => {
       over = true;

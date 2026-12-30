@@ -337,6 +337,16 @@ describe('one warning, carried and brought by the new build', () => {
     expect(after(row({ text: 'earlier', finding: burden('today', 9) }), row({ text: 'current', finding: burden('soon', 4) }))).toEqual(expect.arrayContaining(['earlier', 'current']));
   });
 
+  it('a second food refused is a second fact, whichever build says it as current', () => {
+    const refused = (food: string | null) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel: food, lastGoodMealIso: new Date(NOW - 3 * 3_600_000).toISOString() }) as never;
+    for (const mark of [{}, EARLIER]) {
+      expect(after(row({ text: 'Salmon', finding: refused('Salmon') }), row({ text: 'Chicken', finding: refused('Chicken'), ...mark }))).toHaveLength(2);
+      expect(after(row({ text: 'was', finding: refused('Salmon') }), row({ text: 'now', finding: { ...(refused('salmon ') as object), daysBelowBaseline: 3 } as never, ...mark }))).toHaveLength(1);
+      expect(after(row({ text: 'Salmon', finding: refused('Salmon') }), row({ text: 'a food', finding: refused(null), ...mark }))).toHaveLength(2);
+      expect(after(row({ text: 'refused', finding: low({ allRefused: true }) }), row({ text: 'less', finding: low(), ...mark }))).toHaveLength(2);
+    }
+  });
+
   it('two photos of one sign are two rows, and two signs never stand for each other', () => {
     expect(after(row({ text: 'photo A', finding: photo('2026-01-02T00:00:00Z') }), row({ text: 'photo B', finding: { ...(photo('2026-01-01T00:00:00Z') as object), flags: ['foreign_material'] } as never, ...EARLIER }))).toHaveLength(2);
     expect(after(row({ text: 'eating', finding: low() }), row({ text: 'vomiting', finding: burden('soon', 5), ...EARLIER }))).toHaveLength(2);

@@ -186,6 +186,7 @@ import { buildRundown } from '../../lib/rundown';
 import { loadDietTrialFacts } from '../../lib/dietTrialFacts';
 import { readVisitIntakeDecline } from '../../lib/getReadyIntake';
 import { supabase } from '../../lib/supabase';
+import * as getReadyBuild from '../../lib/getReadyBuild';
 import { cancelPendingSignalRegens, readSignalCache } from '../../lib/signal';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { useSyncStore } from '../../store/syncStore';
@@ -1274,6 +1275,33 @@ describe('a warning that lands while the page is open', () => {
     signalChain().maybeSingle.mockRejectedValue(new Error('offline'));
     await rebuiltOnServer();
     expect(await screen.findByText(/so anything it has flagged isn’t in this list/)).toBeTruthy();
+  });
+
+  it('a failed ask while the page is being built never starts it over: the page draws, then is built once more', async () => {
+    seedBooking();
+    let answer: (v: unknown) => void = () => undefined;
+    signalChain().maybeSingle.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<VetVisitScreen />);
+    await screen.findByTestId('booked-face');
+    await waitFor(() => expect(builds()).toBe(1));
+    signalAnswers(WARNING);
+    const reply = await signalChain().maybeSingle();
+    signalChain().maybeSingle.mockRejectedValueOnce(new Error('offline'));
+    await rebuiltOnServer();
+    await rebuiltOnServer();
+    expect(builds()).toBe(1);
+    await act(async () => answer(reply));
+    expect(await screen.findByText(SAFETY)).toBeTruthy();
+    await settled();
+    expect(builds()).toBe(2);
+  });
+
+  it('a Signal that moves as the build is drawn is still heard, once', async () => {
+    seedBooking();
+    jest.spyOn(getReadyBuild, 'signalKey').mockReturnValueOnce('moved since');
+    await open();
+    await settled();
+    expect(builds()).toBe(2);
   });
 
   it.each([['nothing', []], ['the same warning', WARNING]])('a new Signal saying %s again redraws nothing: no rebuild, no reading cue', async (_what, findings) => {

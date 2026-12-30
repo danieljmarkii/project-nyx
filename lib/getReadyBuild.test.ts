@@ -280,9 +280,12 @@ describe('a damaged reply, beside the row every screen shares', () => {
       replies = [row(9, [])];
       const drawnKey = { current: null as string | null };
       const from = asked();
-      for (const n of [6, 7, 8]) landsMeanwhile(row(9 - n, [card(`Vomiting ${n} times.`, { ...burden, count: n })]));
+      for (const n of [6, 7, 8]) {
+        (loadMaskingRecord as jest.Mock).mockImplementationOnce(async () => { await homeReads(row(9 - n, [card(`Vomiting ${n} times.`, { ...burden, count: n })])); return null; });
+      }
       await buildForAppointment({ petName: 'Mochi', tiles: [], pastMedications: [], facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] } } as unknown as Rundown, 'pet-1', 1, { current: 1 }, drawnKey);
-      expect(asked()).toBe(from + 3);
+      // The network is waited on in the first round alone.
+      expect(asked()).toBe(from + 1);
       expect(drawnKey.current).not.toBe(signalKey('pet-1'));
     });
 
@@ -371,6 +374,45 @@ describe('a damaged reply, beside the row every screen shares', () => {
       await homeReads(row(1, [card('Vomiting 8 times.', { ...burden, count: 8 })]));
       replies = [new Error('offline')];
       expect(lines(carryUnanswered(first, await build(), clock()))).toEqual([['Vomiting 8 times.', EARLIER, true]]);
+    });
+
+    // The adversarial pass: the page was ready at four seconds and held back for a second wait.
+    it('a slow connection holds the page back once, though a warning lands meanwhile, and what was read is kept', async () => {
+      jest.useFakeTimers();
+      replies = [row(2, [card('Itching for weeks.', chronic)])];
+      (readScreenSentences as jest.Mock).mockImplementation(() => new Promise((r) => { setTimeout(() => r(new Map([[screenSentenceKey(chronic as never), 'Itching 16 times in 8 weeks.']])), 3_500); }));
+      let out: Awaited<ReturnType<typeof build>> | null = null;
+      void build().then((w) => { out = w; });
+      await jest.advanceTimersByTimeAsync(1_000);
+      await homeReads(row(1, [VOMIT, card('Itching for weeks.', chronic, 1)]));
+      await jest.advanceTimersByTimeAsync(2_500);
+      expect(out && lines(out)).toEqual([['Vomiting 5 times.', FROM, false], ['Itching 16 times in 8 weeks.', FROM, false]]);
+      (readScreenSentences as jest.Mock).mockImplementation(async () => new Map());
+    });
+
+    // Both landed in this build: the server's word is current, and nothing the reply asked for is lost.
+    it.each([
+      ['asks sooner', { ...burden, tier: 'today' }, { ...burden, count: 5 }, [['reply', EARLIER, true]]],
+      ['turned down another food', { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', refusedFoodLabel: 'Salmon', lastGoodMealIso: ago(3) }, { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', refusedFoodLabel: 'Chicken', lastGoodMealIso: ago(3) }, [['later', FROM, false], ['reply', EARLIER, true]]],
+    ])('the reply %s than the later Signal', async (_what, mine, theirs, said) => {
+      const slow = later<unknown>();
+      replies = [slow.held];
+      const page = build();
+      slow.answer(row(3, [card('reply', mine)]));
+      await Promise.resolve();
+      landsMeanwhile(row(1, [card('later', theirs)]));
+      const out = lines(await page);
+      expect(out).toHaveLength(said.length);
+      expect(out).toEqual(expect.arrayContaining(said));
+    });
+
+    // The code review: with no row in hand the page's trial line lost the masking it has beside one.
+    it.each([['the reply', ['engines_v3_en10'], []], ['the kept row', [], ['engines_v3_en10']]])('a Signal that is not the last word still masks the page by its keys, from %s', async (_what, mine, kept) => {
+      await homeReads({ ...row(3, [VOMIT]), engine_flags: kept });
+      await homeReads(null);
+      (readSignalCache as jest.Mock).mockResolvedValueOnce({ findings: [], coverage: [], signalText: null, isBuilding: false, generatedAt: ago(1), expiresAt: ago(-1), engineFlags: mine });
+      await build();
+      expect((loadMaskingRecord as jest.Mock).mock.calls.at(-1)[0].engineFlags).toEqual(['engines_v3_en10']);
     });
 
     it('an ordinary reply is drawn once, from one read, as the reply alone', async () => {

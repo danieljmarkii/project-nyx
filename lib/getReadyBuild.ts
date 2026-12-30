@@ -1,6 +1,6 @@
 import { resolveRecordPetName, usePetStore, type Pet } from '../store/petStore';
 import type { Rundown } from './rundown';
-import { buildWorthRaising, type LocalIntakeDecline, type WorthRaising, type WorthRaisingInput, type WorthRaisingRow } from './getReady';
+import { buildWorthRaising, sameSavedDecline, type LocalIntakeDecline, type WorthRaising, type WorthRaisingInput, type WorthRaisingRow } from './getReady';
 import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
@@ -18,7 +18,7 @@ import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatin
 import { lastAnsweredSignal, readSignalCache, signalThatCounts, type CachedFinding, type SignalCacheRow, type SignalInHand } from './signal';
 import { raises } from './signalEntry';
 import { withWarningsBeside } from './signalKept';
-import { loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
+import { signalRowHasEn10, loadMaskingRecord, maskedTrialSentence, maskingFor, maskSignalRows } from './screenMasking';
 import { signalSymptomOf } from './signalWindows';
 import { symptomWord, withIntakeSentencesAt } from './signalCopy';
 import { worthRaisingChangesAtMs } from './visitClock';
@@ -76,13 +76,15 @@ function answeredWithin<T>(read: Promise<T | null>, ms: number): Promise<T | nul
 interface Beyond {
   findings: CachedFinding[];
   generatedAt: string | null;
-  engineFlags: unknown;
 }
 
 /** What the page draws of the Signal: `row` as current (null is the gap line), `beyond` beside it. */
 interface SignalToDraw {
   row: SignalCacheRow | null;
   beyond: Beyond | null;
+  /** The keys the page's masking goes by, asked of both rows: a comparison one of them would mask is
+   *  never drawn because the other is the one in hand. */
+  engineFlags: unknown;
   /** What the phone held when this was picked (`signalKey`). */
   key: string | null;
 }
@@ -96,7 +98,7 @@ function warningsBeyond(fresh: SignalCacheRow, held: SignalInHand | undefined, n
   if (!shared) return null;
   const own = new Set(fresh.findings.map((c) => c.finding));
   const findings = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
-  return findings.length > 0 ? { findings, generatedAt: shared.generatedAt, engineFlags: shared.engineFlags } : null;
+  return findings.length > 0 ? { findings, generatedAt: shared.generatedAt } : null;
 }
 
 const keyOf = (held: SignalInHand | undefined): string | null =>
@@ -119,35 +121,46 @@ export async function askSignalAgain(petId: string): Promise<boolean> {
  * The page's own reply beside the row every screen shares (CUL-3560). The reply can be the older of the
  * two, or not be the server's last word, or never have come.
  *
- *   · the shared row is the server's last word: it is what is drawn. A warning only the reply holds stays
- *     beside it, so no answer landing meanwhile makes this page say less;
+ *   · the shared row is the server's last word: it is what is drawn. A warning only the reply holds, or
+ *     holds in words that ask or say more, is marked instead, so no answer landing meanwhile makes this
+ *     page say less;
  *   · it is not, or this page's own read brought nothing: only warnings are drawn, marked as read
  *     earlier, under the gap line. Never as current: a newer one may exist that nobody here has read;
  *   · the reply came back damaged: CUL-3537's rule, the reply with the shared warnings beside it.
  */
 function signalToDraw(reply: SignalCacheRow | null, petId: string, nowMs: number): SignalToDraw {
   const held = lastAnsweredSignal(petId);
-  const key = keyOf(held);
+  const engineFlags = [reply?.engineFlags, held?.row?.engineFlags].find(signalRowHasEn10) ?? reply?.engineFlags ?? null;
+  const both = { engineFlags, key: keyOf(held) };
   try {
-    if (reply?.findingsUnreadable) return { row: reply, beyond: warningsBeyond(reply, held, nowMs), key };
-    if (!held?.row || (held.lastWord && held.row === reply)) return { row: reply, beyond: null, key };
+    if (reply?.findingsUnreadable) return { row: reply, beyond: warningsBeyond(reply, held, nowMs), ...both };
+    if (!held?.row || (held.lastWord && held.row === reply)) return { row: reply, beyond: null, ...both };
     const current = reply !== null && held.lastWord;
     const base = current ? held.row : signalThatCounts({ row: held.row, lastWord: false }) ?? held.row;
-    const all = reply ? withWarningsBeside(base, reply, current, nowMs) : base;
+    const all = reply ? withWarningsBeside(base, reply, false, nowMs) : base;
     // A card with a `builtAt` was put there from another build, so it is not this one's word.
     const own = new Set(current ? base.findings.filter((c) => c.builtAt === undefined).map((c) => c.finding) : []);
     const mine = all.findings.filter((c) => own.has(c.finding));
-    const others = all.findings.filter((c) => !own.has(c.finding) && raises(c));
+    const others = [...all.findings.filter((c) => !own.has(c.finding) && raises(c)), ...otherRefusals(reply, all.findings)];
     return {
       row: current ? { ...base, findings: mine } : null,
-      beyond: others.length > 0 ? { findings: others, generatedAt: base.generatedAt, engineFlags: base.engineFlags } : null,
-      key,
+      beyond: others.length > 0 ? { findings: others, generatedAt: base.generatedAt } : null,
+      ...both,
     };
   } catch (e) {
     // The reply's own warnings are never lost to this, and the page says its list may be missing one.
     console.warn('[Get ready] the shared Signal could not be read:', e);
-    return { row: reply && { ...reply, findingsUnreadable: true }, beyond: null, key };
+    return { row: reply && { ...reply, findingsUnreadable: true }, beyond: null, ...both };
   }
+}
+
+/** The reply's refusals of a food no card in hand names: saved under one trigger, one took the other's place. */
+function otherRefusals(reply: SignalCacheRow | null, inHand: CachedFinding[]): CachedFinding[] {
+  return (reply?.findings ?? []).flatMap((c) => {
+    const f = c.finding;
+    if (f.type !== 'intake_decline' || inHand.some(({ finding: h }) => h.type === 'intake_decline' && sameSavedDecline(f, h))) return [];
+    return [{ ...c, builtAt: c.builtAt ?? reply?.generatedAt }];
+  });
 }
 
 /**
@@ -227,16 +240,17 @@ export async function buildForAppointment(
 
   // CUL-3560: a warning can land while the page is being built, this build's own later reads included.
   // So once the last wait is over the phone is asked again what it holds, and the page is built again
-  // if that has moved. What was read above is not read twice, and once a wait has run out no later
-  // round waits. Bounded: a change after the last round is the caller's to see, by `signalKey`.
+  // if that has moved. Only the first round waits on the network: a page that is ready to draw is never
+  // held back for it again, so a card that landed since quotes its saved sentence. Bounded: a change
+  // after the last round is the caller's to see, by `signalKey`.
   const reads: PageReads = { built, subjectId, pets, pet, nowMs, trialRead, recheckRead, petDeclines, stale };
   let signal = signalToDraw(reply, subjectId, nowMs);
-  let out = await drawPage(reads, signal, true);
+  let out = await drawPage(reads, signal, null);
   for (let round = 1; round < BUILD_ROUNDS && !stale(); round += 1) {
     const now = signalKey(subjectId);
     if (now === null || now === signal.key) break;
     signal = signalToDraw(reply, subjectId, nowMs);
-    out = await drawPage(reads, signal, !out.waitRanOut);
+    out = await drawPage(reads, signal, out.sentences);
   }
   if (!stale()) drawnKey.current = signal.key;
   return out.page;
@@ -261,12 +275,13 @@ interface PageReads {
   stale: () => boolean;
 }
 
-/** The page over one pick of the Signal. `waitRanOut`: the network did not answer for its sentences. */
+/** The page over one pick of the Signal. `known`: the screens' sentences an earlier round read, or null to
+ *  read them. */
 async function drawPage(
   { built, subjectId, pets, pet, nowMs, trialRead, recheckRead, petDeclines, stale }: PageReads,
-  { row: signalRow, beyond }: SignalToDraw,
-  askScreens: boolean,
-): Promise<{ page: WorthRaising; waitRanOut: boolean }> {
+  { row: signalRow, beyond, engineFlags }: SignalToDraw,
+  known: ReadonlyMap<string, string> | null,
+): Promise<{ page: WorthRaising; sentences: ReadonlyMap<string, string> }> {
   // CUL-3554: a refusal another screen already read stays on a page opened cold. Its row says it was
   // read earlier (below), as a carried one does.
   const trialInput = trialRead && pet ? withKnownTrialWarnings(pet.id, trialRead) : trialRead;
@@ -294,9 +309,7 @@ async function drawPage(
   // (Get ready lists the courses below it, so the drug is on this page). Only on a Signal written
   // with EN-10 on; otherwise the sentence is exactly the strip's.
   const today = toLocalDayKey(new Date(nowMs));
-  const maskRecord = signalRow
-    ? await loadMaskingRecord({ petId: subjectId, today, engineFlags: signalRow.engineFlags })
-    : null;
+  const maskRecord = await loadMaskingRecord({ petId: subjectId, today, engineFlags });
   const counts = trialInput?.trialResponse ?? null;
   // CUL-3545, the shared rule since CUL-3554 (`trialEatingUnknown`): missing any part the refusal
   // comes from, the row reads as a trial with nothing wrong, so nothing on this page may treat it
@@ -360,8 +373,8 @@ async function drawPage(
   const generatedOn = signalRow?.generatedAt ? toLocalDayKey(new Date(signalRow.generatedAt)) : null;
   // A trial pair that ROSE over a masked baseline zero keeps its row in the Signal screen's own
   // words, never dropped (D2: a rise always shows; the third adversarial pass).
-  const maskedAt = (rows: CachedFinding[], on: string | null, record = maskRecord) =>
-    maskSignalRows(rows, record, (f) => (f.type === 'trial_response' ? 'vomit' : signalSymptomOf(f)), symptomWord, today, on);
+  const maskedAt = (rows: CachedFinding[], on: string | null) =>
+    maskSignalRows(rows, maskRecord, (f) => (f.type === 'trial_response' ? 'vomit' : signalSymptomOf(f)), symptomWord, today, on);
   const masked = signalRow ? maskedAt(signalRow.findings, generatedOn) : null;
   // CUL-2680 (pass 2, B3): an intake row past D3 since the engine's run quotes the floor's
   // sentence, as Home and the Signal screen say it, never the stored conditional one.
@@ -372,10 +385,11 @@ async function drawPage(
   // above (CUL-1570).
   // Bounded like the cache read (F7): the screen's loader reads the network again, and a stall
   // there costs the rows their composed sentence (each quotes its cached one), never the page.
-  const read = findings && askScreens ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null;
-  const screenSentences = read ?? new Map<string, string>();
-  const waitRanOut = !askScreens || (findings !== null && read === null);
-  if (stale()) return { page: SUPERSEDED, waitRanOut };
+  const sentences =
+    known ??
+    (findings ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
+    new Map<string, string>();
+  if (stale()) return { page: SUPERSEDED, sentences };
 
   const input: WorthRaisingInput = {
     findings,
@@ -384,7 +398,7 @@ async function drawPage(
       generatedAt: signalRow ? signalRow.generatedAt : null,
       trial: trialInput?.trial ? signalTrialWindowOf(trialInput.trial, nowMs) : null,
     },
-    screenSentences,
+    screenSentences: sentences,
     // The same fail-closed rule Home applies (B-789): absence of a refusal fact
     // during a failed load is not evidence of eating, so an unloadable trial
     // suppresses the reassuring trial_response row rather than letting it through.
@@ -437,16 +451,15 @@ async function drawPage(
       )
     : raised.rows;
   const page: WorthRaising = { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
-  if (!beyond) return { page, waitRanOut };
+  if (!beyond) return { page, sentences };
   // CUL-3537, CUL-3560: the page above is one build's, whole. The other warnings are added to it the way a
   // rebuild keeps an earlier warning, marked and placed by its ask, so none takes the place of a row the
   // phone read now. A rise, which is no safety row, goes last: past this page's cap, never in it.
   try {
-    const record = signalRow ? maskRecord : await loadMaskingRecord({ petId: subjectId, today, engineFlags: beyond.engineFlags });
     const on = ({ builtAt = beyond.generatedAt }: CachedFinding) => (builtAt ? toLocalDayKey(new Date(builtAt)) : null);
     const added = buildWorthRaising({
       ...input,
-      findings: beyond.findings.flatMap((c) => maskedOrAsIs(c, () => maskedAt([c], on(c), record))),
+      findings: beyond.findings.flatMap((c) => maskedOrAsIs(c, () => maskedAt([c], on(c)))),
       signalAnchor: { generatedAt: beyond.generatedAt, trial: input.signalAnchor?.trial ?? null },
       screenSentences: new Map(),
       trialStrip: null, trialScreen: null, trialResponseCounts: null, intakeDecline: [], intakeUnavailable: false,
@@ -457,11 +470,11 @@ async function drawPage(
     const rises = added
       .filter((r) => !r.isSafety && !page.rows.some((p) => p.text === r.text))
       .map((r) => ({ ...r, ...marked(r), id: `beyond-${r.id}` }));
-    return { page: { ...page, changesAtMs, rows: [...placed, ...rises] }, waitRanOut };
+    return { page: { ...page, changesAtMs, rows: [...placed, ...rises] }, sentences };
   } catch (e) {
     // What is added never costs the page already built, and its gap line says it may be missing one.
     console.warn('[Get ready] an earlier warning could not be added:', e);
-    return { page: { ...page, signalUnavailable: true }, waitRanOut };
+    return { page: { ...page, signalUnavailable: true }, sentences };
   }
 }
 
