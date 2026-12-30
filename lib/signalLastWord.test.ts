@@ -195,9 +195,9 @@ describe('what a screen may take from it', () => {
 // The page before a visit took its own read's reply, so a slow calm one hid a warning in hand.
 describe('Get ready', () => {
   const page = () => buildForAppointment({ petName: '', tiles: [], pastMedications: [], facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] } } as unknown as Rundown, 'P', 1, { current: 1 });
-  const titles = async (built: ReturnType<typeof page>) => {
+  const says = async (built: ReturnType<typeof page>) => {
     const out = await built;
-    return { signal: out.rows.filter((r) => r.source === 'signal').length, unread: out.signalUnavailable };
+    return { warnings: out.rows.filter((r) => r.source === 'signal' && r.isSafety).length, unread: out.signalUnavailable };
   };
   const answer = (i: number, r: Reply) => mockAsks[i](r);
 
@@ -205,30 +205,30 @@ describe('Get ready', () => {
     const building = page();
     await read(built(1, [warning]));
     answer(0, built(3, [steady]));
-    expect(await titles(building)).toEqual({ signal: 1, unread: false });
+    expect(await says(building)).toEqual({ warnings: 1, unread: false });
   });
 
   it.each([['"no row"', none], ['no connection', down]])('states the kept warning over %s, and that the Signal was not read', async (_what, reply) => {
     await read(built(1, [warning, steady]));
     const building = page();
     answer(1, reply);
-    expect(await titles(building)).toEqual({ signal: 1, unread: true });
+    expect(await says(building)).toEqual({ warnings: 1, unread: true });
   });
 
   it.each([['"no row"', none], ['no connection', down]])('an old calm row over %s is never a quiet record', async (_what, reply) => {
     await read(built(1));
     const building = page();
     answer(1, reply);
-    expect(await titles(building)).toEqual({ signal: 0, unread: true });
+    expect(await says(building)).toEqual({ warnings: 0, unread: true });
   });
 
   it('control: the server’s own empty row is, and no row ever read is not', async () => {
     let building = page();
     answer(0, none);
-    expect(await titles(building)).toEqual({ signal: 0, unread: true });
+    expect(await says(building)).toEqual({ warnings: 0, unread: true });
     building = page();
     answer(1, built(0));
-    expect(await titles(building)).toEqual({ signal: 0, unread: false });
+    expect(await says(building)).toEqual({ warnings: 0, unread: false });
   });
 });
 
