@@ -51,7 +51,7 @@ import type { TrialPredicateFacts } from './dietTrialFacts';
 import type { TrialFactsState } from '../hooks/useTrialFacts';
 import { TRIAL_EXPOSURES_GROUP_ORAL, buildTrialExposuresScreen } from './trialExposuresScreen';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
-import { BLIND_SPOT_QUALIFIER, loudestAsk, resolveTrialStrip, type TrialCardInput } from './dietTrialCard';
+import { BLIND_SPOT_QUALIFIER, loudestAsk, resolveTrialStrip, type TrialCardInput, type TrialCardLine } from './dietTrialCard';
 import { loadTrialAllowedSet, type TrialAllowedSet } from './trialAllowedSet';
 import type { TrialResponseCounts } from './trialResponseCounts';
 import { doseTotalLine, rundownToPlainText, type Rundown, type RundownTile } from './rundown';
@@ -938,7 +938,7 @@ describe('the trial row’s ask matches the words it carries', () => {
   });
 
   it('a safety line whose ask is left out counts as a call; one that states a fact does not raise a softer line', () => {
-    const flag = (ask?: 'call' | 'asks' | null) => ({ role: 'flag' as const, text: 'x', ...(ask === undefined ? {} : { ask }) });
+    const flag = (ask?: 'call' | 'asks' | null) => ({ role: 'flag', text: 'x', ask }) as TrialCardLine;
     expect(loudestAsk([flag(null), flag('asks')])).toBe('asks');
     expect(loudestAsk([flag('asks'), flag()])).toBe('call');
     expect(loudestAsk([flag('asks'), flag('call')])).toBe('call');

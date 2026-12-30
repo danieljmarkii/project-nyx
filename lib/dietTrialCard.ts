@@ -532,20 +532,18 @@ export type TrialCardState =
 export type TrialCardLineRole =
   | 'lead' | 'fact' | 'qualifier' | 'caveat' | 'note' | 'forward' | 'flag' | 'teach';
 
-export interface TrialCardLine {
-  role: TrialCardLineRole;
-  text: string;
-  /** What a `flag` line asks of the owner (CUL-3515): null where it states a fact and asks for
-   *  nothing. A flag that leaves it out counts as a call (`loudestAsk`). Never drawn. */
-  ask?: TrialVetAsk | null;
-}
+/** A `flag` line names what it asks of the owner (CUL-3515): null where it states a fact and asks
+ *  for nothing. Required, so a new safety line cannot be added without it. Never drawn. */
+export type TrialCardLine =
+  | { role: 'flag'; text: string; ask: TrialVetAsk | null }
+  | { role: Exclude<TrialCardLineRole, 'flag'>; text: string };
 
 /** The loudest ask among a card's safety lines, or null with none. A line whose ask nobody named
  *  is a call, and so is a set that only states facts: neither may place a warning lower. */
 export function loudestAsk(lines: readonly TrialCardLine[]): TrialVetAsk | null {
-  const flags = lines.filter((l) => l.role === 'flag');
-  if (flags.length === 0) return null;
-  const softer = flags.every((l) => l.ask === null || l.ask === 'asks') && flags.some((l) => l.ask === 'asks');
+  const asks = lines.flatMap((l) => (l.role === 'flag' ? [l.ask] : []));
+  if (asks.length === 0) return null;
+  const softer = asks.every((a) => a === null || a === 'asks') && asks.includes('asks');
   return softer ? 'asks' : 'call';
 }
 
