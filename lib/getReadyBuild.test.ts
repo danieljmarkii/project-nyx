@@ -32,6 +32,7 @@ import { buildWorthRaising } from './getReady';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
 import { readScreenSentences } from './getReadySignal';
 import { cancelPendingSignalRegens, lastAnsweredSignal, readSignalCache } from './signal';
+import { loadMaskingRecord } from './screenMasking';
 import { supabase } from './supabase';
 import { carryUnanswered } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
@@ -193,7 +194,7 @@ describe('a damaged reply, beside the row every screen shares', () => {
     expect(carryUnanswered(first, next, clock).rows.map((r) => r.text)).toEqual([expect.stringContaining('Call your vet today.')]);
   });
 
-  it('older rises never push the reply’s own off the page, nor stand in for it', async () => {
+  it('older rises never push the reply’s own off the page', async () => {
     const gap = (symptomType: string) => ({ type: 'gap_shortening', priorityClass: 'insight', symptomType });
     const signs = ['itch', 'cough', 'sneeze', 'scratch'];
     await homeReads(row(2, signs.map((s, i) => card(`old ${s}`, gap(s), i))));
@@ -215,5 +216,26 @@ describe('a damaged reply, beside the row every screen shares', () => {
     // Only the reply's own cards are asked for their screens: no read main did not make.
     const asked = (readScreenSentences as jest.Mock).mock.calls.at(-1)[1] as { text: string }[];
     expect(asked.map((f) => f.text)).toEqual(['Itching for weeks.']);
+  });
+
+  // Adversarial pass 2: a damaged day count made the mask throw, and the reply's own warning went with it.
+  it.each(['x', undefined, {}, 1e18])('an older rise whose day count is %p never costs the page its own warning', async (trialDayNumber) => {
+    const rise = { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial', pooledTrialCount: 5, pooledBaselineCount: 1, baselineWindowDays: 49, trialDayNumber };
+    await homeReads({ ...row(2, [card('Itching for weeks.', chronic), card('More vomiting in the trial.', rise, 1)]) });
+    replies = [row(1, [null, card('Vomiting 5 times.', burden, 1)])];
+    (loadMaskingRecord as jest.Mock).mockResolvedValueOnce('unreadable');
+    const said = lines(await build());
+    expect(said).toContainEqual(['Vomiting 5 times.', FROM, false]);
+    expect(said).toContainEqual(['Itching for weeks.', EARLIER, true]);
+  });
+
+  it('anything else that breaks while adding leaves the page the reply built', async () => {
+    await homeReads(row(2, [card('Itching for weeks.', chronic)]));
+    replies = [row(1, [null, card('Vomiting 5 times.', burden, 1)])];
+    const real = jest.requireActual('./getReady').buildWorthRaising;
+    (buildWorthRaising as jest.Mock).mockImplementationOnce(real).mockImplementationOnce(() => { throw new Error('no'); });
+    const out = await build();
+    expect(lines(out)).toEqual([['Vomiting 5 times.', FROM, false]]);
+    expect(out.signalUnavailable).toBe(true);
   });
 });

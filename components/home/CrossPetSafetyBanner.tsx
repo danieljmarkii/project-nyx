@@ -10,12 +10,13 @@ import { PetAvatar } from '../pet/PetAvatar';
 
 // Cross-pet safety breakthrough banner (multi-pet §4, mock A3). One calm banner
 // ABOVE the Signal zone when ANOTHER (non-active, non-archived) pet has a safety
-// finding cached, or a saved Signal that lost something that may have been one (CUL-3537) — it belongs to a different pet, so it must read as separate from
+// finding cached, or a saved Signal that lost something that may have been one
+// (CUL-3537) — it belongs to a different pet, so it must read as separate from
 // the active pet's own Signal. Tap switches the active pet (B-076 makes every zone
 // follow), landing one tap from that pet's full home. NOT dismissible — it clears
-// when the finding clears, or a whole Signal lands (same as the Signal). It can ONLY escalate
-// attention; by construction it never reassures (cache read — a stale/missing
-// cache renders nothing, and absence of a banner is never an all-clear).
+// when the finding clears, or a whole Signal lands (same as the Signal). It can
+// ONLY escalate attention; by construction it never reassures (cache read — a
+// stale/missing cache renders nothing, and absence of a banner is never an all-clear).
 export function CrossPetSafetyBanner() {
   const banner = useCrossPetSafetyBanner();
   const selectPet = usePetStore((s) => s.selectPet);

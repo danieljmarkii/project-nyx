@@ -80,9 +80,15 @@ function warningsBeyond(fresh: SignalCacheRow, petId: string, nowMs: number): { 
   const held = fresh.findingsUnreadable ? lastAnsweredSignal(petId) : undefined;
   const shared = held && signalThatCounts(held);
   if (!shared) return null;
-  const own = new Set(fresh.findings.map((c) => c.finding));
-  const findings = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
-  return findings.length > 0 ? { findings, generatedAt: shared.generatedAt } : null;
+  try {
+    const own = new Set(fresh.findings.map((c) => c.finding));
+    const findings = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
+    return findings.length > 0 ? { findings, generatedAt: shared.generatedAt } : null;
+  } catch (e) {
+    // Here it would count as the reply failing, and take the reply's own warnings with it.
+    console.warn('[Get ready] the shared warnings could not be read:', e);
+    return null;
+  }
 }
 
 /**
@@ -334,19 +340,38 @@ export async function buildForAppointment(
   if (!beyond) return page;
   // CUL-3537: the page above is the reply's, whole. The shared row's warnings are added to it the way a
   // rebuild keeps an earlier warning, marked and placed by its ask, so none takes the place of a row the
-  // phone read now. A rise, which is no safety row, goes last: past the cap, never in it.
-  const on = beyond.generatedAt ? toLocalDayKey(new Date(beyond.generatedAt)) : null;
-  const added = buildWorthRaising({
-    ...input,
-    findings: maskedAt(beyond.findings, on),
-    signalAnchor: { generatedAt: beyond.generatedAt, trial: input.signalAnchor?.trial ?? null },
-    screenSentences: new Map(),
-    trialStrip: null, trialScreen: null, trialResponseCounts: null, intakeDecline: [], intakeUnavailable: false,
-  }).rows.filter((r) => r.source === 'signal');
-  const clock = { petName: resolveRecordPetName(pets, subjectId) ?? built.petName, nowMs };
-  const out = carryUnanswered({ ...page, rows: added }, page, clock);
-  const rises = added.filter((r) => !r.isSafety).map((r) => ({ ...r, ...marked(r), id: `beyond-${r.id}` }));
-  return { ...out, rows: [...out.rows, ...rises] };
+  // phone read now. A rise, which is no safety row, goes last: past this page's cap, never in it.
+  try {
+    const on = beyond.generatedAt ? toLocalDayKey(new Date(beyond.generatedAt)) : null;
+    const added = buildWorthRaising({
+      ...input,
+      findings: beyond.findings.flatMap((c) => maskedOrAsIs(c, () => maskedAt([c], on))),
+      signalAnchor: { generatedAt: beyond.generatedAt, trial: input.signalAnchor?.trial ?? null },
+      screenSentences: new Map(),
+      trialStrip: null, trialScreen: null, trialResponseCounts: null, intakeDecline: [], intakeUnavailable: false,
+    }).rows.filter((r) => r.source === 'signal');
+    const clock = { petName: resolveRecordPetName(pets, subjectId) ?? built.petName, nowMs };
+    const out = carryUnanswered({ ...page, rows: added }, page, clock);
+    const rises = added
+      .filter((r) => !r.isSafety && !page.rows.some((p) => p.text === r.text))
+      .map((r) => ({ ...r, ...marked(r), id: `beyond-${r.id}` }));
+    return { ...out, rows: [...out.rows, ...rises] };
+  } catch (e) {
+    // What is added never costs the page the reply built, whose gap line already says it may be missing one.
+    console.warn('[Get ready] an earlier warning could not be added:', e);
+    return page;
+  }
+}
+
+/** One added card, masked; as it is when a damaged field makes the mask throw. Every one raises, and
+ *  masking only ever takes calm words away. */
+function maskedOrAsIs(card: CachedFinding, mask: () => CachedFinding[]): CachedFinding[] {
+  try {
+    return mask();
+  } catch (e) {
+    console.warn('[Get ready] an earlier warning could not be masked:', e);
+    return [card];
+  }
 }
 
 /**
