@@ -910,11 +910,21 @@ describe('a loss the app raised outlives the window (CUL-3478, ruled A 2026-12-2
     expect(held).toBeGreaterThan(500);
   });
 
-  it('a long record is still quick', () => {
-    // A loss past 10%, where the single-high rule has the most to compare.
-    const daily = Array.from({ length: 1500 }, (_, i) => on(i, Math.round((5 - i * 0.0008 + (i % 7) * 0.02) * 100) / 100));
-    const t0 = performance.now();
-    expect(asOf(1500, daily).row).not.toBeNull();
-    expect(performance.now() - t0).toBeLessThan(2_500);
+  it('a long record costs its square at worst, counted in weights read, never in seconds', () => {
+    // Seconds depend on the machine (a 2.5 s limit failed on a busy one); how often it looks at a
+    // weight does not. A loss past 10%, where the single-high rule has the most to compare.
+    const looks = (n: number) => {
+      let count = 0;
+      const daily = Array.from({ length: n }, (_, i) => {
+        const kg = Math.round((5 - (i * 1.2) / n + (i % 7) * 0.02) * 100) / 100;
+        return Object.defineProperty(on(i, kg), 'kg', { enumerable: true, get: () => (count++, kg) });
+      });
+      expect(asOf(n, daily).row).not.toBeNull();
+      return count;
+    };
+    const [short, long] = [looks(600), looks(1200)];
+    expect(short).toBeGreaterThan(0);
+    // Twice the record: 4 times the work is the square, 8 would be the cube.
+    expect(long / short).toBeLessThan(5.5);
   });
 });
