@@ -25,11 +25,14 @@ import {
   type DetectionInput,
   type IntakeRating,
 } from '../supabase/functions/generate-signal/detection';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { row } from './__fixtures__/recordPage';
+import { detectIntakeDeclineRelative } from './analytics';
 import type { PopulationRow } from './historyDays';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { timingNoneTimeableLine } from './patternsTiming';
-import { behindLine, readArriving, shortWarningsOf, type ShortWarning } from './recordBehind';
+import { EATING_DAYS, GAP_DAYS, RELOG_MS, behindLine, readArriving, shortWarningsOf, type ShortWarning } from './recordBehind';
 import { hereWords } from './recordViews';
 import type { CachedFinding, SignalCacheRow } from './signal';
 
@@ -102,16 +105,25 @@ describe('against the engine that writes the warnings', () => {
 
   it('never calls a phone that holds every entry behind, and reaches every warning', () => {
     const seen: Record<string, number> = {};
+    let cannotTell = 0;
     const wrong: object[] = [];
     for (const { found, rows, zone } of records) {
       for (const f of found) {
         const name = f.type === 'intake_decline' ? `eating ${(f as unknown as { trigger: string }).trigger}` : f.type;
         seen[name] = (seen[name] ?? 0) + 1;
         const said = short([f], rows);
-        if (said.length > 0 && !(zone !== HERE && f.type === 'intake_decline' && said[0].unsure)) wrong.push(f);
+        if (said.length === 0) continue;
+        // What it may say of an eating card with everything here is that it cannot tell: when the server's
+        // days are another clock's, or nothing is rated today, a card yesterday's meals could give alone.
+        const day = (iso: string | number) => new Date(iso).toDateString();
+        const noneToday = !rows.some((x) => x.foodType === 'meal' && x.intakeRating !== null && day(x.occurredAt) === day(NOW));
+        if (f.type === 'intake_decline' && said[0].unsure && (zone !== HERE || noneToday)) cannotTell += zone === HERE ? 1 : 0;
+        else wrong.push(f);
       }
     }
     expect(wrong).toEqual([]);
+    const eating = Object.entries(seen).reduce((n, [name, k]) => n + (name.startsWith('eating') ? k : 0), 0);
+    expect(cannotTell / eating).toBeLessThan(0.05);
     for (const name of ['symptom_worsening', 'symptom_burden', 'symptom_chronicity', 'gap_shortening', 'incident_red_flag', 'eating consecutive_low', 'eating refused_normal_food', 'eating sustained_refusal', 'eating refused_then_vomited']) {
       expect([name, (seen[name] ?? 0) >= 5]).toEqual([name, true]);
     }
@@ -128,6 +140,29 @@ describe('against the engine that writes the warnings', () => {
     }
     expect(wrong).toEqual([]);
   });
+});
+
+it.each([['cat', 1], ['dog', 2]] as const)('a day nobody rated never lets a %s\'s earlier refusals pass for the ones of today', (species, low) => {
+  const eat = (d: number, h: number, rating: string) => row(`m${d}-${h}`, 'meal', ago(d, h), { foodType: 'meal', foodItemId: `f${d % 5}`, foodLabel: 'Kibble', intakeRating: rating });
+  const today = ago(0, 1);
+  const rows = [
+    ...Array.from({ length: 10 }, (_, i) => [eat(i + low + 2, 2, 'all'), eat(i + low + 2, 5, 'all')]).flat(),
+    ...Array.from({ length: low }, (_, i) => [eat(i + 1, 2, 'refused'), eat(i + 1, 5, 'refused')]).flat(),
+    row('now', 'meal', today, { foodType: 'meal', foodItemId: 'f0', foodLabel: 'Kibble', intakeRating: 'refused' }),
+  ];
+  const card = detectIntakeDeclineRelative({ species, nowMs: NOW, freeFedSpans: [], meals: rows.map((x) => ({ ms: Date.parse(x.occurredAt), foodItemId: x.foodItemId, foodLabel: 'Kibble', foodType: 'meal', primaryProtein: null, intakeRating: x.intakeRating })) });
+  const f = card.status === 'watch' ? card.flags.find((x) => x.trigger === 'consecutive_low') : undefined;
+  expect(f).toBeDefined();
+  const finding = { ...f, type: 'intake_decline', priorityClass: 'safety' };
+  expect(short([finding], rows)).toEqual([]);
+  expect(short([finding], rows.slice(0, -1))[0]).toMatchObject({ unsure: true });
+});
+
+it('keeps the engine’s own windows (C-34)', () => {
+  const engine = (file: string) => readFileSync(join(__dirname, '../supabase/functions/generate-signal', file), 'utf8');
+  expect(EATING_DAYS).toBe(DEFAULT_CONFIG.intakeDecline.baselineWindowDays);
+  expect(engine('detection.ts')).toContain(`const INCIDENT_RELOG_DEDUP_MS = ${RELOG_MS / 1000}_000`);
+  expect(engine('index.ts')).toContain(`const LOOKBACK_DAYS = ${GAP_DAYS}\n`);
 });
 
 it('says it cannot tell when only another clock gives the card', () => {
@@ -295,6 +330,14 @@ describe('removed, or on its way', () => {
     mockGet.mockRejectedValue(new Error('disk I/O error'));
     expect(await readArriving('pet-1', [w])).toEqual([false]);
     warn.mockRestore();
+  });
+  it('is not for a whole card while a meal here has not been sent', async () => {
+    const meals: ShortWarning = { ...w, noun: 'meals', types: ['meal'], whole: true };
+    put('meal', ago(1));
+    expect(await readArriving('pet-1', [meals])).toEqual([true]);
+    raw.exec('UPDATE events SET synced = 0');
+    expect(await readArriving('pet-1', [meals, w])).toEqual([false, true]);
+    expect(behindLine(meals, false)).toBe('This phone may not have all the meals the warning above counts.');
   });
   it('claims an arrival only when told so', () => {
     expect(behindLine(w, true)).toBe("The warning above counts coughs that haven't reached this phone yet.");

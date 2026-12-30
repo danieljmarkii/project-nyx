@@ -22,7 +22,7 @@ export function useBehindWarnings(petId: string | null, held: Held | null): Behi
   const short = useMemo(() => (held === null ? [] : shortWarningsOf(row, held, Date.now())), [row, held]);
   // The record is read again on every sync, and mostly finds the same warnings short. The last answer
   // stands until the next is in, so the line does not change its words and back each time.
-  const about = `${petId}|${short.map((w) => [w.noun, w.one, w.photos, w.unsure]).join('|')}`;
+  const about = `${petId}|${short.map((w) => [w.noun, w.one, w.photos, w.unsure, w.whole]).join('|')}`;
   const [read, setRead] = useState<{ about: string; arriving: readonly boolean[] } | null>(null);
   useEffect(() => {
     if (petId === null || short.length === 0) return undefined;

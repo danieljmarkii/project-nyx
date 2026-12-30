@@ -31,10 +31,10 @@
 // Day keys are local 'YYYY-MM-DD' (the owner's midnight, C-29). Fixed-width keys compare
 // correctly as text; an instant never does (C-40), so every instant is parsed first.
 
-import type { AppBowl } from './mealBowls';
 import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import { isFinishedMeal, isRefusedMeal, qualifyingIntakeMeals, type AnalyticsMeal, type FreeFedExclusion } from './analytics';
 import { mealRowLabel } from './food';
+import type { AppBowl } from './mealBowls';
 import { attributeDoses, type AttributableDose, type DoseAdherence, type RegimenWindow } from './medications';
 import type { MedicationCourse } from './medicationHistory';
 import { symptomOccurrenceLabel } from './metricDetail';
