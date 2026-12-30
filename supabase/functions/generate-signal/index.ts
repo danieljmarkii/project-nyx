@@ -699,17 +699,17 @@ export async function saveSignal(client: SupabaseClient, row: SignalRow): Promis
   return data
 }
 
-// The latest start among the pet's saved rows, or null. A row further ahead than migration 138's
-// five minutes is no build's: the save removes it, so it is never followed. A failed read is null:
-// the build then goes by its own clock, as a first build does.
-const LATEST_REAL_START_MS = 5 * 60 * 1000
+// The latest start among the pet's saved rows, or null. It is read just after a save was refused, and
+// that save removed every row too far ahead by the database's clock, so what is left is real even when
+// this server's clock runs slow. Past an hour it is no clock fault: an owner's own write, landing in
+// that instant, and never followed. A failed read is null: the build then goes by its own clock.
+const MAX_FOLLOWED_LEAD_MS = 60 * 60 * 1000
 async function readStandingStartMs(client: SupabaseClient, petId: string): Promise<number | null> {
   try {
     const { data, error } = await client
       .from('ai_signals')
       .select('generated_at')
       .eq('pet_id', petId)
-      .lte('generated_at', new Date(Date.now() + LATEST_REAL_START_MS).toISOString())
       .order('generated_at', { ascending: false })
       .limit(1)
       .maybeSingle()
@@ -718,7 +718,7 @@ async function readStandingStartMs(client: SupabaseClient, petId: string): Promi
       return null
     }
     const ms = Date.parse((data as { generated_at: string } | null)?.generated_at ?? '')
-    return Number.isFinite(ms) ? ms : null
+    return Number.isFinite(ms) && ms - Date.now() <= MAX_FOLLOWED_LEAD_MS ? ms : null
   } catch (e) {
     console.warn('generate-signal: the standing row\'s start did not read:', e instanceof Error ? e.message : String(e))
     return null
@@ -764,26 +764,47 @@ function raises(entry: CachedEntry): boolean {
   return f.priorityClass === 'safety' || f.type === 'gap_shortening'
 }
 
+// How hard a card asks, within its own kind (the phone's twin: `safetyAskLevel` and
+// `incidentAskLevel`, lib/signalCopy.ts). A tier not named here is its kind's softest.
+const ASK_RANK: Record<string, number> = { call_now: 2, call_today: 1, today: 1, firm: 2, standard: 1 }
+const askRank = (f: Finding) => ASK_RANK[(f as { tier?: string }).tier ?? ''] ?? 0
+const watched = (f: Finding) => isWatched(careStateOf(f)?.state)
+
+/** Whether `there` says at least what `here` says: the same warning, asking as hard, over no less. */
+function saysAsMuch(there: Finding, here: Finding): boolean {
+  if (findingIdentity(there) !== findingIdentity(here)) return false
+  if (askRank(there) < askRank(here) || (watched(there) && !watched(here))) return false
+  if (there.type === 'incident_red_flag' && here.type === 'incident_red_flag') {
+    return here.flags.every((flag) => there.flags.includes(flag)) &&
+      Date.parse(there.mostRecentFlaggedIso) >= Date.parse(here.mostRecentFlaggedIso)
+  }
+  if (there.type === 'intake_decline' && here.type === 'intake_decline') {
+    return (there.noGoodMeal24h === true || here.noGoodMeal24h !== true) &&
+      (there.allRefused === true || here.allRefused !== true) &&
+      (there.refusedThenVomited !== undefined || here.refusedThenVomited === undefined)
+  }
+  return true
+}
+
 /**
  * Whether a request that saved nothing may answer with the row that stands (CUL-3500). A 200 makes
- * the phone re-read the row and settle the rebuild it owes, so it must hold every warning this
- * request found, none of them quieted there by a care state this build did not give it. A phone
- * that holds rows the server lacks also needs a row that warns: another phone's calm one never
- * heard of them.
+ * the phone re-read the row and settle the rebuild it owes, so the row must say at least what this
+ * request found, warning by warning. A phone that holds rows the server lacks also needs a row that
+ * warns: another phone's calm one never heard of them. The owner can write the row, so one that
+ * cannot be read stands for nothing.
  */
 export function standsForUnsaved(
   standing: readonly CachedEntry[],
   unsaved: readonly CachedEntry[],
   phoneHoldsRows: boolean,
 ): boolean {
-  const key = (e: CachedEntry) => {
-    const f = e.finding as Finding
-    return `${findingIdentity(f)}|${isWatched(careStateOf(f)?.state) ? 'watched' : 'asks'}`
+  try {
+    const said = standing.filter(raises)
+    if (phoneHoldsRows && said.length === 0) return false
+    return unsaved.filter(raises).every((e) => said.some((s) => saysAsMuch(s.finding as Finding, e.finding as Finding)))
+  } catch {
+    return false
   }
-  const said = standing.filter(raises)
-  const heard = new Set(said.map(key))
-  if (phoneHoldsRows && said.length === 0) return false
-  return unsaved.filter(raises).every((e) => heard.has(key(e)) || heard.has(key(e).replace(/watched$/, 'asks')))
 }
 
 // ── Handler ───────────────────────────────────────────────────────────────────

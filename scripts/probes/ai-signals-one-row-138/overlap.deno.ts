@@ -24,9 +24,10 @@ const ARGS = 'p_pet_id uuid, p_generated_at timestamptz, p_signal_text text, p_i
 
 interface World { warning: boolean; logged: Row[]; answers: string[]; beforeSave?: (n: number) => Promise<void>; saves: number }
 let w: World = { warning: false, logged: [], answers: [], saves: 0 }
+const PHOTO_AT = new Date(Date.now() - 3_600_000).toISOString()
 const warningRow = () => ({
   event_id: 'e1', incident_type: 'vomit', status: 'completed', blood_present: 'fresh_red', updated_at: new Date().toISOString(),
-  events: { occurred_at: new Date(Date.now() - 3_600_000).toISOString() },
+  events: { occurred_at: PHOTO_AT },
 })
 globalThis.fetch = async (input, init) => {
   const req = new Request(input as RequestInfo, init)

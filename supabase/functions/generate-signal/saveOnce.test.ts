@@ -143,7 +143,8 @@ Deno.test('the second build is not counted, and its phrasing gate is shut', asyn
 })
 
 // What stands when a request is beaten, as Home reads it.
-const RED = { rank: 0, text: 'call your vet today', finding: { type: 'incident_red_flag', incidentType: 'vomit', priorityClass: 'safety' } }
+const red = (over: Row = {}) => ({ rank: 0, text: 'call your vet today', finding: { type: 'incident_red_flag', incidentType: 'vomit', priorityClass: 'safety', flags: ['blood'], mostRecentFlaggedIso: new Date().toISOString(), ...over } })
+const RED = red()
 const CALM = { rank: 0, text: 'quiet', finding: { type: 'reflection', symptomType: 'vomit', priorityClass: 'insight' } }
 const standing = (findings: unknown[], startMs = Date.now()): Row => ({ generated_at: new Date(startMs).toISOString(), is_building: false, signal_text: null, findings, coverage: [], summary: null })
 
@@ -181,24 +182,32 @@ Deno.test('beaten once, then the second build fails: the same rule, over what th
 
 Deno.test('the second build is stamped after the row that beat it, whatever the clocks say', async () => {
   const s = server({ saves: ['newer_kept', 'saved'] })
-  const ahead = Date.now() + 30_000
-  s.tables.ai_signals = [standing([CALM], ahead)]
-  assertEquals((await call(s)).status, 200)
-  const [first, second] = s.saved.map((x) => Date.parse(x.body.p_generated_at as string))
-  assert(first < ahead, 'the first build goes by its own clock')
-  assertEquals(second, ahead + 1)
-  // A row behind the clock moves nothing.
-  const t = server({ saves: ['newer_kept', 'saved'] })
-  t.tables.ai_signals = [standing([CALM], Date.now() - 30_000)]
-  const before = Date.now()
-  await call(t)
-  const at = Date.parse(t.saved[1].body.p_generated_at as string)
-  assert(at >= before && at <= Date.now())
+  // Six minutes: this server's clock is slow by more than the save's own five.
+  for (const lead of [30_000, 6 * 60_000]) {
+    s.saved = []
+    const ahead = Date.now() + lead
+    s.tables.ai_signals = [standing([CALM], ahead)]
+    assertEquals((await call(s)).status, 200)
+    const [first, second] = s.saved.map((x) => Date.parse(x.body.p_generated_at as string))
+    assert(first < ahead, 'the first build goes by its own clock')
+    assertEquals(second, ahead + 1)
+  }
+  // A row behind the clock moves nothing, and one hours ahead is no clock's.
+  for (const lead of [-30_000, 2 * HOUR]) {
+    const t = server({ saves: ['newer_kept', 'saved'] })
+    t.tables.ai_signals = [standing([CALM], Date.now() + lead)]
+    const before = Date.now()
+    await call(t)
+    const at = Date.parse(t.saved[1].body.p_generated_at as string)
+    assert(at >= before && at <= Date.now())
+  }
 })
 
 Deno.test('what stands for an unsaved build', () => {
   const as = (...e: unknown[]) => e as CachedEntry[]
   const worse = (careState?: unknown) => ({ rank: 0, text: 'x', finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', ...(careState ? { careState } : {}) } })
+  const tiered = (tier: string) => ({ rank: 0, text: 'x', finding: { type: 'symptom_worsening', symptomType: 'vomit', priorityClass: 'safety', tier } })
+  const intake = (over: Row = {}) => ({ rank: 0, text: 'x', finding: { type: 'intake_decline', trigger: 'consecutive_low', priorityClass: 'safety', species: 'cat', ...over } })
   const watched = worse({ state: 'with_vet' })
   const gap = { rank: 0, text: 'x', finding: { type: 'gap_shortening', symptomType: 'vomit', priorityClass: 'insight' } }
   const trial = (comparisonDirection: string) => ({ rank: 0, text: 'x', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection } })
@@ -209,6 +218,16 @@ Deno.test('what stands for an unsaved build', () => {
     ['the warning, quieted there', [watched], [worse()], false, false],
     ['quieted here, asking there', [worse()], [watched], false, true],
     ['quieted in both', [watched], [watched], false, true],
+    ['call today, over a found call now', [red({ tier: 'call_today' })], [red({ tier: 'call_now' })], false, false],
+    ['call now, over a found call today', [red({ tier: 'call_now' })], [red({ tier: 'call_today' })], false, true],
+    ['an older photo than the one found', [red({ mostRecentFlaggedIso: '2026-01-01T00:00:00Z' })], [red()], false, false],
+    ['a flag it does not name', [red()], [red({ flags: ['blood', 'foreign_material'] })], false, false],
+    ['a softer tier', [tiered('soft')], [tiered('firm')], false, false],
+    ['a firmer tier', [tiered('firm')], [tiered('standard')], false, true],
+    ['a cat past 24 hours, unsaid there', [intake()], [intake({ noGoodMeal24h: true })], false, false],
+    ['a cat past 24 hours, said there', [intake({ noGoodMeal24h: true })], [intake()], false, true],
+    ['refused then vomited, unsaid there', [intake()], [intake({ refusedThenVomited: {} })], false, false],
+    ['a row that cannot be read', [{ finding: { ...RED.finding, flags: null } }], [red()], false, false],
     ['a rise ranked as an insight', [], [gap], false, false],
     ['a trial going up', [trial('fewer_during_trial')], [trial('more_during_trial')], false, false],
     ['a good line is no warning', [], [CALM, trial('fewer_during_trial')], false, true],
