@@ -144,7 +144,8 @@ export interface AskDataContext {
   arrangements: AskFeedingArrangementRow[]
   reads: AskCachedReadRow[]
   freeFedFoodIds: ReadonlySet<string>
-  /** The engine's cached ai_signals.findings (relay-only, §7.2). */
+  /** The engine's cached ai_signals.findings (relay-only, §7.2). Null when it could not be read, which
+   *  is never the same as none: an empty list is the engine saying nothing (CUL-3527). */
   engineFindingsRaw: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null
   /** True only on the owner's standing yes to reading the record (CUL-3340): the notes and the
    *  two free-text read columns were fetched. Absent is a no. */
@@ -623,6 +624,8 @@ export function dispatchTool(name: string, rawInput: unknown, ctx: AskDataContex
       case 'medications':
         return ok(medications(ctx.regimens, ctx.doses, wp))
       case 'engine_findings':
+        // The handler answers nothing over an unread list; this keeps null from ever reading as "none".
+        if (ctx.engineFindingsRaw === null) return { ok: false, result: { error: 'the saved warnings could not be read' } }
         return ok(engineFindings(findingsAt(ctx.engineFindingsRaw, ctx.petName, ctx.nowMs)))
       default:
         return { ok: false, result: { error: `Unknown tool: ${name}` } }
@@ -1598,9 +1601,8 @@ export const GENERIC_SAFETY_LEAD =
  *  (`lib/warningClock.ts`), at the time of the answer. `nowMs` is required so no caller forgets it.
  *  Every other sentence the engine writes is quoted verbatim.
  *
- *  The cache is owner-writable, so a card that cannot be read is taken as the louder one: one whose
- *  own words say to call is a call whatever its fields say, a safety type with no class is still a
- *  safety card, and a wordless card more urgent than every worded one leads with the generic line.
+ *  The cache is owner-writable, so a card that cannot be read is taken as the louder one
+ *  (`safetyCardsAt`), and a wordless card more urgent than every worded one leads with the generic line.
  *  Ask shows the sentence alone, where Home draws its own ask beside it, so a card that leads as a
  *  call and does not say so gets the call after it, "now" on a call now. Every call the engine words
  *  says so.
@@ -1634,19 +1636,47 @@ interface SafetyCardAt extends WarningFields {
   said: boolean
 }
 
-/** Every saved safety card read at `nowMs`, the one that asks for the most first. The one reading
- *  behind both the safety line and what the model is handed (`findingsAt`, CUL-3519). */
+/** The tiers that are a call. No other card carries one of these words. */
+const CALL_TIERS: readonly unknown[] = ['call_now', 'call_today', 'today']
+const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal']
+
+/** What kind of card an entry is: its own type, or, where no warning has that name, the kind whose
+ *  fields it carries. Without this an intake card that lost its type would lose its 24 hours too. */
+function cardType(named: string, payload: WarningFields): string {
+  if (warningKind({ ...payload, type: named }) !== UNKNOWN_KIND) return named
+  if ('lastGoodMealIso' in payload || 'noGoodMeal24h' in payload || INTAKE_TRIGGERS.includes(payload.trigger)) return 'intake_decline'
+  if ('incidentType' in payload || 'mostRecentFlaggedIso' in payload) return 'incident_red_flag'
+  return named
+}
+
+/** Every saved warning read at `nowMs`, the one that asks for the most first. The ONE judge of a saved
+ *  entry (CUL-3527): the safety line and what the model is handed (`findingsAt`) both take this list,
+ *  and nothing after it decides again whether an entry is a warning, how loud it is or what it says.
+ *
+ *  The engine always writes a class, so an entry is left out only when it says `insight` and nothing
+ *  else in it is a warning's. A call in its words or its tier is a call whatever the other fields say,
+ *  "now" included, and even over a care state that would quiet it. */
 function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): SafetyCardAt[] {
   const cards = (raw ?? []).flatMap((f): SafetyCardAt[] => {
     const payload = (typeof f?.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
-    const finding = { ...payload, type: f?.type }
-    if (f?.priorityClass !== 'safety' && warningKind(finding) === UNKNOWN_KIND) return []
-    const text = intakeSentenceAt(finding, petName, typeof payload.text === 'string' ? payload.text : '', nowMs).trim()
+    const named = typeof f?.type === 'string' ? f.type : ''
+    const insight = f?.priorityClass === 'insight'
+    const type = insight && named !== '' ? named : cardType(named, payload)
+    const finding = { ...payload, type }
+    const known = warningKind(finding) !== UNKNOWN_KIND
+    const saved = typeof payload.text === 'string' ? payload.text : ''
+    const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')
+    if (insight && !known && !tierCalls && !CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))) return []
+    // With neither a class nor a known type, words that never mention a vet may not be a warning's
+    // ("eats salmon most"): the generic line stands in for them.
+    const trusted = known || f?.priorityClass === 'safety' || /\bvet\b/i.test(saved)
+    const text = intakeSentenceAt(finding, petName, trusted ? saved : '', nowMs).trim()
     const says = (ask: string) => text.toLowerCase().includes(ask)
     const saysCall = CALL_ASKS.some(says)
-    const watched = isWatchedPayload(finding.type, finding)
-    const urgency = !watched && saysCall ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
-    const callsNow = finding.type === 'incident_red_flag' && finding.tier === 'call_now'
+    const calls = saysCall || tierCalls
+    const watched = isWatchedPayload(type, finding)
+    const urgency = calls ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
+    const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0])
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
     return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall }]
   })
@@ -1668,7 +1698,11 @@ function sentenceOf(card: Pick<SafetyCardAt, 'text' | 'said'>, owes: string | nu
  *
  *  `noGoodMeal24h` is the one other field read again, because a stale `false` contradicts the
  *  sentence: it is true once the clock says so, and a saved `false` is left out for every species,
- *  with the dated `lastGoodMealIso` beside it. The engine's other counts stay as of its run. */
+ *  with the dated `lastGoodMealIso` beside it. The engine's other counts stay as of its run.
+ *
+ *  A damaged card is handed over as what it was read as (CUL-3527): its type and class are the ones
+ *  above, and a care state that did not hold is taken out, since "visit_booked" beside a card that
+ *  still asks is a softer word than the owner reads. */
 export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): RawFinding[] {
   const cards = safetyCardsAt(raw, petName, nowMs)
   const read = new Set(cards.map((c) => c.raw))
@@ -1677,24 +1711,52 @@ export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined,
     const { noGoodMeal24h, ...fields } = saved
     // The meal's own age, never the all-refused card's call, which a meal eaten hours ago can stand beside.
     const unfed = noGoodMeal24h === true || intakeMeetsCatFloor({ ...c, allRefused: false }, nowMs)
+    // `stood_down` is never relayed (CUL-786), so a warning under that name needs another.
+    const type = typeof c.type === 'string' && c.type !== '' && c.type !== 'stood_down' ? c.type : UNNAMED_WARNING
+    const asSaved = c.raw?.type === type && c.raw?.priorityClass === 'safety'
     return {
-      type: c.type,
+      type,
       priorityClass: 'safety',
-      payload: { ...fields, ...(unfed ? { noGoodMeal24h: true } : {}), text: sentenceOf(c, c.owes, petName) },
+      payload: {
+        ...fields,
+        ...(asSaved ? {} : { type, priorityClass: 'safety' }),
+        ...('careState' in fields && !careStateHolds(c, fields) ? { careState: null } : {}),
+        ...(unfed ? { noGoodMeal24h: true } : {}),
+        text: sentenceOf(c, c.owes, petName),
+      },
     }
   })
   return [...relayed, ...(raw ?? []).filter((f) => !read.has(f))]
+}
+
+/** What the model is told a warning is when its own name cannot be read. */
+const UNNAMED_WARNING = 'safety_flag'
+
+/** Whether a card's care state is what the card was read as: one that quiets holds only on a card that
+ *  was quieted, or on the weight card, where a booking is said and the ask stays. */
+function careStateHolds(card: SafetyCardAt, fields: Record<string, unknown>): boolean {
+  const care = fields.careState as { state?: unknown; bookedVisit?: unknown } | null | undefined
+  if (care?.state === 'raised' || care?.state === 'raised_again') return true
+  if (card.urgency === WARNING_URGENCY.vetKnows) return true
+  return card.type === 'weight_loss' && care?.state === 'visit_booked' && isBooking(care.bookedVisit)
 }
 
 const CALL_NOW = `${TIER_WORDS.call_now.label}.`
 /** The asks that say to call, now first then today, as every engine sentence spells them. */
 const CALL_ASKS: readonly string[] = [TIER_WORDS.call_now.label.toLowerCase(), FLOOR_ASK.inline, DEFERENTIAL_ASK.inline]
 
-/** A calendar day that exists: "2026-02-30" is refused, never rolled into March. */
+/** A calendar day that exists: "2026-02-30" is refused, never rolled into March, and so is a year
+ *  before 0100, as Home refuses it (`isDayKey`, lib/careState.ts). */
 function isRealDay(v: unknown): boolean {
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || v < '0100') return false
   const ms = Date.parse(`${v}T00:00:00Z`)
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v
+}
+
+/** A booking Home would draw: a real day, an appointment, and whether the day has passed. */
+function isBooking(v: unknown): boolean {
+  const visit = (v ?? {}) as { on?: unknown; appointmentId?: unknown; passed?: unknown }
+  return isRealDay(visit.on) && typeof visit.appointmentId === 'string' && visit.appointmentId !== '' && typeof visit.passed === 'boolean'
 }
 
 /** A cached CONCERN whose care state carries no ask: `with_vet`, `recheck_booked`, or
@@ -1707,11 +1769,7 @@ export function isWatchedPayload(type: unknown, payload: unknown): boolean {
   const state = care?.state
   // CUL-2652: the engine quiets chronicity only; on a worsening card it is a tampered cache.
   // A booking that cannot be read keeps the ask, as Home does (`careStateQuietsAsk`, lib/careState.ts).
-  if (state === 'visit_booked') {
-    const visit = (care?.bookedVisit ?? {}) as { on?: unknown; appointmentId?: unknown; passed?: unknown }
-    return type === 'symptom_chronicity' && isRealDay(visit.on) &&
-      typeof visit.appointmentId === 'string' && visit.appointmentId !== '' && typeof visit.passed === 'boolean'
-  }
+  if (state === 'visit_booked') return type === 'symptom_chronicity' && isBooking(care?.bookedVisit)
   return state === 'with_vet' || state === 'recheck_booked'
 }
 

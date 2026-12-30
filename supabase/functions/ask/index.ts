@@ -81,6 +81,7 @@ import {
   buildDeflection,
   sanitizeFollowups,
   leadingSafetyText,
+  findingsAt,
   isSubstantiveOutcome,
   conversationAlreadyCredited,
   priorAssistantTurns,
@@ -173,26 +174,32 @@ function serviceClient(): SupabaseClient {
 }
 
 // The declined answer: the consent_off deflection, led by the engine's live safety finding.
-// Reads only the pet's freshest Signal cache row (RLS-scoped). A failed read leads with
-// nothing, the same survivable-as-absence shape fetchContext gives it. Never throws.
+// Reads only the pet's freshest Signal cache row (RLS-scoped). Never throws.
 export async function consentOffAnswer(client: SupabaseClient, petId: string, petName: string): Promise<AskAnswerBody> {
   return { ...buildDeflection('consent_off', petName), safetyLead: await cachedSafetyLead(client, petId, petName), conversationCredited: false }
 }
 
-// The engine's live safety finding from the Signal cache alone, for a decline that answers
-// before any record read (consent off, a refused entry). A failed read relays nothing and says so.
-async function cachedSafetyLead(client: SupabaseClient, petId: string, petName: string): Promise<string | null> {
+// The one read of the saved warnings in Ask (CUL-3527). Null is "could not read": an error, a throw, or
+// a saved value that is not a list. It is never an empty list, which is the engine saying nothing.
+async function readSavedFindings(client: SupabaseClient, petId: string): Promise<AskDataContext['engineFindingsRaw']> {
   try {
     const { data, error } = await client.from('ai_signals').select('findings').eq('pet_id', petId).order('generated_at', { ascending: false }).limit(1)
-    if (error) {
-      console.warn('ask: ai_signals read failed, no engine findings relayed:', error.message)
-      return null
-    }
-    return leadingSafetyText(mapEngineFindings(data), petName, Date.now())
+    if (error) throw new Error(error.message)
+    const findings = mapEngineFindings(data)
+    if (findings === null) throw new Error('the saved findings are not a list')
+    return findings
   } catch (err) {
-    console.warn('ask: ai_signals read threw, no engine findings relayed:', err instanceof Error ? err.message : String(err))
+    console.warn('ask: the saved warnings could not be read:', err instanceof Error ? err.message : String(err))
     return null
   }
+}
+
+// The engine's live safety finding alone, for a decline that answers before any record read (consent
+// off, a refused entry, a withheld suggestion). A failed read leads with nothing and needs no words of
+// its own (CUL-3522): each of those replies says only that Ask is not answering and why, with no count,
+// date or word about the pet that could read as "all quiet".
+async function cachedSafetyLead(client: SupabaseClient, petId: string, petName: string): Promise<string | null> {
+  return leadingSafetyText(await readSavedFindings(client, petId), petName, Date.now())
 }
 
 // CUL-2004: the phone sends `refused_rows: true` when it holds an entry the server refused
@@ -274,6 +281,9 @@ interface ClaudeResponse {
 type Captured = { name: string; result: unknown }
 interface LoopResult {
   body: AskAnswerBody
+  /** The app's own words for this question, for `withSafetyLead` to say instead when a warning moved
+   *  while the model wrote. Null when `body` holds no words of the model's. */
+  ownWords: AskAnswerBody | null
 }
 
 // Run the bounded planning loop. Returns a fully-formed answer body (an answer, a relayed-
@@ -302,11 +312,17 @@ export async function runAskLoop(
   // Every path out of the loop carries the visit block: a deflection keeps the fixed lines (a
   // paperwork call pointer, a later visit) and never a quote.
   // With no visit read the body is exactly what it was before this feature: no `visit` key.
-  const done = (body: AskAnswerBody): LoopResult => {
+  const withVisit = (body: AskAnswerBody): AskAnswerBody => {
     const { visit: v, ...rest } = body
-    if (visitResults.length === 0) return { body: rest }
-    return { body: v ? body : { ...rest, visit: buildVisitBlock(visitResults, [], petName) } }
+    if (visitResults.length === 0) return rest
+    return v ? body : { ...rest, visit: buildVisitBlock(visitResults, [], petName) }
   }
+  // The model's words reach the owner in an answer (never beside a visit, whose text is all code's) and
+  // in a clarifying question.
+  const done = (body: AskAnswerBody): LoopResult => ({
+    body: withVisit(body),
+    ownWords: body.outcome === 'ambiguous' || (body.substantive && visitResults.length === 0) ? withVisit(inOurWords('llm_unavailable')) : null,
+  })
   // Prior turns (last ~6, S2) as plain text — the server holds no transcript; the client
   // passes the in-memory context (D8). Each turn is DELIMITED data, never an instruction
   // (§5.4 / §6.3 — the question AND any quoted note are untrusted input).
@@ -333,8 +349,9 @@ export async function runAskLoop(
   // owner. No result here is sent to the model, featured or counted.
   const unheard: Captured[] = []
   // The question ended without the model's words: every warning already read still goes out.
-  const ended = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): LoopResult =>
-    done(withWarningsInHand(buildDeflection(reason, petName), [...captured, ...unheard], ctx, !wordsAllowed))
+  const inOurWords = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): AskAnswerBody =>
+    withWarningsInHand(buildDeflection(reason, petName), [...captured, ...unheard], ctx, !wordsAllowed)
+  const ended = (reason: Parameters<typeof inOurWords>[0]): LoopResult => done(inOurWords(reason))
   let sawSafetyFinding = false
   // Per-message scoped-recall budget (rls-privacy A4 residual a). Once the whole question has
   // surfaced this many scoped events (across all recall-family calls), further recall calls
@@ -678,9 +695,20 @@ function finalizeAnswer(
   }
 }
 
-/** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032). */
-export function withSafetyLead(body: AskAnswerBody, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName'>): AskAnswerBody {
-  return { ...body, safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, Date.now()) }
+/** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032).
+ *
+ *  CUL-3527: the model was handed the warnings as they stood at `ctx.nowMs`, and a cat's 24 hours can
+ *  run out while it writes. So the warnings are read again now, and if any of them says something else,
+ *  the model's words go: they were written under the softer line. The app's own reply takes their place,
+ *  with every photo warning the question had in hand. It is not substantive, so it costs no credit. */
+export function withSafetyLead(loop: LoopResult, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName' | 'nowMs'>): AskAnswerBody {
+  const now = Date.now()
+  const lead = (atMs: number) => leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, atMs)
+  // Every warning, not the lead alone: under a red flag that has not moved, an intake card still can.
+  const told = (atMs: number) => JSON.stringify([lead(atMs), findingsAt(ctx.engineFindingsRaw, ctx.petName, atMs)])
+  const moved = loop.ownWords !== null && told(now) !== told(ctx.nowMs)
+  if (moved) console.warn('ask: a saved warning changed while the reply was written, so the reply is not shown')
+  return { ...(moved && loop.ownWords ? loop.ownWords : loop.body), safetyLead: lead(now) }
 }
 
 function isVisitResult(r: unknown): r is VisitRecallResult {
@@ -857,19 +885,18 @@ async function runLivePhotoRead(
 }
 
 // ai_signals.findings is CachedFinding[] = { rank, text, finding{ type, priorityClass, ... } }.
-// Map the freshest row to the engineFindings tool's relay shape (type + priorityClass +
-// verbatim payload). Shared by the full context read and the consent-declined answer, which
-// reads nothing but this (CUL-552 PR 2).
-export function mapEngineFindings(rows: unknown): NonNullable<AskDataContext['engineFindingsRaw']> {
-  const signalRow = first((Array.isArray(rows) ? rows : []) as { findings: unknown }[])
-  const rawFindings = Array.isArray(signalRow?.findings) ? (signalRow!.findings as ({ text?: unknown; finding?: Record<string, unknown> | null } | null)[]) : []
-  return rawFindings
-    .map((f) => {
-      const finding = f?.finding ?? {}
-      return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f?.text, ...finding } }
-    })
-    // A safety card whose type cannot be read still leads (CUL-3505); `engineFindings` drops it for the model.
-    .filter((f) => typeof f.type === 'string' || f.priorityClass === 'safety')
+// The freshest row in the relay's shape (type + priorityClass + verbatim payload), every entry kept:
+// which of them are warnings is `safetyCardsAt`'s to say (answer.ts, CUL-3527). Null when there is a row
+// and its findings are not a list, or no rows came back at all. No row yet is an empty list.
+export function mapEngineFindings(rows: unknown): AskDataContext['engineFindingsRaw'] {
+  if (!Array.isArray(rows)) return null
+  if (rows.length === 0) return []
+  const saved = (rows[0] as { findings?: unknown } | null)?.findings
+  if (!Array.isArray(saved)) return null
+  return (saved as ({ text?: unknown; finding?: unknown } | null)[]).map((f) => {
+    const finding = (typeof f?.finding === 'object' && f.finding !== null ? f.finding : {}) as Record<string, unknown>
+    return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f?.text, ...finding } }
+  })
 }
 
 async function fetchContext(
@@ -899,7 +926,7 @@ async function fetchContext(
     readsPull,
     trialRes,
     profileRes,
-    signalsRes,
+    engineFindingsRaw,
   ] = await Promise.all([
     // All non-deleted events in the lookback (any type) — count/recall run over the full
     // stream. event_attachments(id) gives photo PRESENCE only (§6.2 mode 1; bytes never fetched).
@@ -989,27 +1016,28 @@ async function fetchContext(
     // The caller's IANA timezone (for time_of_day; absent ⇒ the tool stays silent).
     client.from('user_profiles').select('timezone').maybeSingle(),
     // The freshest cached engine findings (relay-only, §7.2).
-    client.from('ai_signals').select('findings').eq('pet_id', petId).order('generated_at', { ascending: false }).limit(1),
+    readSavedFindings(client, petId),
   ])
 
-  // The single-row reads: an error is not "no trial" / "no zone". The engine-findings read is
-  // the one whose failure is survivable as absence, and it is what leads a safety answer, so it
-  // is logged rather than thrown (the relay then leads with nothing, today's failed-read shape).
+  // The single-row reads: an error is not "no trial" / "no zone".
   if (trialRes.error) throw new Error(`diet_trials read failed: ${trialRes.error.message}`)
   // The stored zone alone degrades: the request's own zone is preferred anyway (B-443), and
   // absent both the tools fall back to UTC, their documented shape.
   if (profileRes.error) console.warn('ask: user_profiles read failed, no stored timezone:', profileRes.error.message)
-  if (signalsRes.error) console.warn('ask: ai_signals read failed, no engine findings relayed:', signalsRes.error.message)
 
-  const recordIncomplete = incompletePullNames({
-    events: eventsPull,
-    meals: mealsPull,
-    weights: weightsPull,
-    regimens: regimensPull,
-    doseEvents: doseEventsPull,
-    arrangements: arrangementsPull,
-    reads: readsPull,
-  })
+  const recordIncomplete = [
+    ...incompletePullNames({
+      events: eventsPull,
+      meals: mealsPull,
+      weights: weightsPull,
+      regimens: regimensPull,
+      doseEvents: doseEventsPull,
+      arrangements: arrangementsPull,
+      reads: readsPull,
+    }),
+    // CUL-3522: a count given while the saved warnings are unread sounds like there are none.
+    ...(engineFindingsRaw === null ? ['ai_signals'] : []),
+  ]
 
   // ── events ──
   type EventRowDb = {
@@ -1141,10 +1169,6 @@ async function fetchContext(
 
   // ── reads ── (after the zone: a correction's date is the owner's local date, CUL-1406)
   const reads: AskCachedReadRow[] = readsPull.rows.map((r) => mapReadRow(r, { petName: pet.name, timezone, species: pet.species ?? null }))
-
-  // ai_signals.findings is CachedFinding[] = { rank, text, finding{ type, priorityClass, ... } }.
-  // Map to the engineFindings tool's relay shape (type + priorityClass + verbatim payload).
-  const engineFindingsRaw = mapEngineFindings(signalsRes.data)
 
   return {
     nowMs,
@@ -1343,7 +1367,7 @@ export const handler = async (req: Request): Promise<Response> => {
       })
     }
 
-    const { body: loopBody } = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model, { on: visitRecall, petId }, mayStillSend)
+    const loop = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model, { on: visitRecall, petId }, mayStillSend)
 
     // 6b. STRUCTURALLY attach a live engine SAFETY finding as the leading card (§7.2 — safety
     //     leads, never dropped). This is NOT model-discretionary: whatever the model did (a
@@ -1351,7 +1375,7 @@ export const handler = async (req: Request): Promise<Response> => {
     //     cached findings is surfaced beside the answer. The engine is the only minter (relay-
     //     only), so this can never fabricate an escalation; it only refuses to hide one (the A4
     //     adversarial #6 fix). Engine silent ⇒ null (silence ≠ wellness).
-    const answerBody = withSafetyLead(loopBody, ctx)
+    const answerBody = withSafetyLead(loop, ctx)
 
     // 7. Commit the VALUE grain (D9): ONLY on a substantive answer in a not-yet-credited
     //    conversation. A deflection / floor / fallback is free on this grain; a follow-up in
