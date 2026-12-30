@@ -69,7 +69,7 @@ Deno.test('a cat whose 24 hours ran out after the Signal was saved leads with th
     const { client } = fakeSignals(() => ({ data: [{ findings: [row(hours)] }], error: null }))
     const ctx = { engineFindingsRaw: mapEngineFindings([{ findings: [row(hours)] }]), petName: 'Luna', nowMs: Date.now() }
     const body = await consentOffAnswer(client, 'pet-1', 'Luna')
-    return [body.safetyLead, (await refusedRowsAnswer(client, 'pet-1', 'Luna', false)).safetyLead, withSafetyLead({ body, ownWords: null }, ctx).safetyLead]
+    return [body.safetyLead, (await refusedRowsAnswer(client, 'pet-1', 'Luna', false)).safetyLead, withSafetyLead({ body, ownWords: null, refused: false }, ctx).safetyLead]
   }
   assert.deepEqual(await leads(20), [saved, saved, saved])
   for (const said of await leads(25)) assert.match(String(said), /24 hours — call your vet today\.$/)

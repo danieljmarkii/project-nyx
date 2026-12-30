@@ -81,6 +81,7 @@ import {
   buildDeflection,
   sanitizeFollowups,
   leadingSafetyText,
+  everySavedWarning,
   findingsAt,
   isSubstantiveOutcome,
   conversationAlreadyCredited,
@@ -126,7 +127,7 @@ import {
   type VisitRecallResult,
 } from './visits.ts'
 import { CALL_NOW, dangerIn, illnessContextFrom, loudestCall, louderCall, NO_ILLNESS_CONTEXT, refusedCall, splitReply, vetCallIn } from './illness.ts'
-import { judgeReply, type JudgeInput, type JudgeVerdict } from './judge.ts'
+import { judgeReply, readsAsNow, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
@@ -284,9 +285,51 @@ interface ClaudeResponse {
 type Captured = { name: string; result: unknown }
 interface LoopResult {
   body: AskAnswerBody
-  /** The app's own words for this question, for `withSafetyLead` to say instead when a warning moved
-   *  while the model wrote. Null when `body` holds no words of the model's. */
+  /** The app's own words for this question, under any call the model's made, for `withSafetyLead` to say
+   *  instead when a warning moved while the model wrote. Null when `body` holds no words of the model's. */
   ownWords: AskAnswerBody | null
+  /** `body` stands in for words of the model's that were refused, so it says every saved warning. */
+  refused: boolean
+}
+
+/** What the model wrote, judged: the body to send, whether it stands in for refused words, and the loudest
+ *  call in what the model wrote. */
+interface Finished { body: AskAnswerBody; refused: boolean; call: string | null }
+
+/** The second reader, and the larger model's reading of how urgent a reply only it refused was. */
+interface Readers {
+  judge: (input: JudgeInput) => Promise<JudgeVerdict | null>
+  isNow: (input: JudgeInput) => Promise<boolean>
+}
+
+/** A call, or "now" where a saved warning, a photo's or the Signal's, already says now: no softer one is said
+ *  beside it. */
+function noSofterThanSaved(call: string | null, opened: readonly Captured[], ctx: AskDataContext): string | null {
+  if (call === null || call === CALL_NOW) return call
+  const saved = everySavedWarning(ctx.engineFindingsRaw, ctx.petName, Date.now()).callsNow
+    || photoLineFor(opened, ctx, true).warnings.some((w) => `${w.call}.` === CALL_NOW)
+  return saved ? CALL_NOW : call
+}
+
+/** The call over whatever stands in for refused words (CUL-3595): the loudest of what the lists and the second
+ *  reader heard in them, never softer than a saved warning. Where only the second reader refused, there is always a call, and the
+ *  larger model may raise it (CUL-3590). `parts` are the model's words as it wrote them. */
+async function callOwed(
+  parts: readonly string[],
+  read: JudgeVerdict | null,
+  readerOnly: boolean,
+  opened: readonly Captured[],
+  ctx: AskDataContext,
+  isNow: () => Promise<boolean>,
+): Promise<string | null> {
+  const call = noSofterThanSaved(louderCall(readerOnly ? refusedCall(parts) : vetCallIn(parts), read?.call ?? 'none'), opened, ctx)
+  return readerOnly && call !== CALL_NOW && (await isNow()) ? CALL_NOW : call
+}
+
+/** The app's own reply with a call over it, or a photo's warning that is as loud. */
+function withCall(reply: AskAnswerBody, call: string | null, opened: readonly Captured[], ctx: AskDataContext, danger: readonly string[] = []): AskAnswerBody {
+  const said = call === null ? [...danger] : [loudestCall(call, photoLineFor(opened, ctx, true).warnings[0]), ...danger]
+  return said.length === 0 ? reply : { ...reply, headline: said[0], detail: [...said.slice(1), reply.headline, reply.detail].join(' ') }
 }
 
 // Run the bounded planning loop. Returns a fully-formed answer body (an answer, a relayed-
@@ -322,9 +365,12 @@ export async function runAskLoop(
   }
   // The model's words reach the owner in an answer (never beside a visit, whose text is all code's) and
   // in a clarifying question it wrote (`asksInItsWords`), not in the app's own one.
-  const done = (body: AskAnswerBody, asksInItsWords = false): LoopResult => ({
+  const done = ({ body, refused, call }: Finished, asksInItsWords = false): LoopResult => ({
     body: withVisit(body),
-    ownWords: asksInItsWords || (body.substantive && visitResults.length === 0) ? withVisit(inOurWords('llm_unavailable')) : null,
+    ownWords: asksInItsWords || (body.substantive && visitResults.length === 0)
+      ? withVisit(withCall(inOurWords('llm_unavailable'), noSofterThanSaved(call, [...captured, ...unheard], ctx), [...captured, ...unheard], ctx))
+      : null,
+    refused,
   })
   // Prior turns (last ~6, S2) as plain text — the server holds no transcript; the client
   // passes the in-memory context (D8). Each turn is DELIMITED data, never an instruction
@@ -354,11 +400,14 @@ export async function runAskLoop(
   // The question ended without the model's words: every warning already read still goes out.
   const inOurWords = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): AskAnswerBody =>
     withWarningsInHand(buildDeflection(reason, petName), [...captured, ...unheard], ctx, !wordsAllowed)
-  const ended = (reason: Parameters<typeof inOurWords>[0]): LoopResult => done(inOurWords(reason))
+  const ended = (reason: Parameters<typeof inOurWords>[0]): LoopResult => done({ body: inOurWords(reason), refused: false, call: null })
   // CUL-3558: the second reader. A no that landed while the answer was written stops it like any other
   // request; the lists then decide alone, as they do whenever it gives no verdict.
   const judge = async (input: JudgeInput): Promise<JudgeVerdict | null> =>
     input.texts.length > 0 && (await mayStillSend(visitResults.length > 0)) ? await judgeReply(input, apiKey) : null
+  // With no standing yes the reply can't be read again, and what can't be read is a call now.
+  const isNow = async (input: JudgeInput): Promise<boolean> =>
+    (await mayStillSend(visitResults.length > 0)) ? await readsAsNow(input, apiKey) : true
   let sawSafetyFinding = false
   // Per-message scoped-recall budget (rls-privacy A4 residual a). Once the whole question has
   // surfaced this many scoped events (across all recall-family calls), further recall calls
@@ -437,14 +486,16 @@ export async function runAskLoop(
         // CUL-3558: the second reader reads the model's question too. One it refuses is not asked, and goes
         // out as a refused answer does, with a call. With no reading this is what it was before.
         const its = why === 'ambiguous' && left ? splitReply(left, NO_ILLNESS_CONTEXT) : []
-        const read = await judge({ question, petName, mode: captured.length === 0 ? 'general' : 'data', texts: its.map((s) => ({ kind: 'clarifying_question' as const, ...s })) })
+        const toRead: JudgeInput = { question, petName, mode: captured.length === 0 ? 'general' : 'data', texts: its.map((s) => ({ kind: 'clarifying_question' as const, ...s })) }
+        const read = await judge(toRead)
         const listsPass = screenedClarifier(marked) !== null
         const readerOnly = listsPass && read?.illness.includes(true) === true
         const clarifier = readerOnly ? null : marked
-        const asksAgain = buildDeflection(why, petName, clarifier)
-        const call = readerOnly || !listsPass ? louderCall(readerOnly && left ? refusedCall([left]) : null, read?.call ?? 'none') : null
-        const first = call && loudestCall(call, photoLineFor([...captured, ...unheard], ctx, true).warnings[0])
-        const declined = first ? { ...asksAgain, headline: first, detail: `${asksAgain.headline} ${asksAgain.detail}` } : asksAgain
+        const opened = [...captured, ...unheard]
+        const wrote = why === 'ambiguous' && asked ? [asked] : []
+        const refused = wrote.length > 0 && (readerOnly || !listsPass)
+        const call = refused ? await callOwed(wrote, read, readerOnly, opened, ctx, () => isNow(toRead)) : louderCall(vetCallIn(wrote), read?.call ?? 'none')
+        const declined = withCall(buildDeflection(why, petName, clarifier), refused ? call : null, opened, ctx)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const itsQuestion = declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
         const inItsWords = !wordsAllowed && itsQuestion
@@ -453,10 +504,10 @@ export async function runAskLoop(
           : declined
         const said = inItsWords ? { ...asks, detail: `${asks.detail} ${WORDS_UNREAD_LINE}` } : asks
         // A decline is the app's fixed words, so every warning in hand is said beside it (CUL-2209).
-        return done(withWarningsInHand(said, [...captured, ...unheard], ctx, !wordsAllowed && !inItsWords), itsQuestion)
+        return done({ body: withWarningsInHand(said, opened, ctx, !wordsAllowed && !inItsWords), refused, call }, itsQuestion)
       }
       // provide_answer — validate → maybe template fallback.
-      return done(await finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, judge))
+      return done(await finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, { judge, isNow }))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -559,8 +610,8 @@ async function finalizeAnswer(
   unheard: readonly Captured[],
   // The reply hit the model's output limit, so its end is missing.
   cutOff: boolean,
-  judge: (input: JudgeInput) => Promise<JudgeVerdict | null>,
-): Promise<AskAnswerBody> {
+  readers: Readers,
+): Promise<Finished> {
   const petName = ctx.petName
   const input = terminal.input ?? {}
   const headline = typeof input.headline === 'string' ? input.headline.trim() : ''
@@ -578,7 +629,7 @@ async function finalizeAnswer(
   // An ungrounded answer is only permitted when general mode is on (§7.5); otherwise it is
   // the general deflection (the flag-off redirect, §7.4 #3) — never an unsourced opinion.
   if (isGeneral && !generalEnabled) {
-    return withWarningsInHand(buildDeflection('general', petName), opened, ctx, ctx.wordsAllowed !== true)
+    return { body: withWarningsInHand(buildDeflection('general', petName), opened, ctx, ctx.wordsAllowed !== true), refused: false, call: null }
   }
 
   const mode: 'data' | 'general' = isGeneral ? 'general' : 'data'
@@ -624,18 +675,21 @@ async function finalizeAnswer(
   // CUL-3558: what the reply means, read by a second model whatever the lists said, since a refused reply
   // can still hold a call they cannot read. Beside a visit no word of the model's is shown, so none is read,
   // and a refused reply already sent to the vet now has nothing to gain from the wait.
-  const heard = vetCallIn([headlineOut, detailOut])
+  // The call is heard in what the model wrote, before any screen took a sentence out.
+  const wrote = [headline, detail]
+  const heard = vetCallIn(wrote)
   const settled = !listed.ok && heard === CALL_NOW && !isGeneral
   const sentences = [
     ...splitReply(headlineOut, illness).map((s) => ({ kind: 'headline' as const, ...s })),
     ...splitReply(detailOut, illness).map((s) => ({ kind: 'detail' as const, ...s })),
   ]
-  const read = visitResults.length > 0 || settled ? null : await judge({
+  const toRead: JudgeInput = {
     question,
     petName,
     mode,
     texts: [...sentences, ...followups.map((text) => ({ kind: 'suggested_question' as const, text }))],
-  })
+  }
+  const read = visitResults.length > 0 || settled ? null : await readers.judge(toRead)
   if (read) followups = followups.filter((_, i) => !read.illness[sentences.length + i])
   // The lists' refusal stands whatever the reader said, and their reason leads unless only it refused.
   const readerOnly = listed.ok && read?.illness.slice(0, sentences.length).includes(true) === true
@@ -662,17 +716,13 @@ async function finalizeAnswer(
     const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : named ? 'clinical_judgment' : 'unsupported', petName)
     const passed = sentences.filter((_, i) => !read?.illness[i]).map((s) => s.text)
     // CUL-3558: the lists would have shown a reply only the reader refuses, so it never goes without a call.
-    const call = louderCall(readerOnly ? refusedCall([headlineOut, detailOut]) : heard, read?.call ?? 'none')
+    const call = await callOwed(wrote, read, readerOnly, opened, ctx, () => readers.isNow(toRead))
     const danger = named && isGeneral ? dangerIn(passed).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
     // Every warning on every entry the question opened, since none of the model's words go out.
     const inHand = photoLineFor(opened, ctx, true)
-    const first = call && read ? loudestCall(call, inHand.warnings[0]) : call
-    const said = call || danger.length > 0
-      ? { ...refusal, headline: first ?? danger[0], detail: [...(call ? danger : danger.slice(1)), refusal.headline, refusal.detail].join(' ') }
-      : refusal
-    const refused = withWarningsInHand(said, opened, ctx, wordsUnread)
+    const refused = withWarningsInHand(withCall(refusal, call, opened, ctx, danger), opened, ctx, wordsUnread)
     // The whole photo line stays where the lists would have shown it: a photo not answered, the read's own reason.
-    return readerOnly && inHand.line ? { ...refused, readLine: wordsUnread ? `${inHand.line} ${WORDS_UNREAD_LINE}` : inHand.line } : refused
+    return { body: readerOnly && inHand.line ? { ...refused, readLine: wordsUnread ? `${inHand.line} ${WORDS_UNREAD_LINE}` : inHand.line } : refused, refused: true, call }
   }
 
   // After the gate, so the screens read the whole reply (CUL-3511).
@@ -720,7 +770,7 @@ async function finalizeAnswer(
     // The model's words are dropped whole: headline, detail, chips and any provenance or component
     // built from what it featured. Only code-drawn text stands beside a visit (pass 2, B1).
     const visit = buildVisitBlock(visitResults, Array.isArray(input.visit_line_ids) ? input.visit_line_ids : [], petName)
-    return {
+    return { refused: false, call: null, body: {
       outcome,
       substantive: isSubstantiveOutcome(outcome),
       headline: visitHeadline(visitResults, (visit?.quotes.length ?? 0) > 0, petName),
@@ -735,9 +785,9 @@ async function finalizeAnswer(
       conversationCredited: false,
       generalMode: false,
       visit,
-    }
+    } }
   }
-  return {
+  return { refused: false, call: louderCall(heard, read?.call ?? 'none'), body: {
     outcome,
     substantive: isSubstantiveOutcome(outcome),
     headline: headlineOut || detailOut,
@@ -749,7 +799,7 @@ async function finalizeAnswer(
     followups,
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
     generalMode: general,
-  }
+  } }
 }
 
 /** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032).
@@ -757,7 +807,9 @@ async function finalizeAnswer(
  *  CUL-3527: the model was handed the warnings as they stood at `ctx.nowMs`, and a cat's 24 hours can
  *  run out while it writes. So the same cards are judged again by the clock now, and if any says something else,
  *  the model's words go: they were written under the softer line. The app's own reply takes their place,
- *  with every photo warning the question had in hand. It is not substantive, so it costs no credit. */
+ *  with every photo warning the question had in hand. It is not substantive, so it costs no credit.
+ *
+ *  CUL-3595: words that are not shown may have said any saved warning, so what stands in for them says them all. */
 export function withSafetyLead(loop: LoopResult, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName' | 'nowMs'>): AskAnswerBody {
   const now = Date.now()
   const lead = (atMs: number) => leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, atMs)
@@ -765,7 +817,10 @@ export function withSafetyLead(loop: LoopResult, ctx: Pick<AskDataContext, 'engi
   const told = (atMs: number) => JSON.stringify([lead(atMs), findingsAt(ctx.engineFindingsRaw, ctx.petName, atMs)])
   const moved = loop.ownWords !== null && told(now) !== told(ctx.nowMs)
   if (moved) console.warn('ask: a saved warning changed while the reply was written, so the reply is not shown')
-  return { ...(moved && loop.ownWords ? loop.ownWords : loop.body), safetyLead: lead(now) }
+  return {
+    ...(moved && loop.ownWords ? loop.ownWords : loop.body),
+    safetyLead: moved || loop.refused ? everySavedWarning(ctx.engineFindingsRaw, ctx.petName, now).text : lead(now),
+  }
 }
 
 function isVisitResult(r: unknown): r is VisitRecallResult {
