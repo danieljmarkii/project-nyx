@@ -201,7 +201,8 @@ export function useSignal(): SignalState {
   // construction, and every future consumer inherits that for free.
   const resetPetRef = useRef<string | null>(null);
   // Whether a drawn finding is on screen for that pet. Not `answered`, which a held row sets too, and
-  // not an empty answer: it leaves the vet door up, and an old calm row may not take that down (CUL-3490).
+  // not an empty answer or a lone request to weigh again: each leaves the vet door up, and an old calm
+  // row may not take that down (CUL-3490).
   const drawnRef = useRef(false);
   // The build the server last said it no longer has for that pet, kept past a failed read and a refocus.
   const goneRef = useRef<SignalCacheRow | null>(null);
@@ -235,7 +236,7 @@ export function useSignal(): SignalState {
       const draw = (row: SignalCacheRow | null) => {
         // A switch resets in render, a beat before this effect is torn down: never the old pet's row.
         if (cancelled || resetPetRef.current !== petId) return;
-        drawnRef.current = (row?.findings.length ?? 0) > 0;
+        drawnRef.current = row?.findings.some((f) => f?.finding?.type !== 'weight_recheck') ?? false;
         setFindings(row?.findings ?? []);
         setCoverage(row?.coverage ?? []);
         setSignalText(row?.signalText ?? null);

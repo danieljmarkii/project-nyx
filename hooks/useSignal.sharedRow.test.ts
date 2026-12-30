@@ -407,13 +407,14 @@ describe('useSignal follows the row every screen shares', () => {
     });
 
     it.each([
-      ['no row', null],
-      ['a row with nothing in it', built(5, [])],
-    ])('nor after Home was answered with %s, and another screen read the calm row since', async (_what, first) => {
+      ['no row', null, []],
+      ['a row with nothing in it', built(5, []), []],
+      ['only a request to weigh again', built(5, [recheck]), [recheck]],
+    ])('nor after Home was answered with %s, and another screen read the calm row since', async (_what, first, shown) => {
       server[PET_A.id] = says(first);
       rebuild(failed);
       const { result, focus } = await mount(useSignal);
-      expect(result.current).toMatchObject({ findings: [], answered: true });
+      expect(result.current).toMatchObject({ findings: shown, answered: true });
       await focus(false);
       await anotherScreenReads(PET_A.id, built(1, [stoodDown]), none);
       await focus(true);
