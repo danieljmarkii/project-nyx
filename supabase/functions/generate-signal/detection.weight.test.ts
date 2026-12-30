@@ -282,3 +282,17 @@ Deno.test('index.ts never sends the request to the model', async () => {
   const list = src.slice(src.indexOf("finding.type === 'reflection' ||"))
   assert.ok(list.slice(0, list.indexOf('return fallback')).includes("finding.type === 'weight_recheck'"))
 })
+
+// ── CUL-3478: a loss the app raised outlives the 12-month window ───────────────
+Deno.test('a raised loss whose high is past a year old is still raised, dated with its year and the days it read', () => {
+  const readings = [home(4.4, '2025-06-01'), home(4.4, '2025-06-15'), home(4.1, '2025-10-01'), home(4.1, '2025-10-15'), home(3.85, '2026-09-20')]
+  const [f] = detectWeightLoss(input({ weight: { readings, dateOfBirth: '2020-01-01' } }))
+  assert.equal(f.highBeforeDay, '2025-06-01')
+  assert.equal(f.windowDays, 490)
+  assert.match(templateWeightLoss(f, 'Nyx'), /8\.5 lb on September 20, 2026 .*down from 9\.7 lb on June 1, 2025 on a home scale/)
+  assert.deepEqual(detectWeightRecheck(input({ weight: { readings, dateOfBirth: '2020-01-01' } })), [])
+  // Confirmed, it is the firm row: 12.5%, not the 6% the window alone would leave.
+  const [firm] = detectWeightLoss(input({ weight: { readings: [...readings, home(3.85, '2026-09-27')], dateOfBirth: '2020-01-01' } }))
+  assert.equal(firm.tier, 'firm')
+  assert.equal(firm.high.kg, 4.4)
+})

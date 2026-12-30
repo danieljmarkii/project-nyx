@@ -37,7 +37,6 @@ import {
 import { CORRELATION_SYMPTOM_TYPES, type WeightLaneInput } from './detection.ts'
 import { EMPTY_CARE_RECORD } from './careState.ts'
 import { SIGNAL_ENGINE_KEYS, isEngineKeyOn, type EngineFlags } from '../_shared/engineFlags.ts'
-import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 import {
   buildFixtureStory,
   NOTICED_SEED_PET_KEY,
@@ -123,14 +122,13 @@ function rowsFor(pet: FixturePet, nowMs: number, zone: { tz: string; utcOffsetHo
 }
 
 /**
- * The weight lane's input exactly as index.ts's readWeightFacts builds it: the window's
+ * The weight lane's input exactly as index.ts's readWeightFacts builds it: the pet's
  * weigh-ins through the production mapper, with the defaults migration 081 gives a seeded
  * row (`home_scale` / `legacy`), and no birthday (the seed writes none). Null while
  * `engines_v3_en8` is off, as the shell passes it.
  */
 function weightFactsFor(pet: FixturePet, nowMs: number, flags: EngineFlags): WeightLaneInput | null {
   if (!isEngineKeyOn(flags, 'engines_v3_en8')) return null
-  const since = nowMs - (WEIGHT_RULES.windowDays + 1) * 86_400_000
   const rows: WeightCheckRow[] = pet.events
     .filter((e) => e.weight)
     .map((e) => ({
@@ -141,7 +139,6 @@ function weightFactsFor(pet: FixturePet, nowMs: number, flags: EngineFlags): Wei
       created_at: materializeInstantIso(e.time, nowMs),
       events: { occurred_at: materializeInstantIso(e.time, nowMs) },
     }))
-    .filter((r) => Date.parse((r.events as { occurred_at: string }).occurred_at) >= since)
   return { readings: mapWeightCheckRows(rows), dateOfBirth: null }
 }
 

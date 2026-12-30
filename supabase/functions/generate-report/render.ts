@@ -7005,12 +7005,12 @@ export function weightBlock(snap: ReportSnapshot): string {
   // THE CHANGE IS THE STORY'S, NOT THE SERIES' (CUL-2286, VR2-6). The block used to state
   // first → last in the window, the anchor the weight lane retired (§5.2): a kitten that grew
   // then fell read as a gain. It now prints `weightStory()`'s latest reading against the highest
-  // before it in the lane's 12 months, both named (WG-5); the sparkline still draws the window.
+  // before it in the days the lane read, both named (WG-5); the sparkline still draws the window.
   const c = w.change
   const changeLine =
     c && c.highBefore
       ? `<br/><span class="l">The latest reading against the highest before it in the last ${num(
-        WEIGHT_RULES.windowDays,
+        c.windowDays ?? WEIGHT_RULES.windowDays,
       )} days: ${weightChangeSentence(c, snap)}.</span>`
       : ''
   const dateSpan =

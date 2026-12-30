@@ -169,7 +169,7 @@ import {
 // B-494's flag carries the refusal fact verbatim rather than flattening it, so the
 // band and the trial block on the same page cannot state different numbers.
 import { carriesTrialDiet, COVERAGE_FLOOR, REFUSAL_MIN_RATED, REFUSAL_MIN_SPAN_MS, VEHICLE_HOW_GIVEN, type TrialDietRefusal, type TrialSpecies } from '../../../lib/dietTrial.ts'
-import { collapseWeighIns, countedWeighIns, WEIGHT_RULES, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
+import { collapseWeighIns, weighInsRead, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
 import { isEngineKeyOn, type EngineFlags } from '../_shared/engineFlags.ts'
 // Visit summary PR-15: the S4 split's predicate, shared with generate-signal (pure).
 import { doseCreditOf, mayConfound } from '../_shared/visitOriginCourses.ts'
@@ -2347,6 +2347,9 @@ export interface WeightChangeView {
    * replaces hid a 7% loss on a 2 kg cat (BRK-12). Null without `highBefore`.
    */
   pct: number | null
+  /** The days back the story read, so the line says how far (CUL-3478: past 365 while a raised loss
+   *  is open). Absent on a snapshot frozen before the field. */
+  windowDays?: number
   /** The story's `within_noise` state: the ONLY state that carries the lane's noise caveat (WG-6). */
   withinNoise: boolean
 }
@@ -5285,10 +5288,16 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // WG-1), at the window's end, over the lane's whole read when the shell passed it (its window
   // is 12 months, wider than the lookback) and through the SAME retry collapse: a double-tap
   // pair that differs by a correction must never confirm itself as a level.
-  const storyReadings = input.weightHistory
+  // With the lane on it gets the flag's own list instead, replaced entries and all (the story
+  // collapses them itself): a list already collapsed can lose the raise the flag stands on
+  // (CUL-3478, adversarial pass 1).
+  const weightLaneOn = isEngineKeyOn(input.engineFlags, 'engines_v3_en8')
+  const storyReadings = input.weightHistory && weightLaneOn
+    ? input.weightHistory.filter((r) => !isEstimate(r) && !droppedEventIds.has(r.eventId))
+    : input.weightHistory
     ? dedupeWeighIns(input.weightHistory.filter((r) => !isEstimate(r)), droppedEventIds)
     : allReadings
-  const weightChange = weightChangeOf(storyReadings, scope.detectionNowIso, input.pet.dateOfBirth, tz)
+  const weightChange = weightChangeOf(storyReadings, scope.detectionNowIso, input.pet.dateOfBirth, tz, weightLaneOn)
   const weight = buildWeightSection(latestOverall, windowReadings, weightChange, tz)
   weight.notCounted = dedupeWeighIns(input.weightChecks.filter(isEstimate), droppedEventIds)
     .filter((r) => inWindow(r.occurredAt))
@@ -6392,7 +6401,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // the check never ran, and nothing is said for it.
   if (detInput.weight) {
     const nowMs = parseMs(detInput.now)
-    const seen = nowMs === null ? 0 : countedWeighIns({ readings: detInput.weight.readings, nowMs })
+    const read = nowMs === null ? null : weighInsRead({ ...detInput.weight, nowMs })
+    const seen = read?.count ?? 0
     // Two: the story compares the latest weigh-in with the highest before it, so one reading is
     // weightStory's `one_reading` state, which never fires. A definition, not a tuning floor.
     const needed = 2
@@ -6401,7 +6411,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       state: hasFlag('weight_loss', 'weight_unchecked') ? 'flagged' : seen < needed ? 'too_few' : 'not_flagged',
       seen,
       needed,
-      windowDays: WEIGHT_RULES.windowDays,
+      windowDays: read?.windowDays ?? null,
       endIso: detInput.now,
     })
   }
@@ -7731,6 +7741,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
           scope.detectionNowIso,
           input.pet.dateOfBirth,
           tz,
+          weightLaneOn,
           trialBlock.evidenceStartDate,
           trialBlock.evidenceEndDate,
         )
@@ -7743,6 +7754,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
             scope.detectionNowIso,
             input.pet.dateOfBirth,
             tz,
+            weightLaneOn,
             undefined,
             trialBlock.evidenceEndDate,
           )
@@ -7940,6 +7952,8 @@ export function weightChangeOf(
   nowIso: string,
   dateOfBirth: string | null,
   tz: string | null,
+  /** The weight lane is on for the account. Off, the app raised nothing, so no loss outlives the window. */
+  laneOn: boolean,
   fromDay?: string,
   toDay?: string,
 ): WeightChangeView | null {
@@ -7961,7 +7975,7 @@ export function weightChangeOf(
       ...(r.createdAt !== undefined ? { createdAt: r.createdAt } : {}),
     })
   }
-  const story = weightStory({ readings, nowMs, dateOfBirth })
+  const story = weightStory({ readings, nowMs, dateOfBirth, keepRaised: laneOn })
   if (!story.latest) return null
   const end = (p: WeightPoint): WeightChangeEnd => ({
     kg: p.kg,
@@ -7978,6 +7992,7 @@ export function weightChangeOf(
     deltaKg: highBefore ? Math.round((latest.kg - highBefore.kg) * 100) / 100 : null,
     deltaLbs: highBefore ? Math.round((latest.lbs - highBefore.lbs) * 10) / 10 : null,
     pct: highBefore ? Math.round((Math.abs(latest.kg - highBefore.kg) / highBefore.kg) * 100) : null,
+    windowDays: story.windowDays,
     withinNoise: story.state === 'within_noise',
   }
 }

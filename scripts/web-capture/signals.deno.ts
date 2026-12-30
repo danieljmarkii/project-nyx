@@ -23,7 +23,6 @@ import { CORRELATION_SYMPTOM_TYPES } from '../../supabase/functions/generate-sig
 import { EMPTY_CARE_RECORD } from '../../supabase/functions/generate-signal/careState.ts'
 import { isEngineKeyOn, resolveEngineFlags, type EngineFlags } from '../../supabase/functions/_shared/engineFlags.ts'
 import { signalStampValues } from '../../supabase/functions/_shared/engineStamps.ts'
-import { WEIGHT_RULES } from '../../lib/weightStory.ts'
 import { buildFixtureTables, captureFlagRows, CAPTURE_DEFAULT_NOW, FIXTURE_USER_ID } from './fixtureRest.ts'
 import { buildFixtureStory } from '../fixture/fixtureStory.ts'
 
@@ -109,16 +108,15 @@ function rowsFor(pet: Row): SignalRows {
   }
 }
 
-// The weight lane's input as index.ts's readWeightFacts builds it: the window's weigh-ins
+// The weight lane's input as index.ts's readWeightFacts builds it: the pet's weigh-ins
 // with migration 081's defaults for a seeded row, no birthday. Null while en8 is off.
 function weightFactsFor(pet: Row) {
   if (!isEngineKeyOn(engineFlags, 'engines_v3_en8')) return null
-  const since = nowMs - (WEIGHT_RULES.windowDays + 1) * 86_400_000
   const rows: WeightCheckRow[] = tables.weight_checks
     .filter((w) => w.pet_id === pet.id && live(w))
     .flatMap((w) => {
       const e = eventsById.get(w.event_id as string)
-      if (!e || !live(e) || Date.parse(e.occurred_at as string) < since) return []
+      if (!e || !live(e)) return []
       return [{ id: w.id as string, weight_kg: w.weight_kg as number, source: 'home_scale', source_basis: 'legacy', created_at: w.created_at as string, events: { occurred_at: e.occurred_at as string } }]
     })
   return { readings: mapWeightCheckRows(rows), dateOfBirth: null }
