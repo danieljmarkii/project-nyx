@@ -1284,7 +1284,7 @@ describe('the core first, then one wave (CUL-3386)', () => {
     expect(open).toContain('\nThe core: 1 of 6 rows merged\nWaiting for the core, then the wave (up to 4):\n CUL-9301 — Finding 9301: it waits for the core\n');
     expect(open).not.toContain('step 7b, one session each');
     const done = plan(all(core), WITH_GO).text;
-    expect(done).toContain('\nThe core is done: all 6 rows merged, the last 2026-12-24T17:00:00.000Z. Say so to the PM first');
+    expect(done).toContain('\nThe core is done: all 6 rows merged, the last 2026-12-24T17:00:00.000Z. Offer the PM the phone build this hour');
     expect(done).toContain('**/dispatch core** · Fixture go');
     const wave = plan(all(core, { updates: [tried] }), WITH_GO).text;
     expect(wave).toContain('\nStart now, no word needed (step 7b, one session each):\n CUL-9301 — Finding 9301\n CUL-9302 — Finding 9302\n');
