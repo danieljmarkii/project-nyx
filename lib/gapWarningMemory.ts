@@ -111,8 +111,10 @@ export function noteGapEntries(notes: readonly GapEntryNote[]): void {
     const ms = occurredAt === null ? null : Date.parse(occurredAt);
     if (ms !== null && !Number.isFinite(ms)) continue;
     const last = written.get(id);
-    if (last !== undefined && last.order > at) continue;
-    const w = { order: at, ms, as: as ?? last?.as };
+    const newer = last !== undefined && last.order > at;
+    // A newer write keeps its time and its place. It may not have said whose entry it is.
+    if (newer && (last.as !== undefined || as === undefined)) continue;
+    const w = newer ? { ...last, as } : { order: at, ms, as: as ?? last?.as };
     written.set(id, w);
     now.set(id, w);
   }

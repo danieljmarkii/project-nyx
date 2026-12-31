@@ -100,6 +100,12 @@ it('a write noted late does not undo one made after it', () => {
   noteGapEntry('b', at(260));
   noteGapEntries([{ id: 'b', occurredAt: at(200), order: synced }, { id: 'a', occurredAt: at(110), order: synced }]);
   expect(keptGapAnswer('p')?.rows.vomits).toEqual([v('a', 110), v('b', 260)]);
+  // It still says whose entry it is: an entry no read has seen joins at the newer time.
+  const added = nextGapOrder();
+  noteGapEntry('new', at(310));
+  noteGapEntry('gone', null);
+  noteGapEntries(['new', 'gone'].map((id) => ({ id, occurredAt: at(300), order: added, as: { petId: 'p', type: 'vomit' } })));
+  expect(keptGapAnswer('p')?.rows.vomits.map((e) => [e.id, e.ms])).toEqual([['a', 110], ['b', 260], ['new', 310]]);
 });
 
 it('many at once redraw once', () => {

@@ -41,8 +41,9 @@ export interface GapWarningRead {
 // ONE ANSWER ON HOME AND RECORD (CUL-3653). Each mounts this hook and both stay mounted, so the
 // entries every read saw are kept for the pet (`lib/gapWarningMemory.ts`), and with Record on a screen
 // draws what they raise now, clean read or not (CUL-3665). Its own sentence keeps today's rule: a
-// re-read that fails never drops it. With Record off there is no other screen, and nothing kept is drawn. The flag is no
-// reason to read again: it turns on as the app opens, and a new read would cancel the first one.
+// re-read that fails never drops it. With Record off there is no other screen, and nothing kept is
+// drawn. The flag is no reason to read again: it turns on as the app opens, and a new read would
+// cancel the first one.
 //
 // Rules of Hooks: called unconditionally; the gate is the argument, never a conditional call.
 export function useGapWarning(enabled: boolean): GapWarningRead {
