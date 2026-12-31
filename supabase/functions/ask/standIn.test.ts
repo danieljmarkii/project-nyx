@@ -113,7 +113,7 @@ Deno.test('what stands in for a refused reply never asks for less than the reply
       for (const p of photos) assert.ok(`${body.headline} ${body.readLine}`.includes(`${p}.`), id)
       // The call: at least the reply's own and the second reader's, and at least one where it alone refused.
       const call = levelOf(body.headline)
-      const owed = Math.max(beside[1], ASKS[read ?? 'none'], readerOnly ? 1 : 0)
+      const owed = Math.max(beside[1], ASKS[read ?? 'none'], readerOnly || read === null ? 1 : 0)
       assert.ok(call >= owed, `asks for less than the reply did: ${id} ${body.headline}`)
       // It is never softer than a warning beside it.
       const beside_ = Math.max(...said.map(levelOf), ...photos.map((p) => levelOf(p)), 0)

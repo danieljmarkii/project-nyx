@@ -313,7 +313,9 @@ Deno.test('a clarifying question it refuses is not asked, and the call in it is 
   // Refused by the lists: its own call is said, whether or not there is a reading (CUL-3595).
   assert.equal((await clarify('Is it pancreatitis? Call your vet now.', verdict('now', /pancreatitis/))).headline, NOW)
   for (const reader of [FAILS, verdict('none', null)]) assert.equal((await clarify('Is it pancreatitis? Call your vet now.', reader)).headline, NOW)
-  assert.equal((await clarify('Is it pancreatitis?', FAILS)).headline, own.headline)
+  assert.equal((await clarify('Is it pancreatitis?', verdict('none', /pancreatitis/))).headline, own.headline)
+  // Nobody read it, so it carries a call today (ask 4144, ruled A).
+  assert.equal((await clarify('Is it pancreatitis?', FAILS)).headline, TODAY)
   assert.equal((await clarify('Which day did you mean?', verdict('today', null))).headline, own.headline)
   // The app's own question was written by nobody but us: there is nothing to read.
   assert.deepEqual((await ask('decline', { reason: 'ambiguous' }, FAILS)).judged, [])
