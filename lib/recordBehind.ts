@@ -27,7 +27,7 @@ import { filterNoun, type HistoryTypeKey, type PopulationRow } from './historyDa
 import { DEFAULT_MEAL_TIMING_CONFIG, collapseEpisodes } from './mealTiming';
 import { liveWarnings } from './recordWarning';
 import type { CachedFinding, IncidentRedFlagFinding, IntakeDeclineFinding, SignalCacheRow, WeightLossFinding } from './signal';
-import { localDayIndexOf, toLocalDayKey } from './utils';
+import { localDayIndex, localDayIndexOf, toLocalDayKey } from './utils';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -63,8 +63,6 @@ export interface ShortWarning {
   photos?: true;
   /** This phone could not tell whether anything is missing. */
   unsure?: true;
-  /** Matched as a whole card, so an entry too many here breaks it as one too few does. */
-  whole?: true;
   types: readonly string[];
   /** Where its window starts, and when it was built (null when the row does not say). */
   fromMs: number;
@@ -79,7 +77,6 @@ interface Need {
   one?: true;
   photos?: true;
   unsure?: true;
-  whole?: true;
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -162,43 +159,32 @@ function photoNeeds(f: IncidentRedFlagFinding, rows: readonly Row[], timesOf: (t
 }
 
 const MEALS: readonly string[] = ['meal'];
-/** Every whole hour (POSIX signs) and the zones between them. */
-const OTHER_CLOCKS: readonly string[] = [
-  'UTC',
-  ...Array.from({ length: 27 }, (_, i) => i - 14).filter((h) => h !== 0).map((h) => `Etc/GMT${h > 0 ? '+' : ''}${h}`),
-  'Asia/Kolkata', 'Asia/Kathmandu', 'Asia/Tehran', 'Asia/Yangon', 'Australia/Adelaide', 'Australia/Darwin', 'America/St_Johns', 'Pacific/Chatham',
-];
-/** One day's ratings for every average that up to four meals can have: the detector reads a low day by
- *  its average alone. */
-const DAYS_OF_MEALS: readonly (readonly string[])[] = (() => {
-  const byAverage = new Map<string, string[]>();
-  const add = (day: string[]): void => {
-    if (day.length > 0) {
-      const average = (day.reduce((n, rating) => n + INTAKE_SCORE[rating], 0) / day.length).toFixed(6);
-      if (!byAverage.has(average)) byAverage.set(average, day);
-    }
-    if (day.length < 4) for (const rating of Object.keys(INTAKE_SCORE)) if (day.length === 0 || INTAKE_SCORE[rating] >= INTAKE_SCORE[day[day.length - 1]]) add([...day, rating]);
-  };
-  add([]);
-  return [...byAverage.values()];
-})();
 const POOR: ReadonlySet<string> = new Set(['refused', 'picked', 'some']);
+/** By score, 0 to 4. */
+const RATINGS: readonly string[] = Object.keys(INTAKE_SCORE).sort((a, b) => INTAKE_SCORE[a] - INTAKE_SCORE[b]);
+
+/** The most meals one day is taken to have had. */
+const MOST_MEALS = 24;
+
+/** The ratings the engine's eating checks read: a meal's, and never one made of a bowl left out. */
+const watched = (r: { ms: number; foodType: string | null; foodItemId: string | null; intakeRating: string | null }, freeFedSpans: readonly FreeFedIntakeSpan[]): boolean =>
+  r.foodType === 'meal' && r.intakeRating !== null && !isFreeFedIntakeMeal(r.foodItemId, r.ms, freeFedSpans);
 
 /**
  * Whether this phone's meals give the very card the server gave, by the phone's own copy of the
  * engine's detector (`lib/intakeDeclineParity.test.ts` holds the two together): the same normal, the
- * same low days, the same refused food, over as many meals. A count of poor meals cannot say it: one refused yesterday would
- * stand in for today's, and "Nothing logged yet today" would sit under "refused every meal today".
+ * same low days, the same refused food, over as many meals. A count of poor meals cannot say it: one
+ * refused yesterday would stand in for today's, and "Nothing logged yet today" would sit under
+ * "refused every meal today".
  *
- * By this phone's days, which the server's nearly always are. Another clock can give the same card
- * too (an owner who travelled, two people on one account), but one can also cut the days so that
- * yesterday's refusal is a day by itself, so a card only another clock gives is not known either way.
+ * WHY IT DIFFERS IS NEVER KNOWN. A meal may be missing, or one here not sent yet, a food renamed
+ * since, or the days cut by another clock. So the page says it may not have them all, and no more.
  *
- * Nor is one a meal today would leave as it is. With no meal here on the build's day the low days are
- * read a day back, and over a day nobody rated they can give the card today's meals gave. So the
- * question is put again with the meals today could have had (`DAYS_OF_MEALS`).
+ * Nor is a card known that a meal today would leave as it is. With none here on the build's day the
+ * low days are read a day back, and over a day nobody rated they can give the card today's meals
+ * gave. So the average today would have to have is worked out, and the question put again with it.
  */
-function sameCard(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: readonly FreeFedIntakeSpan[], toMs: number): Pick<Need, 'held' | 'unsure' | 'whole'> {
+function sameCard(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: readonly FreeFedIntakeSpan[], toMs: number): boolean {
   const { baselineScore, recentScore } = f as { baselineScore?: unknown; recentScore?: unknown };
   const same = (saved: unknown, here: number): boolean => num(saved) === null || Math.abs((num(saved) as number) - here) < 1e-9;
   const meals = rows
@@ -209,27 +195,40 @@ function sameCard(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: r
       return { ms, foodItemId: r.foodItemId, foodLabel: r.foodLabel ?? null, foodType: r.foodType, primaryProtein: null, intakeRating: r.intakeRating };
     });
   const words = (label: unknown): string => (typeof label === 'string' ? label.trim().replace(/\s+/g, ' ') : '');
-  const gives = (timeZone?: string, more: typeof meals = []): boolean => {
-    const here = detectIntakeDeclineRelative({ species: f.species, nowMs: toMs, meals: [...meals, ...more], freeFedSpans, timeZone });
+  const gives = (more: typeof meals = []): boolean => {
+    const here = detectIntakeDeclineRelative({ species: f.species, nowMs: toMs, meals: [...meals, ...more], freeFedSpans });
     return here.status === 'watch' && here.flags.some((h) => h.trigger === f.trigger && words(h.refusedFoodLabel) === words(f.refusedFoodLabel) && h.ratedMealsConsidered === f.ratedMealsConsidered && same(baselineScore, h.baselineScore) && same(recentScore, h.recentScore));
   };
-  if (gives()) {
-    const day = toLocalDayKey(new Date(toMs));
-    const ratedToday = meals.some((m) => m.foodType === 'meal' && m.intakeRating !== null && toLocalDayKey(new Date(m.ms)) === day && !isFreeFedIntakeMeal(m.foodItemId, m.ms, freeFedSpans));
-    // A refused food's card counts its meals, today's too, so one missing already breaks the match.
-    const eitherWay = !ratedToday && f.trigger === 'consecutive_low'
-      && DAYS_OF_MEALS.some((ratings) => gives(undefined, ratings.map((intakeRating) => ({ ms: toMs, foodItemId: null, foodLabel: null, foodType: 'meal', primaryProtein: null, intakeRating }))));
-    return eitherWay ? { held: false, unsure: true } : { held: true };
+  if (!gives()) return false;
+  // A refused food's card counts its meals, today's too, so one missing already breaks the match.
+  if (f.trigger !== 'consecutive_low') return true;
+  const today = localDayIndex(toMs);
+  const scoresOn = (day: number): number[] => meals.filter((m) => watched(m, freeFedSpans) && localDayIndex(m.ms) === day).map((m) => INTAKE_SCORE[m.intakeRating as string] ?? 0);
+  if (scoresOn(today).length > 0) return true;
+  const recent = num(recentScore);
+  if (recent === null) return false;
+  // The low days average `recent` between them: what the ones before today leave for today.
+  let needed = recent;
+  for (let back = 1; back < Math.max(1, num(f.daysBelowBaseline) ?? 1); back++) {
+    const scores = scoresOn(today - back);
+    if (scores.length === 0) return true;
+    needed += recent - scores.reduce((n, x) => n + x, 0) / scores.length;
   }
-  return OTHER_CLOCKS.some((clock) => gives(clock)) ? { held: false, unsure: true } : { held: false, whole: true };
+  for (let n = 1; n <= MOST_MEALS; n++) {
+    const sum = Math.round(needed * n);
+    if (sum < 0 || sum > 4 * n || Math.abs(needed * n - sum) > 1e-6) continue;
+    const ratings = Array.from({ length: n }, (_, i) => RATINGS[Math.floor(sum / n) + (i < sum % n ? 1 : 0)]);
+    return !gives(ratings.map((intakeRating) => ({ ms: toMs, foodItemId: null, foodLabel: null, foodType: 'meal', primaryProtein: null, intakeRating })));
+  }
+  return true;
 }
 
 function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: readonly FreeFedIntakeSpan[], toMs: number, episodes: (sign: string, days: number, count: unknown) => Need): Need[] {
   const ratedAll = rows
     .filter((r) => r.eventType === 'meal' && r.intakeRating !== null)
-    .map((r) => ({ ms: Date.parse(r.occurredAt), rating: r.intakeRating as string, treat: r.foodType === 'treat' || r.foodType === 'other' }))
+    .map((r) => ({ ...r, ms: Date.parse(r.occurredAt), rating: r.intakeRating as string }))
     .filter((r) => Number.isFinite(r.ms));
-  const rated = ratedAll.filter((r) => !r.treat);
+  const rated = ratedAll.filter((r) => watched(r, freeFedSpans));
   const need = (fromMs: number, endMs: number, count: number, which: (rating: string) => boolean = () => true): Need => ({
     types: MEALS,
     fromMs,
@@ -242,7 +241,9 @@ function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans
     const { firstIso, endIso, meals } = f.sustainedRefusal;
     out.push(need(instant(firstIso) ?? window, instant(endIso) ?? toMs, num(meals) ?? 1, (r) => POOR.has(r)));
   } else if (f.trigger === 'consecutive_low' || f.trigger === 'refused_normal_food') {
-    out.push({ types: MEALS, fromMs: window, ...sameCard(f, rows, freeFedSpans, toMs) });
+    // With no rated meal here at all, what the card counts is plainly missing.
+    const none = !rated.some((r) => r.ms >= window && r.ms <= toMs);
+    out.push({ types: MEALS, fromMs: window, held: !none && sameCard(f, rows, freeFedSpans, toMs), ...(none ? {} : { unsure: true as const }) });
   } else if (f.trigger !== 'refused_then_vomited') {
     out.push(need(window, toMs, 1));
   }
@@ -293,7 +294,6 @@ export function shortWarningsOf(row: SignalCacheRow | null | undefined, held: He
     return [{
       ...(photos ? { photos } : {}),
       ...(unsure ? { unsure } : {}),
-      ...(lacking.some((n) => n.whole) ? { whole: true as const } : {}),
       noun: photos ? 'photos' : types.length === 1 ? nounOf(types[0]) : 'entries',
       one: lacking.some((n) => n.one),
       types,
@@ -303,15 +303,14 @@ export function shortWarningsOf(row: SignalCacheRow | null | undefined, held: He
   });
 }
 
-/** Whether an entry this warning may have counted was removed, or changed since it was built; and for
- *  a card matched whole, whether one is here that the server may not have had. */
+/** Whether an entry this warning may have counted was removed, or changed since it was built. */
 async function touchedHere(petId: string, w: ShortWarning): Promise<boolean> {
   const types = w.types.map(() => '?').join(', ');
   const built = new Date(w.builtMs ?? Date.now()).toISOString();
   const hit = await getDb().getFirstAsync<{ found: number }>(
     `SELECT 1 AS found FROM events e LEFT JOIN meals m ON m.event_id = e.id
       WHERE e.pet_id = ? AND e.event_type IN (${types})
-        AND (${w.whole ? '(e.deleted_at IS NULL AND (e.synced = 0 OR m.synced = 0)) OR ' : ''}(e.deleted_at IS NOT NULL AND julianday(e.occurred_at) >= julianday(?))
+        AND ((e.deleted_at IS NOT NULL AND julianday(e.occurred_at) >= julianday(?))
           OR (e.deleted_at IS NULL AND julianday(e.created_at) < julianday(?)
               AND MAX(julianday(e.updated_at), COALESCE(julianday(m.updated_at), 0)) > MAX(julianday(?) - ${EDIT_SLACK_DAYS}, julianday(e.created_at) + 1.0 / 1440)))
       LIMIT 1`,
@@ -332,8 +331,8 @@ export function readArriving(petId: string, short: readonly ShortWarning[]): Pro
   );
 }
 
-export function behindLine({ noun, one, unsure, whole }: Pick<ShortWarning, 'noun' | 'one' | 'unsure' | 'whole'>, arriving: boolean): string {
-  if (unsure || (whole && !arriving)) return `This phone may not have all the ${noun} the warning above counts.`;
+export function behindLine({ noun, one, unsure }: Pick<ShortWarning, 'noun' | 'one' | 'unsure'>, arriving: boolean): string {
+  if (unsure) return `This phone may not have all the ${noun} the warning above counts.`;
   if (one) {
     return arriving
       ? "The warning above is about an entry that hasn't reached this phone yet."

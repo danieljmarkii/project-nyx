@@ -160,12 +160,13 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
  * the warning over it, so what is missing is missing from this phone (CUL-3609). Every line of
  * Record's that can say an absence goes through here; History's own words are left as they are.
  */
-export function hereWords(view: Pick<RecordView, 'behind'>, text: string): string {
+export function hereWords(view: Pick<RecordView, 'behind' | 'found'>, text: string): string {
   if (view.behind === undefined) return text;
-  return text
+  // A medicine's name can hold a comma or a full stop, which end an absence below.
+  const course = view.found?.courseName;
+  const said = course ? text.split(`o ${course} dose logged`).join(`o ${course} dose on this phone`) : text;
+  return said
     .replace(/\b(no(?:thing(?: else)?|ne(?! of\b))?\b(?:[^,.·]|\.(?=\d))*?) logged\b/gi, '$1 on this phone')
-    // A medicine's name can hold a comma or a full stop, and its absence is a line of its own.
-    .replace(/\bno (?!.*\bon this phone\b)(.+?) dose logged\b/, 'no $1 dose on this phone')
     .replace(/\bnot weighed\b/g, 'no weigh-in on this phone');
 }
 

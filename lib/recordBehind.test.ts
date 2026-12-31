@@ -34,7 +34,7 @@ import type { PopulationRow } from './historyDays';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { timingNoneTimeableLine } from './patternsTiming';
 import { EATING_DAYS, GAP_DAYS, RELOG_MS, behindLine, readArriving, shortWarningsOf, type ShortWarning } from './recordBehind';
-import { hereWords } from './recordViews';
+import { hereWords, type FoundEntries } from './recordViews';
 import type { CachedFinding, SignalCacheRow } from './signal';
 
 const DAY = 86_400_000;
@@ -174,6 +174,23 @@ describe('today’s meals all on another phone, over a day nobody rated', () => 
     expect(f).toMatchObject({ recentScore: 1.5 });
     expect(short([f], here)[0]).toMatchObject({ unsure: true });
   });
+  it('five of them, however many it takes to average the same', () => {
+    const day = (id: string, d: number) => ['refused', 'refused', 'refused', 'picked', 'most'].map((rating, i) => eat(`${id}${i}`, ago(d, 0.5 + i / 2), rating));
+    const here = [...before, ...day('y', 1)];
+    const f = cardOf([...here, ...day('t', 0)]);
+    expect(f).toMatchObject({ recentScore: 0.8 });
+    expect(short([f], here)[0]).toMatchObject({ unsure: true });
+  });
+  it('a rating of a bowl left out, or of a food with no type, is no poor meal of a refusal that goes on', () => {
+    const spans: FreeFedIntakeSpan[] = [{ foodItemId: 'bowl', fromMs: NOW - 90 * DAY, untilMs: NOW + DAY }];
+    const floor = { type: 'intake_decline', priorityClass: 'safety', trigger: 'sustained_refusal', species: 'cat', daysBelowBaseline: 2, refusedFoodLabel: null, ratedMealsConsidered: 4, sustainedRefusal: { meals: 4, refused: 4, picked: 0, days: 2, windowHours: 48, firstIso: ago(1, 5).toISOString(), endIso: new Date(NOW).toISOString() } };
+    const two = [eat('y1', ago(1, 5), 'refused'), eat('y2', ago(1, 2), 'refused')];
+    const bowls = [eat('b1', ago(0, 4), 'some', 'bowl'), eat('b2', ago(0, 3), 'some', 'bowl')];
+    const held = (population: PopulationRow[]) => shortWarningsOf(signal([floor]), { population, freeFedSpans: spans }, NOW).length === 0;
+    expect(held([...two, ...bowls])).toBe(false);
+    expect(held([...two, ...bowls.map((x) => ({ ...x, foodItemId: 'f9', foodType: null }))])).toBe(false);
+    expect(held([...two, eat('t1', ago(0, 4), 'refused'), eat('t2', ago(0, 3), 'refused')])).toBe(true);
+  });
   it('with a bowl left out rated today, which is no watched meal', () => {
     const spans: FreeFedIntakeSpan[] = [{ foodItemId: 'bowl', fromMs: NOW - 90 * DAY, untilMs: NOW + DAY }];
     const here = [...before, eat('y1', ago(1, 2), 'some'), eat('y2', ago(1, 5), 'some'), eat('t0', ago(0, 1), 'all', 'bowl')];
@@ -189,7 +206,7 @@ it('keeps the engine’s own windows (C-34)', () => {
   expect(engine('index.ts')).toContain(`const LOOKBACK_DAYS = ${GAP_DAYS}\n`);
 });
 
-it('says it cannot tell when only another clock gives the card', () => {
+it('says it may not have them all, and never why, of a card its meals do not give', () => {
   expect(behindLine({ noun: 'meals', one: false, unsure: true }, true)).toBe('This phone may not have all the meals the warning above counts.');
 });
 
@@ -214,7 +231,7 @@ it('one bad meal here the day before never stands in for the refusals of today',
 it('sees a day of refusals that only another phone logged, however the days before went', () => {
   const missed: object[] = [];
   let asked = 0;
-  for (let seed = 1; seed <= 1000; seed++) {
+  for (let seed = 1; seed <= 6000; seed++) {
     const r = rng(seed);
     const cat = seed % 2 === 0;
     const lowDays = cat ? 1 : 2;
@@ -356,14 +373,6 @@ describe('removed, or on its way', () => {
     expect(await readArriving('pet-1', [w])).toEqual([false]);
     warn.mockRestore();
   });
-  it('is not for a whole card while a meal here has not been sent', async () => {
-    const meals: ShortWarning = { ...w, noun: 'meals', types: ['meal'], whole: true };
-    put('meal', ago(1));
-    expect(await readArriving('pet-1', [meals])).toEqual([true]);
-    raw.exec('UPDATE events SET synced = 0');
-    expect(await readArriving('pet-1', [meals, w])).toEqual([false, true]);
-    expect(behindLine(meals, false)).toBe('This phone may not have all the meals the warning above counts.');
-  });
   it('claims an arrival only when told so', () => {
     expect(behindLine(w, true)).toBe("The warning above counts coughs that haven't reached this phone yet.");
     for (const one of [false, true]) expect(behindLine({ noun: 'coughs', one }, false)).toMatch(/^The .*removed or changed, or /);
@@ -380,12 +389,18 @@ describe('an absence, while the page is behind', () => {
     ['none logged in the 3 days', 'none on this phone in the 3 days'],
     ['not weighed', 'no weigh-in on this phone'],
     ['no Apoquel 5.4 mg dose logged', 'no Apoquel 5.4 mg dose on this phone'],
-    ['Nov 17 to 24, no Pred, chewable dose logged', 'Nov 17 to 24, no Pred, chewable dose on this phone'],
     [timingNoneTimeableLine('Nyx', 6), timingNoneTimeableLine('Nyx', 6).replace('no meal logged', 'no meal on this phone')],
     ['28 logged', '28 logged'],
     ['1 dose not given in full, 2 doses logged', '1 dose not given in full, 2 doses logged'],
   ])('%s', (said, here) => {
     expect(hereWords({ behind: true }, said)).toBe(here);
     expect(hereWords({}, said)).toBe(said);
+  });
+  it('a medicine whose name holds a comma or a full stop', () => {
+    for (const courseName of ['Pred, chewable', 'Vit. B12', 'Apoquel 5.4 mg', 'Prednisolone']) {
+      const view = { behind: true as const, found: { courseName } as FoundEntries };
+      expect(hereWords(view, `No ${courseName} dose logged in this date range`)).toBe(`No ${courseName} dose on this phone in this date range`);
+      expect(hereWords(view, `no ${courseName} dose logged, 5 days with nothing logged`)).toBe(`no ${courseName} dose on this phone, 5 days with nothing on this phone`);
+    }
   });
 });
