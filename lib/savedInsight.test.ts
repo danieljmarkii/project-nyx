@@ -71,24 +71,34 @@ describe('CUL-3598: what a warning is, when its name is another’s', () => {
 
   it('gives way to the eating fields only once they make it a call', () => {
     for (const name of SOFT_NAMES) {
-      expect(savedKind(name, cat(23), NOW)).toBe(name);
-      expect(savedKind(name, cat(24), NOW)).toBe('intake_decline');
-      expect(savedKind(name, cat(1, { noGoodMeal24h: true }), NOW)).toBe('intake_decline');
-      expect(savedKind(name, { trigger: 'sustained_refusal', species: 'dog' }, NOW)).toBe('intake_decline');
-      expect(savedKind(name, cat(30, { species: 'dog' }), NOW)).toBe(name);
+      expect(savedKind(name, cat(23), '', NOW)).toBe(name);
+      expect(savedKind(name, cat(24), '', NOW)).toBe('intake_decline');
+      expect(savedKind(name, cat(1, { noGoodMeal24h: true }), '', NOW)).toBe('intake_decline');
+      expect(savedKind(name, { trigger: 'sustained_refusal', species: 'dog' }, '', NOW)).toBe('intake_decline');
+      expect(savedKind(name, cat(30, { species: 'dog' }), '', NOW)).toBe(name);
     }
-    expect(savedKind('symptom_burden', { ...cat(30), tier: 'soon' }, NOW)).toBe('intake_decline');
+    expect(savedKind('symptom_burden', { ...cat(30), tier: 'soon' }, '', NOW)).toBe('intake_decline');
+    // Words that say "today" are kept by an eating card, and ones that say "now" are not.
+    expect(savedKind('weight_loss', cat(30), 'So call your vet today.', NOW)).toBe('intake_decline');
+    expect(savedKind('weight_loss', cat(30), 'Call your vet now.', NOW)).toBe('weight_loss');
   });
 
   it('never takes a call’s name, and a name no warning has gives way at once', () => {
-    for (const tier of ['today', undefined, 'zz']) expect(savedKind('symptom_burden', { ...cat(30), tier }, NOW)).toBe('symptom_burden');
-    expect(savedKind('incident_red_flag', cat(30), NOW)).toBe('incident_red_flag');
-    expect(savedKind('zzz', cat(1), NOW)).toBe('intake_decline');
-    expect(savedKind('zzz', {}, NOW)).toBe('zzz');
-    for (const name of SOFT_NAMES) expect(savedKind(name, { incidentType: 'vomit' } as never, NOW)).toBe('incident_red_flag');
+    for (const tier of ['today', undefined, 'zz']) expect(savedKind('symptom_burden', { ...cat(30), tier }, '', NOW)).toBe('symptom_burden');
+    expect(savedKind('incident_red_flag', cat(30), '', NOW)).toBe('incident_red_flag');
+    expect(savedKind('zzz', cat(1), '', NOW)).toBe('intake_decline');
+    expect(savedKind('zzz', {}, '', NOW)).toBe('zzz');
+    for (const name of SOFT_NAMES) expect(savedKind(name, { incidentType: 'vomit' } as never, '', NOW)).toBe('incident_red_flag');
+  });
+
+  it('a photo’s "now" and a burden’s "today" keep their call under any softer name', () => {
+    const now = { incidentType: 'vomit', tier: 'call_now' } as never;
+    for (const name of [...SOFT_NAMES, 'intake_decline', 'symptom_burden']) expect(savedKind(name, now, 'Call your vet now.', NOW)).toBe('incident_red_flag');
+    for (const name of SOFT_NAMES) expect(savedKind(name, { tier: 'today' }, '', NOW)).toBe('symptom_burden');
+    expect(savedKind('zzz', { tier: 'today' }, '', NOW)).toBe('zzz');
   });
 
   it('one damaged trigger does not turn a vomiting card into an eating one', () => {
-    expect(savedKind('symptom_worsening', { symptomType: 'vomit', trigger: 'refused_normal_food' } as never, NOW)).toBe('symptom_worsening');
+    expect(savedKind('symptom_worsening', { symptomType: 'vomit', trigger: 'refused_normal_food' } as never, '', NOW)).toBe('symptom_worsening');
   });
 });

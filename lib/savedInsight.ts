@@ -47,7 +47,7 @@ export const WARNING_ONLY_FIELDS: ReadonlySet<string> = new Set([
 const INSIGHT_TIERS: readonly unknown[] = [undefined, null, 'early', 'established'];
 const MARKER_TIERS: readonly unknown[] = [undefined, null, 'firm', 'standard'];
 
-/** The words of a call to a vet, which no insight makes. */
+/** The words of a call to a vet, "now" first, which no insight makes. */
 const CALL_WORDS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].map((w) => w.toLowerCase());
 
 /** The stand-down marker's own words (`templateStoodDown`), never a warning's. */
@@ -82,23 +82,30 @@ export function isInsight(type: string, finding: object, text: unknown): boolean
 const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal'];
 
 /** The kind of warning a card's own fields say it is, or null. */
-function kindOfFields(fields: WarningFields, named: boolean): string | null {
+function kindOfFields(fields: WarningFields, known: boolean): string | null {
   if ('lastGoodMealIso' in fields || 'noGoodMeal24h' in fields) return 'intake_decline';
   // A worsening card has a trigger too, so beside a sign and a name one damaged word is not an eating card.
-  if (INTAKE_TRIGGERS.includes(fields.trigger) && !(named && 'symptomType' in fields)) return 'intake_decline';
-  return 'incidentType' in fields || 'mostRecentFlaggedIso' in fields ? 'incident_red_flag' : null;
+  if (INTAKE_TRIGGERS.includes(fields.trigger) && !(known && 'symptomType' in fields)) return 'intake_decline';
+  if ('incidentType' in fields || 'mostRecentFlaggedIso' in fields) return 'incident_red_flag';
+  // Only a burden card's tier is "today". With no name at all, the tier is a call on its own.
+  return known && fields.tier === 'today' ? 'symptom_burden' : null;
 }
 
 /**
  * What kind of warning a saved card is (CUL-3598). A name no warning has gives way to the fields. A real
- * one gives way only where the fields make it a call at `nowMs` and the name does not, so the answer is
+ * one gives way only where the fields make it a louder call at `nowMs` than the name does, so the answer is
  * never a softer card: a cat's eating card under another's name keeps its 24 hours, and a photo flag or a
- * burden card that calls keeps its name.
+ * burden card that calls keeps its name. Words that say "now" stay too: an eating card's "today" is
+ * written over them.
  */
-export function savedKind(named: string, fields: WarningFields, nowMs: number): string {
+export function savedKind(named: string, fields: WarningFields, text: unknown, nowMs: number): string {
   const known = warningKind({ ...fields, type: named }) !== UNKNOWN_KIND;
   const kind = kindOfFields(fields, known);
   if (kind === null || !known) return kind ?? named;
-  const calls = (type: string) => (type === 'symptom_burden' && fields.tier !== 'soon') || urgencyOf({ ...fields, type }, false, nowMs) === WARNING_URGENCY.call;
-  return calls(kind) && !calls(named) ? kind : named;
+  if (kind === 'intake_decline' && typeof text === 'string' && text.toLowerCase().includes(CALL_WORDS[0])) return named;
+  const call = (type: string): number => {
+    if (type === 'incident_red_flag' && fields.tier === 'call_now') return 2;
+    return (type === 'symptom_burden' && fields.tier !== 'soon') || urgencyOf({ ...fields, type }, false, nowMs) === WARNING_URGENCY.call ? 1 : 0;
+  };
+  return call(kind) > call(named) ? kind : named;
 }

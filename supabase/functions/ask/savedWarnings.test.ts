@@ -538,8 +538,9 @@ Deno.test('CUL-3521 — a care state that did not hold is never told to the mode
 
 Deno.test('CUL-3625 — what is kept beside a card is never told to the model, only the judge that it is there', noTimers, async () => {
   const memory = { photoReads: [{ id: 'PLANTED-MEMORY' }], ownCard: { finding: { type: 'PLANTED-MEMORY' } } }
-  for (const c of [TODAY, SOFT, EATS]) {
-    const { sent, body } = await ask({ findings: [{ ...c, memory }] })
+  for (const c of [TODAY, SOFT, EATS]) for (const saved of [{ ...c, memory }, { ...c, finding: { ...c.finding, memory, ...memory } }]) {
+    const { sent, body } = await ask({ findings: [saved] })
+    assert.notEqual(body.safetyLead, null)
     assert.ok(sent.length >= 2)
     assert.doesNotMatch(`${sent.join()} ${JSON.stringify(body)}`, /PLANTED-MEMORY|keptBeside|photoReads|ownCard/)
   }

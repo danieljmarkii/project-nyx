@@ -8,7 +8,8 @@
 //   · where the phone or Ask sees a possible warning, the rebuild carries it or leaves it unread;
 //   · the row the rebuild writes is read by the phone as the same warning, never as calm;
 //   · it never asks for less than the phone did.
-// Whether an insight's name is true is one rule all three import (lib/savedInsight.ts, CUL-3597).
+// Whether an insight's name is true (CUL-3597), and what a warning is under another's (CUL-3598), are
+// rules all three import (lib/savedInsight.ts).
 jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { EMPTY_CARE_RECORD } from '../supabase/functions/generate-signal/careState';
@@ -17,7 +18,7 @@ import type { Finding } from '../supabase/functions/generate-signal/detection';
 import { templateForFinding } from '../supabase/functions/generate-signal/phrasing';
 import { runSignalPipeline, templatePayload } from '../supabase/functions/generate-signal/pipeline';
 import { hasWarningField, INSIGHT_TYPES, VETLESS_INSIGHTS, WARNING_ONLY_FIELDS } from './savedInsight';
-import { warningUrgency } from './signalCopy';
+import { intakeSentenceAt, warningUrgency } from './signalCopy';
 import { readEntries } from './signalEntry';
 
 type Row = Record<string, unknown>;
@@ -176,13 +177,40 @@ describe('a damaged saved entry, read by all three', () => {
     for (const type of ['symptom_worsening', 'symptom_chronicity', 'weight_loss', 'zzz']) for (const over of [{}, { careState: { state: 'with_vet' } }]) {
       const { warnings, urgency, unreadable } = phoneSees(cat(30, type, over));
       expect([warnings.map((w) => w.finding.type), urgency, unreadable]).toEqual([['intake_decline'], 0, true]);
-      expect(rebuilt(cat(30, type, over)).length).toBeGreaterThan(0);
+      const after = phoneSees(rebuilt(cat(30, type, over)));
+      expect(after.unreadable || after.urgency === 0).toBe(true);
+    }
+    // A screen holds a reading past the hours it was read at, and says nothing it does not know.
+    for (const type of ['symptom_worsening', 'symptom_chronicity', 'weight_loss', 'symptom_burden']) {
+      const { findings: [held], unreadable } = readEntries(cat(1, type, { tier: 'soon' }), NOW);
+      for (const hours of [0, 22, 24]) expect(warningUrgency(held.finding, NOW + hours * 3_600_000)).toBe(0);
+      expect([held.finding.type, unreadable]).toEqual(['intake_decline', true]);
+      expect(intakeSentenceAt(held.finding, 'Rex', held.text, NOW)).toBe('Rex has eaten less than usual for 2 days — call your vet today.');
+      expect(readEntries([held], NOW).findings).toEqual([held]);
     }
     // A name that already calls stands.
     for (const type of ['incident_red_flag', 'symptom_burden']) {
       const { warnings, urgency } = phoneSees(cat(30, type));
       expect([warnings.map((w) => w.finding.type), urgency]).toEqual([[type], 0]);
     }
+  });
+
+  it('CUL-3598: a photo’s "now" and a burden’s "today" keep their call on Home under any other warning’s name', () => {
+    for (const [name, types] of [['photoNow', ['intake_decline', 'symptom_burden', 'weight_loss', 'symptom_worsening']], ['burden', ['weight_loss', 'symptom_worsening', 'symptom_chronicity']]] as const) for (const type of types) {
+      const own = name === 'burden' ? { ...HEALTHY.burden, tier: 'today' } : HEALTHY[name];
+      const { warnings, urgency } = phoneSees([{ rank: 0, text: 'Saved words.', finding: { ...own, type } }]);
+      expect([warnings[0].finding.type, (warnings[0].finding as { tier?: unknown }).tier, urgency]).toEqual([own.type, own.tier, 0]);
+      const after = phoneSees(rebuilt([{ rank: 0, text: 'Saved words.', finding: { ...own, type } }]));
+      expect([after.warnings[0].finding.type, after.urgency]).toEqual([own.type, 0]);
+    }
+  });
+
+  it('CUL-3625: a warning’s field beside any calm name, or on one nobody knows, is one to all three', () => {
+    for (const saved of [
+      ...[{ careState: null }, { lastGoodMealIso: ago(5) }].map((memory) => [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }]),
+      [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species: 'cat', type: 'zzz', priorityClass: 'insight' } }],
+    ]) expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([true, 1, true]);
+    expect(phoneSees([{ rank: 0, text: 'A new insight.', finding: { type: 'zzz', priorityClass: 'insight' } }]).unreadable).toBe(false);
   });
 
   it('CUL-3625: every calm card the engine writes, in every wording, is calm to all three', () => {

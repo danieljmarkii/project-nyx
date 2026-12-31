@@ -1704,8 +1704,7 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const saved = typeof payload.text === 'string' ? payload.text : ''
     const savedCalls = CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))
     const read = { ...payload, ...(isFutureMeal(payload.lastGoodMealIso, nowMs) ? { lastGoodMealIso: null } : {}) }
-    // Words that call already are kept under a warning's own name: an eating card's "today" could be written over a "now".
-    const type = savedCalls && warningKind({ ...read, type: named }) !== UNKNOWN_KIND ? named : savedKind(named, read, nowMs)
+    const type = savedKind(named, read, saved, nowMs)
     const finding = { ...read, type }
     const known = warningKind(finding) !== UNKNOWN_KIND
     const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')

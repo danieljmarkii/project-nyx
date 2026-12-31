@@ -89,7 +89,7 @@ import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposi
 import { stampAskSince } from './askSince.ts'
 import { lastSeen, memoryApart, photoCardFrom, photoMemoryOf, withMemory, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
-import { isInsight } from '../../../lib/savedInsight.ts'
+import { hasWarningField, isInsight, savedKind } from '../../../lib/savedInsight.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
 import { isTieredRow, tierDisplayOf } from '../../../lib/incidentTierWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
@@ -1444,9 +1444,12 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     const { finding, rank, text, memory } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown; memory?: unknown }
     const saved = (finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>
     const f = withMemory(saved, memory)
-    const type = typeof f.type === 'string' ? f.type : ''
+    const named = typeof f.type === 'string' ? f.type : ''
+    // A warning under another's name is carried as what it is (CUL-3598); a name no lane has is still lost.
+    const type = CARRYABLE.has(named) ? savedKind(named, f, text, nowMs) : named
     // Asked of the card as saved too: a memory field on the card itself is taken off `f`, and it is a warning's.
-    if (isPlainInsight({ ...saved, ...f }, text)) return
+    // So is any other kept beside it, which `withMemory` leaves behind.
+    if (!hasWarningField(memory) && isPlainInsight({ ...saved, ...f }, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
     if (!CARRYABLE.has(type)) return lost(originMs)
     // A carried weight or eating card past its days gives way to the softer one it stood in for.

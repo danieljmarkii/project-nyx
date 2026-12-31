@@ -5,7 +5,7 @@
 // drawn, and `findingsUnreadable` when something was lost on the way. That mark is a possible
 // warning: no screen may say all is quiet over it, and none has words for what it was. Pure.
 import { findingIdentity } from './findingIdentity';
-import { INSIGHT_TYPES, isInsight, savedKind } from './savedInsight';
+import { hasWarningField, INSIGHT_TYPES, isInsight, savedKind } from './savedInsight';
 import type { CachedFinding, IntakeDeclineFinding, SignalFinding } from './signal';
 import { bannerCopy, isBannerSafetyFinding, warningUrgency } from './signalCopy';
 import { signalHomeLabel, signalHomeLine } from './signalHomeLine';
@@ -89,16 +89,22 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   const given = stored.finding.priorityClass;
   const known = given === 'safety' || given === 'insight';
   const priorityClass = Object.hasOwn(SAFETY_TYPES, type) ? 'safety' : known ? given : 'insight';
-  // A warning under another warning's name (CUL-3598): left there, a cat's 24 hours would not be counted.
-  const kind = priorityClass === 'safety' ? savedKind(type, stored.finding, nowMs) : type;
-  const classed = (given === priorityClass && kind === type ? stored.finding : { ...stored.finding, type: kind, priorityClass }) as SignalFinding;
+  // A warning under another warning's name (CUL-3598): left there, a cat's 24 hours would not be counted. A
+  // screen can hold this reading past them, so hours that have not run out are taken as unread, and the card
+  // asks at its loudest at once, as a tier that cannot be read does (`mended`).
+  const kindOf = (f: object) => (priorityClass === 'safety' ? savedKind(type, f, stored.text, nowMs) : type);
+  const unclocked = { ...stored.finding, ...('lastGoodMealIso' in stored.finding ? { lastGoodMealIso: undefined } : {}) };
+  const saved = kindOf(stored.finding) === type && kindOf(unclocked) !== type ? unclocked : stored.finding;
+  const kind = kindOf(saved);
+  const classed = (given === priorityClass && kind === type ? stored.finding : { ...saved, type: kind, priorityClass }) as SignalFinding;
   // This build may not know what the class would have said, so without one only a rise is kept, and a
   // request to weigh again, which may be a loss (CUL-3463).
   const classless = !known && priorityClass === 'insight';
   // A warning saved under one of the engine's calm names (CUL-3597) is kept by the same rule. A name this
-  // build does not know is left alone: a later server may have added an insight. What the engine keeps
-  // beside a card (`memory`) it keeps for a warning alone, so it counts as the card's own.
-  const misnamed = given === 'insight' && INSIGHT_TYPES.has(type) && !isInsight(type, { ...(stored.memory as object), ...stored.finding }, stored.text);
+  // build does not know is left alone, unless it has a warning's own field: a later server may have added an
+  // insight. What the engine keeps beside a card (`memory`) it keeps for a warning alone, so it counts as the card's own.
+  const whole = { ...(stored.memory as object), ...stored.finding };
+  const misnamed = given === 'insight' && priorityClass === 'insight' && (INSIGHT_TYPES.has(type) ? !isInsight(type, whole, stored.text) : hasWarningField(whole));
   if ((classless || misnamed) && classed.type !== 'weight_recheck' && !raises({ finding: classed } as CachedFinding)) return LOST;
   if (countsUnreadable(classed)) return LOST;
   // Stored as calm, it is a warning here and calm to anything on the server that reads the class: the

@@ -1074,7 +1074,9 @@ async function runLivePhotoRead(
 // which of them are warnings is `safetyCardsAt`'s to say (answer.ts, CUL-3527). Null when there is a row
 // and its findings are not a list, or no rows came back at all. No row yet is an empty list.
 // What the engine keeps beside a warning (`memory`) is never relayed: the judge is told only that it is
-// there (CUL-3625), and `engineFindings` (tools.ts) hands the model neither.
+// there (CUL-3625), and `engineFindings` (tools.ts) hands the model neither. On the card itself, where only
+// a damaged row has it, it is taken off.
+const KEPT_BESIDE: readonly string[] = ['memory', 'photoReads', 'earlierCall', 'ownCard']
 export function mapEngineFindings(rows: unknown): AskDataContext['engineFindingsRaw'] {
   if (!Array.isArray(rows)) return null
   if (rows.length === 0) return []
@@ -1082,7 +1084,9 @@ export function mapEngineFindings(rows: unknown): AskDataContext['engineFindings
   if (!Array.isArray(saved)) return null
   return (saved as ({ text?: unknown; finding?: unknown; memory?: unknown } | null)[]).map((f) => {
     const finding = (typeof f?.finding === 'object' && f.finding !== null ? f.finding : {}) as Record<string, unknown>
-    return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f?.text, ...finding }, ...(hasWarningField(f?.memory) ? { keptBeside: true } : {}) }
+    const card = Object.fromEntries(Object.entries(finding).filter(([k]) => !KEPT_BESIDE.includes(k)))
+    const keptBeside = hasWarningField(f?.memory) || KEPT_BESIDE.some((k) => k in finding)
+    return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f?.text, ...card }, ...(keptBeside ? { keptBeside } : {}) }
   })
 }
 
