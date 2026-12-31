@@ -59,9 +59,10 @@ export function rowAsk(row: SignalCacheRow, nowMs = Date.now()): number {
 /** True when the row holds a warning, or something it could not read that may be one. */
 export const holdsWarning = (row: SignalCacheRow): boolean => row.findingsUnreadable === true || row.findings.some(raises);
 
-/** A line about things going well, or gone quiet: never said beside a warning its build did not see. */
+/** A line about things going well, or gone quiet, or a trial card that may be one: never said beside a
+ *  warning its build did not see. */
 const reassures = ({ finding }: CachedFinding): boolean =>
-  finding.type === 'stood_down' || finding.type === 'reflection' || (finding.type === 'trial_response' && trialWent(finding) === 'fall');
+  finding.type === 'stood_down' || finding.type === 'reflection' || (finding.type === 'trial_response' && trialWent(finding) !== 'rise');
 
 const flagsOf = (f: IncidentRedFlagFinding): readonly string[] => (Array.isArray(f.flags) ? f.flags : []);
 

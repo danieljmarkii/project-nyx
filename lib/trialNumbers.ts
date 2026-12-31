@@ -45,32 +45,35 @@ export function damagedTrialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'un
 
 /**
  * Which way a trial card went, the one answer for every reader (CUL-3618). A saved direction that can be read
- * is the answer. Where it was lost, the card's numbers answer when they prove it, and `unknown` is never good
- * news: the card is withheld where a fall is, keeps its count, and is not calm. Nor is it a proven warning.
+ * is the answer. Where it was lost, the card's numbers answer when they prove it. `unknown` may be a fall, so
+ * it is withheld where a fall is and is no proven warning; it may be a rise, so it keeps its count.
  */
 export function trialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' {
   if (savedAsRise(f)) return 'rise';
   if (f.comparisonDirection === 'fewer_during_trial') return 'fall';
   const went = damagedTrialWent(f);
+  if (went !== 'unknown') return went;
   const { day, baselineDays, trial, baseline } = trialNumbersOf(f);
-  if (went !== 'unknown' || day === null || trial === null || baseline === null) return went;
-  const during = loggedRange(f.trialLoggedDays, day);
-  // The stretch before a trial is one length unless the card says another (as Get ready's `isRise` reads it).
-  const before = loggedRange(f.baselineLoggedDays, baselineDays ?? TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays);
-  if (trial / during.most > baseline / before.least) return 'rise';
-  if (trial / during.least < baseline / before.most) return 'fall';
+  if (trial !== null && baseline !== null) {
+    // The engine writes the trial's length twice, and the stretch before one is one length unless the card says another.
+    const during = loggedRange(f.trialLoggedDays, day ?? daysOf(f.trialWindowDays) ?? MAX_DAYS);
+    const before = loggedRange(f.baselineLoggedDays, baselineDays ?? TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays);
+    if (trial / during.most > baseline / before.least) return 'rise';
+    if (trial / during.least < baseline / before.most) return 'fall';
+  }
   // The engine never writes a fall over two windows logged unlike each other.
   return f.densityComparable === false ? 'rise' : 'unknown';
 }
 
 /**
  * The days a window was logged on. The engine compares episodes per LOGGED day (`detectTrialResponse`), so a
- * thinly logged rise can be a fall by the calendar. A count that was lost is anything from the fewest days the
- * engine compares over to the whole window.
+ * thinly logged rise can be a fall by the calendar. It never compares over fewer than its floor, so a count
+ * under that, or over the window, was lost: it is anything from the floor to the whole window.
  */
 function loggedRange(logged: unknown, window: number): { least: number; most: number } {
-  const days = whole(logged, 1, window);
-  return days === null ? { least: Math.min(TRIAL_RESPONSE_COUNTS_DEFAULTS.minLoggingDaysPerWindow, window), most: window } : { least: days, most: days };
+  const least = Math.min(TRIAL_RESPONSE_COUNTS_DEFAULTS.minLoggingDaysPerWindow, window);
+  const days = whole(logged, least, window);
+  return days === null ? { least, most: window } : { least: days, most: days };
 }
 
 /** True when a number the card compares by could not be read. */

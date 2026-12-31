@@ -25,7 +25,7 @@ const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['
 
 /** A finding that raises something: a warning, or one of the two rises ranked with the insights. One that
  *  raises can take another warning's place, so a trial card nobody can tell the direction of is not one: it
- *  may be a fall. Nor is it calm (`reassures`, `lib/signalKept.ts`; CUL-3618). */
+ *  may be a fall (CUL-3618). */
 export function raises(cached: CachedFinding): boolean {
   const f = cached?.finding;
   if (f?.type === 'trial_response') return trialWent(f) === 'rise';

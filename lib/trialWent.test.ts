@@ -69,7 +69,16 @@ describe('a direction that was lost', () => {
     // The engine writes no fall over two windows logged unlike each other.
     ['nobody could tell, but the two windows were logged unlike each other', { ...CANT_TELL, densityComparable: false }, 'rise'],
     ['the same over a proven fall', { ...FALL, densityComparable: false }, 'fall'],
-    ['its day lost too', { ...FALL, trialDayNumber: null }, 'unknown'],
+    ['a fall, its day lost too', { ...FALL, trialDayNumber: null }, 'fall'],
+    ['a rise, its day lost too', { pooledTrialCount: 20, pooledBaselineCount: 5, trialDayNumber: null }, 'rise'],
+    ['its day and its length lost', { pooledTrialCount: 20, pooledBaselineCount: 5, trialDayNumber: null, trialWindowDays: null }, 'rise'],
+    ['its day and both logged counts lost', { ...CANT_TELL, trialDayNumber: null }, 'unknown'],
+    ['its day lost, over two windows logged unlike each other', { ...CANT_TELL, trialDayNumber: null, densityComparable: false }, 'rise'],
+    ['a count lost, over two windows logged unlike each other', { pooledTrialCount: null, densityComparable: false }, 'rise'],
+    ['a count lost', { pooledTrialCount: null }, 'unknown'],
+    // The engine never compares over fewer than 7 logged days, so a 1 is damage and proves nothing.
+    ['a rise with too few days logged before', { baselineLoggedDays: 1 }, 'unknown'],
+    ['a fall with too few days logged in the trial', { pooledTrialCount: 5, pooledBaselineCount: 10, trialLoggedDays: 1 }, 'unknown'],
   ])('%s', (_name, over, went) => {
     expect(trialWent(lost(over))).toBe(went);
   });
@@ -80,9 +89,9 @@ describe('a direction that was lost', () => {
       for (const during of [7, Math.ceil(day / 2), day]) for (const before of [7, 25, 49]) {
         if (during < 7 || t / during === b / before) continue;
         const truth = t / during > b / before ? 'rise' : 'fall';
-        const whole = { trialDayNumber: day, pooledTrialCount: t, pooledBaselineCount: b, trialLoggedDays: during, baselineLoggedDays: before };
+        const whole = { trialDayNumber: day, pooledTrialCount: t, pooledBaselineCount: b, trialLoggedDays: during, baselineLoggedDays: before, trialWindowDays: day };
         expect([whole, trialWent(lost(whole))]).toEqual([whole, truth]);
-        for (const gone of [{ trialLoggedDays: null }, { baselineLoggedDays: null }, { trialLoggedDays: null, baselineLoggedDays: null }]) {
+        for (const gone of [{ trialLoggedDays: null }, { baselineLoggedDays: 1 }, { trialLoggedDays: null, baselineLoggedDays: null }, { trialDayNumber: null }, { trialDayNumber: null, trialLoggedDays: 1 }, { baselineWindowDays: null }]) {
           const went = trialWent(lost({ ...whole, ...gone }));
           expect([whole, gone, [truth, 'unknown'].includes(went)]).toEqual([whole, gone, true]);
           if (went === truth) told += 1;
@@ -106,12 +115,12 @@ describe('what each reader does with it', () => {
     expect([ROSE, FELL, UNSURE].map((f) => visibleFindings([entry(f)], false, NOW, REPLACED).length)).toEqual([1, 0, 0]);
   });
 
-  it('only a known rise is a warning to carry between two saved Signals, and only a known fall is calm beside one', () => {
+  it('only a known rise is a warning to carry between two saved Signals, and only a known rise is kept beside one it did not see', () => {
     expect([ROSE, FELL, UNSURE].map((f) => holdsWarning(row([entry(f)])))).toEqual([true, false, false]);
     const carried = [ROSE, FELL, UNSURE].map((f) => withWarningsBeside(row([entry(itch)]), row([entry(f)]), true, NOW).findings.length);
     expect(carried).toEqual([2, 1, 1]);
     const kept = [ROSE, FELL, UNSURE].map((f) => withWarningsBeside(row([entry(f)]), row([entry(itch)]), true, NOW).findings.length);
-    expect(kept).toEqual([2, 1, 2]);
+    expect(kept).toEqual([2, 1, 1]);
   });
 
   // The adversarial pass: called a warning, one that may be a fall stood in for a rise that was read whole.
