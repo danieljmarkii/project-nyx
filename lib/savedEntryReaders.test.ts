@@ -138,8 +138,8 @@ describe('a damaged saved entry, read by all three', () => {
       // The rebuild hands on that it was lost, and none of its words.
       const written = rebuilt(saved);
       expect(written.map((e) => e.finding.type)).toEqual(whole === null ? [undefined] : [whole, undefined]);
-      // A whole eating card that does not call leaves the general line.
-      expect(written[written.length - 1]).toMatchObject({ text: 'ratedMealsConsidered' in finding && 'species' in finding ? expect.stringContaining('showed a pattern — worth a word with your vet') : '', finding: { priorityClass: 'safety' } });
+      // Its line is kept beside it, and a whole eating card that does not call leaves the general line alone.
+      expect(written[written.length - 1]).toMatchObject({ text: 'ratedMealsConsidered' in finding && 'species' in finding ? expect.stringContaining('showed a pattern — worth a word with your vet') : whole ? expect.stringContaining('showed a pattern — call your vet today') : '', finding: { priorityClass: 'safety' } });
       expect(phoneSees(written).unreadable).toBe(true);
     }
   });

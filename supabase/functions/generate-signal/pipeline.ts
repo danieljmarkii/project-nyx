@@ -1436,7 +1436,7 @@ interface UnnamedWarning {
 
 /**
  * How soon a warning nobody can name asked for the vet, or null when nothing in the entry says it was one
- * (CUL-3651). Only its tier is read, never its words, since the owner can write the row. A tier that is not
+ * (CUL-3651). Only its tier is read, never its words, since the owner can write the row; a call in them is `callLeftOut`'s. A tier that is not
  * there or cannot be read asks for today, as a lane's own lost tier asks at its loudest (`mendCarried`), but
  * not under an insight's name with nothing of a warning's on it: there the class may be all that is damaged,
  * and the card a calm one.
@@ -1485,16 +1485,18 @@ function wholeWarningOf(f: Record<string, unknown>, nowMs: number): 'carry' | Un
  * there and cannot be read may have said "now", unless its words name a call. The card itself is never raised: a
  * photo with no tier to read stays a call today (PM ruling A, CUL-3537). The words are only looked at.
  */
-function callLeftOut(type: string, tier: unknown, text: unknown): UnnamedTier | null {
+function callLeftOut(type: string, fields: Record<string, unknown>, text: unknown, nowMs: number): UnnamedTier | null {
+  const { tier } = fields
   const said = typeof text === 'string' ? text.toLowerCase() : ''
   const saysToday = [FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].some((ask) => said.includes(ask.toLowerCase()))
   const tierToday = tier === 'call_today' || tier === 'today'
   if (type === 'incident_red_flag' && tier === 'call_now') return null
   if (tier === 'call_now' || said.includes(UNNAMED_ASKS.call_now)) return 'call_now'
   if (type === 'incident_red_flag') return tier != null && !tierToday && !saysToday ? 'call_now' : null
-  // A burden card with any other tier is carried at today, and an eating card's own sentence is said by its clock.
+  // A burden card with any other tier is carried at today, and an eating card that calls says so by its own clock.
   if (type === 'symptom_burden' && tier !== 'soon') return null
-  return tierToday || (saysToday && type !== 'intake_decline') ? 'call_today' : null
+  const eatingCalls = type === 'intake_decline' && urgencyOf({ ...fields, type }, false, nowMs) === WARNING_URGENCY.call
+  return tierToday || (saysToday && !eatingCalls) ? 'call_today' : null
 }
 
 /**
@@ -1569,16 +1571,16 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
       const { ownCard: _spent, ...softer } = held.finding as Record<string, unknown>
       return visit({ rank, finding: { ...softer, ...(CARRYABLE.has(String(softer.type)) || !CARRYABLE.has(type) ? {} : { type }), carriedFrom: own.from } }, i)
     }
-    const leftOut = callLeftOut(type, f.tier, text)
+    const leftOut = callLeftOut(type, f, text, nowMs)
     if (!CARRYABLE.has(type)) return lostWarning(originMs, leftOut ?? (calm === 'carry' ? null : calm) ?? unnamedTierOf(saved, f.tier, named), held)
     const { finding: mended, lostSome: lostField } = mendCarried({ ...f, type })
     const lostSome = lostField || type !== readings[0].type || !CARRYABLE.has(named)
     if (!canRenderCarried(mended)) return lostWarning(originMs, leftOut ?? unnamedTierOf(saved, mended.tier, named), held)
     const wrongName = type === 'intake_decline' && isNotEating(f)
     // The general line makes that call beside the card, for Ask; Home has the unread mark. A card under the wrong
-    // name already asks for today in that line. One under a calm name keeps its line for the full days, whatever a
-    // later read of its photo says, as it did when only the line was left.
-    const beside = leftOut ?? (calm === 'carry' && (f.tier === 'call_now' || f.tier === 'call_today') ? f.tier : null)
+    // name already asks for today in that line. A photo under a calm name keeps its line for the full days, whatever a
+    // later read of it says, as it did when only the line was left: every photo card calls.
+    const beside = leftOut ?? (calm === 'carry' && type === 'incident_red_flag' ? (f.tier === 'call_now' ? 'call_now' : 'call_today') : null)
     if (beside !== null && !(wrongName && beside === 'call_today')) lostWarning(originMs, beside, null)
     // An eating card has no tier, so one on it under no lane's name may be another warning's: its ask is kept too.
     else if (!CARRYABLE.has(named) && type === 'intake_decline' && f.tier != null) lostWarning(originMs, unnamedTierOf(saved, f.tier, named), null)

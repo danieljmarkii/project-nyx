@@ -641,6 +641,8 @@ Deno.test('CUL-3664 — a warning nobody can name that asks to book a visit lead
   assert.deepEqual(order(UNNAMED, FIRM), [FIRM.text, BOOK])
   assert.deepEqual(order(FIRM, UNNAMED, LIGHTER), [BOOK, LIGHTER.text, FIRM.text])
   assert.deepEqual(order(FIRM, LIGHTER), [LIGHTER.text, FIRM.text])
+  // With its class lost too, nothing says for sure it is a warning, so it leads neither the list nor the line.
+  assert.deepEqual(order(card(BOOK, { symptomType: 'vomit', tier: 'firm' }), LIGHTER), [LIGHTER.text, BOOK])
   // It never goes ahead of a call, and one that asks for a word goes last, as before.
   assert.deepEqual(order(UNNAMED, LIGHTER, TODAY), [TODAY.text, BOOK, LIGHTER.text])
   const WORD = card(BOOK.replace('booking a vet visit', 'a word with your vet'), { priorityClass: 'safety', tier: 'standard' })

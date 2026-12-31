@@ -246,6 +246,9 @@ Deno.test('CUL-3664: a call only the words make is kept, on a card with another 
   assertEquals(lines({ ...chronic, type: 'zz' }, today), [general('call_today').text])
   assertEquals(lines({ ...burden, tier: 'today' }, today).length, 1)
   assertEquals(lines({ ...intake, trigger: 'sustained_refusal' }, today).length, 1)
+  // A cat's card whose species was changed.
+  assertEquals(lines(intake, today), [line('turning down a food they usually eat', 'worth a word with your vet'), general('call_today').text])
+  assertEquals(lines({ ...intake, species: 'cat', noGoodMeal24h: true }, today).length, 1)
 })
 
 Deno.test('CUL-3664: a calm-named photo keeps its "now" when this run reads the photo again, or its reads run out', () => {
@@ -254,6 +257,8 @@ Deno.test('CUL-3664: a calm-named photo keeps its "now" when this run reads the 
   const old = { id: null, at: '2026-12-15T09:00:00.000Z', call: 'call_now', said: '2026-12-15T09:00:00.000Z', flags: [], from: '2026-12-16T01:00:00.000Z' }
   const all = (row: ReturnType<typeof runOver>) => row.findings.map((e) => e.text)
   assertEquals(all(runOver([{ rank: 0, text: SAVED, finding: photo, memory: { photoReads: [old] } }])).at(-1), general('call_now').text)
+  // One marked today, or with no tier, keeps today when its reads run out.
+  for (const tier of ['today', 'call_today', undefined]) assertEquals(all(runOver([{ rank: 0, text: SAVED, finding: { ...photo, tier }, memory: { photoReads: [{ ...old, call: 'call_today', flags: ['blood'] }] } }])).at(-1), general('call_today').text)
   assertEquals(all(runOver(saved(photo))), [line('a photo of vomiting showing possible blood', 'call your vet now'), general('call_now').text])
 })
 
