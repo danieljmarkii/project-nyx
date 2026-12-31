@@ -383,7 +383,7 @@ describe('the trial’s own row could not be read, and a warning is known', () =
 
   it('an overdue weigh-in is still said after a rebuild', async () => {
     seed('refused');
-    const overdue = { ...rundown, facts: { ...rundown.facts, lastVisitAt: '2026-07-01', weighIns: [{ weightKg: 4.1, occurredAt: '2026-06-01T12:00:00Z' }] } } as unknown as Rundown;
+    const overdue = { ...rundown, facts: { ...rundown.facts, lastVisitAt: '2026-07-01', weighIns: [{ weightKg: 4.1, occurredAt: new Date(2026, 5, 1, 12).toISOString() }] } } as unknown as Rundown;
     const page = () => buildForAppointment(overdue, 'pet-1', 1, { current: 1 });
     const before = await page();
     const LAST = 'Last weighed Jun 1';
