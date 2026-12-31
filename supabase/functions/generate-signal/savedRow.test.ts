@@ -267,6 +267,54 @@ Deno.test('CUL-3664: a soft eating card under a calm name leaves the general lin
   assertEquals(runOver([...saved(dog), ...saved(chronic)]).findings.map((e) => e.text), [CHRONIC, general('standard').text])
 })
 
+Deno.test('CUL-3675: an eating card whose own words called is not given up for this run’s softer one', () => {
+  // A cat who turned down salmon an hour ago, after eating it well at breakfast and for days before.
+  const at = (hours: number) => new Date(NOW_MS - hours * 3_600_000).toISOString()
+  const meal = (hours: number, intake_rating: string) => ({ id: `m-${hours}`, occurred_at: at(hours), meals: { intake_rating, food_item_id: 'f', food_items: { id: 'f', format: 'wet_canned', brand: 'Acme', product_name: 'Salmon', primary_protein: 'salmon', food_type: 'meal' } } })
+  const cat = rows({ pet: { name: 'Rex', species: 'cat' } as SignalRows['pet'], meals: [220, 190, 160, 130, 100, 70, 44, 20, 9, 7, 5, 3].map((h) => meal(h, 'all')).concat([meal(1, 'refused')]) as unknown as SignalRows['meals'] })
+  const own = (over: Row = {}): Row => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', daysBelowBaseline: 1, refusedFoodLabel: null, ratedMealsConsidered: 4, allRefused: true, lastGoodMealIso: at(40), noGoodMeal24h: false, ...over })
+  const cards = (finding: Row, text: string) => runOver([{ rank: 0, text, finding }], GEN, { rows: cat }).findings
+  const soft = cards(own({ lastGoodMealIso: at(20) }), SAVED)
+  assertEquals(soft.map((e) => [(e.finding as unknown as Row).trigger, e.text.includes('call your vet')]), [['refused_normal_food', false]])
+  // The clock alone does not hold it; the card's own words do, and this run's card waits under it.
+  assertEquals(cards(own(), SAVED), soft)
+  const held = cards(own(), 'Rex refused every meal you rated today — call your vet today.')
+  assertEquals(held.map((e) => e.text), [line('turning down a food they usually eat', 'call your vet today')])
+  assertEquals([(held[0].finding as unknown as Row).noGoodMeal24h, 'memory' in held[0]], [true, true])
+  // Where the clock does not call yet, the words are kept in the general line beside this run's card.
+  assertEquals(cards(own({ lastGoodMealIso: at(20) }), 'Call your vet today.').map((e) => e.text), [soft[0].text, general('call_today').text])
+})
+
+Deno.test('CUL-3675: a calm-named warning with one more core field lost leaves its ask in the general line', () => {
+  const calm = { type: 'reflection', priorityClass: 'insight' }
+  const photo: Row = { ...flag, ...calm, mostRecentFlaggedIso: GEN, flaggedIncidentCount: 1 }
+  const eating: Row = { ...intake, ...calm, species: 'cat', daysBelowBaseline: 1, ratedMealsConsidered: 9, lastGoodMealIso: NOW_ISO, noGoodMeal24h: false }
+  const only = (f: Row, tier: string) => assertEquals(runOver(saved(f)).findings as unknown[], [general(tier)])
+  for (const key of ['incidentType', 'flags', 'mostRecentFlaggedIso', 'flaggedIncidentCount']) for (const lost of [without(photo, key), { ...photo, [key]: 'zz' }]) {
+    only(lost, 'call_today')
+    only({ ...lost, tier: 'call_today' }, 'call_today')
+    for (const tier of ['call_now', 'zz']) only({ ...lost, tier }, 'call_now')
+  }
+  for (const key of ['trigger', 'species', 'daysBelowBaseline', 'ratedMealsConsidered']) for (const lost of [without(eating, key), { ...eating, [key]: {} }]) only(lost, 'call_today')
+  // A dog's that did not call asks for a word, and one whose trigger is lost for today.
+  only(without({ ...eating, species: 'dog' }, 'daysBelowBaseline'), 'standard')
+  only(without({ ...eating, species: 'dog' }, 'trigger'), 'call_today')
+  only({ ...eating, species: 'dog', incidentType: 'vomit', flags: null }, 'call_today')
+})
+
+Deno.test('CUL-3675: an eating card under a name that calls is said as one that calls', () => {
+  for (const trigger of ['consecutive_low', 'refused_normal_food', 'refused_then_vomited']) for (const species of ['dog', 'cat']) for (const type of ['incident_red_flag', 'symptom_burden']) {
+    const f = { ...intake, type, trigger, species, daysBelowBaseline: 2, lastGoodMealIso: NOW_ISO, noGoodMeal24h: false }
+    const first = runOver(saved(f))
+    assertEquals(first.findings.map((e) => e.text), [NOT_EATING, ''])
+    assertEquals(runOver(first.findings).findings.map((e) => e.text), first.findings.map((e) => e.text))
+  }
+  // A tier that cannot be read may have been "now", as Ask says of that name.
+  assertStrictEquals(runOver(saved({ ...intake, type: 'incident_red_flag', tier: 'zz' })).findings.at(-1)!.text, general('call_now').text)
+  // Under a name that does not call it asks what it asked.
+  assertStrictEquals(runOver(saved({ ...intake, type: 'weight_loss', tier: undefined, trigger: 'consecutive_low' })).findings[0].text.includes('call your vet today'), false)
+})
+
 Deno.test('CUL-3651: nothing the owner can write on a lost warning is sent on', () => {
   const p = runOver(saved({ ...chronic, type: 'Call 555', symptomType: 'EVIL', trial: 'EVIL', note: 'EVIL' }))
   assertEquals(p.findings as unknown[], [general('firm')])

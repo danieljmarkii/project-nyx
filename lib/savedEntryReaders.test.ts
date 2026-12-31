@@ -409,6 +409,36 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3675: another warning named an eating card is about its own subject on Home, before and after a rebuild', () => {
+    const headline = (findings: unknown) => phoneSees(findings).warnings.map((w) => { const l = signalHomeLine(w.finding, null, NOW); return [l?.headline, l?.ask]; });
+    const readings = { latest: { kg: 3.7 }, highBefore: { kg: 4.4 }, latestDay: '2026-12-26', highBeforeDay: '2026-09-30' };
+    const cards: [string, Row, string][] = [
+      ['weight', readings, 'Weighed 8.2 lb on Dec 26, 2026, down from 9.7 lb on Sep 30, 2026'], ['weight', { highBefore: null }, 'A drop in weight between two weigh-ins'],
+      ['chronicity', {}, 'Vomiting'], ['burden', {}, 'Vomiting'], ['worsening', {}, 'Itching'], ['photo', {}, 'Possible blood in a vomit photo'],
+      // Nothing left says what it was about.
+      ['weight', { tier: 'firm' }, 'Something in recent meals'], ['chronicity', { symptomType: 'zz' }, 'Something in recent meals'],
+    ];
+    for (const [name, over, said] of cards) {
+      const saved = one({ ...HEALTHY[name], ...over, type: 'intake_decline' });
+      expect([name, headline(saved)]).toEqual([name, [[said, 'call your vet today']]]);
+      expect(headline(rebuiltRows(saved))).toEqual(headline(saved));
+    }
+  });
+
+  it('CUL-3675: an eating card nobody can name, with a photo’s two marks, comes back as an eating card that calls', () => {
+    for (const type of ['zz', undefined]) for (const flags of [null, [], 'zz']) for (const over of [{}, { species: 'cat' }, { species: 'cat', lastGoodMealIso: ago(30) }, { trigger: undefined }]) {
+      const saved = one({ ...HEALTHY.intake, ...over, type, incidentType: 'vomit', flags });
+      const written = rebuiltRows(saved);
+      expect(written.map((e) => e.text)).toEqual([expect.stringContaining('eating less than usual — call your vet today'), '']);
+      expect([askSays(saved), askSays(written)]).toEqual([expect.stringMatching(/call your vet today/i), expect.stringContaining('call your vet today')]);
+      expect(homeRows(written)).toEqual([['intake_decline', 'call your vet today']]);
+    }
+    // Anything more of a photo's, and it is the photo.
+    for (const over of [{ flags: ['blood'] }, { mostRecentFlaggedIso: ago(4) }, { tier: 'call_now' }, { tier: 'zz' }]) {
+      expect(rebuiltRows(one({ ...HEALTHY.intake, type: 'zz', incidentType: 'vomit', flags: null, ...over }))[0].text).toMatch(/a photo of vomiting showing|a vomit read that called/);
+    }
+  });
+
   it('CUL-3664: with only its trigger left, an eating card is still one', () => {
     expect(rebuiltRows(one({ type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', tier: 'firm' }))[0].text).toContain('eating less than usual');
   });

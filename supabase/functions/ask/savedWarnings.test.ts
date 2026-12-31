@@ -875,12 +875,37 @@ Deno.test('CUL-3664 — a warning nobody can name that asks to book a visit lead
   assert.deepEqual(order(UNNAMED, FIRM), [FIRM.text, BOOK])
   assert.deepEqual(order(FIRM, UNNAMED, LIGHTER), [BOOK, LIGHTER.text, FIRM.text])
   assert.deepEqual(order(FIRM, LIGHTER), [LIGHTER.text, FIRM.text])
-  // With its class lost too, nothing says for sure it is a warning, so it leads neither the list nor the line.
-  assert.deepEqual(order(card(BOOK, { symptomType: 'vomit', tier: 'firm' }), LIGHTER), [LIGHTER.text, BOOK])
+  // With its class lost too (CUL-3675): no insight asks to book a visit, so the words say it is a warning.
+  for (const over of [{}, { priorityClass: 'insight' }, { priorityClass: 7, type: 'zz' }]) for (const list of [[LIGHTER, card(BOOK, { symptomType: 'vomit', tier: 'firm', ...over })], [card(BOOK, { symptomType: 'vomit', ...over }), LIGHTER]]) assert.deepEqual(order(...list), [BOOK, LIGHTER.text])
   // It never goes ahead of a call, and one that asks for a word goes last, as before.
   assert.deepEqual(order(UNNAMED, LIGHTER, TODAY), [TODAY.text, BOOK, LIGHTER.text])
   const WORD = card(BOOK.replace('booking a vet visit', 'a word with your vet'), { priorityClass: 'safety', tier: 'standard' })
   assert.deepEqual(order(WORD, LIGHTER), [LIGHTER.text, WORD.text])
+})
+
+Deno.test('CUL-3675 — a warning nobody can name that asked for a visit and lost its words is spoken for beside a softer one', () => {
+  const LIGHTER = safety('weight_loss', `${NAME} weighs less than in September — worth raising with your vet.`, { tier: 'soft' })
+  const FIRM = safety('symptom_chronicity', `${NAME} has vomited most weeks since August — worth booking a vet visit.`, { tier: 'firm' })
+  const lead = (...cards: unknown[]) => leadingSafetyText(mapEngineFindings([{ findings: cards }])!, NAME, START)
+  for (const tier of ['firm', 'soon']) for (const text of ['', null, 7, undefined]) for (const over of [{ priorityClass: 'safety' }, {}]) {
+    const lost = card(text, { ...over, symptomType: 'vomit', tier })
+    for (const list of [[LIGHTER, lost], [lost, LIGHTER]]) assert.equal(lead(...list), `${LIGHTER.text} ${GENERIC}`)
+    // One that asks for the same, or for a call, already says as much.
+    assert.equal(lead(lost, FIRM), FIRM.text)
+    assert.equal(lead(lost, LIGHTER, TODAY), TODAY.text)
+  }
+  // One that asked for a word, and one the engine can name, change nothing.
+  for (const same of [card('', { priorityClass: 'safety', symptomType: 'vomit', tier: 'standard' }), safety('symptom_chronicity', '', { symptomType: 'vomit', tier: 'firm' })]) assert.equal(lead(LIGHTER, same), LIGHTER.text)
+  // A stand-down that lost its name and class is not one that asked for a visit.
+  assert.equal(lead(LIGHTER, card(DOWN.text, { symptomType: 'vomit', tier: 'firm' })), LIGHTER.text)
+})
+
+Deno.test('CUL-3675 — an eating card nobody can name, with a photo’s two marks on it, is handed over as an eating card and still calls', () => {
+  for (const over of [{}, { species: 'dog', trigger: 'refused_normal_food' }]) {
+    const raw = mapEngineFindings([{ findings: [card(SOFT_LOW, { ...(unfed(5, { refusedFoodLabel: null, ratedMealsConsidered: 9, ...over }).finding as Row), type: 'zz', incidentType: 'vomit', flags: null })] }])!
+    assert.equal(leadingSafetyText(raw, NAME, START), `${SOFT_LOW} ${FLOOR_ASK.imperative}`)
+    assert.equal(findingsAt(raw, NAME, START)[0].type, 'intake_decline')
+  }
 })
 
 Deno.test('CUL-3527 wiring — one select of the saved warnings, and one judge of them', async () => {
