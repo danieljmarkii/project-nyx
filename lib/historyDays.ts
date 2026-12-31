@@ -34,6 +34,7 @@
 import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import { isFinishedMeal, isRefusedMeal, qualifyingIntakeMeals, type AnalyticsMeal, type FreeFedExclusion } from './analytics';
 import { mealRowLabel } from './food';
+import type { AppBowl } from './mealBowls';
 import { attributeDoses, type AttributableDose, type DoseAdherence, type RegimenWindow } from './medications';
 import type { MedicationCourse } from './medicationHistory';
 import { symptomOccurrenceLabel } from './metricDetail';
@@ -171,6 +172,11 @@ export interface PopulationRow {
   /** The log carries at least one live clip or link (`LINKED_SQL`): a yes, never how many.
    *  Absent reads as no. */
   hasLink?: boolean;
+  /** When it was logged, wherever that was. Read by Record alone (`lib/recordBehind.ts`). */
+  createdAt?: string;
+  /** The food's brand and name, and a mixed bowl's foods. The same one reader. */
+  foodLabel?: string | null;
+  bowl?: AppBowl;
 }
 
 export interface DoseFacts {

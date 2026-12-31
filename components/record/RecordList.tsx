@@ -63,7 +63,7 @@ import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
 import { Skeleton } from '../ui/Skeleton';
 import { RecordCountLine } from './RecordCountLine';
 import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } from './RecordDay';
-import { EntriesFailed, EntriesWaiting, FailedLine, NewerAbove, NothingInView, StateScroll } from './RecordStates';
+import { BehindLines, EntriesFailed, EntriesWaiting, FailedLine, NewerAbove, NothingInView, StateScroll } from './RecordStates';
 import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
 import { WeightView } from './WeightView';
@@ -431,10 +431,18 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
   // A list that is waiting, or failed, keeps its place on the page: only the entries wait.
   const waiting = listFailed ? <EntriesFailed onRetry={retry} /> : <EntriesWaiting />;
   if (list === null && !onePage) {
-    return listFailed ? <StateScroll>{waiting}</StateScroll> : <View style={styles.list}>{waiting}</View>;
+    return (
+      <>
+        <BehindLines lines={page.short} />
+        {listFailed ? <StateScroll>{waiting}</StateScroll> : <View style={styles.list}>{waiting}</View>}
+      </>
+    );
   }
   const start = facts.firsts.record;
   return (
+    <>
+    {/* Over the entries and not among them: a list opened on an older day has no head to say it in. */}
+    {onePage ? null : <BehindLines lines={page.short} />}
     <SpineSettingContext.Provider value={onePage ? 'stacked' : 'open'}>
       <RunRevealContext.Provider value={reveal.request}>
         <SectionList<RecordSection, ListSection>
@@ -474,6 +482,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
             onePage || list?.atNewest ? (
               <>
                 {top}
+                {onePage ? <BehindLines lines={page.short} /> : null}
                 {asking && view.found === undefined ? null : view.found === undefined ? (
                   <>
                     {view.kind === 'all' && !onePage ? <SummaryBelow petId={data.petId} /> : null}
@@ -482,7 +491,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
                   </>
                 ) : list !== null ? (
                   // Until the next ask is read, what the last one found is never said.
-                  <FoundHead data={data} found={view.found} />
+                  <FoundHead data={data} view={view} found={view.found} />
                 ) : null}
                 {onePage && list !== null && !list.atNewest && sections.length > 0 ? (
                   <NewerAbove day={recordDay(sectionRangeOf(sections[0].model).toDay, today) ?? ''} label={view.found === undefined ? 'Go to today' : 'Go to the newest entry'} onPress={toNewest} />
@@ -496,9 +505,9 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
             list === null ? (
               waiting
             ) : view.found !== undefined ? (
-              <FoundNothing data={data} found={view.found} />
+              <FoundNothing data={data} view={view} found={view.found} />
             ) : view.kind === 'weight' ? (
-              <WeightView petId={data.petId} petName={petName} setupKg={setupKg} />
+              <WeightView petId={data.petId} petName={petName} setupKg={setupKg} behind={view.behind === true} />
             ) : (
               <NothingInView view={view} petName={petName} />
             )
@@ -514,7 +523,8 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
               )
             ) : view.kind === 'all' && start !== null ? (
               <View onLayout={measureTail('footer', lastKey)}>
-                <RecordStart text={`${petName}'s record starts here, ${recordDay(start, today) ?? start}`} />
+                {/* What has not come may be older than all of this. */}
+                {view.behind ? null : <RecordStart text={`${petName}'s record starts here, ${recordDay(start, today) ?? start}`} />}
                 {data.preRecord.map((d) => <BeforeRecord key={d.day} day={d.day} items={d.items} today={today} />)}
               </View>
             ) : undefined
@@ -523,6 +533,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
         />
       </RunRevealContext.Provider>
     </SpineSettingContext.Provider>
+    </>
   );
 }
 

@@ -81,7 +81,7 @@ export function ViewCards({ view, data }: { view: RecordView; data: RecordPageDa
   const width = stacked ? across : Math.min(CARD_W, across - PEEK);
   const draw: Record<CardKey, () => ReactNode> = {
     timeOfDay: () => <TimeOfDayCard model={models.timeOfDay!} view={view} start={facts.firsts.record ?? facts.range.fromDay} today={today} width={width - CARD_INSET} />,
-    timing: () => <TimeSinceFoodCard model={models.timing!} petName={resolveRecordPetName(pets, data.petId)} entries={viewTallyOf(facts.days, facts.range, view).count ?? 0} />,
+    timing: () => <TimeSinceFoodCard model={models.timing!} view={view} petName={resolveRecordPetName(pets, data.petId)} entries={viewTallyOf(facts.days, facts.range, view).count ?? 0} />,
     foods: () => <TopFoodsCard model={models.foods!} today={today} />,
     notFinished: () => <NotFinishedCard model={models.notFinished!} today={today} />,
     lastGiven: () => <LastGivenCard medicines={models.lastGiven!} view={view} today={today} />,

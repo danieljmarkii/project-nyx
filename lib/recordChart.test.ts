@@ -181,6 +181,13 @@ describe('what the first review found missing', () => {
     expect(say(LOOK_DAYS[0])).toMatch(/Hiding, Played, nothing else logged$/);
     expect(say(START)).not.toContain('nothing');
   });
+
+  it('and never that nothing was logged while a warning counts entries this phone lacks (CUL-3609)', () => {
+    const input = inputOf(fixture, 'noticed', { looks });
+    const say = (day: string) => chartSpokenOf({ ...input, view: { ...input.view, behind: true } }, day);
+    expect(say(UNLOGGED[1].fromDay)).toMatch(/, nothing on this phone$/);
+    expect(say(LOOK_DAYS[0])).toMatch(/Hiding, Played, nothing else on this phone$/);
+  });
 });
 
 describe('quiet weeks', () => {

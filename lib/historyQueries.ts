@@ -47,6 +47,7 @@ import { getDb, type TimelineRow } from './db';
 import { bowlFoodType, loadMealBowls } from './mealBowls';
 import { withMealBowls } from './todayEventsQuery';
 import { readFreeFedIntakeSpans } from './analytics';
+import type { FreeFedIntakeSpan } from './freeFedIntake';
 import {
   buildDayFacts,
   courseKeysOf,
@@ -136,8 +137,11 @@ interface RawPopulationRow {
   id: string;
   event_type: string;
   occurred_at: string;
+  created_at: string;
   food_item_id: string | null;
   food_type: string | null;
+  brand: string | null;
+  product_name: string | null;
   intake_rating: string | null;
   dose_id: string | null;
   medication_id: string | null;
@@ -151,8 +155,8 @@ interface RawPopulationRow {
 /** The population over a window's days plus two days of slack each side, wider than the
  *  duplicates' parsed slack (`readDayFactsInput`). Parameters: pet, LOOK_EVENT_TYPE, after, before. */
 export const POPULATION_SQL = `
-  SELECT e.id, e.event_type, e.occurred_at,
-         m.food_item_id, f.food_type, m.intake_rating,
+  SELECT e.id, e.event_type, e.occurred_at, e.created_at,
+         m.food_item_id, f.food_type, f.brand, f.product_name, m.intake_rating,
          ma.id AS dose_id, ma.medication_id, ma.medication_item_id, ma.adherence,
          CASE WHEN ${PHOTOGRAPHED_SQL} THEN 1 ELSE 0 END AS has_photo,
          CASE WHEN ${NOTED_SQL} THEN 1 ELSE 0 END AS has_note,
@@ -241,6 +245,8 @@ function toPopulationRow(r: RawPopulationRow): PopulationRow {
     hasPhoto: r.has_photo === 1,
     hasNote: r.has_note === 1,
     hasLink: r.has_link === 1,
+    createdAt: r.created_at,
+    foodLabel: [r.brand, r.product_name].filter(Boolean).join(' ').trim() || null,
   };
 }
 
@@ -270,7 +276,7 @@ async function readDayFactsInput(
     const row = toPopulationRow(r);
     const bowl = bowls.get(r.id);
     if (!bowl) return row;
-    return { ...row, foodType: bowlFoodType(bowl.components.map((c) => c.food?.foodType ?? null)), bowlKey: bowl.compositionKey };
+    return { ...row, foodType: bowlFoodType(bowl.components.map((c) => c.food?.foodType ?? null)), bowlKey: bowl.compositionKey, bowl };
   });
   return {
     population,
@@ -299,6 +305,8 @@ export interface RecordFacts {
   /** The population over `range` plus at least a day of slack each side: what a window's
    *  same-minute duplicates are swept over (`historyFactsFor`). */
   population: readonly PopulationRow[];
+  /** When a bowl was left out: a rating made then is of the bowl, never of a watched meal. */
+  freeFedSpans?: readonly FreeFedIntakeSpan[];
 }
 
 /**
@@ -318,6 +326,7 @@ export async function readRecordFacts(petId: string, range: DayRange): Promise<R
     days: buildDayFacts(input),
     firsts: firstDaysOf(typeFirstsOf(typeFirsts), firstLook?.local_day ?? null),
     population,
+    freeFedSpans: input.freeFedSpans,
   };
 }
 

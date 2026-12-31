@@ -23,7 +23,7 @@ import type { RecordChapter } from '../../lib/recordChapters';
 import { spanDatesText } from '../../lib/recordCounts';
 import { recordDay, recordWeekday } from '../../lib/recordDates';
 import { headerPartsOf, shownRowsOf } from '../../lib/recordList';
-import { actsAs, type RecordView } from '../../lib/recordViews';
+import { actsAs, hereWords, type RecordView } from '../../lib/recordViews';
 import { recordNoun } from '../../lib/vetContacts';
 import { DayNodeRow } from '../dayRow/DayNodeRow';
 import { OPEN_THREAD, OPEN_TIME_W, RAIL_W, SPINE_THREAD, SpineSettingContext, timeColumnText } from '../recap/DaySpine';
@@ -138,7 +138,7 @@ export const DayBody = memo(function DayBody({ view, items, nodes, rows, looks, 
           <LookLine key={entry.row.id} row={entry.row} onOpen={onOpenEntry} />
         ),
       )}
-      {open ? <ThemedText style={[styles.openLine, stacked?.inset]}>Nothing logged yet today.</ThemedText> : null}
+      {open ? <ThemedText style={[styles.openLine, stacked?.inset]}>{hereWords(view, 'Nothing logged yet today.')}</ThemedText> : null}
     </View>
   );
 });

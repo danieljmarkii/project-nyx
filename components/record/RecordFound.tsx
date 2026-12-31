@@ -11,7 +11,7 @@ import { historyFactsFor } from '../../lib/historyQueries';
 import { BOWL_LINE_LEAD, bowlLineText, countLineWindowOf, filterQuietStateOf, historyDatesFor, showsBowlLine, trialRangeOf } from '../../lib/historyScreen';
 import { ALL_TIME } from '../../lib/historyWindows';
 import type { RecordPageData } from '../../lib/recordPageReads';
-import type { FoundEntries } from '../../lib/recordViews';
+import { hereWords, type FoundEntries, type RecordView } from '../../lib/recordViews';
 import { useHistoryScopeStore } from '../../store/historyScopeStore';
 import { CountLine } from '../historyV2/CountLine';
 import { HISTORY_SEARCH_LOOKS, historyNoSearchMatchTitle } from '../historyV2/HistoryList';
@@ -24,13 +24,13 @@ function courseOf(data: RecordPageData, found: FoundEntries): HistoryCourse | nu
 }
 
 /** History's count line and its bowl line, over the date range. */
-export function FoundHead({ data, found }: { data: RecordPageData; found: FoundEntries }) {
+export function FoundHead({ data, view, found }: { data: RecordPageData; view: RecordView; found: FoundEntries }) {
   const { filter, search, resolved, windowFacts, range } = found;
   // What they are is on the bar above the chart (`SourceBar`).
   const named = filter.kind === 'entries';
   const line = useMemo(() => {
     const course = courseOf(data, found);
-    return countLineOf({
+    const said = countLineOf({
       filter,
       filterLabel: filterLabelOf(filter, data.courses),
       search,
@@ -41,7 +41,10 @@ export function FoundHead({ data, found }: { data: RecordPageData; found: FoundE
       today: data.today,
       dates: historyDatesFor(data.today),
     });
-  }, [data, found, filter, search, resolved, windowFacts, range]);
+    if (said.kind !== 'count') return said;
+    const { line1, line2 } = said;
+    return { ...said, line1: { ...line1, strong: hereWords(view, line1.strong) }, line2: line2 === null ? null : hereWords(view, line2) };
+  }, [view, data, found, filter, search, resolved, windowFacts, range]);
   return (
     <View style={styles.head} testID="record-found-head">
       {/* *Noticed* is a view here, so History's link out to Patterns is not drawn (§0.2). */}
@@ -62,7 +65,7 @@ export function FoundHead({ data, found }: { data: RecordPageData; found: FoundE
 }
 
 /** Nothing matched, said about what was looked at and never about the whole record. */
-export function FoundNothing({ data, found }: { data: RecordPageData; found: FoundEntries }) {
+export function FoundNothing({ data, view, found }: { data: RecordPageData; view: RecordView; found: FoundEntries }) {
   const { filter, search, range, resolved } = found;
   const store = useHistoryScopeStore.getState;
   if (filter.kind === 'entries') return <EmptyState title="These entries aren't here now" body="They were removed or changed since the summary was written." testID="record-found-nothing" />;
@@ -94,18 +97,16 @@ export function FoundNothing({ data, found }: { data: RecordPageData; found: Fou
   const course = courseOf(data, found);
   const everLogged =
     filter.kind === 'course' ? (course === null ? null : course.firstDoseDay !== null) : firstDayFor(data.facts.firsts, filter, null) !== null;
-  return (
-    <EmptyState
-      {...filterQuietStateOf({
-        filter,
-        everLogged,
-        todayOnly: range.fromDay === data.today && range.toDay === data.today,
-        courseName: course?.name ?? null,
-        courseEnded: course !== null && !course.isActive,
-      })}
-      testID="record-found-nothing"
-    />
-  );
+  const quiet = filterQuietStateOf({
+    filter,
+    everLogged,
+    todayOnly: range.fromDay === data.today && range.toDay === data.today,
+    courseName: course?.name ?? null,
+    courseEnded: course !== null && !course.isActive,
+  });
+  // "When you log one" and "every one logged" both say what this phone lacks was never logged.
+  const said = view.behind ? { title: hereWords(view, quiet.title), body: 'Anything logged that reaches this phone shows up here.' } : quiet;
+  return <EmptyState {...said} testID="record-found-nothing" />;
 }
 
 const BAR_W = 3;

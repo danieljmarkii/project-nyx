@@ -45,7 +45,7 @@ import {
 } from './historyDays';
 import { historyDateFormatFor } from './historyDateFormat';
 import { RECORD_RANGE_DASH } from './recordDates';
-import { actsAs, symptomViewsIn, viewFiltersOf, type RecordView } from './recordViews';
+import { actsAs, hereWords, symptomViewsIn, viewFiltersOf, type RecordView } from './recordViews';
 import { dayKeyFromIndex, localDayIndexOf } from './utils';
 import type { SinceVisitDay } from './visitWindow';
 
@@ -250,7 +250,7 @@ export function spanCountText(
   if (actsAs(view) === 'noticed') return null;
   const tally = viewTallyOf(facts.days, range, view);
   if (tally.logged === 0 && !tally.looked) {
-    return range.fromDay === today ? 'nothing logged yet' : `nothing logged${length}`;
+    return hereWords(view, range.fromDay === today ? 'nothing logged yet' : `nothing logged${length}`);
   }
   const parts: string[] = [];
   const all = actsAs(view) === 'all';
@@ -276,7 +276,7 @@ export function spanCountText(
   if (unlogged > 0) parts.push(unloggedDaysText(unlogged));
   const emptyToday = emptyTodayText(facts, range, today);
   if (emptyToday !== null) parts.push(emptyToday);
-  return parts.length > 0 ? parts.join(', ') : null;
+  return parts.length > 0 ? hereWords(view, parts.join(', ')) : null;
 }
 
 /** What a span ending today says while today holds no entry: the day is counted in its length
@@ -401,7 +401,8 @@ export function recordCountLineOf(input: {
   const tally = viewTallyOf(facts.days, span, view);
   const count = tally.count ?? 0;
   const onDays = view.kind === 'all' || count === 0 ? '' : ` on ${daysText(tally.days)}`;
-  const comparison = visitComparisonOf(facts, view, lastVisit, today);
+  // Two windows are never compared while entries are missing: a fall made of them reads as recovery.
+  const comparison = view.behind ? null : visitComparisonOf(facts, view, lastVisit, today);
 
   const windows = comparison ? comparisonParts(comparison).join(', ') : null;
   const second: string[] = [];
@@ -418,10 +419,11 @@ export function recordCountLineOf(input: {
   const whole = unlogged > 0 && comparison !== null ? `${comparisonHasGaps(comparison) ? 'In all' : 'Before that'}, ${unloggedDaysText(unlogged)}` : null;
 
   const rest = second.join(', ');
+  const under = (whole === null ? [windows, rest].filter(Boolean).join(', ') : [windows, whole, capital(rest)].filter(Boolean).join('. ')) || null;
   return {
-    strong: `${countWords(view, tally)}${onDays}`,
+    strong: hereWords(view, `${countWords(view, tally)}${onDays}`),
     tail: ` since ${historyDateFormatFor(today).day(span.fromDay)}`,
-    second: (whole === null ? [windows, rest].filter(Boolean).join(', ') : [windows, whole, capital(rest)].filter(Boolean).join('. ')) || null,
+    second: under === null ? null : hereWords(view, under),
     note: view.kind === 'weight' && count === 1 ? ONE_WEIGH_IN : null,
     comparison,
   };
