@@ -598,6 +598,45 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(said(out)).not.toContain('1 in the trial');
   });
 
+  it.each([
+    ['a day has gone by with none', [2], [2], 1, 'Vomiting logged: 1 in the trial\'s 10 days, on Jul 5'],
+    ['two more, still fewer a day than before', [2], [2, 5, 6], 1, 'Vomiting logged: 3 in the trial\'s 11 days, the last on Jul 9 (read earlier)'],
+    ['there are none now', [2], [], 1, null],
+  ])('a carried row under a refusal, its count not a rise: %s', async (_n, before, after, days, line) => {
+    seed('refused');
+    (readSignalCache as jest.Mock).mockResolvedValue({ findings: [], generatedAt: NOW.toISOString(), engineFlags: null });
+    const base = [
+      ...mockEvents.filter((e) => e.event_type === 'meal'),
+      ...Array.from({ length: 20 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 4, 20 + i * 2, 9).toISOString() })),
+    ];
+    const at = (offsets: number[]) => [...base, ...offsets.map((d) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, 3 + d, 9).toISOString() }))];
+    mockDb.events = at(before);
+    const first = await build();
+    expect(said(first)).toContain('Vomiting logged: 1 in the trial');
+    mockDb.events = at(after);
+    const later = new Date(2026, 6, 12 + days, 20);
+    jest.setSystemTime(later);
+    await loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: later.getTime() });
+    rowFails();
+    const out = carryUnanswered(first, await build(), { petName: 'Mochi', nowMs: later.getTime() });
+    expect(said(out)).toContain(CALL);
+    if (line) expect(said(out)).toContain(line);
+    else expect(said(out)).not.toContain('Vomiting');
+  });
+
+  it('a rise the Signal’s own row says is not said again by the row carried beside it', async () => {
+    rise();
+    const own = { rank: 0, text: 'SIGNAL RISE', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial', trialDayNumber: 10, pooledTrialCount: 7, pooledBaselineCount: 0 } };
+    (readSignalCache as jest.Mock).mockResolvedValue({ findings: [own], generatedAt: NOW.toISOString(), engineFlags: null });
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    const before = await build();
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain('SIGNAL RISE');
+    expect(said(out)).not.toContain(RISE);
+  });
+
   it('a carried row drops a rise and a note that a later read no longer found', async () => {
     rise('refused');
     (trialDietNote as jest.Mock).mockReturnValue(NOTE);

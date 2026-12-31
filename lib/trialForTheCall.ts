@@ -112,7 +112,7 @@ export function buildForTheCall(
  * what the number was counted over, and a count read a minute before midnight covers one day
  * fewer than the header will say a minute after.
  */
-function vomitingLine(input: TrialCardInput): string | null {
+export function vomitingLine(input: Pick<TrialCardInput, 'trialResponse' | 'nowMs' | 'keptRise'>): string | null {
   const counts = input.trialResponse;
   if (!counts) return null;
   const k = counts.trialCount;

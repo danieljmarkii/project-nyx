@@ -825,6 +825,20 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     }
   });
 
+  it('a decline still held when a slow read names a new trial is not lost', async () => {
+    seed('all');
+    const t1 = (await draw()).input;
+    const t2 = { ...t1, trial: { ...t1.trial!, id: 't2' } };
+    const slow = beginTrialRead();
+    const unread = { petName: 'Mochi', nowMs: NOW, trial: t1.trial, unreadParts: ['trial' as const] };
+    rememberTrialWarnings(pet.id, { ...unread, intakeDeclineHeadline: 'Mochi has eaten less than usual today.' }, beginTrialRead());
+    rememberTrialWarnings(pet.id, { ...unread, intakeDeclineUnknown: true }, beginTrialRead());
+    rememberTrialWarnings(pet.id, t2, slow);
+    rowFails();
+    checkFailsNow();
+    expect((await cold()).screen.safety?.join(' ')).toContain('less than usual');
+  });
+
   it('a note that the checks are paused, read without the ingredients, stays on an open screen', async () => {
     seed('all');
     const PAUSED = { title: 'Protein checks are paused', body: 'For part of this trial.' };
@@ -833,6 +847,11 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     rememberTrialWarnings(pet.id, part, beginTrialRead());
     // Today's own, so it is not called old, until the row fails too.
     expect(withKnownTrialWarnings(pet.id, part).keptNote).toBeUndefined();
+    const renamed = { ...part, standingNote: { ...PAUSED, body: 'For two foods.' } };
+    rememberTrialWarnings(pet.id, renamed, beginTrialRead());
+    expect(withKnownTrialWarnings(pet.id, renamed)).toMatchObject({ standingNote: renamed.standingNote });
+    rememberTrialWarnings(pet.id, { ...part, standingNote: { ...PAUSED } }, beginTrialRead());
+    expect(withKnownTrialWarnings(pet.id, { ...part, standingNote: { ...PAUSED } }).keptNote).toBeUndefined();
     rowFails();
     expect((await cold(undefined, part)).screen.standingNote).toEqual({ ...PAUSED, body: `${PAUSED.body} ${MARK}` });
     // Never over something found about the food itself.

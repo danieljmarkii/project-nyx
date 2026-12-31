@@ -1,4 +1,4 @@
-import { carriesFloorAsk, placeSafetyRows, type WorthRaising, type WorthRaisingRow } from './getReady';
+import { carriesFloorAsk, placeSafetyRows, sameVomitingSnapshot, type WorthRaising, type WorthRaisingRow } from './getReady';
 import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warningUrgency } from './signalCopy';
 import { sameWarning } from './sameDecline';
 import { withWarningsBeside } from './signalKept';
@@ -83,23 +83,29 @@ function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readon
 /**
  * A carried trial row brought up to what the phone last found about the food and the vomiting (CUL-3637).
  * Another screen can have read either since this row was built, and this row would say the older one. A
- * newer rise replaces its vomiting answer, or is added where a decline had left it out; a newer note
- * replaces its note. Where the newer read found neither, or
- * the trial is over, the old one goes. `next` saying the count itself takes it off this row.
+ * newer count replaces its vomiting answer, as the rise where it is one, and a rise is added where a
+ * decline had left the answer out; a newer note replaces its note. Where the newer read found none, or
+ * the trial is over, the old one goes. A row of `next` saying the count itself takes it off this one.
  */
 function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: ReadonlySet<WorthRaisingRow>, petName: string): WorthRaisingRow {
   const known = next.trialLatest;
   const said = row.trialSaid;
   if (row.source !== 'trial' || !row.recheck || !known || !said) return row;
-  const latest = known.trialId === row.trialId ? known : { counts: null, note: null, riseLine: null };
+  const latest = known.trialId === row.trialId ? known : { counts: null, note: null, riseLine: null, countLine: null };
   const byKey = new Map(row.recheck.questions.map((q) => [q.key, q]));
-  const saidNow = next.rows.some((r) => !dropped.has(r) && r.source === 'trial' && r.trialId === row.trialId && r.recheck?.questions.some((q) => q.key === 'symptoms'));
-  const moved = latest.counts !== undefined && JSON.stringify(latest.counts) !== JSON.stringify(said.counts);
-  if (saidNow || (moved && !latest.riseLine)) byKey.delete('symptoms');
-  else if (latest.riseLine && (moved || !byKey.has('symptoms'))) {
+  const saidNow = next.rows.some((r) =>
+    !dropped.has(r) &&
+    ((r.source === 'trial' && r.trialId === row.trialId && r.recheck?.questions.some((q) => q.key === 'symptoms')) ||
+      (r.source === 'signal' && r.finding !== undefined && sameVomitingSnapshot(r.finding, latest.counts ?? null))));
+  // The episodes themselves: a day going by with none is nothing new to say.
+  const episodes = (c: typeof said.counts) => (c ? [c.trialCount, c.baselineCount, c.trialLastEpisodeDayIndex].join() : '');
+  const moved = latest.counts !== undefined && episodes(latest.counts) !== episodes(said.counts);
+  const line = moved ? latest.riseLine ?? latest.countLine : byKey.has('symptoms') ? null : latest.riseLine;
+  if (saidNow || (moved && !line)) byKey.delete('symptoms');
+  else if (line) {
     byKey.set('symptoms', {
       key: 'symptoms', doseList: null, question: byKey.get('symptoms')?.question ?? recheckQuestion('symptoms', petName, false),
-      answers: [{ text: latest.riseLine, label: null, role: 'fact' }],
+      answers: [{ text: line, label: null, role: 'fact' }],
     });
   }
   if (latest.note !== undefined && JSON.stringify(latest.note) !== JSON.stringify(said.note)) {
@@ -114,7 +120,7 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
     } else byKey.delete('by_mouth');
   }
   const questions = RECHECK_QUESTION_ORDER.flatMap((k) => byKey.get(k) ?? []);
-  return { ...row, trialSaid: { counts: latest.counts ?? said.counts, note: latest.note ?? null }, recheck: { ...row.recheck, questions } };
+  return { ...row, trialSaid: { counts: latest.counts === undefined ? said.counts : latest.counts, note: latest.note === undefined ? said.note : latest.note }, recheck: { ...row.recheck, questions } };
 }
 
 const fromRundown = (q: RecheckQuestion): boolean => q.key === 'other_meds' || q.key === 'weight';

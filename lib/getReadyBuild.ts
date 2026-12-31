@@ -5,6 +5,7 @@ import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
+import { vomitingLine } from './trialForTheCall';
 import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings, latestFindings } from './trialWarningMemory';
 import { carryUnanswered, READ_EARLIER, soonerOverOtherCounts } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
@@ -460,7 +461,7 @@ async function drawPage(
   const rose = latest?.counts && vomitingRose(latest.counts) ? heldRiseCounts(latest.counts) : null;
   const roseLine = rose ? trialResponseStandingLine(rose) : null;
   const riseLine = rose && roseLine ? maskedTrialSentence(vomitMasking, rose, `${roseLine} ${FROM_LAST_CHECK}`, today) : null;
-  const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+  const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine, countLine: vomitingLine({ trialResponse: latest.counts, nowMs, keptRise: true }) } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
   if (!beyond) return { page, sentences };
   // CUL-3537, CUL-3560: the page above is one build's, whole. The other warnings are added to it the way a
   // rebuild keeps an earlier warning, marked and placed by its ask, so none takes the place of a row the

@@ -20,7 +20,11 @@ interface Found<T> {
   trialId: string;
   value: T | null;
   order: number;
+  /** Said without the ingredients having been read (the checks are paused), so any read of them outranks it. */
+  partial?: boolean;
 }
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const notes = new Map<string, Found<NonNullable<TrialCardInput['standingNote']>>>();
 const counts = new Map<string, Found<NonNullable<TrialCardInput['trialResponse']>>>();
 
@@ -65,10 +69,10 @@ export function rememberTrialWarnings(petId: string, input: TrialCardInput, bega
   if (!held || began.order >= held.order) {
     lastRead.set(petId, { input: keepTrialWarnings(held?.input ?? null, input, true), order: began.order });
   } else if (newestRow && held.input.trial?.id !== input.trial?.id) {
-    // The one held drew an older trial over a row it could not read. This trial is the pet's; only the
-    // eating check, which that later read did answer, is newer there.
+    // The one held drew an older trial over a row it could not read. This trial is the pet's; only what
+    // the eating check found, or was still held from it, is newer there.
     const { intakeDeclineHeadline, intakeDeclineFacts, intakeDeclineUnknown } = held.input;
-    const later = intakeDeclineUnknown ? {} : { intakeDeclineHeadline, intakeDeclineFacts, intakeDeclineUnknown };
+    const later = intakeDeclineUnknown && !intakeDeclineHeadline ? {} : { intakeDeclineHeadline, intakeDeclineFacts, intakeDeclineUnknown };
     lastRead.set(petId, { input: keepTrialWarnings(held.input, { ...input, ...later }, true), order: held.order });
   } else {
     lastRead.set(petId, { input: keepTrialWarnings(input, held.input, true), order: held.order });
@@ -79,8 +83,9 @@ export function rememberTrialWarnings(petId: string, input: TrialCardInput, bega
   const before = notes.get(petId);
   // The loader can say the checks are paused without the ingredients. That stands only where no read of
   // them found something about this food.
-  if (!input.unreadParts?.includes('ingredients') || (note && !(before?.trialId === at.trialId && before.value))) {
-    found(notes, petId, { ...at, value: note });
+  const partial = input.unreadParts?.includes('ingredients') === true;
+  if (!partial || (note && !(before?.trialId === at.trialId && before.value && !before.partial))) {
+    found(notes, petId, { ...at, value: note, partial });
   }
   // Undefined is a caller that never counts vomiting (the widget's), which says nothing about it.
   if (input.trialResponse !== undefined && !input.unreadParts?.includes('vomiting')) found(counts, petId, { ...at, value: input.trialResponse });
@@ -175,7 +180,7 @@ function withFindings(petId: string, input: TrialCardInput): TrialCardInput {
     return { ...out, standingNote: null, keptNote: undefined, ...(vomitingRose(input.trialResponse) ? { trialResponse: null, keptRise: undefined } : {}) };
   }
   const note = notes.get(petId);
-  if (note && note.trialId === trial.id && (rowUnread || (input.unreadParts?.includes('ingredients') && note.value && note.value !== input.standingNote))) {
+  if (note && note.trialId === trial.id && (rowUnread || (input.unreadParts?.includes('ingredients') && note.value && !same(note.value, input.standingNote)))) {
     out.standingNote = note.value;
     out.keptNote = note.value ? true : undefined;
   }

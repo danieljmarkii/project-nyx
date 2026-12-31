@@ -174,9 +174,10 @@ export interface WorthRaising {
    * (CUL-2954; `lib/visitClock.ts`). A page left open rebuilds then. Set by the build only.
    */
   changesAtMs?: number | null;
-  /** CUL-3637: what the phone last found about the trial, however this build's read of it went, and its
-   *  rise as a line where it is one. For the carry alone. Never drawn. */
-  trialLatest?: LatestFindings & { riseLine: string | null };
+  /** CUL-3637: what the phone last found about the trial, however this build's read of it went; its
+   *  rise as a line where it is one, and any count above none as a bare one. For the carry alone.
+   *  Never drawn. */
+  trialLatest?: LatestFindings & { riseLine: string | null; countLine: string | null };
 }
 
 /** Jordan: "never more than four." Governs the optional rows; safety sits above it. */
@@ -596,7 +597,7 @@ function careContextDetail(finding: SignalFinding): string | null {
  * the same trial day and the same pooled trial and baseline counts. Anything less (a stale
  * cache, a different trial, a missing count) is "not the same", and both sentences print.
  */
-function sameVomitingSnapshot(finding: SignalFinding, counts: TrialResponseCounts | null): boolean {
+export function sameVomitingSnapshot(finding: SignalFinding, counts: TrialResponseCounts | null): boolean {
   if (finding.type !== 'trial_response' || !counts) return false;
   return (
     finding.trialDayNumber === counts.trialDayNumber &&
