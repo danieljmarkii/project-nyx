@@ -83,10 +83,11 @@ function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readon
 /**
  * A carried trial row brought up to what the phone last found about the food and the vomiting (CUL-3637).
  * Another screen can have read either since this row was built, and this row would say the older one. A
- * newer count replaces its vomiting answer, as the rise where it is one, and a rise is added where a
+ * newer count replaces its vomiting answer, as the rise where the counts prove one and else dated, and one is added where a
  * decline had left the answer out; a newer note replaces its note. Where the newer read found none, or
  * the trial is over, the old one goes. A row of `next` saying the count itself takes it off this one,
- * but for the count with its last date, which goes only where that row says it too (T-4, CUL-3660).
+ * but for the count with its last date, which goes only where that row says it too (T-4, CUL-3660), and
+ * comes back when that row goes (CUL-3686).
  */
 function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: ReadonlySet<WorthRaisingRow>, petName: string): WorthRaisingRow {
   const known = next.trialLatest;
@@ -94,9 +95,9 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   if (row.source !== 'trial' || !row.recheck || !known || !said) return row;
   const latest = known.trialId === row.trialId ? known : { counts: null, note: null, riseLine: null, countLine: null };
   const byKey = new Map(row.recheck.questions.map((q) => [q.key, q]));
-  const answersNow = next.rows
-    .filter((r) => !dropped.has(r) && r.source === 'trial' && r.trialId === row.trialId)
-    .flatMap((r) => r.recheck?.questions.find((q) => q.key === 'symptoms')?.answers ?? []);
+  const symptomsOf = (r: WorthRaisingRow) => r.recheck?.questions.find((q) => q.key === 'symptoms')?.answers ?? [];
+  const rowsNow = next.rows.filter((r) => !dropped.has(r) && r.source === 'trial' && r.trialId === row.trialId);
+  const answersNow = rowsNow.flatMap(symptomsOf);
   const saidNow = answersNow.length > 0 || next.rows.some((r) =>
     !dropped.has(r) &&
     r.source === 'signal' && r.finding !== undefined && sameVomitingSnapshot(r.finding, latest.counts ?? null));
@@ -105,16 +106,26 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   const moved = latest.counts !== undefined && episodes(latest.counts) !== episodes(said.counts);
   const had = byKey.get('symptoms');
   const fact = (text: string | null | undefined): RecheckAnswer[] => (text ? [{ text, label: null, role: 'fact' }] : []);
-  let dated = answersNow.some((a) => a.dated) ? [] : (had?.answers ?? []).filter((a) => a.dated);
-  if (moved && (dated.length > 0 || (!saidNow && !latest.riseLine))) {
+  const undated = (had?.answers ?? []).filter((a) => !a.dated);
+  // Only a row dating the latest count takes this row's: one built before it was counted would hide it.
+  const datedNow = rowsNow.some((r) =>
+    symptomsOf(r).some((a) => a.dated) && (latest.counts === undefined || episodes(r.trialSaid?.counts) === episodes(latest.counts)));
+  const proven = vomitingProvenRise(latest.counts);
+  const hadDated = (had?.answers ?? []).filter((a) => a.dated);
+  let dated = datedNow ? [] : hadDated;
+  // The newer count always goes on with its date, beside a rise too (T-4). A row saying it now without one
+  // may be gone at the next rebuild, and the count with it (CUL-3686).
+  const owed = moved || said.leftDated === true || (saidNow && undated.length > 0 && !proven);
+  if (!datedNow && owed) {
     dated = fact(latest.countLine).map((a) => ({ ...a, dated: true as const }));
   }
+  const leftDated = datedNow && (moved || said.leftDated === true || hadDated.length > 0 || (undated.length > 0 && !proven));
   let rest: RecheckAnswer[] = [];
   if (!saidNow) {
-    rest = moved ? [] : (had?.answers ?? []).filter((a) => !a.dated);
+    rest = moved ? [] : undated;
     // A row of an earlier page said the rise and is gone, so it comes back. Beside a dated count, only
-    // one the counts prove: that row may never have said a comparison.
-    if (rest.length === 0 && (moved || !had || vomitingProvenRise(latest.counts))) rest = fact(latest.riseLine);
+    // one the counts prove: that row may never have said a comparison, and the count is there already.
+    if (rest.length === 0 && (dated.length === 0 || proven)) rest = fact(latest.riseLine);
   }
   if (dated.length + rest.length === 0) byKey.delete('symptoms');
   else {
@@ -134,7 +145,33 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
     } else byKey.delete('by_mouth');
   }
   const questions = RECHECK_QUESTION_ORDER.flatMap((k) => byKey.get(k) ?? []);
-  return { ...row, trialSaid: { counts: latest.counts === undefined ? said.counts : latest.counts, note: latest.note === undefined ? said.note : latest.note }, recheck: { ...row.recheck, questions } };
+  const trialSaid = {
+    counts: latest.counts === undefined ? said.counts : latest.counts,
+    note: latest.note === undefined ? said.note : latest.note,
+    ...(leftDated ? { leftDated: true as const } : {}),
+  };
+  return { ...row, trialSaid, recheck: { ...row.recheck, questions } };
+}
+
+/** Two carried rows of one trial say a proven rise once, and one dated count once: the first of them. The
+ *  rise comes back by itself when the row saying it goes; the count is marked as left, so it does too. */
+function vomitingSaidOnce(rows: readonly WorthRaisingRow[], next: WorthRaising): WorthRaisingRow[] {
+  const proven = vomitingProvenRise(next.trialLatest?.counts);
+  const seen = new Set<string>();
+  return rows.map((row) => {
+    if (row.source !== 'trial' || !row.recheck) return row;
+    const keyOf = (a: RecheckAnswer) => `${row.trialId}|${a.text.replace(` ${FROM_LAST_CHECK}`, '').replace(' (read earlier)', '')}`;
+    const symptoms = row.recheck.questions.find((q) => q.key === 'symptoms')?.answers ?? [];
+    const answers = symptoms.filter((a) => !seen.has(keyOf(a)) || !(a.dated ? row.trialSaid : proven));
+    for (const a of symptoms) seen.add(keyOf(a));
+    if (answers.length === symptoms.length) return row;
+    const left = symptoms.some((a) => a.dated && !answers.includes(a));
+    const questions = row.recheck.questions.flatMap((q) => (q.key !== 'symptoms' ? [q] : answers.length > 0 ? [{ ...q, answers }] : []));
+    return {
+      ...row, recheck: { ...row.recheck, questions },
+      ...(left ? { trialSaid: { ...row.trialSaid, leftDated: true as const } } : {}),
+    };
+  });
 }
 
 const fromRundown = (q: RecheckQuestion): boolean => q.key === 'other_meds' || q.key === 'weight';
@@ -314,7 +351,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const over = new Set(signal.filter((n) => n.fromBefore && stays.some((r) => r.source === 'signal' && !saidOf(r, n, clock).now)));
   if (stays.length === 0) return next;
   for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, next, stays)) over.add(r);
-  const carriedRows = stays.map((r) => withLatestFindings(withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]), next, over, clock?.petName ?? 'your pet'));
+  const carriedRows = vomitingSaidOnce(stays.map((r) => withLatestFindings(withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]), next, over, clock?.petName ?? 'your pet')), next);
   return {
     ...next,
     rows: withOwnIds(placedAgain([...next.rows.filter((r) => !over.has(r)), ...carriedRows], clock)),

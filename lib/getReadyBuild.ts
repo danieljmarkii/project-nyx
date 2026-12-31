@@ -6,7 +6,7 @@ import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
 import { vomitingLine } from './trialForTheCall';
-import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings, latestFindings } from './trialWarningMemory';
+import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings, forgetTrialFindings, latestFindings } from './trialWarningMemory';
 import { carryUnanswered, READ_EARLIER, soonerOverOtherCounts } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
@@ -15,7 +15,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { cardSaysWarning, FROM_LAST_CHECK, heldRiseCounts, trialResponseStandingLine, vomitingRose, isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
+import { cardSaysWarning, FROM_LAST_CHECK, trialResponseLineCompares, trialResponseStandingLine, vomitingProvenRise, vomitingRose, withoutComparison, isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { lastAnsweredSignal, readSignalCache, signalThatCounts, type CachedFinding, type SignalCacheRow, type SignalInHand } from './signal';
 import { raises } from './signalEntry';
 import { withWarningsBeside } from './signalKept';
@@ -273,10 +273,14 @@ interface PageReads {
 /** The page over one pick of the Signal. `known`: the screens' sentences an earlier round read, or null to
  *  read them. */
 async function drawPage(
-  { built, subjectId, pets, pet, nowMs, trialRead, recheckRead, petDeclines, stale }: PageReads,
-  { row: signalRow, beyond, engineFlags }: SignalToDraw,
+  reads: PageReads,
+  signal: SignalToDraw,
   known: ReadonlyMap<string, string> | null,
 ): Promise<{ page: WorthRaising; sentences: ReadonlyMap<string, string> }> {
+  const { built, subjectId, pets, pet, nowMs, trialRead, recheckRead, petDeclines, stale } = reads;
+  const { row: signalRow, beyond, engineFlags } = signal;
+  const findingsNow = () => JSON.stringify(pet ? latestFindings(pet.id) : null);
+  const findingsAtStart = findingsNow();
   // CUL-3554: a refusal another screen already read stays on a page opened cold. Its row says it was
   // read earlier (below), as a carried one does.
   const heldInput = trialRead && pet ? withKnownTrialWarnings(pet.id, trialRead) : trialRead;
@@ -285,6 +289,9 @@ async function drawPage(
   const replaced =
     heldInput !== null && trialRowUnread(heldInput) && recheckRead !== 'unreadable' &&
     (recheckRead?.trial.id !== heldInput.trial?.id || recheckRead?.trial.status !== heldInput.trial?.status);
+  // Kept past this build, so the next one that cannot read the trial does not bring its count back (CUL-3678).
+  // The eating warnings stay.
+  if (replaced && heldInput?.trial?.id) forgetTrialFindings(heldInput.trial.id);
   const stillKnown = replaced && heldInput ? withoutHeldFindings(heldInput) : heldInput;
   const trialInput = replaced && stillKnown && !cardSaysWarning(stillKnown) ? null : stillKnown;
 
@@ -357,18 +364,22 @@ async function drawPage(
   // only on the TRIAL input's declines — `[]` when that read threw. So a fall printed
   // beside "couldn't check how Mochi has been eating" (or beside the pet read's decline)
   // while the Signal's own falling pair was withheld (the adversarial pass, CUL-1972 #6).
-  // The fall only: a rise or the trial-so-far count stays, as on Home.
+  // A proven rise or the trial-so-far count stays, as on Home.
   // CUL-3545, CUL-3554: where eating is only UNKNOWN (a failed check, or the trial's own record
   // unread), the comparison goes and the trial's COUNT stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
   // in the 49 before is a rise in rate that a raw comparison calls a fall. A line already withheld
   // (masking, the strip) stays withheld.
-  const mayFall = maskedScreen && maskedScreen.kind === 'trial' && maskedScreen.vomiting !== null && vomitLineMayReassure(counts);
-  const trialScreen =
-    mayFall && intakeDecline.length > 0
-      ? { ...maskedScreen, vomiting: null }
-      : mayFall && (trialUnread || intakeUnavailable)
-        ? { ...maskedScreen, vomiting: counts ? trialResponseSoFarLine(counts) : null }
-        : maskedScreen;
+  // CUL-3681: past day 49 more in all can be fewer a day, so there only a proven rise keeps its
+  // comparison. Any other keeps its count, and a raw fall under a decline says nothing, as before.
+  const shownLine = maskedScreen && maskedScreen.kind === 'trial' ? maskedScreen.vomiting : null;
+  const mayFall =
+    shownLine !== null && counts !== null && trialResponseLineCompares(counts) && !vomitingProvenRise(counts) &&
+    (intakeDecline.length > 0 || trialUnread || intakeUnavailable);
+  const countAlone = mayFall && !(intakeDecline.length > 0 && vomitLineMayReassure(counts)) ? trialResponseSoFarLine(counts) : null;
+  const lined =
+    mayFall && maskedScreen
+      ? { ...maskedScreen, vomiting: countAlone && trialInput?.keptRise ? `${countAlone} ${FROM_LAST_CHECK}` : countAlone }
+      : maskedScreen;
   // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
   // span touches (a trial pair, a falling reflection, a stood-down line) is dropped rather than
   // rewritten (the adversarial pass, findings 1 and 2). Dropping can only empty the list, never
@@ -393,6 +404,27 @@ async function drawPage(
     (findings ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
     new Map<string, string>();
   if (stale()) return { page: SUPERSEDED, sentences };
+  // The screens' sentences read the trial again, and can have counted more than this page was laid on: drawn
+  // once more, with the sentences in hand and so with no wait (CUL-3678).
+  if (!known && !replaced && findingsNow() !== findingsAtStart) {
+    return drawPage(reads, signal, sentences);
+  }
+
+  // Asked of the memory, not of this build's row: a decline found today leaves all but a rise off that row, and
+  // an earlier row the carry keeps would go on saying an older one (CUL-3637). Asked once, after the last wait:
+  // the screens' sentences above read the trial again, and can have counted more.
+  const latest = pet ? latestFindings(pet.id) : null;
+  const countLine = latest ? vomitingLine({ trialResponse: latest.counts, nowMs, keptRise: true }) : null;
+  // CUL-3678: a refusal whose vomits this build could not read says the last count this phone has, with its date.
+  // Never one of a trial the page's other read says is no longer this one (CUL-3636).
+  const countOwed =
+    !replaced && latest !== null && countLine !== null && trialInput !== null && latest.trialId === trialInput.trial?.id &&
+    (trialRowUnread(trialInput) || trialInput.unreadParts?.includes('vomiting') === true) &&
+    lined?.kind === 'trial' && lined.forTheCall !== null && !lined.forTheCall.vomiting;
+  const trialScreen =
+    countOwed && lined?.kind === 'trial' && lined.forTheCall
+      ? { ...lined, forTheCall: { ...lined.forTheCall, vomiting: countLine } }
+      : lined;
 
   const input: WorthRaisingInput = {
     findings,
@@ -448,20 +480,20 @@ async function drawPage(
         r.source === 'trial'
           ? {
               ...r, trialId, trialSafetyRead: !trialPartlyRead,
-              trialSaid: { counts: trialInput?.trialResponse ?? null, note: trialInput?.standingNote ?? null },
+              trialSaid: { counts: (countOwed ? latest?.counts : trialInput?.trialResponse) ?? null, note: trialInput?.standingNote ?? null },
               ...(trialInput && trialRowUnread(trialInput) ? { trialRowUnread: true as const } : {}),
               ...((earlier && r.isSafety) || (trialInput && trialRowUnread(trialInput) && !r.isSafety) ? marked(r) : {}),
             }
           : r,
       )
     : raised.rows;
-  // Asked of the memory, not of this build's row: a decline found today leaves all but a rise off that row, and
-  // an earlier row the carry keeps would go on saying an older one (CUL-3637).
-  const latest = pet ? latestFindings(pet.id) : null;
-  const rose = latest?.counts && vomitingRose(latest.counts) ? heldRiseCounts(latest.counts) : null;
+  // It is only ever added beside a warning, so a rise the counts do not prove is said as its count (CUL-3681).
+  const rose = latest?.counts && vomitingRose(latest.counts)
+    ? vomitingProvenRise(latest.counts) ? latest.counts : withoutComparison(latest.counts)
+    : null;
   const roseLine = rose ? trialResponseStandingLine(rose) : null;
   const riseLine = rose && roseLine ? maskedTrialSentence(vomitMasking, rose, `${roseLine} ${FROM_LAST_CHECK}`, today) : null;
-  const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine, countLine: vomitingLine({ trialResponse: latest.counts, nowMs, keptRise: true }) } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+  const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine, countLine } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
   if (!beyond) return { page, sentences };
   // CUL-3537, CUL-3560: the page above is one build's, whole. The other warnings are added to it the way a
   // rebuild keeps an earlier warning, marked and placed by its ask, so none takes the place of a row the

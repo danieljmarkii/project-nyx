@@ -1907,6 +1907,16 @@ describe('resolveTrialStrip — the standing line wiring (CUL-13)', () => {
     expect(strip.trialResponseLine).toBeNull();
   });
 
+  // CUL-3681: beside a warning held from an earlier read, only a proven rise is compared.
+  it.each<[string, Partial<TrialResponseCounts>, string]>([
+    ['more in all, fewer a day', { trialCount: 9, baselineCount: 8, trialDayNumber: 84 }, "Vomiting: 9 in the trial's 84 days."],
+    ['an equal pair', { trialCount: 3, baselineCount: 3 }, "Vomiting: 3 in the trial's 20 days."],
+    ['a rise', { trialCount: 9, baselineCount: 3 }, "Vomiting: 9 in the trial's 20 days · 3 in the 49 days before, a longer stretch."],
+  ])('beside a held refusal, %s', (_name, over, line) => {
+    const input = activeInput({ trialDietRefusal: REFUSING_NOW, unreadParts: ['meals'], keptWarnings: ['refusal'], trialResponse: counts(over) });
+    expect(resolveTrialStrip(input)!.trialResponseLine).toBe(line);
+  });
+
   // CUL-3660 (PM, 2026-12-31): more vomiting beside "has eaten less than usual today" is the stronger
   // reason to call, so it is said. Only a comparison that shows more episodes than before.
   describe.each([

@@ -1073,7 +1073,12 @@ export function vomitingRose(counts: TrialResponseCounts | null | undefined): bo
 /** A held rise's counts as a screen may print them. Where the raw counts fell the comparison goes, for
  *  every reader of these counts at once: no logged day before the trial means nothing to compare. */
 export function heldRiseCounts(counts: TrialResponseCounts): TrialResponseCounts {
-  return vomitLineMayReassure(counts) ? { ...counts, baselineLoggedDays: 0 } : counts;
+  return vomitLineMayReassure(counts) ? withoutComparison(counts) : counts;
+}
+
+/** The counts as every reader of them prints without the days before the trial. */
+export function withoutComparison(counts: TrialResponseCounts): TrialResponseCounts {
+  return { ...counts, baselineLoggedDays: 0 };
 }
 
 const UNREAD_WORDS: ReadonlyArray<[TrialUnreadPart, string]> = [
@@ -3506,12 +3511,6 @@ export function vomitLineMayReassure(counts: TrialResponseCounts | null | undefi
   return trialResponseLineCompares(counts) && counts.trialCount < counts.baselineCount;
 }
 
-/** Whether the standing line compares its two windows and does not read as a fall. An equal pair passes:
- *  a caller that needs more episodes than before asks that too (`vomitingLineOf`). */
-export function vomitingComparesWithoutFall(counts: TrialResponseCounts | null | undefined): boolean {
-  return !!counts && trialResponseLineCompares(counts) && !vomitLineMayReassure(counts);
-}
-
 export function trialResponseStandingLine(counts: TrialResponseCounts): string | null {
   const days = counts.trialDayNumber === 1 ? 'day' : 'days';
   const showComparison = trialResponseLineCompares(counts);
@@ -3544,7 +3543,7 @@ export function trialResponseSoFarLine(counts: TrialResponseCounts): string | nu
 export function vomitingProvenRise(counts: TrialResponseCounts | null | undefined): boolean {
   return (
     !!counts &&
-    vomitingComparesWithoutFall(counts) &&
+    trialResponseLineCompares(counts) &&
     counts.trialCount > counts.baselineCount &&
     counts.trialCount * counts.baselineWindowDays > counts.baselineCount * counts.trialDayNumber
   );
@@ -3553,12 +3552,13 @@ export function vomitingProvenRise(counts: TrialResponseCounts | null | undefine
 /** The strip's vomiting line. Over a pet known today not to be eating, only a comparison that shows more
  *  episodes than before, in all and a day (PM, 2026-12-31, CUL-3660): a fall, an equal pair or a count alone could read as
  *  good news there. (A rise whose days before a drug covers is then cut to its count by
- *  `maskedTrialSentence`: a rise always shows.) The count alone where nobody could check and it fell, else the standing line. */
+ *  `maskedTrialSentence`: a rise always shows.) The count alone where nobody could check and it fell, or
+ *  where the warning is one held from before and no rise is proven (CUL-3681), else the standing line. */
 function vomitingLineOf(input: TrialCardInput): string | null {
   const counts = input.trialResponse;
   if (!counts) return null;
   if (isAnimalNotEating(input) && !onlyKeptWarnings(input) && !vomitingProvenRise(counts)) return null;
-  const line = trialEatingUnknown(input) && vomitLineMayReassure(counts)
+  const line = trialEatingUnknown(input) && (vomitLineMayReassure(counts) || (isAnimalNotEating(input) && !vomitingProvenRise(counts)))
     ? trialResponseSoFarLine(counts)
     : trialResponseStandingLine(counts);
   return line && input.keptRise ? `${line} ${FROM_LAST_CHECK}` : line;

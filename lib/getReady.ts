@@ -25,7 +25,7 @@ import type { MedicationCourse } from './medicationHistory';
 import type { MedItemName } from './rundown';
 import type { TrialScreenModel } from './trialScreenModel';
 import { TRIAL_RESPONSE_COUNTS_DEFAULTS, type TrialResponseCounts } from './trialResponseCounts';
-import { buildTrialRecheck, withoutSymptoms, type TrialRecheck } from './trialRecheck';
+import { buildTrialRecheck, withoutUndatedSymptoms, type TrialRecheck } from './trialRecheck';
 import type { TrialFactsState } from '../hooks/useTrialFacts';
 
 // "Worth raising" — the Get-ready block (CUL-903 VV-5; spec §4.1 B1, §7 AC 5, mock B1).
@@ -140,7 +140,11 @@ export interface WorthRaisingRow {
   trialRowUnread?: true;
   /** CUL-3637: the vomiting counts and the food note this trial row was built on, so a carried row can
    *  tell whether the phone has read either since (`lib/worthRaisingCarry.ts`). Never drawn. */
-  trialSaid?: Omit<LatestFindings, 'trialId'>;
+  trialSaid?: Omit<LatestFindings, 'trialId'> & {
+    /** CUL-3686: this row left its count to a row that says it with its date, and takes it back when
+     *  that row goes. */
+    leftDated?: true;
+  };
 }
 
 export interface WorthRaising {
@@ -464,8 +468,9 @@ export function buildWorthRaising(input: WorthRaisingInput): RaisedRows {
   // G6 / CUL-746). The recheck's *symptoms* answer is the Home strip's sentence, computed
   // on the device now; a Signal `trial_response` row is the engine's, from a cache this page
   // never refreshes (AC 4). When both describe the same snapshot (same trial day, same two
-  // counts) printing both reads one fact twice, so the recheck's question goes and the
-  // Signal's phrased row stays.
+  // counts) printing both reads one fact twice, so the recheck's comparison goes and the
+  // Signal's phrased row stays. A refusal's count with its last date is no comparison and stays
+  // too: the Signal's row has no date (CUL-3678).
   //
   // When they DIFFER, both stay. The first cut dropped the device's line whenever a Signal
   // row was printed, and the re-run broke it: a cache written on day 30 ("2 in the trial's
@@ -483,7 +488,7 @@ export function buildWorthRaising(input: WorthRaisingInput): RaisedRows {
   const at = rows.findIndex((r) => r.recheck);
   if (duplicateTrialResponse && at !== -1) {
     const row = rows[at];
-    rows[at] = { ...row, recheck: withoutSymptoms(row.recheck as TrialRecheck) };
+    rows[at] = { ...row, recheck: withoutUndatedSymptoms(row.recheck as TrialRecheck) };
   }
   return {
     rows,
