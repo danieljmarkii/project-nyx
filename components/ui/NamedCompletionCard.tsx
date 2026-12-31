@@ -13,6 +13,7 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import { updateEvent, getEventSource } from '../../lib/db';
 import { writeOwingFloorCheck } from '../../lib/incidentFloorQueue';
+import { noteGapEntry } from '../../lib/gapWarningMemory';
 import { syncPendingEvents } from '../../lib/sync';
 import {
   summarizeLoggedRecord, canChangeTime, resolveNamedTimeEdit, applyNamedTimeEdit,
@@ -257,6 +258,8 @@ export function NamedCompletionCard() {
         });
         landed = true;
       });
+      // CUL-3653: a gap warning kept from before this edit follows the new time.
+      noteGapEntry(payload.eventId, edit.occurredAtIso);
       patchInToday(payload.eventId, {
         occurred_at: edit.occurredAtIso,
         ...(edit.confidence

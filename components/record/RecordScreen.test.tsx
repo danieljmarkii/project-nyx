@@ -1864,7 +1864,7 @@ describe('the largest text: the page scrolls as one', () => {
     const failing = new Set([NYX.id]);
     const read = jest.spyOn(signalWatching, 'getGapWarningRead').mockImplementation(async (petId) => {
       if (failing.has(petId)) throw new Error('database is locked');
-      return { text: null, nextChangeMs: null };
+      return { text: null, nextChangeMs: null, rows: { vomits: [], loggedMs: [] } };
     });
     const lines = () => screen.queryAllByTestId('record-gap-unread').length;
     try {

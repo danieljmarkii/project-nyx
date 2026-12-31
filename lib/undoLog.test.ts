@@ -53,6 +53,19 @@ describe('reverseLoggedEvent', () => {
     expect(useSyncStore.getState().recordTick).toBe(1);
   });
 
+  // CUL-3653: the kept vomiting warning follows a removal, once it has landed and not before.
+  it('takes the vomit out of a kept warning, and not when the removal fails', async () => {
+    const memory = jest.requireActual('./gapWarningMemory') as typeof import('./gapWarningMemory');
+    const ids = () => memory.keptGapAnswer('pet-1')?.rows?.vomits.map((e) => e.id);
+    memory.keepGapAnswer('pet-1', { vomits: [{ id: 'ev-1', ms: 1, confidence: null }, { id: 'ev-2', ms: 2, confidence: null }], loggedMs: [1, 2] }, memory.beginGapRead());
+    (softDeleteEvent as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
+    await expect(reverseLoggedEvent('ev-1')).rejects.toThrow('disk full');
+    expect(ids()).toEqual(['ev-1', 'ev-2']);
+    await reverseLoggedEvent('ev-1');
+    expect(ids()).toEqual(['ev-2']);
+    memory.clearGapWarnings();
+  });
+
   it('soft-deletes the event and queues the tombstone', async () => {
     await reverseLoggedEvent('ev-1');
     expect(softDeleteEvent).toHaveBeenCalledWith('ev-1');
@@ -104,6 +117,8 @@ describe('reverseLoggedEvent', () => {
     // CUL-2087 added `forgetFlagsSpentByEvent`: the device-local trial heads-up ledger
     // gives back the warnings the removed feeding spent. It writes no record row, and it
     // can only make a later heads-up MORE likely, never less (its tests are below).
+    // CUL-3653 added `noteGapEntry`: the vomiting warning kept in memory stops counting the
+    // removed vomit. It writes no record.
     expect(imports.join('\n')).toBe(
       "import { useRecordChangeStore } from '../store/recordChangeStore';\n" +
       "import { useSyncStore } from '../store/syncStore';\n" +
@@ -112,6 +127,7 @@ describe('reverseLoggedEvent', () => {
       "import { triggerSignalRegenDebounced } from './signal';\n" +
       "import { syncPendingAttachments, syncPendingEvents } from './sync';\n" +
       "import { queueRemovedLogPhotosForPurge } from './attachments';\n" +
+      "import { noteGapEntry } from './gapWarningMemory';\n" +
       "import { writeOwingFloorCheck } from './incidentFloorQueue';\n" +
       "import { reconcileWeightSnapshotAfterDelete } from './weight';\n" +
       "import { forgetFlagsSpentByEvent } from './trialContaminant';",

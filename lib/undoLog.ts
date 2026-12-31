@@ -97,6 +97,7 @@ import { noteRemoval } from './removalNotice';
 import { triggerSignalRegenDebounced } from './signal';
 import { syncPendingAttachments, syncPendingEvents } from './sync';
 import { queueRemovedLogPhotosForPurge } from './attachments';
+import { noteGapEntry } from './gapWarningMemory';
 import { writeOwingFloorCheck } from './incidentFloorQueue';
 import { reconcileWeightSnapshotAfterDelete } from './weight';
 import { forgetFlagsSpentByEvent } from './trialContaminant';
@@ -147,6 +148,8 @@ export async function reverseLoggedEvent(
   // letting it vanish (History v2 §4). Noted only once the local write has landed: a
   // reversal that failed must never fold a row that is still in the record.
   noteRemoval(eventId);
+  // CUL-3653: a warning kept from before this removal must not go on counting it.
+  noteGapEntry(eventId, null);
   // CUL-1665 — tell the surfaces that read a derived list on their own schedule that
   // a row left the record (the FAB's recent foods: a past-day meal is in no list
   // `todayEvents` drives). Same rule as the line above: only after the write landed.

@@ -39,7 +39,7 @@ jest.mock('../lib/db', () => ({
   softDeleteEvent: jest.fn(async () => {}),
   getEventPetId: jest.fn(async () => 'pet-a'),
 }));
-jest.mock('../hooks/useAppConfig', () => ({ allowlistFlagNow: () => false }));
+jest.mock('../hooks/useAppConfig', () => ({ allowlistFlagNow: () => false, useAllowlistFlag: () => false }));
 jest.mock('../lib/incidentFloorPreview', () => ({ previewFloorAfterWrite: jest.fn(async () => null) }));
 jest.mock('../lib/sync', () => ({
   syncPendingEvents: jest.fn(async () => {}),

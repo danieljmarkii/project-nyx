@@ -10,6 +10,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (cb: () => void | (() => void)) => require('react').useEffect(cb, [cb]),
 }));
 
+jest.mock('./useAppConfig', () => ({ useAllowlistFlag: () => false }));
+
 // The hook reads through `getGapWarningRead`; these suites drive the sentence through
 // `getGapWarning` and the clock schedule through `mockNextChangeMs` (null: the ceiling).
 jest.mock('../lib/signalWatching', () => {

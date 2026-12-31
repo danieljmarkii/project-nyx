@@ -17,6 +17,7 @@
 // set (CUL-1941), and alongside other findings the row sits under the stack.
 
 import { getDb } from './db';
+import type { GapRows } from './gapWarningMemory';
 import { collapseEpisodes, DEFAULT_MEAL_TIMING_CONFIG, type OnsetConfidence } from './mealTiming';
 import { median, readVomitOnsets } from './patternsTiming';
 import { watchingGapRowFromHours } from './signalCopy';
@@ -234,6 +235,20 @@ export interface GapWarningAnswer {
   nextChangeMs: number | null;
 }
 
+/** A read's answer, with the rows it came from, so another screen can ask them again (CUL-3653). */
+export interface GapWarningAnswerRead extends GapWarningAnswer {
+  rows: GapRows;
+}
+
+/** PURE: what these rows say at `nowMs`. The one rule for a fresh read and for a kept one. */
+export function gapWarningFrom({ vomits, loggedMs }: GapRows, nowMs: number): GapWarningAnswer {
+  const run = detectWatchingGapShortening(vomits, nowMs, loggedMs);
+  return {
+    text: run ? watchingGapRowFromHours(WATCHING_GAP_SYMPTOM_LABEL, run) : null,
+    nextChangeMs: nextGapChangeMs(vomits, nowMs, loggedMs),
+  };
+}
+
 /**
  * The gap warning's sentence for a pet, from local data, or null when the lane has
  * nothing to escalate, with the instant the clock alone can next change it (CUL-1949).
@@ -242,15 +257,12 @@ export interface GapWarningAnswer {
  *
  * `nowMs` is passed in (never read here) so the windows stay pure and timezone-pinnable.
  */
-export async function getGapWarningRead(petId: string, nowMs: number): Promise<GapWarningAnswer> {
-  const vomitOnsets = await readVomitOnsets(petId);
+export async function getGapWarningRead(petId: string, nowMs: number): Promise<GapWarningAnswerRead> {
+  const vomits = await readVomitOnsets(petId);
   const eraStart = nowMs - WATCHING_GAP_WINDOW_DAYS * MS_PER_DAY;
   const loggedMs = await readLoggedMs(petId, eraStart);
-  const run = detectWatchingGapShortening(vomitOnsets, nowMs, loggedMs);
-  return {
-    text: run ? watchingGapRowFromHours(WATCHING_GAP_SYMPTOM_LABEL, run) : null,
-    nextChangeMs: nextGapChangeMs(vomitOnsets, nowMs, loggedMs),
-  };
+  const rows = { vomits, loggedMs };
+  return { ...gapWarningFrom(rows, nowMs), rows };
 }
 
 /** The sentence alone (`getGapWarningRead` without the schedule). */

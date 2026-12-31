@@ -24,6 +24,7 @@ import { mixFoodOf } from '../lib/mixCard';
 import { bowlDetailLine } from '../lib/mixDetail';
 import { type PickerFood, getDb, updateEvent, updateMealFood, getMealForEvent, getDoseForEvent, getEventAttachments, getEventSource, getEventTimeFields } from '../lib/db';
 import { writeOwingFloorCheck } from '../lib/incidentFloorQueue';
+import { noteGapEntry } from '../lib/gapWarningMemory';
 import { triggerSignalRegenDebounced } from '../lib/signal';
 import { triggerVomitAnalysis, triggerStoolAnalysis, claimAnalysisChain, awaitAnalysisChain } from '../lib/analysis';
 import { detachOtherEventAttachments } from '../lib/attachments';
@@ -820,6 +821,8 @@ export default function EditEventModal() {
               // CUL-2772 — the check above and this write are one statement.
               ...(w.guard ? { ifTimeStill: w.guard } : {}),
             }));
+            // CUL-3653: a gap warning kept from before this save follows the new time.
+            noteGapEntry(id, w.occurredAt);
             break;
           } catch (e) {
             if (!(e instanceof EventTimeMovedError)) throw e;

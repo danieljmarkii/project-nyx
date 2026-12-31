@@ -194,7 +194,8 @@ import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
 import { LOCAL_WIPE_TABLES } from './hydration';
-import { softDeleteEvent } from './db';
+import { softDeleteEvent, updateEvent } from './db';
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer } from './gapWarningMemory';
 import {
   syncPendingEvents, syncPendingEventLinks, hydrateFromCloud, eventLinkRowToRemote,
   __resetChildRearmStateForTests,
@@ -690,5 +691,40 @@ describe('the one live predicate (lib/liveClips.ts, GAP-18)', () => {
        VALUES ('l-1', 'log-1', ?, 'link', ?, ?, ?, 1)`,
     ).run(PET, ADDRESS, T0, T0);
     expect(await readLiveEventLinks('log-1')).toEqual([]);
+  });
+});
+
+// CUL-3653, in this file for its two phones: a vomiting warning kept in memory on one follows what
+// the other does to the vomits it was built from.
+describe('a vomit deleted or moved on another phone reaches a kept warning', () => {
+  const kept = () => keptGapAnswer(PET)?.rows?.vomits.map((v) => [v.id, v.ms]);
+  beforeEach(async () => {
+    clearGapWarnings();
+    insertEvent(phoneA, 'v1');
+    insertEvent(phoneA, 'v2');
+    await sync(phoneA);
+    await sync(phoneB);
+    on(phoneB);
+    const ms = Date.parse(T0);
+    keepGapAnswer(PET, { vomits: ['v1', 'v2'].map((id) => ({ id, ms, confidence: null })), loggedMs: [ms, ms] }, beginGapRead());
+  });
+  afterEach(() => clearGapWarnings());
+
+  it('deleted: it goes', async () => {
+    on(phoneA);
+    await softDeleteEvent('v1');
+    await syncPendingEvents();
+    expect(kept()).toHaveLength(2);
+    await sync(phoneB);
+    expect(kept()).toEqual([['v2', Date.parse(T0)]]);
+  });
+
+  it('moved: it moves', async () => {
+    const later = '2026-12-16T10:00:00.000Z';
+    on(phoneA);
+    await updateEvent('v1', { occurred_at: later, occurred_at_source: 'manual' });
+    await syncPendingEvents();
+    await sync(phoneB);
+    expect(kept()).toEqual([['v1', Date.parse(later)], ['v2', Date.parse(T0)]]);
   });
 });

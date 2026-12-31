@@ -1,0 +1,264 @@
+// CUL-3653 — Home and Record each run the phone's vomiting check. A warning either has found
+// shows on both, over the other's own failed check, and it ends with what it was built from.
+//
+// The REAL hook mounted twice, the REAL detector and the REAL memory; only SQLite and focus are
+// stubbed. `focus` opens one tab and leaves the other mounted and blurred, as the app does.
+
+import { act, renderHook } from '@testing-library/react-native';
+
+const mockFocus = new Map<string, boolean>();
+const mockHeard = new Set<() => void>();
+let mockMounting = '';
+jest.mock('expo-router', () => {
+  const React = require('react');
+  return {
+    useFocusEffect: (cb: () => void | (() => void)) => {
+      const [tab] = React.useState(mockMounting);
+      const focused = React.useSyncExternalStore(
+        (l: () => void) => {
+          mockHeard.add(l);
+          return () => mockHeard.delete(l);
+        },
+        () => mockFocus.get(tab) === true,
+      );
+      React.useEffect(() => (focused ? cb() : undefined), [cb, focused]);
+    },
+  };
+});
+let mockRecordOn = true;
+jest.mock('./useAppConfig', () => ({ useAllowlistFlag: (k: string) => k === 'record' && mockRecordOn }));
+
+type Row = { id: string; pet_id: string; occurred_at: string; occurred_at_confidence: null };
+let mockRows: Row[] = [];
+let mockRead: (rows: () => Row[]) => Promise<Row[]> = async (rows) => rows();
+jest.mock('../lib/db', () => ({
+  getDb: () => ({ getAllAsync: (_sql: string, [petId]: string[]) => mockRead(() => mockRows.filter((r) => r.pet_id === petId)) }),
+}));
+
+import { GAP_READ_TIMEOUT_MS, useGapWarning } from './useGapWarning';
+import { clearGapWarnings, noteGapEntry } from '../lib/gapWarningMemory';
+import { notifySignedOut } from '../lib/signOutEpoch';
+import { usePetStore } from '../store/petStore';
+import { useSyncStore } from '../store/syncStore';
+
+const HOUR = 3_600_000;
+const NYX = { id: 'pet-a', name: 'Nyx' } as any;
+const MOCHI = { id: 'pet-b', name: 'Mochi' } as any;
+const L = Date.UTC(2026, 9, 10, 12);
+const vomits = (...hoursBefore: number[]): Row[] =>
+  hoursBefore.map((h) => ({ id: `v${h}`, pet_id: 'pet-a', occurred_at: new Date(L - h * HOUR).toISOString(), occurred_at_confidence: null }));
+// 12 days, then 7, then 3.
+const SHORTENING = [22 * 24, 10 * 24, 3 * 24, 0];
+const SAYS = /12 days, then 7, then 3/;
+
+const flush = () => act(async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); });
+const advance = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); for (let i = 0; i < 12; i++) await Promise.resolve(); });
+const fails = () => { mockRead = async () => { throw new Error('database is locked'); }; };
+const hangs = () => { mockRead = () => new Promise(() => {}); };
+const answers = () => { mockRead = async (rows) => rows(); };
+
+function mount(tab: string) {
+  mockMounting = tab;
+  return renderHook(() => useGapWarning(true)).result;
+}
+async function open(tab: string) {
+  act(() => {
+    mockFocus.forEach((_v, t) => mockFocus.set(t, false));
+    mockFocus.set(tab, true);
+    mockHeard.forEach((l) => l());
+  });
+  await flush();
+}
+/** One tab finds the warning; the other is then opened with its own check in the state given. */
+async function foundOn(first: string, second: string, then: () => void) {
+  mockFocus.set(first, true);
+  const finder = mount(first);
+  await flush();
+  expect(finder.current.text).toMatch(SAYS);
+  then();
+  const other = mount(second);
+  await open(second);
+  return { finder, other };
+}
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.setSystemTime(L + HOUR);
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  clearGapWarnings();
+  mockFocus.clear();
+  mockRecordOn = true;
+  mockRows = vomits(...SHORTENING);
+  answers();
+  usePetStore.setState({ pets: [NYX, MOCHI], activePet: NYX } as any);
+  useSyncStore.setState({ signalTick: 0, recordTick: 0, hydrationTick: 0 });
+});
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+describe.each([['home', 'record'], ['record', 'home']])('%s has found the warning', (first, second) => {
+  it(`and ${second}'s first check throws: it shows there too`, async () => {
+    const { other } = await foundOn(first, second, fails);
+    expect(other.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it(`and ${second}'s first check never answers: it shows there too`, async () => {
+    const { other } = await foundOn(first, second, hangs);
+    await advance(GAP_READ_TIMEOUT_MS);
+    expect(other.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it(`and ${second}'s check then answers with none: it goes from both`, async () => {
+    const { finder, other } = await foundOn(first, second, () => { mockRows = []; });
+    expect(other.current).toMatchObject({ failed: false, text: null });
+    expect(finder.current.text).toBeNull();
+  });
+});
+
+it('a warning found by a tab the owner has just left still counts', async () => {
+  let land: () => void = () => {};
+  mockRead = (rows) => new Promise((r) => { const at = rows(); const before = land; land = () => { before(); r(at); }; });
+  mockFocus.set('home', true);
+  mount('home');
+  await flush();
+  const homeLands = land;
+  fails();
+  const record = mount('record');
+  await open('record');
+  expect(record.current).toMatchObject({ failed: true, text: null });
+  answers();
+  await act(async () => { homeLands(); for (let i = 0; i < 12; i++) await Promise.resolve(); });
+  expect(record.current.text).toMatch(SAYS);
+});
+
+describe('a clean answer is never kept as good news', () => {
+  it('one screen found none, the other could not check: it says so', async () => {
+    mockRows = [];
+    mockFocus.set('home', true);
+    const home = mount('home');
+    await flush();
+    expect(home.current).toMatchObject({ failed: false, text: null });
+    fails();
+    const record = mount('record');
+    await open('record');
+    expect(record.current).toMatchObject({ failed: true, text: null });
+  });
+
+  it('the other screen’s clean answer takes the warning down, and this one’s own check still reads as failed', async () => {
+    const { finder } = await foundOn('home', 'record', () => {});
+    fails();
+    await open('home');
+    expect(finder.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+    answers();
+    mockRows = [];
+    await open('record');
+    expect(finder.current).toMatchObject({ failed: true, text: null });
+  });
+});
+
+describe('what a kept warning was built from', () => {
+  it('a vomit behind it is deleted: it does not outlive it', async () => {
+    const { other } = await foundOn('home', 'record', fails);
+    act(() => noteGapEntry('v0', null));
+    expect(other.current).toMatchObject({ failed: true, text: null });
+  });
+
+  it('a vomit behind it is moved: it says the new gaps, and goes when they no longer shorten', async () => {
+    const { other } = await foundOn('home', 'record', fails);
+    act(() => noteGapEntry('v0', new Date(L - 24 * HOUR).toISOString()));
+    expect(other.current.text).toMatch(/12 days, then 7, then 2/);
+    act(() => noteGapEntry('v72', new Date(L - 9 * 24 * HOUR).toISOString()));
+    expect(other.current.text).toBeNull();
+  });
+
+  it('the screen that found it itself keeps it over its own failed check, as it always has', async () => {
+    const { finder } = await foundOn('home', 'record', () => {});
+    fails();
+    act(() => noteGapEntry('v0', null));
+    await open('home');
+    expect(finder.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it('any other entry, or the same time written again, changes nothing', async () => {
+    const { other } = await foundOn('home', 'record', fails);
+    act(() => { noteGapEntry('meal-1', null); noteGapEntry('v0', new Date(L).toISOString().replace('.000Z', '+00:00')); });
+    expect(other.current.text).toMatch(SAYS);
+  });
+
+  it('its days go by with every check failing: it goes at the detector’s own instant, on the clock alone', async () => {
+    // Gaps of 100, 60, 30 and 10 hours: twice the last is 20 hours of logged time.
+    mockRows = vomits(200, 100, 40, 10, 0);
+    mockFocus.set('home', true);
+    mount('home');
+    await flush();
+    fails();
+    const record = mount('record');
+    await open('record');
+    expect(record.current.text).toMatch(/getting shorter/);
+    await advance(L + 20 * HOUR - Date.now());
+    expect(record.current.text).toMatch(/getting shorter/);
+    await advance(1);
+    expect(record.current).toMatchObject({ failed: true, text: null });
+  });
+
+  it('and with a check that never answers', async () => {
+    mockRows = vomits(200, 100, 40, 10, 0);
+    mockFocus.set('home', true);
+    mount('home');
+    await flush();
+    hangs();
+    const record = mount('record');
+    await open('record');
+    await advance(GAP_READ_TIMEOUT_MS);
+    expect(record.current.text).toMatch(/getting shorter/);
+    await advance(L + 20 * HOUR + 1 - Date.now());
+    expect(record.current).toMatchObject({ failed: true, text: null });
+  });
+});
+
+it('never another pet’s, and still this one’s on the way back', async () => {
+  const { other } = await foundOn('home', 'record', fails);
+  act(() => usePetStore.setState({ activePet: MOCHI } as any));
+  expect(other.current.text).toBeNull();
+  await flush();
+  expect(other.current).toMatchObject({ failed: true, text: null });
+  act(() => usePetStore.setState({ activePet: NYX } as any));
+  await flush();
+  expect(other.current.text).toMatch(SAYS);
+});
+
+it('sign-out wipes it from both, and a read that began before keeps nothing', async () => {
+  const { finder, other } = await foundOn('home', 'record', () => {});
+  act(() => clearGapWarnings());
+  expect(finder.current.text).toBeNull();
+  expect(other.current.text).toBeNull();
+  let land: () => void = () => {};
+  mockRead = (rows) => new Promise((r) => { const at = rows(); land = () => r(at); });
+  act(() => other.current.retry());
+  act(() => { notifySignedOut(); clearGapWarnings(); });
+  await act(async () => { mockRead = async (rows) => rows(); land(); for (let i = 0; i < 12; i++) await Promise.resolve(); });
+  fails();
+  await open('home');
+  expect(finder.current.text).toBeNull();
+});
+
+describe('Record off: Home is what it was', () => {
+  it('nothing is kept: a pet switched away and back over a failed check shows none', async () => {
+    mockRecordOn = false;
+    mockFocus.set('home', true);
+    const home = mount('home');
+    await flush();
+    expect(home.current.text).toMatch(SAYS);
+    fails();
+    act(() => home.current.retry());
+    await flush();
+    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+    act(() => usePetStore.setState({ activePet: MOCHI } as any));
+    await flush();
+    act(() => usePetStore.setState({ activePet: NYX } as any));
+    await flush();
+    expect(home.current).toMatchObject({ failed: true, text: null });
+  });
+});
