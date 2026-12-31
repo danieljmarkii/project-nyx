@@ -71,6 +71,7 @@ describe('a direction that was lost', () => {
     ['the same over a proven fall', { ...FALL, densityComparable: false }, 'fall'],
     ['a fall, its day lost too', { ...FALL, trialDayNumber: null }, 'fall'],
     ['a rise, its day lost too', { pooledTrialCount: 20, pooledBaselineCount: 5, trialDayNumber: null }, 'rise'],
+    ['its day lost and its logged days too, read by its length', { pooledTrialCount: 20, pooledBaselineCount: 5, trialDayNumber: null, trialLoggedDays: null }, 'rise'],
     ['its day and its length lost', { pooledTrialCount: 20, pooledBaselineCount: 5, trialDayNumber: null, trialWindowDays: null }, 'rise'],
     ['its day and both logged counts lost', { ...CANT_TELL, trialDayNumber: null }, 'unknown'],
     ['its day lost, over two windows logged unlike each other', { ...CANT_TELL, trialDayNumber: null, densityComparable: false }, 'rise'],
