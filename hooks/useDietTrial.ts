@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadDietTrialFacts } from '../lib/dietTrialFacts';
 import type { TrialCardInput } from '../lib/dietTrialCard';
-import { overShownTrial, withKnownTrialWarnings } from '../lib/trialWarningMemory';
+import { overShownTrial, shownAfterFailedRead, withKnownTrialWarnings } from '../lib/trialWarningMemory';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 
@@ -26,11 +26,12 @@ import { useSyncStore } from '../store/syncStore';
  *                  to a pet whose read is still in flight). `input` may still hold the
  *                  previous pet's facts; `inputIsForPet` is false.
  * - `unreadable` — the trial read threw and there is no earlier answer for this pet, nor a
- *                  not-eating warning known from another screen (CUL-3574: that one is `loaded`,
- *                  with its trial marked unread).
+ *                  not-eating warning, food note or vomiting rise known from another screen
+ *                  (CUL-3574, CUL-3636: that one is `loaded`, with its trial marked unread).
  *                  Never "no trial": that is a fact, and this is the absence of one.
  *                  A failed RE-read of a pet that already answered keeps the last good
- *                  input and stays `loaded` (the strip never flashes empty).
+ *                  input and stays `loaded` (the strip never flashes empty), its trial marked
+ *                  unread so the screen says it could not refresh (CUL-3637).
  * - `loaded`     — `input` is this pet's answer. `input.trial === null` is the fact
  *                  "no trial".
  * - `no_pet`     — no id, or an id the account does not hold (a stale link, an
@@ -122,10 +123,14 @@ export function useDietTrial(petId: string | null): {
         // is likewise left as-is, so `inputIsForPet` reflects what `input` still
         // holds: on a cold-load error it stays null or another pet (⇒ a fail-closed
         // consumer suppresses, and the status reads `unreadable`), and on a same-pet
-        // reload error it stays this pet (⇒ the last-good input is treated as current,
-        // matching the retained value above, and the status stays `loaded`).
+        // reload error it stays this pet (⇒ the last-good input stays up, marked unread
+        // below, and the status stays `loaded`).
         console.error('[DietTrial] load failed:', e);
-        if (!cancelled) setFailedPetId(resolvedId);
+        if (cancelled) return;
+        setFailedPetId(resolvedId);
+        // CUL-3637: never the last calm picture with nothing said about it.
+        const on = shown.current.petId === resolvedId ? shown.current.input : null;
+        if (on?.trial) setInput(shownAfterFailedRead(resolvedId, on, e));
       })
       .finally(() => { if (!cancelled) setIsLoading(false); });
 

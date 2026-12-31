@@ -112,7 +112,7 @@ export function buildForTheCall(
  * what the number was counted over, and a count read a minute before midnight covers one day
  * fewer than the header will say a minute after.
  */
-function vomitingLine(input: TrialCardInput): string | null {
+export function vomitingLine(input: Pick<TrialCardInput, 'trialResponse' | 'nowMs' | 'keptRise'>): string | null {
   const counts = input.trialResponse;
   if (!counts) return null;
   const k = counts.trialCount;
@@ -124,7 +124,8 @@ function vomitingLine(input: TrialCardInput): string | null {
   const days = `the trial's ${n} ${n === 1 ? 'day' : 'days'}`;
   const date = formatTrialDate(last, toLocalDayKey(new Date(input.nowMs)));
   // One episode has no "last"; it has a date.
+  const earlier = input.keptRise ? ' (read earlier)' : '';
   return k === 1
-    ? `Vomiting logged: 1 in ${days}, on ${date}`
-    : `Vomiting logged: ${k} in ${days}, the last on ${date}`;
+    ? `Vomiting logged: 1 in ${days}, on ${date}${earlier}`
+    : `Vomiting logged: ${k} in ${days}, the last on ${date}${earlier}`;
 }

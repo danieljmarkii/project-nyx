@@ -77,6 +77,7 @@ import {
 import { VetVisitLinkRefused } from './vetVisitLink';
 import { nextTargetDays, extensionDays } from './dietTrialCompletion';
 import { useSyncStore } from '../store/syncStore';
+import { beginTrialRead, clearTrialWarnings, knownOverUnreadTrial, rememberTrialWarnings } from './trialWarningMemory';
 import { toLocalDayKey } from './utils';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -337,6 +338,17 @@ describe('startDietTrial', () => {
 });
 
 describe('endActiveTrial', () => {
+  // CUL-3636: the read after can fail, and what was found about the trial must not outlive it.
+  it('the trial food’s note is not drawn again once the trial is ended', async () => {
+    const today = { petName: 'Mochi', nowMs: Date.now() } as never;
+    const trial = { id: 't-1', status: 'active', startedAt: toLocalDayKey(new Date()), targetDurationDays: 56 };
+    rememberTrialWarnings('p1', { petName: 'Mochi', nowMs: Date.now(), trial, standingNote: { title: 'a', body: 'b' } } as never, beginTrialRead());
+    expect(knownOverUnreadTrial('p1', today)).not.toBeNull();
+    await endActiveTrial({ trialId: 't-1', reason: 'completed' });
+    expect(knownOverUnreadTrial('p1', today)).toBeNull();
+    clearTrialWarnings();
+  });
+
   it('writes ended_at AND completed_at when the trial ran its course', async () => {
     await endActiveTrial({ trialId: 't-1', reason: 'completed' });
     const [sql, params] = mockRunAsync.mock.calls[0] as [string, unknown[]];

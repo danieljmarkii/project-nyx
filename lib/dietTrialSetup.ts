@@ -36,6 +36,7 @@ import { uuid, toLocalDayKey, dayKeyToLocalDate } from './utils';
 import { getDietTrialProgress } from './analytics';
 import { surfaceOfferForValueMoment } from './dailyRecapOffer';
 import { formatTrialEndDate } from './trialWindowDates';
+import { forgetTrialFindings } from './trialWarningMemory';
 
 /** Every trial write below ends with this — B-534's Home-strip half.
  *
@@ -770,6 +771,8 @@ export async function endActiveTrial(params: {
       : new TrialEndRefused({ reason: 'not_found' });
   }
 
+  // Before the re-read, which can fail: nothing found about this trial is drawn past its end (CUL-3636).
+  forgetTrialFindings(params.trialId);
   notifyTrialChanged();
 
   // Fire-and-forget, same contract as `startDietTrial`: offline the row stays

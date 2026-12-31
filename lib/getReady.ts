@@ -1,4 +1,7 @@
+import { raises } from './signalEntry';
 import { visibleFindings } from './signalVisible';
+import type { LatestFindings } from './trialWarningMemory';
+import { damagedTrialWent, trialNumbersOf } from './trialNumbers';
 import { countedAnotherTrial, signalTrialWindowFor, type SignalTrialAnchor } from './signalTrialAnchor';
 import { signalTitle } from './signalTitle';
 import { isStoodDown, WARNING_URGENCY, warningKind, warningUrgency } from './signalCopy';
@@ -21,7 +24,7 @@ import type { TrialCardInput, TrialStripModel } from './dietTrialCard';
 import type { MedicationCourse } from './medicationHistory';
 import type { MedItemName } from './rundown';
 import type { TrialScreenModel } from './trialScreenModel';
-import type { TrialResponseCounts } from './trialResponseCounts';
+import { TRIAL_RESPONSE_COUNTS_DEFAULTS, type TrialResponseCounts } from './trialResponseCounts';
 import { buildTrialRecheck, withoutSymptoms, type TrialRecheck } from './trialRecheck';
 import type { TrialFactsState } from '../hooks/useTrialFacts';
 
@@ -135,6 +138,9 @@ export interface WorthRaisingRow {
   /** CUL-3574: the trial's own row was not read, so this row holds its warning and no other answer.
    *  A fuller earlier row is kept over it (`lib/worthRaisingCarry.ts`). Never drawn. */
   trialRowUnread?: true;
+  /** CUL-3637: the vomiting counts and the food note this trial row was built on, so a carried row can
+   *  tell whether the phone has read either since (`lib/worthRaisingCarry.ts`). Never drawn. */
+  trialSaid?: Omit<LatestFindings, 'trialId'>;
 }
 
 export interface WorthRaising {
@@ -168,6 +174,10 @@ export interface WorthRaising {
    * (CUL-2954; `lib/visitClock.ts`). A page left open rebuilds then. Set by the build only.
    */
   changesAtMs?: number | null;
+  /** CUL-3637: what the phone last found about the trial, however this build's read of it went; its
+   *  rise as a line where it is one, and any count above none as a bare one. For the carry alone.
+   *  Never drawn. */
+  trialLatest?: LatestFindings & { riseLine: string | null; countLine: string | null };
 }
 
 /** Jordan: "never more than four." Governs the optional rows; safety sits above it. */
@@ -446,7 +456,9 @@ export function buildWorthRaising(input: WorthRaisingInput): RaisedRows {
     trial?.isSafety ? trial : null,
     input.nowMs,
   );
-  const rows = [...safety, ...optional.slice(0, WORTH_RAISING_CAP)];
+  // A rise is never one of the rows the cap cuts (CUL-3637). It takes no other row's place.
+  const rises = new Set(signal.filter((s) => isRise(s.finding)).map((s) => s.row));
+  const rows = [...safety, ...optional.filter((r, i) => i < WORTH_RAISING_CAP || rises.has(r))];
 
   // ONE VOMITING COMPARISON PER PAGE, ONLY WHEN THEY ARE ONE (adversarial passes, TS-8;
   // G6 / CUL-746). The recheck's *symptoms* answer is the Home strip's sentence, computed
@@ -551,6 +563,19 @@ function buildSignalRows(input: WorthRaisingInput): SignalEntry[] {
     }));
 }
 
+/** A finding that says something went up. A trial pair whose saved direction was lost is judged by its
+ *  counts a day, and one that lost a count as well may be a rise, so it is kept. */
+function isRise(finding: SignalFinding): boolean {
+  if (raises({ finding } as CachedFinding)) return true;
+  if (finding.type !== 'trial_response') return false;
+  const went = damagedTrialWent(finding);
+  if (went !== 'unknown') return went === 'rise';
+  const { day, baselineDays, trial, baseline } = trialNumbersOf(finding);
+  if (day === null || trial === null || baseline === null) return true;
+  // The stretch before a trial is one length unless the card says another.
+  return trial > baseline || trial / day > baseline / (baselineDays ?? TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays);
+}
+
 /**
  * The key a screen's sentence is quoted under: the whole cached finding, so a sentence the
  * screen composed is quoted only beside the very finding it was composed from. A cache that
@@ -572,7 +597,7 @@ function careContextDetail(finding: SignalFinding): string | null {
  * the same trial day and the same pooled trial and baseline counts. Anything less (a stale
  * cache, a different trial, a missing count) is "not the same", and both sentences print.
  */
-function sameVomitingSnapshot(finding: SignalFinding, counts: TrialResponseCounts | null): boolean {
+export function sameVomitingSnapshot(finding: SignalFinding, counts: TrialResponseCounts | null): boolean {
   if (finding.type !== 'trial_response' || !counts) return false;
   return (
     finding.trialDayNumber === counts.trialDayNumber &&

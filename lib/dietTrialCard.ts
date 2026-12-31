@@ -376,6 +376,10 @@ export interface TrialCardInput {
   keptWarnings?: readonly ('decline' | 'refusal')[];
   /** Beside `keptWarnings`: today's read ALSO says the pet is not eating, in weaker or older words. */
   notEatingToday?: true;
+  /** CUL-3636: `standingNote` is held from an earlier read. Every screen prints it marked (`shownStandingNote`). */
+  keptNote?: true;
+  /** CUL-3637: `trialResponse` is a rise held from an earlier read. Its line says so. */
+  keptRise?: true;
   /**
    * EVERY live intake-decline flag the device holds, in the detector's order, each
    * with its own sentence — where `intakeDeclineHeadline` is the first one's sentence
@@ -964,7 +968,7 @@ export function withholdingReasons(input: TrialCardInput): TrialCardWithholding[
   // reason: it is ignorance, which withholds a reassurance but never raises an alarm.
   if (input.intakeDeclineUnknown && !input.intakeDeclineHeadline) reasons.push('intake_unknown');
   // CUL-3554: the same ignorance, for the parts the refusal is worked out from.
-  if (eatingPartUnread(input)) reasons.push('trial_unread');
+  if (trialEatingPartUnread(input)) reasons.push('trial_unread');
   return reasons;
 }
 
@@ -1006,7 +1010,7 @@ export function isAnimalNotEating(input: TrialCardInput): boolean {
 }
 
 /** The refusal is worked out from every part but these two, which only cost a line of their own. */
-function eatingPartUnread(input: TrialCardInput): boolean {
+export function trialEatingPartUnread(input: TrialCardInput): boolean {
   return (input.unreadParts ?? []).some((p) => p !== 'vomiting' && p !== 'ingredients');
 }
 
@@ -1016,7 +1020,7 @@ function eatingPartUnread(input: TrialCardInput): boolean {
  * so a new one cannot read a failed read as "eating".
  */
 export function trialEatingUnknown(input: TrialCardInput): boolean {
-  return input.intakeDeclineUnknown === true || eatingPartUnread(input);
+  return input.intakeDeclineUnknown === true || trialEatingPartUnread(input);
 }
 
 /** Whether any part of the trial went unread, so the surface owes the owner a line saying so. */
@@ -1038,6 +1042,38 @@ export function cardSaysWarning(input: TrialCardInput): boolean {
 /** The trial's own screen with no trial to draw, and the gap line over one known from earlier. */
 export function unreadableLine(petName: string): string {
   return `I couldn’t pull ${petName}’s trial just now.`;
+}
+
+/** Said after a food note or a vomiting count that is held from an earlier read. */
+export const FROM_LAST_CHECK = 'This is from the last time I could check.';
+
+/** The trial food's note as a screen prints it: one held from an earlier read says so. */
+export function shownStandingNote(input: TrialCardInput): { title: string; body: string } | null {
+  const note = input.standingNote ?? null;
+  return note && input.keptNote ? { ...note, body: `${note.body} ${FROM_LAST_CHECK}` } : note;
+}
+
+/** The trial's row unread and nothing of the trial on screen but what was held: its days, its record
+ *  and its decision are not this phone's to state. */
+function heldAlone(input: TrialCardInput): boolean {
+  return trialRowUnread(input) && !input.exposures && !input.coverage;
+}
+
+/**
+ * Whether the trial's vomiting is up on what came before it (CUL-3637): more episodes, or more a day. The
+ * two windows differ in length, so 9 in 10 days against 10 in the 49 before is a rise. It errs toward yes:
+ * days nobody logged before the trial count as none.
+ */
+export function vomitingRose(counts: TrialResponseCounts | null | undefined): boolean {
+  if (!counts || !(counts.trialCount > 0)) return false;
+  const aDay = counts.trialCount / Math.max(1, counts.trialDayNumber);
+  return counts.trialCount > counts.baselineCount || aDay > counts.baselineCount / Math.max(1, counts.baselineWindowDays);
+}
+
+/** A held rise's counts as a screen may print them. Where the raw counts fell the comparison goes, for
+ *  every reader of these counts at once: no logged day before the trial means nothing to compare. */
+export function heldRiseCounts(counts: TrialResponseCounts): TrialResponseCounts {
+  return vomitLineMayReassure(counts) ? { ...counts, baselineLoggedDays: 0 } : counts;
 }
 
 const UNREAD_WORDS: ReadonlyArray<[TrialUnreadPart, string]> = [
@@ -1103,9 +1139,11 @@ function refusalSpeaksToday(input: TrialCardInput): boolean {
   return refusalIsNow(input) && planTrialCard(input).register === 'trial_refusal';
 }
 
-/** Which of two readings of the refusal warns more: today's, then the live range, then a past one. */
-function refusalRank(input: TrialCardInput): number {
-  if (input.trialDietRefusal) return 3;
+/** Which of two readings of the refusal warns more: today's, then the live range in the present tense,
+ *  then in the past tense, then one the pet has eaten past. */
+export function refusalRank(input: TrialCardInput): number {
+  if (input.trialDietRefusal) return 4;
+  if (refusalIsNow(input)) return 3;
   if (liveRefusal(input)) return 2;
   return input.rangeRefusal ? 1 : 0;
 }
@@ -1113,18 +1151,18 @@ function refusalRank(input: TrialCardInput): number {
 /**
  * `next`, with the warnings an earlier read of this PET found and this one could not check
  * (CUL-3554). A part that answered replaces its own warning, with nothing or otherwise. Only
- * warnings come back, never a ratio, an all-matched line or a vomiting count (an old count would
- * read as today's). A decline is about the pet, so it outlives a change of trial; the refusal and
- * the trial food's note are one trial's. The refusal's fields move as one group: its counts are a
- * ratio over one population.
+ * eating warnings come back here, never a ratio or an all-matched line; the trial food's note and a
+ * rise in vomiting are laid by `lib/trialWarningMemory.ts` (CUL-3637). A decline is about the pet, so
+ * it outlives a change of trial; the refusal is one trial's. Its fields move as one group: its counts
+ * are a ratio over one population.
  *
  * A held decline never covers a refusal read today: the card draws one register, the decline's
- * first, and both carry the call. `forMemory` keeps it anyway, for the read after.
+ * first, and both carry the call. `both` keeps it anyway, for a page that does not draw the refusal.
  */
 export function keepTrialWarnings<T extends TrialCardInput>(
   earlier: TrialCardInput | null,
   next: T,
-  forMemory = false,
+  both = false,
 ): T {
   if (!earlier || !next.trial || !trialReadGap(next)) return next;
   const out: T = { ...next };
@@ -1132,13 +1170,13 @@ export function keepTrialWarnings<T extends TrialCardInput>(
   const kept: ('decline' | 'refusal')[] = [];
   if (
     next.intakeDeclineUnknown && !next.intakeDeclineHeadline && earlier.intakeDeclineHeadline &&
-    (forMemory || !refusalSpeaksToday(next))
+    (both || !refusalSpeaksToday(next))
   ) {
     out.intakeDeclineHeadline = earlier.intakeDeclineHeadline;
     out.intakeDeclineFacts = earlier.intakeDeclineFacts;
     kept.push('decline');
   }
-  if (sameTrial && eatingPartUnread(next) && refusalRank(earlier) > refusalRank(next)) {
+  if (sameTrial && trialEatingPartUnread(next) && refusalRank(earlier) > refusalRank(next)) {
     out.trialDietRefusal = earlier.trialDietRefusal;
     out.rangeRefusal = earlier.rangeRefusal;
     out.rangeRefusalSpansEpisodes = earlier.rangeRefusalSpansEpisodes;
@@ -1153,8 +1191,6 @@ export function keepTrialWarnings<T extends TrialCardInput>(
     out.keptWarnings = kept;
     if (isAnimalNotEating(next) && !next.keptWarnings) out.notEatingToday = true;
   }
-  // Over the pause note too, which the loader fills in without having read the ingredients.
-  if (sameTrial && (next.unreadParts?.includes('ingredients') || trialRowUnread(next)) && earlier.standingNote) out.standingNote = earlier.standingNote;
   return out;
 }
 
@@ -1907,7 +1943,7 @@ export function viewAllowedFoodsAction(petName: string): TrialCardAction {
 }
 
 export function resolveTrialCard(rawInput: TrialCardInput): TrialCardModel {
-  const input = withoutBowlRatio(rawInput);
+  const input = { ...withoutBowlRatio(rawInput), standingNote: shownStandingNote(rawInput) };
   const { trial, petName } = input;
 
   if (!trial) return noTrialCard(petName, input.petObjectPronoun ?? 'them');
@@ -1940,7 +1976,14 @@ export function resolveTrialCard(rawInput: TrialCardInput): TrialCardModel {
   if (state === 'completed') return completedCard(input, ctx, register);
   if (state === 'abandoned') return abandonedCard(input, ctx, register);
 
-  return withWindowMovedLine(activeCard(input, ctx, state, register), input, ctx);
+  const card = withWindowMovedLine(activeCard(input, ctx, state, register), input, ctx);
+  // CUL-3636: a held trial with no warning to lead with would say "7 weeks to go", or that no meal
+  // was logged, over a record nobody could read, and ask what to do with it.
+  if (heldAlone(input) && !card.lines.some((l) => l.role === 'flag')) {
+    return { ...card, lines: [], actions: card.actions.filter((a) => a.id === 'view_allowed_foods'), dayLineRole: 'meta' };
+  }
+  // An open screen that could not refresh keeps its record, and looks no further ahead than that.
+  return trialRowUnread(input) ? { ...card, lines: card.lines.filter((l) => l.role !== 'forward') } : card;
 }
 
 /**
@@ -3494,9 +3537,10 @@ export function trialResponseSoFarLine(counts: TrialResponseCounts): string | nu
 function vomitingLineOf(input: TrialCardInput): string | null {
   const counts = input.trialResponse;
   if (!counts || (isAnimalNotEating(input) && !onlyKeptWarnings(input))) return null;
-  return trialEatingUnknown(input) && vomitLineMayReassure(counts)
+  const line = trialEatingUnknown(input) && vomitLineMayReassure(counts)
     ? trialResponseSoFarLine(counts)
     : trialResponseStandingLine(counts);
+  return line && input.keptRise ? `${line} ${FROM_LAST_CHECK}` : line;
 }
 
 /** Renders ONLY while a trial is active (§4.2) — Home gains nothing when there

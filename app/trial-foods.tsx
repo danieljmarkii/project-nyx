@@ -65,6 +65,7 @@ import {
   TRIAL_PROTEIN_ROW_LABEL,
   type TrialProteinChoice,
 } from '../lib/trialProteinPicker';
+import { shownStandingNote } from '../lib/dietTrialCard';
 import { TRIAL_EXPOSURES_TITLE } from '../lib/trialExposuresScreen';
 import {
   ADD_TRIAL_FOOD_ERROR,
@@ -181,6 +182,11 @@ export default function TrialFoodsScreen() {
   // card's loader wires; an opts-less re-derivation here would diverge on exactly
   // that edge.
   const { input: trialInput, inputIsForPet } = useDietTrial(petId);
+  // One held from an earlier read says so, and goes when this list is another trial's, or this one has ended (CUL-3636).
+  const trialNote =
+    inputIsForPet && trialInput && !(trialInput.keptNote && set.status === 'ready' && (set.trial.id !== trialInput.trial?.id || set.trial.endedAt !== null))
+      ? shownStandingNote(trialInput)
+      : null;
 
   const readyTrial = set.status === 'ready' ? set.trial : null;
   const trialId = readyTrial?.id ?? null;
@@ -334,9 +340,17 @@ export default function TrialFoodsScreen() {
               {noTrialLine(petName)}
             </ThemedText>
           ) : set.status === 'unreadable' ? (
-            <ThemedText testID="trial-foods-unreadable" style={styles.quiet}>
-              {TRIAL_FOODS_UNREADABLE}
-            </ThemedText>
+            <>
+              <ThemedText testID="trial-foods-unreadable" style={styles.quiet}>
+                {TRIAL_FOODS_UNREADABLE}
+              </ThemedText>
+              {/* CUL-3636: the list could not be read, and what was found about the food still stands. */}
+              {trialNote && (
+                <View style={styles.noteWrap}>
+                  <TrialContaminantNote title={trialNote.title} body={trialNote.body} />
+                </View>
+              )}
+            </>
           ) : (
             // R2: not an empty list. See the header note.
             <WhorlSpinner size="md" ground="day" />
@@ -413,12 +427,9 @@ export default function TrialFoodsScreen() {
               Gated on `inputIsForPet` (CUL-1297): the hook keeps the previous
               pet's input until the new read lands, and that pet's note must not
               render under this pet's list. */}
-          {inputIsForPet && trialInput?.standingNote && (
+          {trialNote && (
             <View style={styles.noteWrap}>
-              <TrialContaminantNote
-                title={trialInput.standingNote.title}
-                body={trialInput.standingNote.body}
-              />
+              <TrialContaminantNote title={trialNote.title} body={trialNote.body} />
             </View>
           )}
 

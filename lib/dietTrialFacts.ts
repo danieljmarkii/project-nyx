@@ -72,7 +72,7 @@ import {
   TRIAL_RESPONSE_COUNTS_DEFAULTS,
   type TrialResponseCounts,
 } from './trialResponseCounts';
-import { beginTrialRead, knownOverUnreadTrial, rememberNoTrial, rememberTrialWarnings } from './trialWarningMemory';
+import { beginTrialRead, knownOverUnreadTrial, rememberNoTrial, rememberTrialWarnings, TrialRowUnreadError } from './trialWarningMemory';
 import { antigenPausedNote, loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { offendingFoodLabel } from './trialExposuresScreen';
 import { trialTargetProtein } from './trialProtein';
@@ -478,8 +478,9 @@ export async function loadDietTrialFacts(args: {
    *  the gap (CUL-3545). */
   rethrowUnreadable?: boolean;
   /** CUL-3574 — with `rethrowUnreadable`: when the trial row fails and this phone already knows a
-   *  not-eating warning, resolve to the last trial known with every part unread, for the caller to
-   *  lay `withKnownTrialWarnings` over. Rejects as before when none is known. */
+   *  not-eating warning, the trial food's note or a rise in vomiting, resolve to the last trial
+   *  known with every part unread, for the caller to lay `withKnownTrialWarnings` over. Rejects
+   *  when none is known. */
   knownWhenUnreadable?: boolean;
 }): Promise<TrialCardInput> {
   const { pet } = args;
@@ -502,18 +503,20 @@ export async function loadDietTrialFacts(args: {
     core = await loadTrialPredicateFacts(pet, nowMs);
   } catch (e) {
     if (!args.rethrowUnreadable) return base;
+    if (!args.knownWhenUnreadable) throw e;
     // The eating check does not need the trial's row, so it is still asked: an answer today
     // replaces a decline held from before.
-    const decline = args.knownWhenUnreadable ? await readIntakeDecline(pet, nowMs) : null;
-    const known = args.knownWhenUnreadable
-      ? knownOverUnreadTrial(pet.id, { ...base, ...declineFields(decline) })
-      : null;
+    const decline = await readIntakeDecline(pet, nowMs);
+    const today: TrialCardInput = { ...base, ...declineFields(decline) };
+    const known = knownOverUnreadTrial(pet.id, today);
     if (known) {
       // A decline found just now is known to the next screen too, if its own check then fails.
       rememberTrialWarnings(pet.id, known, began);
       return known;
     }
-    throw e;
+    // The eating check may have answered, and a decline held from before must not outlive that.
+    rememberTrialWarnings(pet.id, { ...today, unreadParts: ['trial'] }, began);
+    throw new TrialRowUnreadError(e, today);
   }
   if (!core) {
     rememberNoTrial(pet.id, began);
@@ -678,7 +681,8 @@ export async function loadDietTrialFacts(args: {
     intakeRating: facts?.intakeRating ?? null,
     // CUL-13 — the strip's standing vomit-count line source (null off the flag / ended trial /
     // unreadable). `resolveTrialStrip` turns it into the line; the loader only reads it.
-    trialResponse,
+    // Left out by a caller that never asked, so the memory is not told there are none (CUL-3637).
+    ...(args.signalsV2 ? { trialResponse } : {}),
     // §5.6 free-fed. BOTH halves now come off the module: the trigger is its
     // `intakeNotDirectlyObserved` (the same flag `mayClaimAllMatched` keys on, so
     // the state and the withheld claim can never disagree), and the count is its

@@ -15,6 +15,8 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { useDietTrial } from './useDietTrial';
 import { loadDietTrialFacts } from '../lib/dietTrialFacts';
 import { beginTrialRead, clearTrialWarnings, rememberTrialWarnings } from '../lib/trialWarningMemory';
+import { trialGapLine } from '../lib/dietTrialCard';
+import { TrialRowUnreadError } from '../lib/trialWarningMemory';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 
@@ -321,6 +323,30 @@ describe('useDietTrial', () => {
         trialResponse: { trial: 10 }, exposures: { offDiet: 2, mayStateRecordClean: false },
       });
     });
+  });
+
+  // CUL-3637: nothing is known to warn of, so the loader rejects and the screen keeps what it shows.
+  it.each([
+    ['the trial’s row', () => new TrialRowUnreadError(new Error('locked'), { petName: 'Pixel', nowMs: 0, trial: null } as never)],
+    ['anything else', () => new Error('locked')],
+  ])('an open calm screen whose reload failed on %s says so, and stops reading as clean', async (_n, error) => {
+    mockedLoad.mockReset();
+    const calm = {
+      trial: { id: 't1', status: 'active' }, petName: 'Pixel', nowMs: 0,
+      exposures: { offDiet: 0, mayStateRecordClean: true, mayImplyRecordClean: true },
+    } as never;
+    mockedLoad.mockResolvedValueOnce(calm).mockRejectedValueOnce(error()).mockResolvedValueOnce(calm);
+    const { result } = renderHook(() => useDietTrial('pet-1'));
+    await waitFor(() => expect(result.current.input).toBe(calm));
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.input).toMatchObject({
+      unreadParts: ['trial'], exposures: { mayStateRecordClean: false, mayImplyRecordClean: false },
+    }));
+    expect(result.current.status).toBe('loaded');
+    expect(trialGapLine(result.current.input!)).toContain('I couldn’t pull Pixel’s trial just now.');
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.input).toBe(calm));
+    clearTrialWarnings();
   });
 
   // CUL-3554: the wiring; the rule is `lib/trialUnread.test.ts`.
