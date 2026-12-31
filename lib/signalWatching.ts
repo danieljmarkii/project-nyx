@@ -17,6 +17,7 @@
 // set (CUL-1941), and alongside other findings the row sits under the stack.
 
 import { getDb } from './db';
+import type { GapRows, KeptGapAnswer, LoggedAt } from './gapWarningMemory';
 import { collapseEpisodes, DEFAULT_MEAL_TIMING_CONFIG, type OnsetConfidence } from './mealTiming';
 import { median, readVomitOnsets } from './patternsTiming';
 import { watchingGapRowFromHours } from './signalCopy';
@@ -214,24 +215,56 @@ export function nextGapChangeMs(
 const LOOK_EVENT_TYPE = 'check_in';
 
 /**
- * Every non-look log's instant since `sinceMs`, for `loggedHoursSince`. The SQL bound is a
+ * Every non-look log, and its instant, since `sinceMs`, for `loggedHoursSince`. The SQL bound is a
  * coarse prefilter a day wide of the real one, so the two ISO spellings of one instant can
  * never drop a boundary row (C-40); the exact bound is applied after parsing.
  */
-export async function readLoggedMs(petId: string, sinceMs: number): Promise<number[]> {
+export async function readLogs(petId: string, sinceMs: number): Promise<LoggedAt[]> {
   const coarse = new Date(sinceMs - MS_PER_DAY).toISOString();
-  const rows = await getDb().getAllAsync<{ occurred_at: string }>(
-    `SELECT occurred_at FROM events
+  const rows = await getDb().getAllAsync<{ id: string; occurred_at: string }>(
+    `SELECT id, occurred_at FROM events
      WHERE pet_id = ? AND deleted_at IS NULL AND event_type != ? AND occurred_at >= ?`,
     [petId, LOOK_EVENT_TYPE, coarse],
   );
-  return rows.map((r) => Date.parse(r.occurred_at)).filter((ms) => Number.isFinite(ms) && ms >= sinceMs);
+  return rows
+    .map((r) => ({ id: r.id, ms: Date.parse(r.occurred_at) }))
+    .filter(({ ms }) => Number.isFinite(ms) && ms >= sinceMs);
 }
 
 export interface GapWarningAnswer {
   text: string | null;
   /** When the clock alone can next change `text` (`nextGapChangeMs`), or null. */
   nextChangeMs: number | null;
+}
+
+/** A read's answer, with the rows it came from, so another screen can ask them again (CUL-3653). */
+export interface GapWarningAnswerRead extends GapWarningAnswer {
+  rows: GapRows;
+}
+
+/** PURE: what these rows say at `nowMs`. The one rule for a fresh read and for a kept one. */
+export function gapWarningFrom({ vomits, logs }: GapRows, nowMs: number): GapWarningAnswer {
+  const loggedMs = logs.map((l) => l.ms);
+  const run = detectWatchingGapShortening(vomits, nowMs, loggedMs);
+  return {
+    text: run ? watchingGapRowFromHours(WATCHING_GAP_SYMPTOM_LABEL, run) : null,
+    nextChangeMs: nextGapChangeMs(vomits, nowMs, loggedMs),
+  };
+}
+
+/**
+ * PURE: what a kept warning (CUL-3653) says at `nowMs`, or null once it has ended. It is walked
+ * through every instant the clock could have changed it since it was read: one that ended stays
+ * ended, since only a new read can tell 48 silent hours from 48 hours of logs it never saw.
+ */
+export function keptGapText({ rows, atMs }: KeptGapAnswer, nowMs: number): string | null {
+  if (rows === null) return null;
+  for (let at = Math.min(atMs, nowMs); ; ) {
+    const { text, nextChangeMs } = gapWarningFrom(rows, at);
+    if (text === null) return null;
+    if (nextChangeMs === null || nextChangeMs > nowMs) return text;
+    at = nextChangeMs;
+  }
 }
 
 /**
@@ -242,15 +275,11 @@ export interface GapWarningAnswer {
  *
  * `nowMs` is passed in (never read here) so the windows stay pure and timezone-pinnable.
  */
-export async function getGapWarningRead(petId: string, nowMs: number): Promise<GapWarningAnswer> {
-  const vomitOnsets = await readVomitOnsets(petId);
+export async function getGapWarningRead(petId: string, nowMs: number): Promise<GapWarningAnswerRead> {
+  const vomits = await readVomitOnsets(petId);
   const eraStart = nowMs - WATCHING_GAP_WINDOW_DAYS * MS_PER_DAY;
-  const loggedMs = await readLoggedMs(petId, eraStart);
-  const run = detectWatchingGapShortening(vomitOnsets, nowMs, loggedMs);
-  return {
-    text: run ? watchingGapRowFromHours(WATCHING_GAP_SYMPTOM_LABEL, run) : null,
-    nextChangeMs: nextGapChangeMs(vomitOnsets, nowMs, loggedMs),
-  };
+  const rows = { vomits, logs: await readLogs(petId, eraStart) };
+  return { ...gapWarningFrom(rows, nowMs), rows };
 }
 
 /** The sentence alone (`getGapWarningRead` without the schedule). */

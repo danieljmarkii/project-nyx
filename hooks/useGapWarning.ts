@@ -1,8 +1,10 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
-import { getGapWarningRead } from '../lib/signalWatching';
+import { beginGapRead, keepGapAnswer, keptGapAnswer, onGapAnswerKept } from '../lib/gapWarningMemory';
+import { gapWarningFrom, getGapWarningRead, keptGapText } from '../lib/signalWatching';
+import { useAllowlistFlag } from './useAppConfig';
 
 // The time box on every read, first or re-read (adversarial pass, CUL-1943): a hung re-read
 // after a calm answer must not leave that calm standing while a fresh log may have moved the
@@ -21,7 +23,7 @@ export interface GapWarningRead {
   answered: boolean;
   // The last read threw, or has not answered within GAP_READ_TIMEOUT_MS. Never "no warning":
   // the zone draws a failure line in place of the quiet line (CUL-1943, C-12). `text` keeps
-  // any sentence an earlier read found.
+  // any sentence an earlier read found, on this screen or, with Record on, on the other.
   failed: boolean;
   retry: () => void;
   // A read is in flight right now, first or re-read. The zone holds the arrival's decision
@@ -35,6 +37,12 @@ export interface GapWarningRead {
 // replaces read three lanes, and two retired with the quiet line). `enabled` is the zone's
 // gate — off while the load skeleton shows, on in every other state, `stale` included
 // (CUL-1468: a record that has gone quiet is exactly when the warning must still show).
+//
+// ONE ANSWER ON HOME AND RECORD (CUL-3653). Each mounts this hook and both stay mounted, so every
+// answer is also kept for the pet (`lib/gapWarningMemory.ts`), and with Record on a screen draws the
+// later-asked of its own and the kept one. Its own keeps today's rule: a re-read that fails never
+// drops it. With Record off there is no other screen, and nothing kept is drawn. The flag is no
+// reason to read again: it turns on as the app opens, and a new read would cancel the first one.
 //
 // Rules of Hooks: called unconditionally; the gate is the argument, never a conditional call.
 export function useGapWarning(enabled: boolean): GapWarningRead {
@@ -53,6 +61,11 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
   // answer, and a phone kept awake on Home sees none of those.
   const [clockTick, setClockTick] = useState(0);
   const [text, setText] = useState<string | null>(null);
+  // Which read `text` came from (`beginGapRead`).
+  const [textOrder, setTextOrder] = useState<number | null>(null);
+  const [, redraw] = useState(0);
+  const shared = useAllowlistFlag('record');
+  const keptAnswer = useSyncExternalStore(onGapAnswerKept, () => (shared && enabled && petId ? keptGapAnswer(petId) : undefined));
   const [answeredKey, setAnsweredKey] = useState<string | null>(null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const [readingKey, setReadingKey] = useState<string | null>(null);
@@ -68,6 +81,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
   if (key !== keyRef.current) {
     keyRef.current = key;
     setText(null);
+    setTextOrder(null);
     setAnsweredKey(null);
     setFailedKey(null);
     setReadingKey(null);
@@ -77,6 +91,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
     useCallback(() => {
       if (!enabled || !petId) {
         setText(null);
+        setTextOrder(null);
         return;
       }
       let cancelled = false;
@@ -86,6 +101,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
       const now = Date.now();
       if (outstandingSince.current?.petId !== petId) outstandingSince.current = { petId, at: now };
       const since = outstandingSince.current;
+      const began = beginGapRead();
       // Past the box, the read is failed until it answers (a late answer still lands below).
       const timeout = setTimeout(() => {
         if (!cancelled && !settled) {
@@ -100,8 +116,14 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
         try {
           const next = await getGapWarningRead(petId, Date.now());
           nextChangeMs = next.nextChangeMs;
+          // A read this screen has moved on from still counts when it found a warning. When it
+          // found none it counts for nothing: it may be older than the vomit that replaced it.
+          if (!cancelled || next.text !== null) {
+            keepGapAnswer(petId, next.text === null ? null : next.rows, began);
+          }
           if (!cancelled) {
             setText(next.text);
+            setTextOrder(began.order);
             setFailedKey(null);
           }
         } catch (e) {
@@ -135,8 +157,34 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
 
+  // A kept answer asked for later than this screen's own is drawn, as it reads now. Where that has
+  // ended with its entries or its days, this screen's own earlier sentence stands, as it does over
+  // any re-read of its own that failed, unless a check asked since found none (`noneOrder`).
+  // At sign-out the kept one is wiped and the pet's reset clears this one.
+  const later = keptAnswer !== undefined && keptAnswer.order > (textOrder ?? 0) ? keptAnswer : null;
+  const own = later !== null && later.noneOrder > (textOrder ?? 0) ? null : text;
+  const drawn = (later === null ? null : keptGapText(later, Date.now())) ?? own;
+
+  // The kept one still ends when its days do, whatever this screen's own check is doing. Drawn again
+  // at that instant, never read again: a new read would cancel one that may yet answer.
+  useEffect(() => {
+    const rows = later?.rows;
+    if (!rows) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      const changeMs = gapWarningFrom(rows, Date.now()).nextChangeMs;
+      if (changeMs === null) return;
+      timer = setTimeout(() => {
+        redraw((n) => n + 1);
+        wait();
+      }, Math.min(changeMs - Date.now(), GAP_REREAD_CEILING_MS));
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [later]);
+
   return {
-    text,
+    text: drawn,
     answered: key === null || answeredKey === key,
     failed: key !== null && failedKey === key,
     retry,

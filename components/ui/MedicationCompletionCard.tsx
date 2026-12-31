@@ -19,6 +19,7 @@ import { useSyncStore } from '../../store/syncStore';
 import { triggerSignalRegenDebounced } from '../../lib/signal';
 import { usePetStore, resolveRecordPetName } from '../../store/petStore';
 import { getDoubleDoseFlag, getEventSource, updateEvent } from '../../lib/db';
+import { noteGapEntry } from '../../lib/gapWarningMemory';
 import { syncPendingEvents } from '../../lib/sync';
 import { rateDoseAdherence, recordDoseHowGiven } from '../../lib/medicationDose';
 import { formatTime } from '../../lib/utils';
@@ -236,6 +237,8 @@ export function MedicationCompletionCard() {
         confidence: { value: 'witnessed', earliest: null, latest: null },
       });
       landed = true;
+      // CUL-3653: this log is a cut on the kept gap warning's logged clock.
+      noteGapEntry(payload.eventId, iso);
       patchInToday(payload.eventId, { occurred_at: iso });
       patchOccurredAt(iso);
       setPickerFor(null);

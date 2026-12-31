@@ -369,15 +369,16 @@ export interface FeedingRow extends FeedingInput {
 /** All vomit onsets for the pet (soft-deletes excluded), with B-010 confidence. */
 export async function readVomitOnsets(
   petId: string,
-): Promise<{ ms: number; confidence: OnsetConfidence | null }[]> {
+): Promise<{ id: string; ms: number; confidence: OnsetConfidence | null }[]> {
   const db = getDb();
-  const rows = await db.getAllAsync<{ occurred_at: string; occurred_at_confidence: string | null }>(
-    `SELECT occurred_at, occurred_at_confidence FROM events
+  const rows = await db.getAllAsync<{ id: string; occurred_at: string; occurred_at_confidence: string | null }>(
+    `SELECT id, occurred_at, occurred_at_confidence FROM events
      WHERE pet_id = ? AND deleted_at IS NULL AND event_type = ?`,
     [petId, TIMING_SYMPTOM_TYPE],
   );
   return rows
     .map((r) => ({
+      id: r.id,
       ms: Date.parse(r.occurred_at),
       confidence: (r.occurred_at_confidence as OnsetConfidence | null) ?? null,
     }))

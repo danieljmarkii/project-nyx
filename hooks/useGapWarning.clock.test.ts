@@ -28,6 +28,7 @@ jest.mock('expo-router', () => {
   };
 });
 
+jest.mock('./useAppConfig', () => ({ useAllowlistFlag: () => false }));
 const mockGetAllAsync = jest.fn();
 jest.mock('../lib/db', () => ({ getDb: () => ({ getAllAsync: mockGetAllAsync }) }));
 

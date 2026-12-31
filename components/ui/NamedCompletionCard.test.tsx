@@ -596,6 +596,24 @@ describe('NamedCompletionCard — Change time', () => {
     expect(useSyncStore.getState().recordTick).toBe(1);
   });
 
+  // CUL-3653: a vomiting warning kept in memory follows the moved time.
+  it('a moved time moves the vomit in a kept warning', async () => {
+    const memory = require('../../lib/gapWarningMemory') as typeof import('../../lib/gapWarningMemory');
+    const view = render(<NamedCompletionCard />);
+    seed();
+    const id = 'e1';
+    memory.keepGapAnswer('p', { vomits: [{ id, ms: 1, confidence: null }], logs: [{ id, ms: 1 }] }, memory.beginGapRead());
+    fireEvent.press(view.getByLabelText('Change time of this log'));
+    const moved = new Date(2026, 5, 7, 16, 5);
+    await act(async () => {
+      fireEvent(view.UNSAFE_getByType('DateTimePicker' as never), 'change', {}, moved);
+    });
+    await act(async () => { fireEvent.press(view.getByText('Save')); });
+    const ms = Date.parse((updateEvent as jest.Mock).mock.calls[0][1].occurred_at);
+    expect(memory.keptGapAnswer('p')?.rows).toEqual({ vomits: [{ id, ms, confidence: null }], logs: [{ id, ms }] });
+    memory.clearGapWarnings();
+  });
+
   // Adversarial pass 2: the write can land and its floor marker then throw. The re-read
   // still runs, so a moved vomit never waits for the next focus behind the error.
   it('a moved time whose save throws still bumps the record tick', async () => {

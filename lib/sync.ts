@@ -79,6 +79,7 @@ import {
 import { pullReadCopies, pullReadCopyFor } from './readCopy';
 import { useAuthStore } from '../store/authStore';
 import { currentSignOutEpoch } from './signOutEpoch';
+import { noteGapEntry } from './gapWarningMemory';
 import { useSyncStore } from '../store/syncStore';
 
 type Db = ReturnType<typeof getDb>;
@@ -4198,7 +4199,7 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
   for (const e of toWrite) {
     if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
-    await db.runAsync(
+    const wrote = await db.runAsync(
       `INSERT INTO events
         (id, pet_id, event_type, occurred_at, severity, notes, source,
          occurred_at_source, occurred_at_confidence, occurred_at_earliest, occurred_at_latest,
@@ -4222,6 +4223,9 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
         e.logged_via ?? 'app', e.deleted_at ?? null, e.created_at, e.updated_at,
       ],
     );
+    // CUL-3653: a gap warning kept from before follows an entry deleted or moved on another device.
+    // Zero changes is a row this phone still has to send, which stands as it is.
+    if (wrote.changes > 0 && !stale()) noteGapEntry(e.id, e.deleted_at ? null : e.occurred_at);
   }
   // FR-3: advance the watermark to the max updated_at we OBSERVED this pull (all
   // fetched rows, not just the ones we wrote — a row we skipped under LWW has
