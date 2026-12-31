@@ -21,7 +21,7 @@ type Row = Record<string, unknown>;
 type ServerError = { code: string; message: string };
 type Db = InstanceType<typeof DatabaseSync>;
 
-const mockLocal = { db: null as Db | null };
+const mockLocal: { db: Db | null; hangsOn?: string } = { db: null };
 
 const mockServer = {
   rows: new Map<string, Map<string, Row>>(),
@@ -160,6 +160,7 @@ function mockAdapter() {
   };
   return {
     runAsync: async (sql: string, params: unknown[] = []) => {
+      if (mockLocal.hangsOn !== undefined && params[0] === mockLocal.hangsOn) await new Promise(() => {});
       const r = db().prepare(sql).run(...(params as never[]));
       return { changes: Number(r.changes), lastInsertRowId: Number(r.lastInsertRowid) };
     },
@@ -195,7 +196,7 @@ import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
 import { LOCAL_WIPE_TABLES } from './hydration';
 import { softDeleteEvent, updateEvent } from './db';
-import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer } from './gapWarningMemory';
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer, noteGapEntry } from './gapWarningMemory';
 import {
   syncPendingEvents, syncPendingEventLinks, hydrateFromCloud, eventLinkRowToRemote,
   __resetChildRearmStateForTests,
@@ -736,6 +737,49 @@ describe('a vomit deleted or moved on another phone reaches a kept warning', () 
     await sync(phoneB);
     expect(kept()?.map(([id]) => id)).toEqual(['v1', 'v2', 'v3']);
     expect(keptGapAnswer(PET)?.rows.logs.map((l) => l.id)).toEqual(['v1', 'v2', 'meal', 'v3']);
+  });
+
+  it('logged there, and the sync that brings it breaks part way: what landed still joins (CUL-3665)', async () => {
+    on(phoneA);
+    insertEvent(phoneA, 'v3');
+    insertEvent(phoneA, 'v4');
+    await syncPendingEvents();
+    phoneB.exec("CREATE TRIGGER full BEFORE INSERT ON events WHEN NEW.id = 'v4' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    await sync(phoneB).catch(() => {});
+    expect(phoneB.prepare("SELECT id FROM events WHERE id IN ('v3', 'v4')").all()).toEqual([{ id: 'v3' }]);
+    expect(kept()?.map(([id]) => id)).toEqual(['v1', 'v2', 'v3']);
+  });
+
+  // An owner's own write between two rows of one sync is newer than the row already written.
+  it.each([['edits', '2026-12-16T05:00:00.000Z'], ['deletes', null]])('the owner %s one while the rest are landing: that stands (CUL-3665)', async (_what, at) => {
+    on(phoneA);
+    for (const id of ['v1', 'v2']) await updateEvent(id, { occurred_at: '2026-12-16T01:00:00.000Z', occurred_at_source: 'manual' });
+    await syncPendingEvents();
+    on(phoneB);
+    const run = phoneB.prepare.bind(phoneB);
+    let rows = 0;
+    const spy = jest.spyOn(phoneB, 'prepare').mockImplementation((sql: unknown) => {
+      if (/INSERT INTO events\b/.test(String(sql)) && ++rows === 2) noteGapEntry('v1', at);
+      return run(sql);
+    });
+    await hydrateFromCloud();
+    spy.mockRestore();
+    expect(rows).toBeGreaterThanOrEqual(2);
+    expect(kept()?.find(([id]) => id === 'v1')?.[1]).toBe(at === null ? undefined : Date.parse(at));
+    expect(kept()?.find(([id]) => id === 'v2')?.[1]).toBe(Date.parse('2026-12-16T01:00:00.000Z'));
+  });
+
+  it('logged there, and the next write of that sync never answers: it joins all the same (CUL-3665)', async () => {
+    on(phoneA);
+    insertEvent(phoneA, 'v3');
+    insertEvent(phoneA, 'v4');
+    await syncPendingEvents();
+    on(phoneB);
+    mockLocal.hangsOn = 'v4';
+    void hydrateFromCloud();
+    await new Promise((r) => setTimeout(r, 400));
+    mockLocal.hangsOn = undefined;
+    expect(kept()?.map(([id]) => id)).toEqual(['v1', 'v2', 'v3']);
   });
 
   it('moved: it moves', async () => {

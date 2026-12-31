@@ -10,8 +10,9 @@
 // captureInbox's ingest kicks a Signal regen per applied pet; the regen is not the
 // subject here and pulls the Supabase client.
 jest.mock('./signal', () => ({ triggerSignalRegenDebounced: jest.fn() }));
+let mockLeft: unknown = null;
 const mockSoftDelete = jest.fn(async (_id: string) => {});
-jest.mock('./db', () => ({ ...jest.requireActual('./db'), softDeleteEvent: (id: string) => mockSoftDelete(id) }));
+jest.mock('./db', () => ({ ...jest.requireActual('./db'), softDeleteEvent: (id: string) => mockSoftDelete(id), getEventById: async () => mockLeft }));
 
 import {
   applyOutbox,
@@ -156,7 +157,13 @@ describe('drainResidualV1Outbox', () => {
     expect(calls.map((c) => c.fn)).toEqual(['logMeal', 'ingest']);
   });
 
-  it('a meal it takes back leaves the entries a gap warning is kept from (CUL-3665)', async () => {
+  it.each([
+    ['cleanly', false, null, []],
+    ['and then throws', true, null, []],
+    ['not at all', true, { id: 'undo-me' }, ['undo-me']],
+  ])('a meal it takes back %s: the entries a gap warning is kept from follow the record (CUL-3665)', async (_how, throws, left, stays) => {
+    mockLeft = left;
+    if (throws) mockSoftDelete.mockRejectedValueOnce(new Error('links step failed'));
     const at = { id: 'undo-me', ms: 1 };
     clearGapWarnings();
     keepGapAnswer(PET, { vomits: [], logs: [at] }, beginGapRead());
@@ -166,7 +173,7 @@ describe('drainResidualV1Outbox', () => {
     expect(await drainResidualV1Outbox()).toMatchObject({ revoked: 1 });
     ingest.mockRestore();
     expect(mockSoftDelete).toHaveBeenCalledWith('undo-me');
-    expect(keptGapAnswer(PET)?.rows.logs).toEqual([]);
+    expect(keptGapAnswer(PET)?.rows.logs.map((l) => l.id)).toEqual(stays);
   });
 
   it('is a no-op on a v2 timeline (no outbox in the contract) — idempotent after the first publish', async () => {

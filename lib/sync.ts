@@ -79,7 +79,7 @@ import {
 import { pullReadCopies, pullReadCopyFor } from './readCopy';
 import { useAuthStore } from '../store/authStore';
 import { currentSignOutEpoch } from './signOutEpoch';
-import { noteGapEntries, type GapEntryNote } from './gapWarningMemory';
+import { nextGapOrder, noteGapEntries, type GapEntryNote } from './gapWarningMemory';
 import { useSyncStore } from '../store/syncStore';
 
 type Db = ReturnType<typeof getDb>;
@@ -4198,8 +4198,16 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
   // CUL-3653, CUL-3665: a kept gap warning follows an entry added, deleted or moved on another device.
-  // Noted together once the rows are written, a loop that throws part way included.
+  // Noted together, a loop that throws part way included, each in the order
+  // it was written: an edit made here while the rest were landing is newer, and stands.
+  // The timer is for a write that hangs, and for a first sync that takes a while.
   const landed: GapEntryNote[] = [];
+  let noteSoon: ReturnType<typeof setTimeout> | undefined;
+  const noteLanded = () => {
+    noteSoon = undefined;
+    const notes = landed.splice(0);
+    if (!stale()) noteGapEntries(notes);
+  };
   try {
     for (const e of toWrite) {
       if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
@@ -4228,10 +4236,14 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
         ],
       );
       // Zero changes is a row this phone still has to send, which stands as it is.
-      if (wrote.changes > 0) landed.push({ id: e.id, occurredAt: e.deleted_at ? null : e.occurred_at, as: { petId: e.pet_id, type: e.event_type } });
+      if (wrote.changes > 0) {
+        landed.push({ id: e.id, occurredAt: e.deleted_at ? null : e.occurred_at, as: { petId: e.pet_id, type: e.event_type }, order: nextGapOrder() });
+        noteSoon ??= setTimeout(noteLanded, 250);
+      }
     }
   } finally {
-    if (!stale()) noteGapEntries(landed);
+    clearTimeout(noteSoon);
+    noteLanded();
   }
   // FR-3: advance the watermark to the max updated_at we OBSERVED this pull (all
   // fetched rows, not just the ones we wrote — a row we skipped under LWW has

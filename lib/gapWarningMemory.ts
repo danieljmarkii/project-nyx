@@ -57,6 +57,8 @@ export interface GapEntryNote {
   /** Null: it left the record. */
   occurredAt: string | null;
   as?: LoggedAs;
+  /** `nextGapOrder` at the write, where it is noted later: a newer write of the same entry stands. */
+  order?: number;
 }
 
 interface Written {
@@ -71,9 +73,14 @@ const written = new Map<string, Written>();
 const listeners = new Set<() => void>();
 let order = 0;
 
-export function beginGapRead(): GapReadStart {
+/** The next place in the one order reads and writes share. */
+export function nextGapOrder(): number {
   order += 1;
-  return { order, epoch: currentSignOutEpoch() };
+  return order;
+}
+
+export function beginGapRead(): GapReadStart {
+  return { order: nextGapOrder(), epoch: currentSignOutEpoch() };
 }
 
 /** Keep what a read saw. One asked before the answer in hand changes nothing, and one that began
@@ -100,11 +107,12 @@ export function noteGapEntry(id: string, occurredAt: string | null, as?: LoggedA
 /** The same for many at once: one pass over what is kept, and one redraw (a first sync). */
 export function noteGapEntries(notes: readonly GapEntryNote[]): void {
   const now = new Map<string, Written>();
-  for (const { id, occurredAt, as } of notes) {
+  for (const { id, occurredAt, as, order: at = nextGapOrder() } of notes) {
     const ms = occurredAt === null ? null : Date.parse(occurredAt);
     if (ms !== null && !Number.isFinite(ms)) continue;
-    order += 1;
-    const w = { order, ms, as: as ?? written.get(id)?.as };
+    const last = written.get(id);
+    if (last !== undefined && last.order > at) continue;
+    const w = { order: at, ms, as: as ?? last?.as };
     written.set(id, w);
     now.set(id, w);
   }

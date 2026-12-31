@@ -194,7 +194,7 @@ describe('what a kept warning was built from', () => {
     expect(finder.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
   });
 
-  it('and in its own words, a vomit moved under it included', async () => {
+  it('and says the new gaps when a vomit is moved under it, as the other screen does', async () => {
     mockFocus.set('home', true);
     const home = mount('home');
     await flush();
@@ -202,7 +202,7 @@ describe('what a kept warning was built from', () => {
     act(() => noteGapEntry('v0', new Date(L - 24 * HOUR).toISOString()));
     act(() => home.current.retry());
     await flush();
-    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(/12 days, then 7, then 2/) });
   });
 
   it('but not once the other screen has found none since, whatever it found after', async () => {

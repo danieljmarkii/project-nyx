@@ -22,7 +22,7 @@
 // Go, a dev client built before the widget shipped) — same posture as lib/appGroup.
 
 import { noteGapEntry } from './gapWarningMemory';
-import { softDeleteEvent } from './db';
+import { getEventById, softDeleteEvent } from './db';
 import { usePetStore } from '../store/petStore';
 import { logMealIntent, logTreatIntent, topUpBowlIntent } from './widgetCapture';
 import { widgetPublishEpoch } from './widgetSnapshot';
@@ -156,7 +156,13 @@ function defaultDrainDeps(): DrainDeps {
     // again, or revokes stop trailing an ingest — this loop owes its own
     // `triggerSignalRegenDebounced` per revoked pet.
     revokeEvent: async (id) => {
-      await softDeleteEvent(id);
+      try {
+        await softDeleteEvent(id);
+      } catch (e) {
+        // As in lib/undoLog.ts: a delete that landed and then threw still left the record.
+        if ((await getEventById(id).catch(() => undefined)) === null) noteGapEntry(id, null);
+        throw e;
+      }
       noteGapEntry(id, null); // CUL-3665
     },
   };

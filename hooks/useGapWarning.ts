@@ -157,14 +157,12 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
 
-  // What the pet's entries raise as of now. This screen's own earlier sentence stands beside it, as it
-  // does over any re-read of its own that failed, unless a check asked since found none (`noneOrder`);
-  // the later asked of the two is drawn. At sign-out the kept entries are wiped and the pet's reset
-  // clears this one.
-  const ownOrder = textOrder ?? 0;
+  // What the pet's entries raise as of now, else this screen's own earlier sentence, which stands as it
+  // does over any re-read of its own that failed, unless a check asked since found none (`noneOrder`).
+  // At sign-out the kept entries are wiped and the pet's reset clears this one.
   const raised = kept === undefined ? null : gapWarningFrom(kept.rows, Date.now()).text;
-  const own = kept !== undefined && kept.noneOrder > ownOrder ? null : text;
-  const drawn = kept !== undefined && kept.order > ownOrder ? (raised ?? own) : (own ?? raised);
+  const own = kept !== undefined && kept.noneOrder > (textOrder ?? 0) ? null : text;
+  const drawn = raised ?? own;
 
   // The clock alone ends a warning and brings one back, whatever this screen's own check is doing.
   // Drawn again at that instant, never read again: a new read would cancel one that may yet answer.

@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { beginGapRead, clearGapWarnings, GAP_SYMPTOM_TYPE, keepGapAnswer, keptGapAnswer, noteGapEntries, noteGapEntry, onGapAnswerKept, type GapRows } from './gapWarningMemory';
+import { beginGapRead, clearGapWarnings, GAP_SYMPTOM_TYPE, keepGapAnswer, keptGapAnswer, nextGapOrder, noteGapEntries, noteGapEntry, onGapAnswerKept, type GapRows } from './gapWarningMemory';
 import { TIMING_SYMPTOM_TYPE } from './patternsTiming';
 
 const v = (id: string, ms: number) => ({ id, ms, confidence: null });
@@ -94,6 +94,14 @@ it('an entry that turns out to be another pet’s leaves this one', () => {
   expect(keptGapAnswer('p')?.rows.vomits.map((e) => e.id)).toEqual(['a']);
 });
 
+it('a write noted late does not undo one made after it', () => {
+  keepGapAnswer('p', rows(), beginGapRead());
+  const synced = nextGapOrder();
+  noteGapEntry('b', at(260));
+  noteGapEntries([{ id: 'b', occurredAt: at(200), order: synced }, { id: 'a', occurredAt: at(110), order: synced }]);
+  expect(keptGapAnswer('p')?.rows.vomits).toEqual([v('a', 110), v('b', 260)]);
+});
+
 it('many at once redraw once', () => {
   keepGapAnswer('p', rows(), beginGapRead());
   const heard = jest.fn();
@@ -115,7 +123,7 @@ it('counts the type the gap lane counts', () => {
   expect(GAP_SYMPTOM_TYPE).toBe(TIMING_SYMPTOM_TYPE);
 });
 
-it('every file that adds an event notes it, a look aside', () => {
+it('every file here that inserts an event notes one, a look aside', () => {
   const adds = fs.readdirSync(__dirname)
     .filter((f) => /\.ts$/.test(f) && !/\.(test|testutil)\.ts$/.test(f))
     .map((f) => ({ f, src: fs.readFileSync(path.join(__dirname, f), 'utf8') }))
