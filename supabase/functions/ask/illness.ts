@@ -326,8 +326,9 @@ export function loudestCall(call: string, saved: { call: string | null; lead: st
   return saved && (its === CALL_NOW || (its === CALL_TODAY && call !== CALL_NOW)) ? saved.lead : call
 }
 
-// A call or an emergency denied, with nothing between that ends the "no" or turns it round ("do not wait to call").
-const CALL_DENIED = /(?:\b(?:no|not|never|nothing|nobody|without)|n't)(?: (?!(?:and|but|so|then|or|wait\w*|delay\w*|hesitat\w*|hold|put|until|enough|only|just)\b)[\w']+){0,3} (?:call\w*|vets?|clinics?|hospital|emergenc\w*|urgen\w*)\b/gi
+// A call or an emergency denied. Only these small words may sit between: "not urinating is an emergency" is one.
+const DENIED_LINK = "(?:a|an|any|the|your|his|her|that|this|it|it's|here|there|is|be|was|to|need|needs|needed|really|yet|necessarily|very|think|believe|see|seem|seems|look|looks|like|consider|considered|require|requires)"
+const CALL_DENIED = new RegExp(String.raw`(?:\b(?:no|not|never|nothing|nobody|without)|n't)(?:(?: ${DENIED_LINK}){0,5} (?:call\w*|vets?|clinics?|hospital|emergenc\w*|urgen\w*)\b)+`, 'gi')
 
 const TOLD_TODAY = /\btoday\b|\bcall (?:your|the|a) vet\b/i
 
@@ -337,7 +338,7 @@ const TOLD_TODAY = /\btoday\b|\bcall (?:your|the|a) vet\b/i
 export function callHeld(parts: readonly string[], judged: 'none' | 'today' | 'now'): string | null {
   const made = parts.map((p) => plain(p).replace(CALL_DENIED, ' '))
   const call = nowInDropped(made) ? CALL_NOW : louderCall(callInShown(made), judged)
-  return call === CALL_NOW || made.some((p) => TOLD_TODAY.test(p)) ? call : null
+  return call === CALL_NOW || made.flatMap(sentencesOf).some((s) => TOLD_TODAY.test(s) && vetCallIn([s]) !== null) ? call : null
 }
 
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is

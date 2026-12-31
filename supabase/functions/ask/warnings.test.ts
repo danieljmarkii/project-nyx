@@ -549,18 +549,18 @@ Deno.test('several entries looked up: one line, the most urgent call the reply l
     assert.equal(own.body.headline, headline)
     assert.match(own.line, /^Dec 8, 2026: /)
   }
-  for (const headline of ["Don't wait. Drive there now.", 'Do not wait to call your vet now.', "He can't keep water down, so go to an emergency vet now.", 'It is not an emergency yet, but call your vet now.', 'He has not eaten since Monday call your vet now.']) {
+  for (const headline of ["Don't wait. Drive there now.", 'Do not wait to call your vet now.', "He can't keep water down, so go to an emergency vet now.", 'It is not an emergency yet, but call your vet now.', 'He has not eaten since Monday call your vet now.', 'Not urinating is an emergency.', 'Not eating is urgent.', 'A cat that is not peeing needs a vet now.', 'Never skip an urgent call.']) {
     assert.equal((await run({ reads: [stored('c', soft)] }, [ALL], answer(headline, '', FEATURE))).body.headline, headline)
   }
   const wait = await run({ reads: [stored('c', { tierWords: 'Call your vet today' })] }, [ALL], answer('Do not wait to call your vet.', '', FEATURE))
   assert.equal(wait.body.headline, 'Do not wait to call your vet.')
   // A vet only mentioned is no call; one it asks for today is.
-  for (const [detail, leads] of [['You can share this with your vet at his next checkup.', true], ['He should be seen by a vet today.', false], ['Call your vet.', false]] as const) for (const read of [soft, BLOOD]) {
+  for (const [detail, leads] of [['You can share this with your vet at his next checkup.', true], ['He vomited once today. You can share this with your vet at his next checkup.', true], ['He should be seen by a vet today.', false], ['Call your vet.', false]] as const) for (const read of [soft, BLOOD]) {
     const { body } = await run({ reads: [stored('c', read)] }, [ALL], answer('Biscuit vomited 3 times this month.', detail, FEATURE))
     assert.equal(/^Dec 8, 2026: /.test(body.headline), leads, detail)
   }
   // A call it denies holds nothing.
-  for (const headline of ['I would not call your vet now.', 'There is no emergency here.', 'Nothing here is urgent.', 'No emergency visit is needed.', 'You would not need an emergency vet.', "This isn't an emergency."]) for (const read of [{ tierWords: 'Call your vet today' }, BLOOD]) {
+  for (const headline of ['I would not call your vet now.', 'There is no emergency here.', 'Nothing here is urgent.', 'No emergency visit is needed.', 'You would not need an emergency vet.', "This isn't an emergency.", "I don't think it is an emergency."]) for (const read of [{ tierWords: 'Call your vet today' }, BLOOD]) {
     const denied = await run({ reads: [stored('c', read)] }, [ALL], answer(headline, '', FEATURE))
     assert.match(denied.body.headline, /^Dec 8, 2026: /, headline)
   }
