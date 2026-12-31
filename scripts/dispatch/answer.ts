@@ -201,10 +201,10 @@ export function asksUnsaid(rec: Pick<SessionRecord, 'events'>, self: string): Un
   for (const [key, ev] of rec.events) {
     const session = key.split(' ')[0];
     const said = ev.assistant?.internal_anthropic_catchall;
-    if (session === self || !said || said.parent_tool_use_id || !ev.created_at || !Array.isArray(said.message?.content)) continue;
+    if (!said || session === self || said.parent_tool_use_id || !ev.created_at || !Array.isArray(said.message?.content)) continue;
     for (const b of said.message.content as { type?: string; name?: string; input?: { command?: unknown } }[]) {
       const m = b?.type === 'tool_use' && b.name === 'Bash' ? ASK_RUN.exec(String(b.input?.command ?? '')) : null;
-      if (m && !(ms(newest.get(session)?.at) > ms(ev.created_at))) newest.set(session, { session, at: ev.created_at, ...(m[1] ? { row: m[1] } : {}) });
+      if (m && !(ms(newest.get(session)?.at) >= ms(ev.created_at))) newest.set(session, { session, at: ev.created_at, ...(m[1] ? { row: m[1] } : {}) });
     }
   }
   const asked = asksRead(rec, self);

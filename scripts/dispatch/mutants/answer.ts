@@ -57,10 +57,17 @@ export const ANSWER: Mutant[] = [
   { check: 'whatever `heard` makes of one that does not read', file: 'typed.ts', from: '  if (answer && (r.said.go ||', to: '  if (false && (r.said.go ||' },
   { check: 'a send that was refused did not go', file: 'record.ts', from: "      if (r.is_error) sends.delete(r.tool_use_id ?? '');\n", to: '' },
   { check: 'a merged row\'s question is named', file: 'cli.ts', from: ', later: laterOf(f, p).asked, laterUnread: laterOf(f, p).unread } };', to: ' } };' },
-  { check: 'not one of a session at work', file: 'permission.ts', from: '    if (!mayWait(bucket)) continue;\n    const asks', to: '    const asks' },
+  { check: 'not one of a session at work', file: 'permission.ts', from: '    if (!mayWait(bucket)) continue;\n    const said', to: '    const said' },
   { check: 'nor is one nobody read taken for one that asks nothing', file: 'permission.ts', from: '    else if (!bucket || !(session in input.needsAction) || !title) unread.push(session);\n', to: '' },
   { check: 'nor one whose title was not read', file: 'permission.ts', from: ' || !title) unread', to: ') unread' },
   { check: 'an answer that went out is said over a correction', file: F, from: '...(out ? { out } : {})', to: '' },
   { check: 'an answer to a number nobody asks under is said', file: F, from: 'if (!answer) return slip ?', to: 'if (!answer) return false ?' },
   { check: 'the walk back ends', file: 'answerCli.ts', from: '(l.pages ?? 1) >= PAGES', to: 'false' },
+  // An ask a session made and never said (CUL-3703).
+  { check: 'an ask never said is found', file: F, from: 'export function asksUnsaid(rec: Pick<SessionRecord, \'events\'>, self: string): Unsaid[] {\n', to: 'export function asksUnsaid(rec: Pick<SessionRecord, \'events\'>, self: string): Unsaid[] {\n  if (self) return [];\n' },
+  { check: 'one that was said is not', file: F, from: '.filter((u) => !asked.some((a) => a.session === u.session && ms(a.at) >= ms(u.at)))', to: '' },
+  { check: 'an older one said does not hide it', file: F, from: 'a.session === u.session && ms(a.at) >= ms(u.at)', to: 'a.session === u.session' },
+  { check: 'its session is told once', file: 'answerCli.ts', from: 's.message.trim() === unsaidNote(row));', to: 'false);' },
+  { check: 'the session is told the PM does not see it', file: 'answerCli.ts', from: '  process.stderr.write("The PM is not shown', to: '  if (false) process.stderr.write("The PM is not shown' },
+  { check: 'no note goes out before the rules are back', file: 'answerCli.ts', from: '  if (left) end(3,', to: '  if (false) end(3,' },
 ];

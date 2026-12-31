@@ -19,7 +19,7 @@ export const RECORD: Mutant[] = [
   { check: 'a message written twice is heard once', file: F, from: '    if (heard.has(t.uuid)) return;\n', to: '' },
   { check: "a helper's lines are not this session's", file: F, from: '    if (l.isSidechain) continue;\n', to: '' },
   { check: 'a line half written stops nothing', file: F, from: '      continue; // the line being written now\n', to: '      throw new Error(\'half a line\');\n' },
-  { check: 'a session never shortened is asked for nothing', file: F, from: 'if (since) rec.shown = since.flatMap', to: 'rec.shown = (since ?? []).flatMap' },
+  { check: 'a session never shortened is asked for nothing', file: F, from: '  if (since) {\n', to: '  since ??= [];\n  if (since) {\n' },
   { check: 'each shortening starts it anew', file: F, from: '      since = [];\n', to: '      since ??= [];\n' },
   { check: 'one the record begins after is one too', file: F, from: '      if (!rec.whole) since = [raw];\n', to: '' },
   { check: 'and its first line may be the rules', file: F, from: 'since = [raw];', to: 'since = [];' },
@@ -78,4 +78,5 @@ export const RECORD: Mutant[] = [
   { check: 'an event with no reading takes no meter away', file: F, from: 'if (meters.length) {', to: 'if (true) {' },
   { check: "the session id is the platform's", file: F, from: "env.CLAUDE_CODE_REMOTE_SESSION_ID?.replace(/^cse_/, 'session_')", to: 'env.CLAUDE_CODE_REMOTE_SESSION_ID' },
   { check: 'an id that climbs out of its folder finds no record', file: F, from: ' || !/^[\\w-]+$/.test(id)', to: '' },
+  { check: 'only a session that runs the command is asked to read it again (CUL-3703)', file: 'record.ts', from: "return title && given.split('\\n').includes(title) ? gapOf", to: 'return title ? gapOf' },
 ];
