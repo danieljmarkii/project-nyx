@@ -48,7 +48,7 @@ jest.mock('expo-sqlite', () => ({
 }));
 
 import { Text } from 'react-native';
-import { act, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import { Stack, Tabs, router, type Href } from 'expo-router';
 import { renderRouter } from 'expo-router/testing-library';
 import HistoryTab from './history';
@@ -64,7 +64,9 @@ import { countLineDoorHref } from '../../lib/historyScreen';
 import { olderLogsHistoryHref } from '../../lib/linkTargets';
 import { lookMoreTodayHref } from '../../lib/lookCard';
 import { noticedCardHref } from '../../lib/lookPatterns';
-import { shiftDay } from '../../lib/historyDays';
+import { shiftDay, type HistoryFilter } from '../../lib/historyDays';
+import { ALL_TIME, type HistoryWindowKey } from '../../lib/historyWindows';
+import { SYMPTOM_TYPES } from '../../constants/eventTypes';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from '../../lib/localSchema';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
@@ -144,6 +146,9 @@ const ROUTES = {
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="elsewhere" />
       <Stack.Screen name="insights/index" />
+      <Stack.Screen name="insights/trial" />
+      <Stack.Screen name="insights/[metric]" />
+      <Stack.Screen name="trial-exposures" />
     </Stack>
   ),
   '(tabs)/_layout': () => (
@@ -156,6 +161,10 @@ const ROUTES = {
   '(tabs)/history': HistoryTab,
   elsewhere: () => <Text>elsewhere</Text>,
   'insights/index': PatternsRoute,
+  // The deep screens Record's count line opens: only where a tap lands is under test.
+  'insights/trial': () => <Text>the trial so far</Text>,
+  'insights/[metric]': () => <Text>one symptom</Text>,
+  'trial-exposures': () => <Text>outside the trial diet</Text>,
 };
 
 interface Shown {
@@ -228,7 +237,7 @@ const CASES: DoorCase[] = [
   ['rundown-appetite', 'another pet\'s rundown', () => patternsHref(true, 'all', 9) as Href, at0('all', TODAY)],
   ['ask-answer', 'meals finished', () => askHref(undefined, '7d'), at0('eating', TODAY)],
   ['ask-answer', 'a kind this build does not know', () => askHref('a_later_kind', '7d'), at0('all', TODAY)],
-  ['ask-patterns-chip', 'Patterns\' address', () => ofRoute('/insights'), at0('all', TODAY)],
+  ['ask-patterns-chip', 'everything', () => patternsHref(true, 'all', 10) as Href, at0('all', TODAY)],
   ['history-count-line', 'Patterns\' address', () => countLineDoorHref('noticed-patterns', { kind: 'noticed' }) as Href, at0('all', TODAY)],
   ['patterns-address', 'itself', () => ofRoute('/insights'), at0('all', TODAY)],
 ];
@@ -332,4 +341,81 @@ it('Patterns\' address with Record closed is Patterns, and nothing sends it on',
   expect((screen as unknown as { getPathname: () => string }).getPathname()).toBe('/insights');
   expect(screen.getByText(/Weight/)).toBeTruthy();
   expect(records()).toHaveLength(0);
+});
+
+// ── The count line Record draws over what was found (CUL-3611) ──
+// It is History's own line, so its doors are History's. One under All symptoms goes to Patterns,
+// which with Record open is Record again: a tap took the owner to the top of the page and dropped
+// the search. Every filter and date range Record can be asked for is walked here, and every door
+// drawn is tapped.
+describe('the doors under what was found', () => {
+  const symptomTypes = [...SYMPTOM_TYPES];
+  const FILTERS: HistoryFilter[] = [
+    { kind: 'all' }, { kind: 'symptoms' }, { kind: 'noticed' }, { kind: 'photographed' }, { kind: 'noted' }, { kind: 'linked' },
+    ...['meal', 'medication', 'weight_check', ...symptomTypes].map((type) => ({ kind: 'type', type }) as HistoryFilter),
+  ];
+  const WINDOWS: HistoryWindowKey[] = [ALL_TIME, { kind: 'last', days: 30 }, { kind: 'trial' }];
+  const pathname = () => (screen as unknown as { getPathname: () => string }).getPathname();
+  const asked = () => {
+    const { filter, window, searchOpen, searchText } = useHistoryScopeStore.getState();
+    return { filter, window, searchOpen, searchText };
+  };
+  async function openSearch(filter: HistoryFilter, window: HistoryWindowKey): Promise<void> {
+    act(() => {
+      const scope = useHistoryScopeStore.getState();
+      scope.openSearch(NYX.id);
+      scope.setFilter(NYX.id, filter);
+      scope.setWindow(NYX.id, window);
+    });
+    await settle();
+    await settle();
+  }
+  beforeEach(() => {
+    mockRaw.prepare(`INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, target_protein) VALUES ('t1', 'p1', ?, 56, 'active', 'rabbit')`).run(shiftDay(TODAY, -20));
+  });
+
+  it('none opens Patterns or names it, each comes back to the same search, and the door list agrees', async () => {
+    await openApp();
+    await go(ofRoute('/(tabs)/history'));
+    const push = jest.spyOn(router, 'push');
+    const landed = new Set<string>();
+    let toPatterns = 0;
+    for (const filter of FILTERS) {
+      for (const window of WINDOWS) {
+        await openSearch(filter, window);
+        const before = asked();
+        const page = shown();
+        const doors = screen.queryAllByTestId(/^history-door-/).map((n) => ({ id: n.props.testID as string, label: n.props.accessibilityLabel as string }));
+        for (const { id, label } of doors) {
+          push.mockClear();
+          fireEvent.press(screen.getByTestId(id));
+          await settle();
+          expect(push).toHaveBeenCalledTimes(1);
+          if (push.mock.calls[0][0] === '/insights') toPatterns += 1;
+          expect({ filter, window, label, pathname: pathname() }).not.toMatchObject({ pathname: '/history' });
+          expect(label).not.toMatch(/Patterns/);
+          landed.add(pathname());
+          act(() => router.back());
+          await settle();
+          expect({ door: label, ...asked() }).toEqual({ door: label, ...before });
+          expect(shown()).toEqual(page);
+        }
+      }
+    }
+    push.mockRestore();
+    // Not vacuous: one symptom's screen for each symptom, and both of the trial's.
+    expect([...landed].sort()).toEqual(['/insights/trial', '/trial-exposures', ...symptomTypes.map((t) => `/insights/${t}`)].sort());
+    const row = PATTERNS_DOORS.find((d) => d.id === 'history-count-line');
+    expect({ drawnWithRecordOpen: toPatterns > 0 }).toEqual({ drawnWithRecordOpen: row?.closedOnly !== true });
+  }, 120000);
+
+  it('All symptoms keeps its count, with no door under it outside a trial', async () => {
+    mockRaw.exec('DELETE FROM diet_trials');
+    await openApp();
+    await go(ofRoute('/(tabs)/history'));
+    await openSearch({ kind: 'symptoms' }, ALL_TIME);
+    expect(screen.getByText(/60 symptoms on 60 days/)).toBeTruthy();
+    expect(screen.queryAllByTestId(/^history-door-/)).toHaveLength(0);
+    expect(screen.queryByTestId('history-count-doors')).toBeNull();
+  });
 });

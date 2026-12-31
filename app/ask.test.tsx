@@ -28,6 +28,11 @@ jest.mock('react-native-gifted-charts', () => ({ LineChart: () => null }));
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../lib/db', () => ({ getDb: jest.fn() }));
 jest.mock('../hooks/useIsOnline', () => ({ useIsOnline: () => true }));
+let mockRecordOn = false;
+jest.mock('../hooks/useAppConfig', () => ({
+  ...jest.requireActual('../hooks/useAppConfig'),
+  useAllowlistFlag: (key: string) => key === 'record' && mockRecordOn,
+}));
 // requireActual (C-34): the screen uses the module's pure helpers as they ship. Only the
 // two functions that reach storage or the network are stubbed, and the suggestion read
 // answers with an empty record, which is the state under test.
@@ -244,5 +249,35 @@ describe('Ask: where the screen lands', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+// At its limit Ask points at what still opens. With Record open, Patterns and History are one page,
+// so two chips under two old names would open the same place (CUL-3611).
+describe('Ask at its limit: what still opens', () => {
+  const chips = () => ['Patterns', 'History', 'Record'].filter((label) => screen.queryByText(label) !== null);
+  const atLimit = (recordOn: boolean) => {
+    mockRecordOn = recordOn;
+    useAskStore.setState({ petId: 'p1', capped: { cap_reached: true, grain: 'message', cap: 'daily', resets_at: '2027-01-01T00:00:00Z' } });
+    render(<AskScreen />);
+  };
+  afterEach(() => { mockRecordOn = false; });
+
+  it('one chip with Record open, in the tab\'s name, and it opens everything on Record', () => {
+    atLimit(true);
+    expect(chips()).toEqual(['Record']);
+    fireEvent.press(screen.getByText('Record'));
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/(tabs)/history', params: { type: 'all', ts: expect.any(String) } });
+  });
+
+  it('both chips with Record closed, each to its own screen', () => {
+    atLimit(false);
+    expect(chips()).toEqual(['Patterns', 'History']);
+    fireEvent.press(screen.getByText('Patterns'));
+    expect(router.push).toHaveBeenLastCalledWith('/insights');
+    fireEvent.press(screen.getByText('History'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/(tabs)/history', params: { date: 'today', ts: expect.any(String) } });
+    expect(router.push).toHaveBeenCalledTimes(2);
   });
 });

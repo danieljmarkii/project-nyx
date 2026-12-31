@@ -43,7 +43,10 @@ export function FoundHead({ data, view, found }: { data: RecordPageData; view: R
     });
     if (said.kind !== 'count') return said;
     const { line1, line2 } = said;
-    return { ...said, line1: { ...line1, strong: hereWords(view, line1.strong) }, line2: line2 === null ? null : hereWords(view, line2) };
+    // Under All symptoms that door is Patterns' own page, which is this one: a tap would come back
+    // to the top of it without the search (CUL-3611). One symptom's opens a screen of its own.
+    const doors = filter.kind === 'symptoms' ? said.doors.filter((d) => d.key !== 'symptom-compare') : said.doors;
+    return { ...said, doors, line1: { ...line1, strong: hereWords(view, line1.strong) }, line2: line2 === null ? null : hereWords(view, line2) };
   }, [view, data, found, filter, search, resolved, windowFacts, range]);
   return (
     <View style={styles.head} testID="record-found-head">

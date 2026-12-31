@@ -5,6 +5,8 @@ import { Stack, useFocusEffect } from 'expo-router';
 import { colorRoles, shadows, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { usePetStore } from '../../store/petStore';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
+import { deepScreenBack } from '../../lib/historyDoors';
 import { TimingDistribution } from '../../components/dashboard/TimingDistribution';
 import {
   getTimingPanel,
@@ -27,6 +29,7 @@ import { ThemedText } from '../../components/ui/ThemedText';
 // the route renders on data presence.
 
 export default function TimingDetailRoute() {
+  const recordOpen = useAllowlistFlag('record');
   const { activePet } = usePetStore();
   const petName = activePet?.name ?? 'your pet';
 
@@ -65,7 +68,7 @@ export default function TimingDetailRoute() {
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
-      <Stack.Screen options={{ headerShown: true, headerTitle: '', headerBackTitle: 'Patterns' }} />
+      <Stack.Screen options={{ headerShown: true, headerTitle: '', ...deepScreenBack(recordOpen) }} />
 
       {!activePet ? (
         <View style={styles.centered}>
