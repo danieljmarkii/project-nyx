@@ -10,6 +10,7 @@ export type Evidence = {
   afterReview: Record<string, string[] | string>;
   fixes: Record<string, string[] | string>;
   mainSince: Record<string, string[] | string>;
+  back: Record<string, string[] | string>;
 };
 
 /** `files` are the ones the landing changes; `head` and `base` resolve to commits. */
@@ -45,9 +46,7 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
   }
 
   const fixes: Evidence['fixes'] = {};
-  // Each look's own fix, and the whole way from its start to where the last one ended.
-  const ends = looks.slice(-1).flatMap((z) => looks.map((l) => ({ from: l.from, to: z.to })));
-  for (const l of [...looks, ...ends]) {
+  for (const l of looks) {
     const from = place(l.from);
     const to = place(l.to);
     if (typeof from === 'string') fixes[lookKey(l)] = `starts at ${l.from}, which ${from}`;
@@ -59,6 +58,32 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
       fixes[lookKey(l)] = moved(from.c, to.c).filter((f) => !merged || own(from.c, f) !== own(to.c, f));
     }
   }
+  // What a later fix changed and the last one put back (CUL-3707). With no merge between, the file
+  // is the same again. A merge of main moves the lines round the branch's own, so there it is back
+  // when the branch says nothing new in it and what it no longer says or removes is main's doing.
+  const text = (c: string, f: string) => (ok(['cat-file', '-e', `${c}:${f}`]) ? execFileSync('git', ['show', `${c}:${f}`], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 }) : null);
+  const said = (c: string, f: string) => {
+    const base0 = git(['merge-base', base, c]);
+    const lines = git(['diff', '-U0', '--no-renames', '--no-color', '--text', base0, c, '--', f]).split('\n').filter((l) => !/^(---|\+\+\+) /.test(l));
+    const of = (sign: string) => new Set(lines.filter((l) => l.startsWith(sign)).map((l) => l.slice(1)));
+    return { adds: of('+'), cuts: of('-'), main: new Set((text(base0, f) ?? '').split('\n')) };
+  };
+  const isBack = (from: string, to: string, f: string) => {
+    if (text(from, f) === text(to, f)) return true;
+    if (git(['rev-list', '--merges', '--first-parent', `${from}..${to}`]) === '') return false;
+    const a = said(from, f);
+    const b = said(to, f);
+    return [...b.adds].every((l) => a.adds.has(l)) && [...a.adds].every((l) => b.adds.has(l) || b.main.has(l)) && [...a.cuts].every((l) => b.cuts.has(l) || !b.main.has(l)) && [...b.cuts].every((l) => a.cuts.has(l) || !a.main.has(l));
+  };
+  const back: Evidence['back'] = {};
+  const end = looks[looks.length - 1];
+  for (const [i, l] of looks.slice(0, -1).entries()) {
+    const from = place(l.from);
+    const to = place(end.to);
+    const since = looks.slice(i).map((x) => fixes[lookKey(x)]);
+    back[lookKey({ from: l.from, to: end.to })] =
+      typeof from === 'string' || typeof to === 'string' || !since.every(Array.isArray) ? 'could not be placed' : [...new Set((since as string[][]).flat())].filter((f) => isBack(from.c, to.c, f));
+  }
   // What landed on main after the look compared with it (CUL-3706): `base` is main as it is now.
   const mainSince: Evidence['mainSince'] = {};
   for (const sha of new Set(looks.map((l) => l.main))) {
@@ -67,5 +92,5 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
     else if (!ok(['merge-base', '--is-ancestor', c, base])) mainSince[sha] = 'is not on main';
     else mainSince[sha] = git(['diff', '--name-only', '--no-renames', c, base]).split('\n').filter((f) => PRODUCT.test(f) && !isTest(f));
   }
-  return { afterReview, fixes, mainSince };
+  return { afterReview, fixes, mainSince, back };
 }

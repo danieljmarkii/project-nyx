@@ -131,7 +131,7 @@
 // script says so and returns REVIEW, by inspection).
 
 import { createHash } from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createFixtureRoot, removeFixtureRoot } from './fixtureRoot';
@@ -1381,8 +1381,45 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(look('FAIL', from, one), look('PASS', one, two))).toContain('self-merge: open');
       // Adversarial pass 1: the fix backed out is the code that failed, whatever each step changed.
       const back = step('Worth a look');
-      expect(run(look('FAIL', from, one), look('PASS', one, back))).toContain(`the code at ${back} is the code at ${from} again, which failed`);
+      expect(run(look('FAIL', from, one), look('PASS', one, back))).toContain(`lib/signalCopy.ts at ${back} is as it was at ${from}, which failed`);
+      // Nor does another file changed beside it hide that, or make a round by itself (pass 2).
+      write(s, 'docs/open-questions.md', 'a line\n');
+      commitAll(s, 'a doc');
+      expect(run(look('FAIL', from, one), look('PASS', one, at(s)))).toContain(`is as it was at ${from}, which failed`);
+      const three = step('Call your vet now');
+      write(s, 'docs/open-questions.md', 'two lines\n');
+      commitAll(s, 'a doc again');
+      expect(run(look('FAIL', from, one), look('FAIL', one, three), look('PASS', three, at(s)))).toContain('the fix look 3 read changes no code, only prose and tests');
       expect(run(look('PASS', one, two))).toContain(`its fix starts at ${one}, and the failed pass read ${from}`);
+    });
+
+    // Adversarial pass 2: a merge of main moves the lines round a fix, and hid one backed out.
+    it('a fix backed out over a merge of main is still backed out, and a real one is not', () => {
+      const file = (...l: string[]) => `${l.map((x, i) => `export const v${i} = '${x}';`).join('\n')}\n`;
+      const fx = withFns();
+      landOnMain(fx, { 'lib/signalCopy.ts': file('a', 'b', 'c', 'd', 'e') }, 'five lines');
+      const s = session(fx, 'claude/look-merged', { 'lib/signalCopy.ts': file('Monitor', 'b', 'c', 'd', 'mine') });
+      const from = at(s);
+      const put = (text: string, why: string) => {
+        write(s, 'lib/signalCopy.ts', text);
+        commitAll(s, why);
+        return at(s);
+      };
+      const one = put(file('Call your vet', 'b', 'c', 'd', 'mine'), 'the fix');
+      const run = () => {
+        const main = git(s, ['rev-parse', 'origin/main']).trim().slice(0, 9);
+        const look = (v: string, a: string, b: string) => `Second look: adversarial-reviewer · ${v} · fix ${a}..${b} · main ${main} · quieter: ${v === 'PASS' ? 'none' : 1} · louder: none · same: none`;
+        const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, look('FAIL', from, one), look('PASS', one, at(s))], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
+        return check(s, r.args, r.env).out;
+      };
+      // Main edits the line the PR edits, takes another of the PR's lines, and edits a third.
+      landOnMain(fx, { 'lib/signalCopy.ts': file('main', 'b', 'from main', 'd', 'mine') }, 'another PR');
+      git(s, ['fetch', '--quiet', 'origin']);
+      spawnSync('git', ['merge', '--quiet', 'origin/main'], { cwd: s });
+      put(file('Monitor', 'b', 'from main', 'd', 'mine'), 'merged, the fix backed out');
+      expect(run()).toContain(`is as it was at ${from}, which failed`);
+      put(file('Call your vet today', 'b', 'from main', 'd', 'mine'), 'a real fix');
+      expect(run()).toContain('self-merge: open');
     });
 
     // CUL-3706, adversarial pass 1: "the same as main" stops being true when main is fixed.

@@ -65,10 +65,11 @@
 //       up to twice more, so three looks at most (MAX_LOOKS), oldest first in the body. They
 //       are one chain: the first starts at the commit the failed pass read, each later one
 //       where the one before it ended, so a failed look taken out of the body breaks it. Every
-//       link's fix changed a file that is no test, and so does the whole of it since each commit
-//       a reader failed, so no code is passed that a reader failed as it stands, a fix backed out
-//       included (adversarial pass 1). What a look left louder or the same and the last one
-//       counts fewer of holds once main has moved since that look. Only a look that failed earns another, all are at one agent's fix,
+//       link's fix changed a file that is no test, nor prose when the PR has product code; and
+//       no file a fix changed is back, at the end, as it was at a commit a reader failed before
+//       (adversarial passes 1 and 2: a fix backed out). Once product code lands on main after a
+//       look that left anything louder or the same, that look's list is stale and the chain
+//       holds, whatever the last one counts: no count says it is the same things. Only a look that failed earns another, all are at one agent's fix,
 //       and the last alone decides. One that passed and went stale (main moved, a push) does not.
 //       A last look that FAILS or leaves anything quieter, a broken chain, and a line that
 //       does not parse hold every landing whose body was read, whatever the `Review:` lines
@@ -103,7 +104,7 @@
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
 //     it was handed (what earlier looks left included), that each thing left was placed right
-//     against main, that a fix between two looks is more than a token one or backs out only part of the last, and that no look was
+//     against main, that a fix between two looks is more than a token one, or a backed out one with a token beside it in the same file, and that no look was
 //     deleted with the next one's start rewritten are unread, and so is a `main` sha later than the one
 //     the reviewer was given. A fix that landed on main outside the product folders is not seen
 //     (a guard, a doc, a script, modules/, plugins/, patches/, a root file). On
@@ -151,6 +152,9 @@ export type SelfMergeInput = {
   mainSince?: Record<string, string[] | string>;
   // Per look (lookKey): the files its fix changed, or why the fix could not be placed.
   fixes?: Record<string, string[] | string>;
+  // Per look before the last, from its start to where the last one ended (lookKey): the files a
+  // fix changed since that are back as they were at that start, or why that could not be read.
+  back?: Record<string, string[] | string>;
 };
 
 // `reasons` hold. `lifted` are the A12-lifted hits that sent the landing to rules 10 and 11.
@@ -373,6 +377,7 @@ export function lookLines(body: string): { lines: LookLine[]; bad: string[] } {
 /** How many looks a change gets: the first, and two more rounds of fix and read (CUL-3707). */
 export const MAX_LOOKS = 3;
 const noFix = (f: string) => isTest(f) || f.startsWith('docs/sessions/');
+const PROSE = /\.(md|txt)$/;
 const lookFailed = (l: LookLine) => l.verdict !== 'PASS' || l.quieter > 0;
 // Either may be the shorter spelling of one commit.
 const sameSha = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
@@ -393,10 +398,13 @@ function lookGap(looks: LookLine[], failed: ReviewLine, lines: ReviewLine[], inp
     if (fix === undefined) return `${its} was not read`;
     if (typeof fix === 'string') return `${its} ${fix}`;
     if (fix.every(noFix)) return `${its} changes no file of this PR but tests and session records`;
-    // The whole way from there: a fix backed out later leaves the code that reader failed.
-    const all = input.fixes?.[lookKey({ from: l.from, to: look.to })];
-    if (!Array.isArray(all)) return `what changed from ${l.from} to ${look.to} ${all ?? 'was not read'}`;
-    if (all.every(noFix)) return `the code at ${look.to} is the code at ${l.from} again, which failed`;
+    if (i && input.files.some((f) => PRODUCT.test(f)) && fix.every((f) => noFix(f) || PROSE.test(f))) return `${its} changes no code, only prose and tests`;
+    if (l === look) continue;
+    // A fix backed out later leaves the code that reader failed.
+    const back = input.back?.[lookKey({ from: l.from, to: look.to })];
+    if (!Array.isArray(back)) return `what is back as it was at ${l.from} ${back ?? 'was not read'}`;
+    const again = back.filter((f) => !noFix(f));
+    if (again.length) return `${again.slice(0, 4).join(', ')} at ${look.to} is as it was at ${l.from}, which failed`;
   }
   const after = input.afterReview?.[look.to];
   if (after === undefined) return `its last commit ${look.to} was not read`;
@@ -405,9 +413,8 @@ function lookGap(looks: LookLine[], failed: ReviewLine, lines: ReviewLine[], inp
   if (!input.head) return 'the commit that merges was not read';
   if (!input.head.startsWith(look.to)) return `it read ${look.to}, and ${input.head.slice(0, 9)} is what merges`;
   for (const [i, l] of looks.slice(0, -1).entries()) {
-    const gone = l.louder + l.same > look.louder + look.same;
     const then = input.mainSince?.[l.main];
-    if (gone && (!Array.isArray(then) || then.length)) return `look ${i + 1} left ${l.louder + l.same} louder or the same and the last one ${look.louder + look.same || 'none'}, and main ${Array.isArray(then) ? `has changed ${then.slice(0, 4).join(', ')}` : 'was not read'} since look ${i + 1}`;
+    if (l.louder + l.same && (!Array.isArray(then) || then.length)) return `look ${i + 1} left ${l.louder + l.same} louder or the same, and main ${Array.isArray(then) ? `has changed ${then.slice(0, 4).join(', ')}` : 'was not read'} since look ${i + 1}`;
   }
   const since = input.mainSince?.[look.main];
   if (since === undefined) return `the main it compared with, ${look.main}, was not read`;
@@ -445,7 +452,7 @@ function lookHolds(body: string): string[] {
   // A failed look counts only as part of a chain, and a chain answers a failed review: beside
   // a PASS, or no line at all, nothing would check where it starts or what it read.
   const last = decisive(reviewLines(body).lines).get(l.review);
-  const whole = !out.length && last && last.verdict !== 'PASS' && sameSha(lines[0].from, last.sha);
+  const whole = !out.length && last && last.verdict !== 'PASS' && sameSha(lines[0].from, last.sha) && reviewLines(body).lines.filter((x) => x.review === l.review && x.pass === last.pass).length === 1;
   const nth = whole ? ` (look ${lines.length} of ${MAX_LOOKS})` : '';
   if (l.verdict !== 'PASS') out.push(`rule 10: the second look at ${l.review}'s fix ended ${l.verdict}${nth}`);
   if (l.quieter) out.push(`rule 10: the second look at ${l.review}'s fix left ${l.quieter} quieter than main, or not placed${nth}`);

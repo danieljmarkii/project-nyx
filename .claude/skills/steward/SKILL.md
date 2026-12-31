@@ -90,7 +90,7 @@ Anything short of that: do not merge, and say which condition failed as the firs
 
 Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · main <sha> · quieter: none|<n> · louder: none|<n> · same: none|<n>`, with the sha it was given, never a later one. Add to `quieter` anything left it did not place; never lower a count. A PASS with `quieter: none` merges at that exact commit, unless something is louder or the same and product code landed on `main` since. File what is left.
 
-**A look that fails goes round again by itself, twice at most**: fix what it found, in more than tests, then a fresh look, given the whole fix since the review failed and all every look left. Its line goes under the last, its `<from>` that one's `<to>`. After a third fails, ask the PM, with the reviewer's sentence; sooner only when what is left takes a ruling (`mergeAsk-cli.ts` `--no-round <n>`). A PASS earns no other: a push or `main` moving after it is the PM's `merge`. Never delete a line, and tell a look nowhere else in the body.
+**A look that fails goes round again by itself, twice at most**: fix what it found, in code, then a fresh look, given the whole fix since the review failed and all every look left. Its line goes under the last, its `<from>` that one's `<to>`. After a third fails, ask the PM, with the reviewer's sentence; sooner only when what is left takes a ruling (`mergeAsk-cli.ts` `--no-round <n>`). A PASS earns no other: a push or `main` moving after it is the PM's `merge`. Never delete a line, and tell a look nowhere else in the body.
 
 **The sequence:**
 

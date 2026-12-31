@@ -559,14 +559,15 @@ describe('A12: product paths open on their reviews and plan', () => {
       const L2 = L1.replace('abc1234..aaa1111', 'aaa1111..bbb2222');
       const L3 = L1.replace('abc1234..aaa1111', 'bbb2222..ccc3333');
       const pass = (l: string) => l.replace('FAIL', 'PASS').replace('quieter: 1', 'quieter: none').replace(/\.\.\w+/, '..def5678');
-      const FIXES = { 'abc1234..def5678': [files[0]], 'abc1234..aaa1111': [files[0]], 'aaa1111..bbb2222': [files[0]], 'aaa1111..def5678': [files[0]], 'bbb2222..ccc3333': [files[0]], 'bbb2222..def5678': [files[0]], 'ccc3333..def5678': [files[0]] };
-      const F = { fixes: FIXES };
+      const FIXES = { 'abc1234..aaa1111': [files[0]], 'aaa1111..bbb2222': [files[0]], 'aaa1111..def5678': [files[0]], 'bbb2222..ccc3333': [files[0]], 'bbb2222..def5678': [files[0]], 'ccc3333..def5678': [files[0]] };
+      const BACK = { 'abc1234..def5678': [], 'aaa1111..def5678': [], 'aaa11112..def5678': [] };
+      const F = { fixes: FIXES, back: BACK };
       it('the second or the third look passing at the head opens it, and the last alone decides', () => {
         expect(fixed([PASS1, FAIL2, L1, pass(L2)], F)).toEqual(expect.objectContaining({ verdict: 'open', reasons: [] }));
         expect(fixed([PASS1, FAIL2, L1, L2, pass(L3)], F)).toEqual(expect.objectContaining({ verdict: 'open', reasons: [] }));
         // A verdict of PASS that leaves something quieter failed too, and earns a round.
         expect(fixed([FAIL2, L1.replace('FAIL', 'PASS'), pass(L2)], F).verdict).toBe('open');
-        expect(fixed([FAIL2, L1, pass(L2.replace('aaa1111', 'aaa11112'))], { fixes: { ...FIXES, 'aaa11112..def5678': [files[0]] } }).verdict).toBe('open');
+        expect(fixed([FAIL2, L1, pass(L2.replace('aaa1111', 'aaa11112'))], { ...F, fixes: { ...FIXES, 'aaa11112..def5678': [files[0]] } }).verdict).toBe('open');
       });
       it('says which look failed, so a round left is told from none', () => {
         holds([FAIL2, L1], /fix ended FAIL \(look 1 of 3\)$/, F);
@@ -588,35 +589,39 @@ describe('A12: product paths open on their reviews and plan', () => {
       });
       it('the same code is never read again until it passes', () => {
         for (const f of [[], ['lib/visitBooking.test.ts'], ['docs/sessions/x.md']]) {
-          holds([FAIL2, L1, pass(L2)], /the fix look 2 read changes no file of this PR but tests/, { fixes: { ...FIXES, 'aaa1111..def5678': f } });
-          holds([FAIL2, L1, L2, pass(L3)], /the fix look 2 read changes no file of this PR but tests/, { fixes: { ...FIXES, 'aaa1111..bbb2222': f } });
-          holds([FAIL2, L1, pass(L2)], /: its fix changes no file of this PR but tests/, { fixes: { ...FIXES, 'abc1234..aaa1111': f } });
+          holds([FAIL2, L1, pass(L2)], /the fix look 2 read changes no file of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'aaa1111..def5678': f } });
+          holds([FAIL2, L1, L2, pass(L3)], /the fix look 2 read changes no file of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'aaa1111..bbb2222': f } });
+          holds([FAIL2, L1, pass(L2)], /: its fix changes no file of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'abc1234..aaa1111': f } });
         }
-        holds([FAIL2, L1, pass(L2)], /the fix look 2 read was not read/, { fixes: { 'abc1234..aaa1111': [files[0]], 'abc1234..def5678': [files[0]] } });
-        holds([FAIL2, L1, pass(L2)], /the fix look 2 read runs backwards/, { fixes: { ...FIXES, 'aaa1111..def5678': 'runs backwards' } });
+        holds([FAIL2, L1, pass(L2)], /the fix look 2 read was not read/, { back: BACK, fixes: { 'abc1234..aaa1111': [files[0]] } });
+        holds([FAIL2, L1, pass(L2)], /the fix look 2 read runs backwards/, { back: BACK, fixes: { ...FIXES, 'aaa1111..def5678': 'runs backwards' } });
       });
-      // Adversarial pass 1: each step changed something, and the last put back what had failed.
+      // Adversarial passes 1 and 2: each step changed something, and the last put back what had failed.
       it('nor is code a reader failed passed once a fix is backed out', () => {
-        holds([FAIL2, L1, pass(L2)], /the code at def5678 is the code at abc1234 again, which failed/, { fixes: { ...FIXES, 'abc1234..def5678': [] } });
-        holds([FAIL2, L1, L2, pass(L3)], /the code at def5678 is the code at aaa1111 again, which failed/, { fixes: { ...FIXES, 'aaa1111..def5678': ['lib/visitBooking.test.ts'] } });
-        holds([FAIL2, L1, pass(L2)], /what changed from abc1234 to def5678 was not read/, { fixes: { ...FIXES, 'abc1234..def5678': undefined as unknown as string } });
-        holds([FAIL2, L1, pass(L2)], /what changed from abc1234 to def5678 runs backwards/, { fixes: { ...FIXES, 'abc1234..def5678': 'runs backwards' } });
+        holds([FAIL2, L1, pass(L2)], new RegExp(`${files[0].replace(/\./g, '\\.')} at def5678 is as it was at abc1234, which failed`), { ...F, back: { 'abc1234..def5678': [files[0]] } });
+        holds([FAIL2, L1, L2, pass(L3)], /at def5678 is as it was at aaa1111, which failed/, { ...F, back: { 'abc1234..def5678': [], 'aaa1111..def5678': [files[0]] } });
+        holds([FAIL2, L1, pass(L2)], /what is back as it was at abc1234 was not read/, { ...F, back: {} });
+        holds([FAIL2, L1, pass(L2)], /what is back as it was at abc1234 could not be placed/, { ...F, back: { 'abc1234..def5678': 'could not be placed' } });
+        expect(fixed([FAIL2, L1, pass(L2)], { ...F, back: { 'abc1234..def5678': ['lib/visitBooking.test.ts'] } }).verdict).toBe('open');
       });
-      it('what an earlier look left and the last one does not count holds once main has moved', () => {
+      it('a doc is no fix to code, so it buys no other read', () => {
+        holds([FAIL2, L1, pass(L2)], /the fix look 2 read changes no code, only prose and tests/, { ...F, fixes: { ...FIXES, 'aaa1111..def5678': ['docs/open-questions.md', 'lib/visitBooking.test.ts'] } });
+      });
+      it('what an earlier look left louder or the same is stale once main has moved, whatever the last one counts', () => {
         const left = L1.replace('same: none', 'same: 2').replace('fff9999', 'eee9999');
         const since = (then?: string[] | string) => ({ ...F, mainSince: { fff9999: [], ...(then === undefined ? {} : { eee9999: then }) } });
-        const why = /look 1 left 2 louder or the same and the last one none, and main has changed lib\/oldRead\.ts since look 1/;
-        holds([FAIL2, left, pass(L2)], why, since(['lib/oldRead.ts']));
+        const why = /look 1 left 2 louder or the same, and main has changed lib\/oldRead\.ts since look 1/;
+        for (const last of [pass(L2), pass(L2).replace('louder: none', 'louder: 1'), pass(L2).replace('same: none', 'same: 2')]) holds([FAIL2, left, last], why, since(['lib/oldRead.ts']));
         holds([FAIL2, left.replace('same: 2', 'same: none').replace('louder: none', 'louder: 2'), pass(L2)], why, since(['lib/oldRead.ts']));
         holds([FAIL2, left, pass(L2)], /and main was not read since look 1/, since());
         holds([FAIL2, left, pass(L2)], /and main was not read since look 1/, since('is not on main'));
         expect(fixed([FAIL2, left, pass(L2)], since([])).verdict).toBe('open');
-        // Counted again against its own main, it is that look's to place.
-        expect(fixed([FAIL2, left, pass(L2).replace('same: none', 'same: 2')], since(['lib/oldRead.ts'])).verdict).toBe('open');
+        // With only something quieter left, and fixed, main has nothing to be ahead on.
+        expect(fixed([FAIL2, L1.replace('fff9999', 'eee9999'), pass(L2)], since(['lib/oldRead.ts'])).verdict).toBe('open');
       });
       it('a round left is said only where another look could answer', () => {
         const said = (...lines: string[]) => fixed(lines, F).reasons.filter((r) => /ended FAIL|quieter than main/.test(r) && /second look/.test(r));
-        for (const lines of [[FAIL2, L1, L2, L3, L3.replace('bbb2222..ccc3333', 'ccc3333..def5678')], [FAIL2, L2, L1], [FAIL2, L2], [FAIL2, 'Second look: FAIL', L1], [FAIL2.replace('FAIL', 'PASS'), L1], [L1]]) {
+        for (const lines of [[FAIL2, L1, L2, L3, L3.replace('bbb2222..ccc3333', 'ccc3333..def5678')], [FAIL2, L2, L1], [FAIL2, L2], [FAIL2, FAIL2, L1], [FAIL2, 'Second look: FAIL', L1], [FAIL2.replace('FAIL', 'PASS'), L1], [L1]]) {
           expect(said(...lines).length).toBeGreaterThan(0);
           for (const r of said(...lines)) expect(r).not.toMatch(/look \d of/);
         }
@@ -631,7 +636,7 @@ describe('A12: product paths open on their reviews and plan', () => {
         holds([FAIL2, L1, pass(L2).replace('same: none', 'same: 1')], /main has changed lib\/oldRead\.ts since/, { ...F, mainSince: { fff9999: ['lib/oldRead.ts'] } });
       });
       it('and it is so on a landing no rule sends to its reviews', () => {
-        const at = (...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md'], body: body(...lines), afterReview: { abc1234: ['docs/git-first-aid.md'], def5678: [] }, fixes: FIXES, head: HEAD, mainSince: { fff9999: [] } }));
+        const at = (...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md'], body: body(...lines), afterReview: { abc1234: ['docs/git-first-aid.md'], def5678: [] }, fixes: FIXES, back: BACK, head: HEAD, mainSince: { fff9999: [] } }));
         expect(at(FAIL2, L1, pass(L2))).toEqual(expect.objectContaining({ verdict: 'open', lifted: [] }));
         expect(at(FAIL2, L1, L2).verdict).toBe('held');
         expect(at(FAIL2, pass(L2)).reasons).toEqual([expect.stringMatching(/its fix starts at aaa1111/)]);

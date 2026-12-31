@@ -100,10 +100,10 @@ export function afterRounds(row: RecordRow, rounds: ('PASS' | 'FAIL')[]): SelfMe
     from = to;
     return line;
   });
-  // What each look's start and the head differ in: a fix nobody backed out.
-  for (const l of lookLines([body, ...added].join('\n')).lines) fixes[lookKey({ from: l.from, to: head })] ??= ['lib/fix.ts'];
+  // No fix backed out, and none of main's changes since: the most a round could open.
+  const back = Object.fromEntries(lookLines([body, ...added].join('\n')).lines.map((l) => [lookKey({ from: l.from, to: head }), []]));
   const whole = [body, ...added].join('\n');
-  return judge({ ...row, input: { ...row.input, body: whole } }, 'today', { fixes, afterReview: { ...row.input.afterReview, [head]: [] } });
+  return judge({ ...row, input: { ...row.input, body: whole } }, 'today', { fixes, back, afterReview: { ...row.input.afterReview, [head]: [] } });
 }
 
 /** The middle and the upper quarter of some minutes. */

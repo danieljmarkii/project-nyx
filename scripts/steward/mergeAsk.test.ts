@@ -343,6 +343,10 @@ process.stdout.write(fs.readFileSync(f));
     const word = ['--typed', 'merge', ...PM, '--ask', codeIn(asked.out)];
     expect(cli('record', held, ...word).code).toBe(1);
     expect(cli('record', held, ...word, '--no-round', '7').code).toBe(0);
+    // The command it prints carries the flag, and a flag with no round left behind it says nothing.
+    expect(asked.err).toMatch(/record 7=.* --no-round 7$/m);
+    expect(asked.err).not.toContain('--no-round 8');
+    expect(cli('ask', pr(8, [GUARD]), '--no-round', '8').out).not.toContain('takes your ruling');
   });
 
   it('the gate alone records an open one, and never a held one', () => {

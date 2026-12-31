@@ -20,7 +20,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { askCode, beforeAsking, type By, type Change, readCheck, readWord, recordLine, renderAsk, whoMerged, withNoMac, withRecord } from './mergeAsk.ts';
+import { askCode, beforeAsking, type By, type Change, readCheck, readWord, recordLine, renderAsk, roundLeft, whoMerged, withNoMac, withRecord } from './mergeAsk.ts';
 import { type Pull, readPull } from './pull.ts';
 
 function fail(msg: string): never {
@@ -101,12 +101,12 @@ if (verb === 'ask') {
     if (first.length) console.error([`#${c.pr} is not the PM's yet:`, ...first.map((l) => `  ${l}`)].join('\n'));
     else if (!c.check.held) console.error(`#${c.pr} needs no word: it merges on the gate`);
     else if (c.bad) console.error(`#${c.pr} is not the PM's yet:\n  its checks are ${c.checks}`);
-    else ask.push({ ...c, noRound: noRound.includes(c.pr) });
+    else ask.push({ ...c, noRound: noRound.includes(c.pr) && roundLeft(c.check) });
   }
   if (ask.length) console.log(renderAsk(ask));
   // For the session, not for the PM: what to run once they have typed it.
   const ns = ask.map((c) => c.pr).join(',');
-  for (const c of ask) console.error(`when they answer, right before its merge: mergeAsk-cli.ts record ${c.pr}=<its last check> --typed "<their words>" --in <this session> --ask ${askCode(c)} --asked ${ns}`);
+  for (const c of ask) console.error(`when they answer, right before its merge: mergeAsk-cli.ts record ${c.pr}=<its last check> --typed "<their words>" --in <this session> --ask ${askCode(c)} --asked ${ns}${noPlan.includes(c.pr) ? ` --no-plan ${c.pr}` : ''}${c.noRound ? ` --no-round ${c.pr}` : ''}`);
   process.exit(ask.length === all.length ? 0 : 1);
 }
 

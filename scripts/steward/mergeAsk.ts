@@ -90,6 +90,9 @@ export type Change = { pr: number; title: string; sha: string; checks: string; c
  */
 export const withNoMac = (c: Checked, line: string): Checked => ({ ...c, held: true, open: false, why: [...c.why, `held: ${line}`] });
 
+/** Whether a failed look still had a round, which `--no-round` passed by. */
+export const roundLeft = (c: Checked): boolean => c.why.some((w) => ROUND.test(w));
+
 /** What the PM's word rests on: this commit of this PR, held for these reasons. */
 export function askCode(c: Pick<Change, 'pr' | 'sha'> & { check: Pick<Checked, 'why'> }): string {
   return createHash('sha256').update(JSON.stringify([c.pr, c.sha, [...c.check.why].sort()])).digest('hex').slice(0, 8);

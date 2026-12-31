@@ -35,6 +35,8 @@ const MUTANTS: Mutant[] = [
   { check: 'the last one is the PM\'s', file: S, from: 'of (?!\\1\\))\\d+\\)$/;', to: 'of \\d+\\)$/;' },
   { check: 'one that takes a ruling is asked about', file: S, from: ' && !(noRound && first[0] === ROUND)', to: '' },
   { check: 'that excuses nothing else', file: S, from: '!(noRound && first[0] === ROUND)', to: '!noRound' },
+  { check: 'the record command carries it', file: CLI, from: "${c.noRound ? ` --no-round ${c.pr}` : ''}", to: '' },
+  { check: 'and nothing is said where no round was left', file: CLI, from: ' && roundLeft(c.check)', to: '' },
   // The code.
   { check: 'a new commit is a new ask', file: S, from: 'JSON.stringify([c.pr, c.sha, ', to: 'JSON.stringify([c.pr, ' },
   { check: 'a new reason is a new ask', file: S, from: '[...c.check.why].sort()', to: '[]' },
