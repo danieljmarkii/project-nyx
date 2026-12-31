@@ -14,7 +14,7 @@ description: Use when a Nyx branch needs `main` brought in, a PR shows a merge c
 
 **Only when it conflicts with `main`, or when it needs code that landed there.** Behind is fine.
 
-To know, run `scripts/steward/merge-check.sh`.
+To know, run §5's check.
 
 ## 3. How to update
 
