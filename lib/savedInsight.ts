@@ -82,11 +82,46 @@ export function isInsight(type: string, finding: object, text: unknown): boolean
 
 const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal'];
 
+/** What only an eating card has among the warnings, what only a photo's card has, and what only the others have. */
+const EATING_FIELDS = ['species', 'baselineScore', 'recentScore', 'daysBelowBaseline', 'refusedFoodLabel', 'ratedMealsConsidered', 'lastFullMealIso', 'refusedThenVomited', 'sustainedRefusal', 'allRefused', 'lastGoodMealIso', 'noGoodMeal24h'];
+const PHOTO_FIELDS = ['incidentType', 'flags', 'mostRecentFlaggedIso', 'flaggedIncidentCount', 'tierIso', 'laterCallTodayIso', 'tierReadIso', 'callTodaySaidIso', 'callOnly'];
+const OTHER_LANE_FIELDS = ['symptomType', 'highBefore', 'basis', 'tier', 'incidentType', 'mostRecentFlaggedIso'];
+const has = (fields: object, keys: readonly string[]): number => keys.filter((k) => k in fields).length;
+
+/** Whether a card named an eating one is another warning's: nothing of an eating card's is on it (CUL-3664).
+ *  It keeps that name, whose lost trigger asks for a call today, since its own may ask for less. */
+export const isNotEating = (fields: WarningFields): boolean =>
+  !INTAKE_TRIGGERS.includes(fields.trigger) && has(fields, EATING_FIELDS) === 0 && has(fields, OTHER_LANE_FIELDS) > 0;
+
+/** Whether an entry holds more of an eating or a photo card's own fields than a stray one or two (CUL-3675). */
+export const mostlyEating = (fields: WarningFields): boolean => has(fields, [...EATING_FIELDS, 'trigger']) > 2;
+export const mostlyPhoto = (fields: WarningFields): boolean => has(fields, PHOTO_FIELDS) > 2;
+
+/** Whether an entry has what makes a card with no name a photo's: its kind, and flags, read or not. */
+export const isPhotoMarked = (fields: WarningFields): boolean =>
+  ['vomit', 'stool'].includes((fields as { incidentType?: string }).incidentType ?? '') && 'flags' in fields;
+
+/** Whether a card named a photo's or several days' is an eating card that lost its name (CUL-3675): the kind or sign
+ *  that name needs is not there, and an eating card's fields are. The name's own words would print what is missing. */
+export const isEatingMisnamed = (fields: WarningFields): boolean => {
+  const f = fields as { incidentType?: string; symptomType?: unknown };
+  // Each is read only of the name that needs it.
+  const lost = fields.type === 'incident_red_flag' ? !['vomit', 'stool'].includes(f.incidentType ?? '') : fields.type === 'symptom_burden' && typeof f.symptomType !== 'string';
+  return lost && mostlyEating(fields);
+};
+
+/** Whether those two marks are strays on an eating card (CUL-3675): no flag can be read, nothing else of a photo's
+ *  is there, and what is there is an eating card's. A tier may be a photo's "now", so one settles it for the photo. */
+function photoMarksAreStray(fields: WarningFields): boolean {
+  const { flags } = fields as { flags?: unknown };
+  return !(Array.isArray(flags) && flags.length > 0) && fields.tier == null && has(fields, PHOTO_FIELDS) === 2 && mostlyEating(fields);
+}
+
 /** The kind of warning a card's own fields say it is, or null. */
 function kindOfFields(fields: WarningFields, known: boolean): string | null {
   // With no name to weigh against, a photo's kind and its flags settle it (CUL-3651): that card always asks for a
   // call, so one stray field of an eating card's cannot soften it. One stray field of a photo's settles nothing.
-  if (!known && ['vomit', 'stool'].includes((fields as { incidentType?: string }).incidentType ?? '') && 'flags' in fields) return 'incident_red_flag';
+  if (!known && isPhotoMarked(fields)) return photoMarksAreStray(fields) ? 'intake_decline' : 'incident_red_flag';
   // A named card with its own sign or weight is one: a stray field on it is the damage, not the name.
   if (!known || !('symptomType' in fields || 'highBefore' in fields)) {
     if ('lastGoodMealIso' in fields || 'noGoodMeal24h' in fields || INTAKE_TRIGGERS.includes(fields.trigger)) return 'intake_decline';
@@ -107,11 +142,25 @@ export function savedKind(named: string, fields: WarningFields, text: unknown, n
   const known = warningKind({ ...fields, type: named }) !== UNKNOWN_KIND;
   const kind = kindOfFields(fields, known);
   if (kind === null || (kind === 'intake_decline' && typeof text === 'string' && text.toLowerCase().includes(CALL_WORDS[0]))) return named;
-  const call = (type: string): number => {
-    if (type === 'incident_red_flag' && fields.tier === 'call_now') return 2;
-    return (type === 'symptom_burden' && fields.tier !== 'soon') || urgencyOf({ ...fields, type }, false, nowMs) === WARNING_URGENCY.call ? 1 : 0;
-  };
-  return !known || call(kind) > call(named) ? kind : named;
+  return !known || callOf(kind, fields, nowMs) > callOf(named, fields, nowMs) ? kind : named;
+}
+
+/** The call a card of this type makes at `nowMs`: 2 for now, 1 for today, 0 for none. */
+function callOf(type: string, fields: WarningFields, nowMs: number): number {
+  if (type === 'incident_red_flag' && fields.tier === 'call_now') return 2;
+  return (type === 'symptom_burden' && fields.tier !== 'soon') || urgencyOf({ ...fields, type }, false, nowMs) === WARNING_URGENCY.call ? 1 : 0;
+}
+
+/** An eating card that must keep a call its own fields do not make (CUL-3675): with its trigger taken as unread it
+ *  asks for today, as one that lost it does. A call that needs the clock is not enough: a kept sentence has none. */
+const stillCalling = <T extends object>(fields: T, nowMs: number): T =>
+  callOf('intake_decline', { ...fields, lastGoodMealIso: new Date(nowMs).toISOString() }, nowMs) > 0 ? fields : { ...fields, trigger: undefined };
+
+/** `savedKind`, with the fields to read it by. An eating card with a photo's marks on it asked for a call as the
+ *  photo, so it still does as itself. */
+export function savedReading<T extends object>(named: string, fields: T, text: unknown, nowMs: number): KeptReading<T> {
+  const type = savedKind(named, fields, text, nowMs);
+  return { type, fields: type === 'intake_decline' && type !== named && isPhotoMarked(fields) ? stillCalling(fields, nowMs) : fields };
 }
 
 /** A saved warning as one that is kept, on a screen or on a later row. */
@@ -131,9 +180,11 @@ export function keptReadings<T extends object>(named: string, fields: T, text: u
   const asNamed = { type: named, fields };
   if (own === null || own === named) return [asNamed];
   // Home draws no row for a name it does not know, whatever its words say.
-  if (!known) return [{ type: own, fields }, asNamed];
+  if (!known) return [{ type: own, fields: own === 'intake_decline' && isPhotoMarked(fields) ? stillCalling(fields, nowMs) : fields }, asNamed];
   const unread = 'lastGoodMealIso' in fields ? { ...fields, lastGoodMealIso: undefined } : fields;
   const now = savedKind(named, fields, text, nowMs);
-  const asOwn = { type: own, fields: now === own || own !== 'intake_decline' ? fields : unread };
+  // Where the name it cannot be said by makes a call, so does the card that stands in for it (CUL-3675).
+  const eating = callOf(named, fields, nowMs) > 0 ? stillCalling(unread, nowMs) : unread;
+  const asOwn = { type: own, fields: now === own || own !== 'intake_decline' ? fields : eating };
   return (now === own ? now : savedKind(named, unread, text, nowMs)) === own ? [asOwn, asNamed] : [asNamed, asOwn];
 }

@@ -3,6 +3,7 @@
 
 import * as assert from 'node:assert/strict'
 import { CALL_LOUDNESS, notCarried, type Opened, type Owed } from './carries.ts'
+import { CALL_NOW, CALL_TODAY, callHeld } from './illness.ts'
 
 const NOW = Date.parse('2026-12-20T12:00:00Z')
 type Entry = Opened & Owed
@@ -123,6 +124,10 @@ Deno.test('a reply about one of several never speaks for the others', () => {
     assert.equal(leftOut(['Call your vet now.', s], calls), 'b,a', s)
     assert.equal(leftOut(['Call your vet now.', s], [entry('n', null, { at: '2026-12-04T17:00:00Z' }), calls[1]]), 'a', s)
   }
+  // Or to some of them, a time or a stretch of days (CUL-3675).
+  for (const s of ['Biscuit had two vomits this week.', 'The vomits were this week.', 'The photo was yellow.', 'He vomited at 5 pm.', 'He vomited at 5:15.', 'He vomited at 5.', 'He vomited once.']) assert.equal(leftOut(['Call your vet now.', s], calls), 'b,a', s)
+  assert.equal(leftOut('Biscuit had two vomits this week. Call your vet now about them.', calls), 'b,a')
+  assert.equal(leftOut('The vomits this week had blood. Call your vet now.', blood), 'b,a')
   // Told to the owner, it is the same call for both.
   assert.equal(leftOut('Call your vet now.', calls), '')
 })
@@ -135,4 +140,11 @@ Deno.test('a pet whose name is a month or a denial hides neither', () => {
   for (const petName of ['No', 'Never', 'Nothing']) assert.equal(leftOut(`${petName} blood was on the Dec 1 vomit.`, [entry('a', null, { flags: ['blood'] })], { petName }), 'a')
   for (const petName of ['Nova', 'Una', 'Noodle']) assert.equal(leftOut(`${petName} vomited on Dec 1. Call your vet now.`, [owed('Call your vet now')], { petName }), '', petName)
   for (const petName of ['', '.*', '$&', 'Dec 1', '§']) assert.equal(leftOut('Call your vet now.', [owed('Call your vet now')], { petName }), '')
+})
+
+Deno.test('CUL-3675: a "now" the lists hear is not taken for the "today" the second reader heard, so no softer line goes over it', () => {
+  for (const s of ['Drive there now.', 'Take him to an emergency vet right away.', 'He has not passed urine since last night.']) assert.equal(callHeld(['Biscuit vomited.', s], 'today'), CALL_NOW, s)
+  assert.equal(callHeld(['Call your vet today.'], 'today'), CALL_TODAY)
+  // It heard no call at all: its word still stands.
+  assert.equal(callHeld(['There is no emergency.'], 'none'), null)
 })

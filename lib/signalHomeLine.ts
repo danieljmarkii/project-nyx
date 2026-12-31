@@ -25,6 +25,7 @@
 
 import { DEFERENTIAL_ASK, FLOOR_ASK } from './incidentAskWords';
 import { bookedVisitCallBeforeAsk, bookedVisitOf, careStateQuietsAsk } from './careState';
+import { isEatingMisnamed } from './savedInsight';
 import type { SignalFinding } from './signal';
 import { countedHomeCount, isCountedFinding } from './signalCounts';
 import { callFromOtherRead, incidentCallNowDated, incidentRedFlagAsk, intakeMeetsCatFloor, isCallOnlyFinding, laterCallTodayIsoOf, refusedThenVomitedOf, stripDayLocal, sustainedRefusalOf, symptomWord, UNKNOWN_INTAKE_COPY } from './signalCopy';
@@ -240,7 +241,8 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
 
 function eyebrow(finding: SignalFinding): string | null {
   if (isWeightFinding(finding)) return 'Weight';
-  if (finding.type !== 'incident_red_flag') return null;
+  // An eating card under a photo's name has no photo to date (CUL-3675).
+  if (finding.type !== 'incident_red_flag' || isEatingMisnamed(finding)) return null;
   // The photo record's own day, the owner's local day like the sentence ("on September 22"),
   // the strip and the phone script (CUL-2232), so no surface disagrees with another by one.
   // PR-30a: a call-only card is dated by the read whose words its ask is, and its eyebrow never

@@ -97,7 +97,7 @@ import { CALL_LOUDNESS, FLAG_WORDS, notCarried } from './carries.ts'
 import { loudestCall, namesPetsIllness, NO_ILLNESS_CONTEXT, takesIllnessAsGiven, type IllnessContext } from './illness.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
-import { INSIGHT_TYPES, isInsight, savedKind } from '../../../lib/savedInsight.ts'
+import { INSIGHT_TYPES, isInsight, savedReading } from '../../../lib/savedInsight.ts'
 import { compareAsks, intakeMeetsCatFloor, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
 
 // ── Model & loop bounds ─────────────────────────────────────────────────────────
@@ -1655,7 +1655,9 @@ function speaks(cards: SafetyCardAt[], petName: string): { line: string; quiet: 
   const lostWords = top[0].urgency !== WARNING_URGENCY.vetKnows && asking.some((f) => f.text === '' || f.stale)
   const speakers = lostWords ? asking.filter((f) => f.quiet !== 'whole') : asking
   const worded = (speakers.some((f) => f.sure) ? speakers.filter((f) => f.sure) : speakers).find((f) => f.text !== '')
-  const said = worded && lostWords && worded.quiet !== null ? { ...worded, text: withGenericLine(worded.text, petName) } : worded
+  // Nor do words that ask for less than a visit speak alone for one that asked for it and lost its own (CUL-3675).
+  const lostVisit = worded !== undefined && !worded.books && !worded.stale && asking.some((f) => f.lostVisit)
+  const said = worded && ((lostWords && worded.quiet !== null) || lostVisit) ? { ...worded, text: withGenericLine(worded.text, petName) } : worded
   return { line: sentenceOf(said ?? { text: '', said: false }, owes, petName), quiet: worded?.quiet ?? null }
 }
 
@@ -1677,6 +1679,10 @@ interface SafetyCardAt extends WarningFields {
   /** Whether its words sound like a quiet card's: 'whole' when they are one of the engine's quiet
    *  sentences, 'part' when its saved care state or a phrase in them says so, null when neither or it calls. */
   quiet: 'whole' | 'part' | null
+  /** Whether it asks to book a visit: in its words, or, for one with no name and no words, by its tier. */
+  books: boolean
+  /** Whether its tier asks for a visit and its words, which a warning with no name may have lost, do not. */
+  lostVisit: boolean
   /** Known for a warning only by what was left on it, under an insight's name: it goes after its equals. */
   renamed: boolean
 }
@@ -1701,6 +1707,9 @@ export const NOT_EATING_FIELDS: readonly string[] = ['symptomType', 'highBefore'
 /** The stand-down marker's own words (`templateStoodDown`): what was NOT logged, never a warning's. */
 const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i
 
+/** An ask to book a visit. No insight's sentence makes one, so it is a warning's under any name but a calm one. */
+const BOOKS_RE = /\bbooking a vet visit\b/i
+
 /** A last good meal the clock has not reached (past a little skew) was not read: the engine never saves
  *  one, and believed it would hold off a cat's 24 hours for as long as it stood. */
 const MEAL_SKEW_MS = 5 * 60_000
@@ -1721,15 +1730,17 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const saved = typeof payload.text === 'string' ? payload.text : ''
     const savedCalls = CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))
     const read = { ...payload, ...(isFutureMeal(payload.lastGoodMealIso, nowMs) ? { lastGoodMealIso: null } : {}) }
-    const type = savedKind(named, read, saved, nowMs)
-    const finding = { ...read, type }
+    const { type, fields } = savedReading(named, read, saved, nowMs)
+    const finding = { ...fields, type }
     const known = warningKind(finding) !== UNKNOWN_KIND
     const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')
     if (insight && f.keptBeside !== true && isInsight(type, payload, saved) && !tierCalls && !savedCalls) return []
     // With neither a class nor a known type, words that never mention a vet may not be a warning's
     // ("eats salmon most"), and the marker's words say what was NOT logged: the generic line stands in.
-    const sure = known || f?.priorityClass === 'safety'
-    const trusted = saved.trim() !== '' && (known || savedCalls || (!MARKER_WORDS_RE.test(saved) && (sure || /\bvet\b/i.test(saved))))
+    const calmName = insight && INSIGHT_TYPES.has(type)
+    const marker = MARKER_WORDS_RE.test(saved)
+    const sure = known || f?.priorityClass === 'safety' || (!calmName && !marker && BOOKS_RE.test(saved))
+    const trusted = saved.trim() !== '' && (known || savedCalls || (!marker && (sure || /\bvet\b/i.test(saved))))
     const stale = trusted && !known && !savedCalls && !NOT_EATING_FIELDS.some((k) => k in payload) && !QUIET_SENTENCE_RE.test(saved)
     const words = !trusted ? '' : stale ? withGenericLine(saved, petName) : saved
     const text = intakeSentenceAt(finding, petName, words, nowMs).trim()
@@ -1740,14 +1751,16 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const care = payload as { careState?: { state?: unknown } | null }
     const part = QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text)
     const quiet = saysCall || stale ? null : QUIET_SENTENCE_RE.test(text) ? 'whole' : part ? 'part' : null
-    const renamed = insight && INSIGHT_TYPES.has(type) && !tierCalls && !savedCalls
+    const renamed = calmName && !tierCalls && !savedCalls
+    const lostVisit = !known && !renamed && !marker && quiet === null && !BOOKS_RE.test(text) && (payload.tier === 'firm' || payload.tier === 'soon')
+    const books = BOOKS_RE.test(text) || (lostVisit && text === '')
     // Kept from under an insight's name with a quiet sentence whole, it asks for nothing, so nothing that asks waits behind it.
     const urgency = calls ? WARNING_URGENCY.call : urgencyOf(finding, watched || (renamed && quiet === 'whole'), nowMs)
     // A read's tier that is there and cannot be read may have said now, unless the card's words say today.
     const lostTier = type === 'incident_red_flag' && payload.tier != null && !tierCalls && !saysCall
     const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
-    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, stale, quiet, renamed }]
+    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, stale, quiet, books, lostVisit, renamed }]
   })
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
   // of the cards the engine writes only a red flag says now, and it is the first kind already.
@@ -1756,14 +1769,14 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
 }
 
 /** The sorted cards, with the unnamed ones that ask to book a visit put ahead of the first that asks for less
- *  (CUL-3664). Short of a call the sort goes by kind, which puts a card with no kind last, whatever it asks.
+ *  (CUL-3664), one that lost its class or its words too (CUL-3675). Short of a call the sort goes by kind, which
+ *  puts a card with no kind last, whatever it asks.
  *  Cards the engine names keep their order, which is its own. */
 function bookingFirst(cards: SafetyCardAt[]): SafetyCardAt[] {
   const asks = (f: SafetyCardAt) => f.urgency === WARNING_URGENCY.asks
-  const books = (f: SafetyCardAt) => /\bbooking a vet visit\b/i.test(f.text)
-  const moved = cards.filter((f) => asks(f) && f.sure && !f.renamed && warningKind(f) === UNKNOWN_KIND && books(f))
+  const moved = cards.filter((f) => asks(f) && f.books && !f.renamed && warningKind(f) === UNKNOWN_KIND)
   const rest = cards.filter((f) => !moved.includes(f))
-  const at = rest.findIndex((f) => asks(f) && !books(f))
+  const at = rest.findIndex((f) => asks(f) && !f.books)
   return moved.length === 0 || at === -1 ? cards : [...rest.slice(0, at), ...moved, ...rest.slice(at)]
 }
 
