@@ -61,9 +61,10 @@ const BLOOD = line('a photo of vomiting showing possible blood', 'call your vet 
 const CALLED = line('a vomit read that called for your vet', 'call your vet today')
 const NOT_EATING = line('eating less than usual', 'call your vet today')
 
-/** `text` null: nothing can be said, so the row carries the unread entry alone. `asks`: a warning nobody
+/** `alsoAsks`: a general line beside the card, for an ask the card itself cannot make (CUL-3664).
+ *  `text` null: nothing can be said, so the row carries the unread entry alone. `asks`: a warning nobody
  *  can name, said in the general line at that tier (CUL-3651). */
-const CASES: { name: string; findings: unknown; text: string | null; asks?: string; alsoUnread?: true }[] = [
+const CASES: { name: string; findings: unknown; text: string | null; asks?: string; alsoUnread?: true; alsoAsks?: string }[] = [
   // Nothing in it can be named.
   { name: 'the list is null', findings: null, text: null },
   { name: 'the list is an object', findings: { 0: saved(chronic)[0] }, text: null },
@@ -83,7 +84,7 @@ const CASES: { name: string; findings: unknown; text: string | null; asks?: stri
   { name: 'an insight with a call tier', findings: saved({ type: 'reflection', priorityClass: 'insight', tier: 'call_now' }), text: null, asks: 'call_now' },
   { name: 'an insight with a not-eating field', findings: saved({ type: 'timing_story', priorityClass: 'insight', noGoodMeal24h: false }), text: null },
   { name: 'an insight with an intake trigger', findings: saved({ type: 'timing_story', priorityClass: 'insight', trigger: 'sustained_refusal' }), text: null },
-  { name: 'an insight whose saved words are a call', findings: [{ rank: 0, text: 'Rex has refused every meal: call your vet today.', finding: { type: 'reflection', priorityClass: 'insight' } }], text: null },
+  { name: 'an insight whose saved words are a call', findings: [{ rank: 0, text: 'Rex has refused every meal: call your vet today.', finding: { type: 'reflection', priorityClass: 'insight' } }], text: null, asks: 'call_today' },
   { name: 'a week whose count cannot be read', findings: saved({ type: 'reflection', priorityClass: 'insight', currentCount: '1', priorCount: 2 }), text: null },
   { name: 'a stand-down with no sentence', findings: [{ rank: 0, text: '', finding: { type: 'stood_down', priorityClass: 'insight' } }], text: null },
   // CUL-3651: a warning nobody can name keeps the call its tier states, and one that states none asks for today.
@@ -127,7 +128,8 @@ const CASES: { name: string; findings: unknown; text: string | null; asks?: stri
   { name: 'photo, an empty flag list', findings: saved({ ...flag, flags: [] }), text: CALLED },
   { name: 'photo, no flags, a call now', findings: saved({ ...flag, flags: null, tier: 'call_now' }), text: line('a vomit read that called for your vet', 'call your vet now'), alsoUnread: true },
   { name: 'photo, a null tier', findings: saved({ ...flag, tier: null }), text: BLOOD },
-  { name: 'photo, an odd tier: it may have said now', findings: saved({ ...flag, tier: 'zz' }), text: BLOOD, alsoUnread: true },
+  { name: 'photo, an odd tier: it may have said now', findings: saved({ ...flag, tier: 'zz' }), text: BLOOD, alsoAsks: 'call_now' },
+  { name: 'photo, an odd tier, no kind', findings: saved({ ...without(flag, 'incidentType'), tier: 'zz' }), text: null, asks: 'call_now' },
   { name: 'a record call, no tier', findings: saved({ ...flag, flags: [], callOnly: true }), text: CALLED },
   // The date.
   { name: 'carried from a date that cannot be read', findings: saved({ ...chronic, carriedFrom: 'zz' }), text: CHRONIC },
@@ -140,10 +142,11 @@ for (const c of CASES) {
   Deno.test(`CUL-3538: ${c.name}`, () => {
     const p = runOver(c.findings)
     if (c.text === null) return assertEquals(p.findings as unknown[], [c.asks ? general(c.asks) : unread()])
-    assertStrictEquals(p.findings.length, c.alsoUnread ? 2 : 1)
+    assertStrictEquals(p.findings.length, c.alsoUnread || c.alsoAsks ? 2 : 1)
     assertStrictEquals(p.findings[0].text, c.text)
     assertStrictEquals((p.findings[0].finding as unknown as Row).priorityClass, 'safety')
     assertStrictEquals(p.signalText, c.text)
+    if (c.alsoAsks) assertEquals(p.findings[1] as unknown, { ...general(c.alsoAsks), rank: 1 })
     if (c.alsoUnread) assertEquals(p.findings[1] as unknown, { ...unread(), rank: 1 })
   })
 }
@@ -217,6 +220,51 @@ Deno.test('CUL-3651: a warning that holds another keeps its own line, whatever i
   // With nothing else to say it was one, what it holds does.
   const calm = { ...holds(undefined), finding: { type: 'timing_story', priorityClass: 'insight', carriedFrom: ran } }
   assertEquals(tiers(runOver([calm])), [[undefined, 'call_today', ran]])
+})
+
+Deno.test('CUL-3664: a call the card cannot make is said beside it, and a healthy card has none', () => {
+  const NOW_WORDS = 'The read of the stool says to call your vet now.'
+  const lines = (finding: Row, text = SAVED) => runOver([{ rank: 0, text, finding }]).findings.map((e) => e.text)
+  for (const [f, says] of [[chronic, CHRONIC], [weight, line('a drop in weight between two weight readings', 'worth booking a vet visit')]] as const) {
+    for (const tier of ['today', 'call_today']) assertEquals(lines({ ...f, tier }), [says, general('call_today').text])
+    assertEquals(lines({ ...f, tier: 'call_now' }), [says, general('call_now').text])
+  }
+  assertEquals(lines({ ...burden, tier: 'call_today' }).length, 1)
+  assertEquals(lines({ ...intake, tier: 'call_today' }), [line('turning down a food they usually eat', 'worth a word with your vet'), general('call_today').text])
+  // A photo's "now" under an eating card's name is the photo's, and with its tier lost the general line keeps it.
+  assertEquals(lines({ ...flag, tier: 'call_now', type: 'intake_decline' }, NOW_WORDS), [line('a photo of vomiting showing possible blood', 'call your vet now')])
+  assertEquals(lines({ ...flag, type: 'intake_decline' }, NOW_WORDS), [general('call_today').text, general('call_now').text])
+  for (const f of [chronic, worse, burden, { ...burden, tier: 'today' }, weight, intake, flag, { ...flag, tier: 'call_today' }]) assertEquals(lines(f).length, 1)
+  assertEquals(lines({ ...flag, tier: 'call_now' }, NOW_WORDS).length, 1)
+})
+
+Deno.test('CUL-3664: a call only the words make is kept, on a card with another tier or no name', () => {
+  const lines = (finding: Row, text: string) => runOver([{ rank: 0, text, finding }]).findings.map((e) => e.text)
+  const [today, now] = ['Worth a call to your vet today.', 'Call your vet now.']
+  assertEquals(lines(burden, today), [line('vomiting on several days close together', 'worth booking a vet visit'), general('call_today').text])
+  assertEquals(lines({ ...chronic, type: 'zz' }, now), [general('call_now').text])
+  assertEquals(lines({ ...chronic, type: 'zz' }, today), [general('call_today').text])
+  assertEquals(lines({ ...burden, tier: 'today' }, today).length, 1)
+  assertEquals(lines({ ...intake, trigger: 'sustained_refusal' }, today).length, 1)
+  // A cat's card whose species was changed.
+  assertEquals(lines(intake, today), [line('turning down a food they usually eat', 'worth a word with your vet'), general('call_today').text])
+  assertEquals(lines({ ...intake, species: 'cat', noGoodMeal24h: true }, today).length, 1)
+})
+
+Deno.test('CUL-3664: a calm-named photo keeps its "now" when this run reads the photo again, or its reads run out', () => {
+  const at = '2026-12-28T09:00:00.000Z'
+  const photo: Row = { ...flag, type: 'reflection', priorityClass: 'insight', mostRecentFlaggedIso: at, flaggedIncidentCount: 1, tier: 'call_now', tierIso: at, tierReadIso: at }
+  const old = { id: null, at: '2026-12-15T09:00:00.000Z', call: 'call_now', said: '2026-12-15T09:00:00.000Z', flags: [], from: '2026-12-16T01:00:00.000Z' }
+  const all = (row: ReturnType<typeof runOver>) => row.findings.map((e) => e.text)
+  assertEquals(all(runOver([{ rank: 0, text: SAVED, finding: photo, memory: { photoReads: [old] } }])).at(-1), general('call_now').text)
+  // One marked today, or with no tier, keeps today when its reads run out.
+  for (const tier of ['today', 'call_today', undefined]) assertEquals(all(runOver([{ rank: 0, text: SAVED, finding: { ...photo, tier }, memory: { photoReads: [{ ...old, call: 'call_today', flags: ['blood'] }] } }])).at(-1), general('call_today').text)
+  assertEquals(all(runOver(saved(photo))), [line('a photo of vomiting showing possible blood', 'call your vet now'), general('call_now').text])
+})
+
+Deno.test('CUL-3664: a soft eating card under a calm name leaves the general line, so it never leads over a firmer one', () => {
+  const dog = { ...intake, type: 'gap_shortening', priorityClass: 'insight', daysBelowBaseline: 1, ratedMealsConsidered: 9, lastGoodMealIso: GEN, noGoodMeal24h: false }
+  assertEquals(runOver([...saved(dog), ...saved(chronic)]).findings.map((e) => e.text), [CHRONIC, general('standard').text])
 })
 
 Deno.test('CUL-3651: nothing the owner can write on a lost warning is sent on', () => {

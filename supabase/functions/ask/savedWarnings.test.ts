@@ -771,6 +771,31 @@ Deno.test('CUL-3522 — a read that throws is a read that failed, on the paths t
   } finally { console.warn = warn }
 })
 
+Deno.test('CUL-3664 — a warning nobody can name that asks to book a visit leads the ones that ask for less', () => {
+  const BOOK = `An earlier read of ${NAME}'s record, on December 28, showed a pattern — worth booking a vet visit.`
+  const UNNAMED = card(BOOK, { priorityClass: 'safety', tier: 'firm' })
+  const LIGHTER = safety('weight_loss', `${NAME} weighs less than in September — worth raising with your vet.`, { tier: 'soft' })
+  const FIRM = safety('symptom_chronicity', `${NAME} has vomited most weeks since August — worth booking a vet visit.`, { tier: 'firm' })
+  const order = (...cards: unknown[]) => {
+    const raw = mapEngineFindings([{ findings: cards }])!
+    const said = findingsAt(raw, NAME, START).map((f) => (f.payload as Row).text)
+    assert.equal(leadingSafetyText(raw, NAME, START), said[0])
+    return said
+  }
+  for (const list of [[LIGHTER, UNNAMED], [UNNAMED, LIGHTER]]) assert.deepEqual(order(...list), [BOOK, LIGHTER.text])
+  assert.deepEqual(order(SOFT, UNNAMED), [BOOK, SOFT.text])
+  // One that asks for the same is still led by the card that says what it is, and named cards keep their order.
+  assert.deepEqual(order(UNNAMED, FIRM), [FIRM.text, BOOK])
+  assert.deepEqual(order(FIRM, UNNAMED, LIGHTER), [BOOK, LIGHTER.text, FIRM.text])
+  assert.deepEqual(order(FIRM, LIGHTER), [LIGHTER.text, FIRM.text])
+  // With its class lost too, nothing says for sure it is a warning, so it leads neither the list nor the line.
+  assert.deepEqual(order(card(BOOK, { symptomType: 'vomit', tier: 'firm' }), LIGHTER), [LIGHTER.text, BOOK])
+  // It never goes ahead of a call, and one that asks for a word goes last, as before.
+  assert.deepEqual(order(UNNAMED, LIGHTER, TODAY), [TODAY.text, BOOK, LIGHTER.text])
+  const WORD = card(BOOK.replace('booking a vet visit', 'a word with your vet'), { priorityClass: 'safety', tier: 'standard' })
+  assert.deepEqual(order(WORD, LIGHTER), [LIGHTER.text, WORD.text])
+})
+
 Deno.test('CUL-3527 wiring — one select of the saved warnings, and one judge of them', async () => {
   const { blankComments } = await import('../_shared/sourceScan.testutil.ts')
   const src = async (f: string) => blankComments(await Deno.readTextFile(new URL(`./${f}`, import.meta.url)))
