@@ -20,51 +20,74 @@ export const FLAG_WORDS: Readonly<Record<DerivedFlag, string>> = {
   stool_blood: 'blood in the stool',
 }
 
-/** An entry's warning: what it asks for, what was seen, and when it happened. */
-export interface Owed { call: string | null; flags: readonly DerivedFlag[]; at: string }
+/** An entry the question looked up that could hold a read. */
+export interface Opened { id: string; type: string; at: string }
+/** An entry's warning: what it asks for, what was seen, and which entry it is. */
+export interface Owed { id: string; call: string | null; flags: readonly DerivedFlag[] }
 
-// No "not", "but", "if", "since", "ago", "today" or "that", and no 0.
+// No "not", "but", "if", "or", "in", "since", "ago" or "today": none that denies, dates or moves a call.
 const PLAIN: ReadonlySet<string> = new Set((
-  "a an the this it its he's she's it's he she they him her his hers them their and or at on in of from for about around with to is are was were has had have " +
-  'vomit vomits vomited vomiting stool stools diarrhea loose episode episodes entry entries read reads record log logged your ' +
-  'says say shows show showed so please time times once twice one two three four five six seven eight nine ten first last latest ' +
-  'day days week month year am pm morning afternoon evening night what looks like fresh red blood foreign material'
+  "a an the this that it its he's she's it's he she they him her his hers them their and at on of from for about around with to is are was were has had have " +
+  'vomit vomits vomited vomiting stool stools diarrhea loose episode episodes entry entries read reads record log logged saved photo marked one your ' +
+  'says say shows show showed so please what looks like fresh red yellow blood foreign material'
 ).split(' '))
-const isPlain = (word: string): boolean => PLAIN.has(word) || /^[1-9]\d*$/.test(word) || /^\d{1,2}:\d{2}$/.test(word) || word === DATE || word === '-'
+// How many and when. Plain only beside what happened: "Biscuit vomited at 5 pm", never "At 5 pm." after a call.
+const COUNT_OR_TIME: ReadonlySet<string> = new Set('once twice time times two three four five six seven eight nine ten am pm'.split(' '))
+const HAPPENED = /\b(?:vomit\w*|stools?|diarrhea|episodes?)\b/
+const isCountOrTime = (word: string): boolean => COUNT_OR_TIME.has(word) || /^[1-9]\d*$/.test(word) || /^\d{1,2}:\d{2}$/.test(word) || word === PERIOD
 const tokens = (s: string): string[] => s.split(/\s+/).map((w) => w.replace(/^[(,:;]+|[),.:;!]+$/g, '')).filter(Boolean)
+const PERIOD = '¤'
+const PERIOD_RE = /\b(?:in |on )?(?:this (?:week|month|year)|the (?:last|past) \d+ days)\b/g
+// "The last vomit" is which one; "last week" is when.
+const WHICH_RE = /\b(?:first|last|latest|most recent) (?=(?:vomit|stool|episode|entry|read|one)\b)/g
+// The app's own next step after a call, whole. It moves nothing.
+const IF_CLOSED = (TIER_WORDS.call_now.action ?? '').replace(`${TIER_WORDS.call_now.label}. `, '').toLowerCase()
+// A name that is itself a "no" is left as it is, so it is a doubt.
+const DENIAL_NAME = /^(?:no\w*|never|without|zero|nil|nada|hardly|barely|un\w*)$/i
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const DATE = '§'
-const DATE_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) (\d{1,2})(?:st|nd|rd|th)?\b(?:,? (\d{4})\b)?/g
+const DATE_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) (\d{1,2})(?:st|nd|rd|th)?\b(?:,? (\d{4})\b)?/gi
 const CALL_RE = new RegExp(String.raw`\b(?:${[...CALL_LOUDNESS].sort((a, b) => b.length - a.length).map((c) => c.toLowerCase()).join('|')})\b`)
 // Told straight out: at the start, after "the read says", or after the entry's day. Never after a comma or any
 // other colon ("On Dec 8, call your vet now", "In the morning: call your vet now").
-const TOLD = new RegExp(`^(?:please)?$|\\b(?:says?,?|says? to|shows?|is|so|and)(?: please)?$|(?:${DATE}(?: (?:read|vomit|stool|entry))?|\\bsays?) ?[:-]$`)
+const TOLD = new RegExp(`^(?:please)?$|\\b(?:says?,?|says? to|shows?|marked|is|so|and)(?: please)?$|(?:${DATE}(?: (?:read|vomit|stool|entry))?|\\bsays?) ?[:-]$`)
 const ABOUT_PET = /^(?:about (?:he|him|her|them))?$/
-const ABOUT_ENTRY = new RegExp(`^about (?:it|this(?: one)?|(?:the )?${DATE}(?: (?:one|vomit|stool|entry|read))?|the (?:(?:last|latest) )?(?:one|vomit|stool|entry|read))$`)
+const ABOUT_ENTRY = new RegExp(`^(?:about|from) (?:it|this(?: one)?|(?:the )?${DATE}(?: (?:one|vomit|stool|entry|read))?|the (?:(?:last|latest) )?(?:one|vomit|stool|entry|read))$`)
 
 interface Dated { month: number; day: number; year: number | null }
-interface Said { dates: Dated[]; call: string | null; toPet: boolean; words: ReadonlySet<string> }
+interface Said { dates: Dated[]; call: string | null; toPet: boolean; words: ReadonlySet<string>; kinds: ReadonlySet<Kind> }
+
+type Kind = 'vomit' | 'stool'
+const kindOf = (type: string): Kind => (type === 'vomit' ? 'vomit' : 'stool')
 
 /** The reply, a sentence at a time, or null where a word or a shape in it leaves a doubt. */
 function readPlainly(parts: readonly string[], petName: string): Said[] | null {
+  const name = plain(petName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pet = name && !DENIAL_NAME.test(name) ? new RegExp(`(?<!\\w)${name}(?!\\w)`, 'g') : null
   const said: Said[] = []
-  for (const sentence of parts.flatMap((p) => sentencesOf(plain(petName ? p.replaceAll(petName, 'he') : p)))) {
-    if (sentence.includes(DATE)) return null
+  for (const sentence of parts.flatMap((p) => sentencesOf(plain(p)))) {
+    if (sentence.includes(DATE) || sentence.includes(PERIOD)) return null
+    if (sentence.toLowerCase() === IF_CLOSED) continue
     const dates: Dated[] = []
-    const s = sentence.toLowerCase().replaceAll(FLAG_WORDS.foreign_material, 'foreign material').replace(DATE_RE, (_, month: string, day: string, year?: string) => {
-      dates.push({ month: MONTHS.indexOf(month.slice(0, 3)), day: Number(day), year: year ? Number(year) : null })
+    // Dates before the name: June vomits on June 1.
+    const dated = sentence.replace(DATE_RE, (_, month: string, day: string, year?: string) => {
+      dates.push({ month: MONTHS.indexOf(month.slice(0, 3).toLowerCase()), day: Number(day), year: year ? Number(year) : null })
       return ` ${DATE} `
-    }).replace(/\s+/g, ' ').trim()
+    })
+    const s = (pet ? dated.replace(pet, 'he') : dated).toLowerCase()
+      .replaceAll(FLAG_WORDS.foreign_material, 'foreign material').replace(PERIOD_RE, PERIOD).replace(WHICH_RE, '').replace(/\s+/g, ' ').trim()
     // A second call in the sentence, or a question mark, is no plain word below.
     const asked = CALL_RE.exec(s)
     const at = asked?.index ?? s.length
     const call = asked?.[0] ?? null
     const before = s.slice(0, at).trim()
     const after = s.slice(at + (call?.length ?? 0)).replace(/[\s.!]+$/, '').trim()
-    if (![...tokens(before), ...tokens(after)].every(isPlain)) return null
+    const words = [...tokens(before), ...tokens(after)]
+    if (!words.every((w) => PLAIN.has(w) || w === DATE || w === '-' || (isCountOrTime(w) && HAPPENED.test(before)))) return null
     if (call !== null && !(TOLD.test(before) && (ABOUT_PET.test(after) || ABOUT_ENTRY.test(after)))) return null
-    said.push({ dates, call, toPet: /^(?:please)?$/.test(before) && ABOUT_PET.test(after), words: new Set(tokens(s)) })
+    const kinds = new Set<Kind>([...(/\bvomit/.test(s) ? ['vomit' as const] : []), ...(/\b(?:stool|diarrhea)/.test(s) ? ['stool' as const] : [])])
+    said.push({ dates, call, toPet: /^(?:please)?$/.test(before) && ABOUT_PET.test(after), words: new Set(words), kinds })
   }
   return said
 }
@@ -84,31 +107,40 @@ function dayOf(at: string, timezone: string | null): { month: number; day: numbe
 // A date with no year means the last one there was.
 const YEAR_UNSAID_MS = 300 * 86_400_000
 
-/** The warnings, in the order given, that the words the owner will read do not carry. `onlyOne`: the question
- *  opened a single entry that could hold a read, so "the read says" can only mean that one. */
+/** The warnings, in the order given, that the words the owner will read do not carry: its call, and every sign
+ *  seen in it. `opened` is every entry the question looked up that could hold a read. */
 export function notCarried<T extends Owed>(
   warnings: readonly T[],
   shown: readonly string[],
-  at: { petName: string; timezone: string | null; nowMs: number; onlyOne: boolean },
+  opened: readonly Opened[],
+  at: { petName: string; timezone: string | null; nowMs: number },
 ): T[] {
   const said = readPlainly(shown, at.petName)
   if (said === null) return [...warnings]
   const loudness = (call: string): number => CALL_LOUDNESS.findIndex((c) => c.toLowerCase() === call.toLowerCase())
+  const isDay = (e: Opened, d: Dated): boolean => {
+    const day = dayOf(e.at, at.timezone)
+    return day !== null && d.month === day.month && d.day === day.day && (d.year === null ? Math.abs(at.nowMs - Date.parse(e.at)) < YEAR_UNSAID_MS : d.year === day.year)
+  }
+  /** Whether a sentence could be about this entry, by the days and the kinds it names. */
+  const couldBe = (e: Opened, s: Said): boolean => (s.dates.length === 0 || s.dates.some((d) => isDay(e, d))) && (s.kinds.size === 0 || s.kinds.has(kindOf(e.type)))
+  const same = (a: Owed, b: Owed | undefined): boolean => b !== undefined && a.call === b.call && [...a.flags].sort().join() === [...b.flags].sort().join()
   return warnings.filter((w) => {
-    const day = dayOf(w.at, at.timezone)
-    const recent = Math.abs(at.nowMs - Date.parse(w.at)) < YEAR_UNSAID_MS
-    const its = (d: Dated): boolean => day !== null && d.month === day.month && d.day === day.day && (d.year === null ? recent : d.year === day.year)
-    // Another day named anywhere is what a sentence with no day of its own may be about.
-    const otherDay = said.some((s) => !s.dates.every(its))
-    const aboutIt = (s: Said, anyEntry: boolean): boolean => s.dates.length > 0 ? s.dates.every(its) : !otherDay && (anyEntry || at.onlyOne)
-    // A call word this list does not rank is louder than any the reply could hold.
-    const asks = w.call === null ? CALL_LOUDNESS.length : loudness(w.call)
-    const calls = said.flatMap((s) => (s.call === null ? [] : [{ s, loud: loudness(s.call) }]))
-    // A softer ask that is, or may be, about this entry takes the louder one back.
-    if (calls.some(({ s, loud }) => loud > asks && (s.dates.length === 0 || s.dates.some(its)))) return true
-    if (calls.some(({ s }) => aboutIt(s, s.toPet))) return false
-    if (w.call !== null || w.flags.length === 0) return true
-    const seen = (s: Said): boolean => w.flags.every((f) => (f === 'foreign_material' ? s.words.has('foreign') && s.words.has('material') : s.words.has('blood')))
-    return !said.some((s) => seen(s) && aboutIt(s, false))
+    const its = opened.find((e) => e.id === w.id)
+    if (!its) return true
+    // Another day or kind named anywhere is what a sentence that names neither may be about.
+    const another = said.some((s) => !couldBe(its, s) || !s.dates.every((d) => isDay(its, d)))
+    /** Whether it can only be about this entry, or about it and others that hold the very same warning. */
+    const aboutIt = (s: Said): boolean => couldBe(its, s) && s.dates.every((d) => isDay(its, d)) && (s.dates.length > 0 || !another)
+      && opened.every((e) => e.id === w.id || !couldBe(e, s) || same(w, warnings.find((o) => o.id === e.id)))
+    if (w.call !== null) {
+      // A call word this list does not rank is louder than any the reply could hold.
+      const asks = loudness(w.call)
+      const calls = said.filter((s) => s.call !== null)
+      // A softer ask that is, or may be, about this entry takes the louder one back.
+      if (calls.some((s) => loudness(s.call ?? '') > asks && couldBe(its, s))) return true
+      if (!calls.some((s) => (s.toPet && !another) || aboutIt(s))) return true
+    }
+    return !w.flags.every((f) => said.some((s) => aboutIt(s) && (f === 'foreign_material' ? s.words.has('foreign') && s.words.has('material') : s.words.has('blood'))))
   })
 }

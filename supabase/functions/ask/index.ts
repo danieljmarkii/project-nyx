@@ -840,7 +840,8 @@ async function finalizeAnswer(
   // CUL-3495: nothing asked for a photo, so a call on an entry it looked up is only in the model's words. Read
   // last, as the owner will. Where they leave it out it is said as it is beside a photo.
   let warningLeads = photo.warnings.length > 0
-  const owed = warningLeads ? null : leftOut(cutOff ? null : [headlineOut, detailOut], opened, ctx)
+  const heardCall = louderCall(callInShown(wrote), read?.call ?? 'none')
+  const owed = warningLeads ? null : leftOut(cutOff ? null : [headlineOut, detailOut], nowInDropped(wrote) ? CALL_NOW : heardCall, opened, ctx)
   if (owed) {
     photo = owed
     warningLeads = owed.leads
@@ -918,7 +919,7 @@ async function finalizeAnswer(
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
     generalMode: general,
   }, {
-    wrote: written, shows: [headlineOut, detailOut], refused: false, call: louderCall(callInShown(wrote), read?.call ?? 'none'),
+    wrote: written, shows: [headlineOut, detailOut], refused: false, call: heardCall,
     // Its call is on the whole reply, so it counts where a screen took a sentence out.
     heard: takenOut.length > 0 ? read?.call : undefined,
   }, opened, ctx)

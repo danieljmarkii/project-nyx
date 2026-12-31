@@ -539,6 +539,16 @@ Deno.test('several entries looked up: one line, the most urgent call the reply l
   const under = await run({ reads: [stored('a', CALL), stored('c', soft)] }, [ALL], answer('The Dec 1 read says "Call your vet now".', '', FEATURE))
   assert.equal(under.body.headline, 'The Dec 1 read says "Call your vet now".')
   assert.equal(under.line, 'Dec 8, 2026: Worth a call.')
+  // Nor an older one that is as loud, where the reply carries the newer.
+  const older = await run({ reads: [stored('a', CALL), stored('b', CALL)] }, [ALL], answer('The Dec 4 read says "Call your vet now".', '', FEATURE))
+  assert.equal(older.body.headline, 'The Dec 4 read says "Call your vet now".')
+  assert.equal(older.line, 'Dec 1, 2026: Call your vet now.')
+  // Nor above a louder call the reply makes in any words of its own.
+  for (const headline of ['Call your vet now.', 'Go to an emergency vet now.', 'Drive there now.']) for (const read of [soft, BLOOD, { tierWords: 'Worth a call today' }]) {
+    const own = await run({ reads: [stored('c', read)] }, [ALL], answer(headline, "Biscuit has vomited and can't keep water down.", FEATURE))
+    assert.equal(own.body.headline, headline)
+    assert.match(own.line, /^Dec 8, 2026: /)
+  }
   // "The read" is one of three, so which one it means can't be told.
   const which = await run({ reads: [stored('a', CALL)] }, [ALL], answer('The read says "Call your vet now".', '', FEATURE))
   assert.equal(which.body.headline, 'Dec 1, 2026: Call your vet now.')

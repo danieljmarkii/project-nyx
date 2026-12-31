@@ -94,7 +94,7 @@ import { assessCourse, MASK_TAIL_DAYS } from '../../../lib/maskingSpans.ts'
 import { localDayIndex } from '../../../lib/utils.ts'
 import type { VisitBlock } from './visits.ts'
 import { CALL_LOUDNESS, FLAG_WORDS, notCarried } from './carries.ts'
-import { namesPetsIllness, NO_ILLNESS_CONTEXT, takesIllnessAsGiven, type IllnessContext } from './illness.ts'
+import { loudestCall, namesPetsIllness, NO_ILLNESS_CONTEXT, takesIllnessAsGiven, type IllnessContext } from './illness.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { INSIGHT_TYPES, isInsight, savedKind } from '../../../lib/savedInsight.ts'
@@ -998,8 +998,6 @@ export interface WarningInHand {
   readText: string | null
   call: string | null
   flags: DerivedFlag[]
-  /** When the entry happened, or '' for one that is no longer in the record. */
-  at: string
 }
 
 /** Every warning Ask has in hand, one dated statement per entry, loudest first, then newest; all of
@@ -1084,25 +1082,28 @@ export function withWarningsInHand(
 }
 
 /** The entries this question looked up that can hold a photo read. */
-function readableEntries(captured: readonly { name: string; result: unknown }[]): string[] {
+function readableEntries(captured: readonly { name: string; result: unknown }[]): RecalledEvent[] {
   return captured.flatMap((c) => {
     const r = (c.result ?? {}) as { event?: RecalledEvent | null; events?: RecalledEvent[] }
-    return RECALL_TOOLS.has(c.name) ? [...(r.events ?? []), r.event].flatMap((e) => (e && PHOTO_READ_EVENT_TYPES.has(e.type) ? [e.id] : [])) : []
+    return RECALL_TOOLS.has(c.name) ? [...(r.events ?? []), r.event].flatMap((e) => (e && PHOTO_READ_EVENT_TYPES.has(e.type) ? [e] : [])) : []
   })
 }
 
 /** The most urgent warning on an entry the question only looked up that the reply leaves out (CUL-3495), as
  *  `photoLineFor` hands one over, or null. One, never them all: "what happened this month" would list every
  *  older call. `shown` is what the owner will read of the model's words, null where their end is missing.
- *  `leads`: false where the reply already carries one at least as loud, so a softer call never sits above it. */
+ *  `heard` is the call the model's words make. `leads`: false where they carry or make a louder one, so a softer
+ *  call never sits above it; two calls are weighed as `loudestCall` does. */
 export function leftOut(
   shown: readonly string[] | null,
+  heard: string | null,
   captured: readonly { name: string; result: unknown }[],
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone' | 'petName' | 'nowMs'>,
 ): (PhotoLine & { leads: boolean }) | null {
   const warnings = warningsInHand(captured, ctx)
-  const [owed] = shown === null ? warnings : notCarried(warnings, shown, { ...ctx, onlyOne: new Set(readableEntries(captured)).size === 1 })
-  return owed ? { line: owed.text, warnings: [owed], tapThrough: tapToWarnings([owed]), unread: false, leads: owed === warnings[0] } : null
+  const opened = readableEntries(captured).map((e) => ({ id: e.id, type: e.type, at: ctx.events.find((x) => x.id === e.id)?.occurredAt ?? '' }))
+  const [owed] = shown === null ? warnings : notCarried(warnings, shown, opened, ctx)
+  return owed ? { line: owed.text, warnings: [owed], tapThrough: tapToWarnings([owed]), unread: false, leads: owed === warnings[0] && (heard === null || loudestCall(heard, owed) === owed.lead) } : null
 }
 
 interface PhotoLine { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough']; unread: boolean }
@@ -1124,7 +1125,7 @@ export function photoLineFor(
   const tapThrough = warnings.length > 0 ? tapToWarnings(warnings) : null
   // Each photo's own line. Where the reply is about several entries a line names its day, or it reads as
   // the answer to them all, and "that photo" as the wrong one.
-  const recalled = readableEntries(captured)
+  const recalled = readableEntries(captured).map((e) => e.id)
   const several = new Set([...photos.keys(), ...recalled, ...warnings.map((w) => w.id)]).size > 1
   const lines = [...photos.values()].flatMap((r) => {
     const own = buildReadLine(r, ctx.petName)
