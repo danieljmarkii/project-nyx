@@ -1,4 +1,4 @@
-import { keepTrialWarnings, resolveTrialCard, trialRowUnread, type TrialCardInput } from './dietTrialCard';
+import { cardSaysWarning, keepTrialWarnings, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { currentSignOutEpoch } from './signOutEpoch';
 
 // The last trial read per pet, for one purpose (CUL-3554): when a later read fails in part, the
@@ -53,8 +53,7 @@ export function knownOverUnreadTrial(petId: string, today: TrialCardInput): Tria
   const held = lastRead.get(petId);
   if (!held || !held.input.trial || (noTrialAt.get(petId) ?? 0) > held.order) return null;
   const unread: TrialCardInput = { ...today, trial: held.input.trial, unreadParts: ['trial'] };
-  const card = resolveTrialCard(withEveryKnownTrialWarning(petId, unread));
-  return card.lines.some((l) => l.role === 'flag') ? unread : null;
+  return cardSaysWarning(withEveryKnownTrialWarning(petId, unread)) ? unread : null;
 }
 
 /**

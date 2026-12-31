@@ -1029,6 +1029,12 @@ export function trialRowUnread(input: TrialCardInput): boolean {
   return (input.unreadParts ?? []).includes('trial');
 }
 
+/** Whether the card says a warning (a `flag` line). `isAnimalNotEating` is wider: it also holds for a
+ *  refusal the pet has eaten past, which the card no longer warns of. */
+export function cardSaysWarning(input: TrialCardInput): boolean {
+  return resolveTrialCard(input).lines.some((l) => l.role === 'flag');
+}
+
 /** The trial's own screen with no trial to draw, and the gap line over one known from earlier. */
 export function unreadableLine(petName: string): string {
   return `I couldn’t pull ${petName}’s trial just now.`;
