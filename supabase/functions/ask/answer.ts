@@ -1766,7 +1766,8 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
 }
 
 /** The sorted cards, with the unnamed ones that ask to book a visit put ahead of the first that asks for less
- *  (CUL-3664), one that lost its class or its words too (CUL-3675). Short of a call the sort goes by kind, which puts a card with no kind last, whatever it asks.
+ *  (CUL-3664), one that lost its class or its words too (CUL-3675). Short of a call the sort goes by kind, which
+ *  puts a card with no kind last, whatever it asks.
  *  Cards the engine names keep their order, which is its own. */
 function bookingFirst(cards: SafetyCardAt[]): SafetyCardAt[] {
   const asks = (f: SafetyCardAt) => f.urgency === WARNING_URGENCY.asks
