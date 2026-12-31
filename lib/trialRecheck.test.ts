@@ -522,6 +522,37 @@ describe('a pet that may not be eating', () => {
     expect(zero.questions.map((q) => q.key)).not.toContain('symptoms');
   });
 
+  // CUL-3660: a rise joins the dated count and never takes its place.
+  it('a trial refusal with a rise quotes the dated count, then the rise, as the screen prints both', async () => {
+    const l = await load(REFUSING);
+    const trialResponse = {
+      ...VOMITING, trialDayNumber: 10, trialLoggedDays: 10, trialCount: 9, baselineCount: 3,
+      trialLastEpisodeDayIndex: localDayIndex(onDay(9).getTime()),
+    };
+    const { screen, recheck } = recheckFor(l, { ...l.input, trialResponse });
+    expect(screen.state).toBe('trial_refusal');
+    expect(answersOf(recheck!, 'symptoms')).toEqual([
+      "Vomiting logged: 9 in the trial's 10 days, the last on Jul 11",
+      "Vomiting: 9 in the trial's 10 days · 3 in the 49 days before, a longer stretch.",
+    ]);
+    expect([screen.forTheCall!.vomiting, screen.vomiting]).toEqual(answersOf(recheck!, 'symptoms'));
+    // The call is what it was without the rise.
+    const calm = recheckFor(l, l.input);
+    expect(screen.safety).toEqual(calm.screen.safety);
+    expect(recheck!.ask).toBe(calm.recheck!.ask);
+  });
+
+  it('an intake decline with a rise: the call is unchanged and the rise answers the symptoms question', async () => {
+    const l = await load(MOCHI_DAY_23);
+    const input = { ...l.input, intakeDeclineHeadline: DECLINE };
+    const calm = recheckFor(l, input);
+    const { screen, recheck } = recheckFor(l, { ...input, trialResponse: { ...VOMITING, trialCount: 9, baselineCount: 3 } });
+    expect(screen.safety).toEqual(calm.screen.safety);
+    expect(recheck!.ask).toBe(calm.recheck!.ask);
+    expect(screen.vomiting).toMatch(/^Vomiting: 9 in the trial's \d+ days · 3 in the 49 days before/);
+    expect(answersOf(recheck!, 'symptoms')).toEqual([screen.vomiting]);
+  });
+
   it('an intake decline: the headline the list already leads with is not printed twice, the ask stays', async () => {
     const l = await load(MOCHI_DAY_23);
     const input = { ...l.input, intakeDeclineHeadline: DECLINE, trialResponse: VOMITING };

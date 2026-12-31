@@ -3,8 +3,8 @@ import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warnin
 import { sameWarning } from './sameDecline';
 import { withWarningsBeside } from './signalKept';
 import type { SignalFinding } from './signal';
-import { FROM_LAST_CHECK } from './dietTrialCard';
-import { RECHECK_QUESTION_ORDER, recheckQuestion, type RecheckQuestion } from './trialRecheck';
+import { FROM_LAST_CHECK, vomitingProvenRise } from './dietTrialCard';
+import { RECHECK_QUESTION_ORDER, recheckQuestion, type RecheckAnswer, type RecheckQuestion } from './trialRecheck';
 import { worthRaisingChangesAtMs } from './visitClock';
 
 // What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
@@ -85,7 +85,8 @@ function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readon
  * Another screen can have read either since this row was built, and this row would say the older one. A
  * newer count replaces its vomiting answer, as the rise where it is one, and a rise is added where a
  * decline had left the answer out; a newer note replaces its note. Where the newer read found none, or
- * the trial is over, the old one goes. A row of `next` saying the count itself takes it off this one.
+ * the trial is over, the old one goes. A row of `next` saying the count itself takes it off this one,
+ * but for the count with its last date, which goes only where that row says it too (T-4, CUL-3660).
  */
 function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: ReadonlySet<WorthRaisingRow>, petName: string): WorthRaisingRow {
   const known = next.trialLatest;
@@ -93,19 +94,32 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   if (row.source !== 'trial' || !row.recheck || !known || !said) return row;
   const latest = known.trialId === row.trialId ? known : { counts: null, note: null, riseLine: null, countLine: null };
   const byKey = new Map(row.recheck.questions.map((q) => [q.key, q]));
-  const saidNow = next.rows.some((r) =>
+  const answersNow = next.rows
+    .filter((r) => !dropped.has(r) && r.source === 'trial' && r.trialId === row.trialId)
+    .flatMap((r) => r.recheck?.questions.find((q) => q.key === 'symptoms')?.answers ?? []);
+  const saidNow = answersNow.length > 0 || next.rows.some((r) =>
     !dropped.has(r) &&
-    ((r.source === 'trial' && r.trialId === row.trialId && r.recheck?.questions.some((q) => q.key === 'symptoms')) ||
-      (r.source === 'signal' && r.finding !== undefined && sameVomitingSnapshot(r.finding, latest.counts ?? null))));
+    r.source === 'signal' && r.finding !== undefined && sameVomitingSnapshot(r.finding, latest.counts ?? null));
   // The episodes themselves: a day going by with none is nothing new to say.
   const episodes = (c: typeof said.counts) => (c ? [c.trialCount, c.baselineCount, c.trialLastEpisodeDayIndex].join() : '');
   const moved = latest.counts !== undefined && episodes(latest.counts) !== episodes(said.counts);
-  const line = moved ? latest.riseLine ?? latest.countLine : byKey.has('symptoms') ? null : latest.riseLine;
-  if (saidNow || (moved && !line)) byKey.delete('symptoms');
-  else if (line) {
+  const had = byKey.get('symptoms');
+  const fact = (text: string | null | undefined): RecheckAnswer[] => (text ? [{ text, label: null, role: 'fact' }] : []);
+  let dated = answersNow.some((a) => a.dated) ? [] : (had?.answers ?? []).filter((a) => a.dated);
+  if (moved && (dated.length > 0 || (!saidNow && !latest.riseLine))) {
+    dated = fact(latest.countLine).map((a) => ({ ...a, dated: true as const }));
+  }
+  let rest: RecheckAnswer[] = [];
+  if (!saidNow) {
+    rest = moved ? [] : (had?.answers ?? []).filter((a) => !a.dated);
+    // A row of an earlier page said the rise and is gone, so it comes back. Beside a dated count, only
+    // one the counts prove: that row may never have said a comparison.
+    if (rest.length === 0 && (moved || !had || vomitingProvenRise(latest.counts))) rest = fact(latest.riseLine);
+  }
+  if (dated.length + rest.length === 0) byKey.delete('symptoms');
+  else {
     byKey.set('symptoms', {
-      key: 'symptoms', doseList: null, question: byKey.get('symptoms')?.question ?? recheckQuestion('symptoms', petName, false),
-      answers: [{ text: line, label: null, role: 'fact' }],
+      key: 'symptoms', doseList: null, question: had?.question ?? recheckQuestion('symptoms', petName, false), answers: [...dated, ...rest],
     });
   }
   if (latest.note !== undefined && JSON.stringify(latest.note) !== JSON.stringify(said.note)) {

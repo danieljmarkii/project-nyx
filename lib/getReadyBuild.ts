@@ -455,7 +455,7 @@ async function drawPage(
           : r,
       )
     : raised.rows;
-  // Asked of the memory, not of this build's row: a decline found today leaves the count off that row, and
+  // Asked of the memory, not of this build's row: a decline found today leaves all but a rise off that row, and
   // an earlier row the carry keeps would go on saying an older one (CUL-3637).
   const latest = pet ? latestFindings(pet.id) : null;
   const rose = latest?.counts && vomitingRose(latest.counts) ? heldRiseCounts(latest.counts) : null;

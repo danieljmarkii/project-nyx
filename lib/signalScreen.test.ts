@@ -1615,6 +1615,28 @@ describe('CUL-1216 — the loader reads the not-eating register for the ROUTE’
     expect(out.model.why).toContain("Vomiting: 3 in the trial's 21 days · 11 in the 49 days before, a longer stretch.");
   });
 
+  // CUL-3660: over a pet that has eaten less today the sentence is said when it rose, and only then.
+  it.each([[9, 3, true], [3, 11, false], [3, 3, false]])(
+    'over a decline today, %i in the trial against %i before: said is %s', async (trialCount, baselineCount, said) => {
+      const today = toLocalDayKey(new Date());
+      mockLoadDietTrialFacts.mockResolvedValue({
+        ...trialLessFacts,
+        nowMs: Date.now(),
+        intakeDeclineHeadline: 'Nyx has eaten less than usual today.',
+        trial: { id: 't', status: 'active', startedAt: shift(today, -20), endedAt: null, targetDurationDays: 56, foodLabel: null },
+        trialResponse: {
+          trialDayNumber: 21, trialCount, trialLastEpisodeDayIndex: null, baselineCount,
+          trialLoggedDays: 21, baselineLoggedDays: 49, baselineWindowDays: 49, densityComparable: true,
+        },
+      });
+      mockReadSignalCache.mockResolvedValue({ findings: [cachedOf(postprandial())] });
+      const out = await loadSignalScreen('pet-1', 'postprandial_timing:vomit');
+      if (out.status !== 'ready') throw new Error(out.status);
+      const line = `Vomiting: ${trialCount} in the trial's 21 days · ${baselineCount} in the 49 days before, a longer stretch.`;
+      expect(out.model.why.includes(line)).toBe(said);
+      if (!said) expect(out.model.why.join(' ')).not.toContain('Vomiting:');
+    });
+
   // TS-9 (CUL-1305, adversarial pass): the route is reachable without Home's stack in between
   // (the trial screen's Signal door a beat stale, a card tapped as a regen lands, a deep link),
   // and the sentence is the server's, drawn whole. So the loader answers only for a finding

@@ -171,7 +171,7 @@ export default function HomeScreen() {
   // from the server `trial_response` finding, which is blind to the refusal: a diet-trial cat
   // refusing the prescribed diet from day 1 has uniform-low intake, so the relative-decline detector
   // never fires and no safety card leads — yet a reassuring "0 vomiting · was 20" would render over a
-  // starving cat. Computed from the SAME `trialInput` the strip below withholds its vomit line on
+  // starving cat. Computed from the SAME `trialInput` the strip below withholds a falling vomit line on
   // (`notEatingFact`), so the card and the strip can never disagree about the same refusal. Null,
   // a trial read in part (CUL-3554), withholds too: it is not evidence of eating.
   //
@@ -210,7 +210,7 @@ export default function HomeScreen() {
   // until the active pet's facts are confirmed (the same fail-closed rule as the card), so the strip and
   // the card can never disagree about the same refusal — not even during the switch window. The rest of
   // the strip is untouched, and a fresh input passes through unchanged, so the steady state is
-  // byte-identical (`resolveTrialStrip` already withholds this line on a not-eating record).
+  // byte-identical (`resolveTrialStrip` already withholds this line on a not-eating record, unless it rose: CUL-3660).
   // CUL-871 / CUL-873 — the SAME register, read for a different question, handed down as
   // THREE states because the Noticed card has two readers of it that must take ignorance
   // opposite ways (C-12: ask what its `null` costs THIS caller).

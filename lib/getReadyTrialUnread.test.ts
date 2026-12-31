@@ -652,15 +652,144 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(JSON.stringify(out.rows.map((r) => r.recheck))).not.toContain(NOTE.title);
   });
 
+  const decline = () => (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+  const eatingAgain = () => (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+
   it('an earlier decline’s row does not take the rise off the page', async () => {
     rise();
-    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    decline();
     const before = await build();
-    expect(said(before)).not.toContain('Vomiting');
-    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    // The page read whole says the rise beside the decline (CUL-3660), as today's.
+    expect(said(before)).toContain(RISE);
+    expect(said(before)).not.toContain('read earlier');
+    eatingAgain();
     rowFails();
     const out = carryUnanswered(before, await build(), clock);
     expect(said(out)).toContain(CALL);
-    expect(said(out)).toContain(`${RISE} ${MARK}`);
+    expect(said(out)).toContain(RISE);
+    expect(said(out)).toContain('from the trial, read earlier');
+  });
+
+  // Adversarial pass 1 (CUL-3660): today's rise carries no date, so it never takes the dated count off.
+  it.each(['FROM diet_trials', 'FROM meals m'])('a refusal’s dated count stays beside today’s decline and its rise: %s failed', async (part) => {
+    rise('refused');
+    const before = await build();
+    const dated = "Vomiting logged: 7 in the trial's 10 days, the last on Jul 10";
+    expect(said(before)).toContain(dated);
+    decline();
+    mockDb.fails = [part];
+    let out = carryUnanswered(before, await build(), clock);
+    for (let n = 0; n < 2; n += 1) {
+      expect(said(out)).toContain(CALL);
+      expect(said(out).split(dated)).toHaveLength(2);
+      expect(said(out).split(RISE)).toHaveLength(2);
+      out = carryUnanswered(out, await build(), clock);
+    }
+  });
+
+  it('a refusal’s count that has moved is the newer one, dated, before the rise', async () => {
+    rise('refused');
+    const all = mockDb.events;
+    mockDb.events = all.filter((e, i) => e.event_type === 'meal' || i === all.length - 7);
+    const before = await build();
+    mockDb.events = all;
+    await elsewhere();
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    const symptoms = out.rows.flatMap((r) => r.recheck?.questions ?? []).filter((q) => q.key === 'symptoms');
+    expect(symptoms.map((q) => q.answers.map((a) => a.text))).toEqual([
+      ["Vomiting logged: 7 in the trial's 10 days, the last on Jul 10 (read earlier)", `${RISE} ${MARK}`],
+    ]);
+  });
+
+  // Adversarial pass 2 (CUL-3660).
+  const signalRise = (n: number) => (readSignalCache as jest.Mock).mockResolvedValue({
+    findings: [{ rank: 0, text: 'SIGNAL RISE', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial', trialDayNumber: 10, pooledTrialCount: n, pooledBaselineCount: 0 } }],
+    generatedAt: NOW.toISOString(), engineFlags: null,
+  });
+  it.each([['has not moved', false], ['has moved', true]])('a rise the Signal’s row said once comes back when that row goes: the count %s', async (_n, moves) => {
+    rise('refused');
+    const all = mockDb.events;
+    if (moves) mockDb.events = all.filter((e, i) => e.event_type === 'meal' || i === all.length - 7);
+    let out = await build();
+    mockDb.events = all;
+    await elsewhere();
+    rowFails();
+    signalRise(7);
+    out = carryUnanswered(out, await build(), clock);
+    expect(said(out)).toContain('SIGNAL RISE');
+    expect(said(out)).not.toContain(RISE);
+    expect(said(out)).toContain('Vomiting logged: 7');
+    (readSignalCache as jest.Mock).mockResolvedValue({ findings: [], generatedAt: NOW.toISOString(), engineFlags: null });
+    for (let n = 0; n < 2; n += 1) {
+      out = carryUnanswered(out, await build(), clock);
+      expect(said(out)).toContain(CALL);
+      expect(said(out)).toContain('Vomiting logged: 7');
+      expect(said(out).split(RISE)).toHaveLength(2);
+    }
+  });
+
+  describe('a carried row, handed each page directly', () => {
+    const at = { trialDayNumber: 84, trialCount: 9, trialLastEpisodeDayIndex: 20644, baselineCount: 8, trialLoggedDays: 84, baselineLoggedDays: 49, baselineWindowDays: 49, densityComparable: true };
+    const COUNT = 'Vomiting logged: 9 in the trial\'s 84 days, the last on Jul 10 (read earlier)';
+    const LONG = 'Vomiting: 9 in the trial\'s 84 days · 8 in the 49 days before.';
+    type Page = Awaited<ReturnType<typeof build>>;
+    type Answer = { text: string; label: null; role: 'fact'; dated?: true };
+    const page = async (answers: Answer[] | null, counts: typeof at, latest: { riseLine: string | null; countLine: string | null }): Promise<Page> => {
+      rise('refused');
+      const whole = await build();
+      const row = whole.rows.find((r) => r.source === 'trial')!;
+      const others = row.recheck!.questions.filter((q) => q.key !== 'symptoms');
+      const questions = answers ? [...others, { key: 'symptoms' as const, question: 'q', doseList: null, answers }] : others;
+      return {
+        ...whole, trialUnavailable: true,
+        rows: [{ ...row, trialSaid: { counts, note: null }, trialSafetyRead: false, recheck: { ...row.recheck!, questions } }],
+        trialLatest: { trialId: row.trialId ?? null, counts, note: null, ...latest },
+      };
+    };
+    const none = (p: Page): Page => ({ ...p, rows: [] });
+    const symptoms = (p: Page) => p.rows.flatMap((r) => r.recheck?.questions ?? []).filter((q) => q.key === 'symptoms').map((q) => q.answers.map((a) => a.text));
+    const dated: Answer = { text: 'DATED', label: null, role: 'fact', dated: true };
+
+    it('more in all but fewer a day is never added beside a refusal’s dated count', async () => {
+      const latest = { riseLine: LONG, countLine: COUNT };
+      const before = await page([dated], at, latest);
+      expect(symptoms(carryUnanswered(before, none(before), clock))).toEqual([['DATED']]);
+    });
+
+    it('a dated count the carry added stays when today’s row says an undated rise', async () => {
+      const before = await page(null, { ...at, trialCount: 1 }, { riseLine: null, countLine: null });
+      const newer = await page(null, at, { riseLine: null, countLine: COUNT });
+      const added = carryUnanswered(before, none(newer), clock);
+      expect(symptoms(added)).toEqual([[COUNT]]);
+      const today = await page([{ text: 'TODAY RISE', label: null, role: 'fact' }], at, { riseLine: LONG, countLine: COUNT });
+      today.rows[0] = { ...today.rows[0], recheck: { ...today.rows[0].recheck!, questions: today.rows[0].recheck!.questions.filter((q) => q.key === 'symptoms') } };
+      expect(symptoms(carryUnanswered(added, today, clock)).flat().sort()).toEqual(['TODAY RISE', COUNT].sort());
+    });
+
+    it('today’s own dated count takes the earlier one off', async () => {
+      const latest = { riseLine: null, countLine: COUNT };
+      const before = await page([dated], at, latest);
+      const today = await page([{ ...dated, text: 'TODAY DATED' }], at, latest);
+      today.rows[0] = { ...today.rows[0], recheck: { ...today.rows[0].recheck!, questions: today.rows[0].recheck!.questions.filter((q) => q.key === 'symptoms') } };
+      expect(symptoms(carryUnanswered(before, today, clock))).toEqual([['TODAY DATED']]);
+    });
+  });
+
+  it('a rise a day that a decline’s row left out is added to it, marked', async () => {
+    rise();
+    // Ten in the 49 days before, nine in the trial's ten.
+    mockDb.events = [
+      ...mockEvents,
+      ...Array.from({ length: 8 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, i < 2 ? 3 + i : 4 + i, 9).toISOString() })),
+    ];
+    decline();
+    const before = await build();
+    expect(said(before)).not.toContain('Vomiting');
+    eatingAgain();
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).toContain(`Vomiting: 9 in the trial's 10 days. ${MARK}`);
   });
 });

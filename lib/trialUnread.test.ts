@@ -392,7 +392,12 @@ describe('what is remembered', () => {
     'beside a %s only held from before: a rise is said, a fall keeps its count alone', async (_n, first, breakIt) => {
       first();
       mockDb.events = vomits(7, 0);
-      expect((await draw()).strip?.trialResponseLine).toBeNull(); // read today: as on main
+      // Read today: the rise is said there too (CUL-3660), and a fall is not.
+      expect((await draw()).strip?.trialResponseLine).toBe("Vomiting: 7 in the trial's 10 days · 0 in the 49 days before, a longer stretch.");
+      mockDb.events = vomits(1);
+      expect((await draw()).strip?.trialResponseLine).toBeNull();
+      mockDb.events = vomits(7, 0);
+      await draw();
       breakIt();
       const rise = await draw();
       expect(rise.strip?.trialResponseLine).toContain("Vomiting: 7 in the trial's 10 days · 0 in the 49 days before");
@@ -537,15 +542,17 @@ describe('the trial’s own row could not be read', () => {
     expect(screen.facts).toEqual(whole.screen.facts);
     expect(screen.exposures).toEqual(whole.screen.exposures);
     expect(screen.exposures).not.toBeNull();
-    expect(screen.vomiting).toBe(whole.screen.vomiting);
-    expect(strip?.trialResponseLine).toBe(whole.strip?.trialResponseLine);
+    // The rise is said beside it either way (CUL-3660), and one held from before says so.
+    const EARLIER_RISE = `${calm.screen.vomiting} This is from the last time I could check.`;
+    expect(whole.screen.vomiting).toBe(calm.screen.vomiting);
+    expect(screen.vomiting).toBe(EARLIER_RISE);
+    expect(strip?.trialResponseLine).toBe(EARLIER_RISE);
     expect(input.exposures).toMatchObject({ offDiet: 2, mayStateRecordClean: false });
-    // Its check then failing, the decline is held and marked, and the rise is back beside it.
+    // Its check then failing, the decline is held and marked, and the rise stays beside it.
     checkFails();
     const after = await cold(undefined, input);
     expect(after.screen.safety?.join(' ')).toContain(CALL);
     expect(after.screen.gap).toContain(EARLIER);
-    const EARLIER_RISE = `${calm.screen.vomiting} This is from the last time I could check.`;
     expect(after.screen.vomiting).toBe(EARLIER_RISE);
     expect(after.strip?.trialResponseLine).toBe(EARLIER_RISE);
   });

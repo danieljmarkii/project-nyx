@@ -616,7 +616,7 @@ interface SignalZoneProps {
   // diet-refusal cat has uniform-low intake, so the relative-decline detector never fires
   // and no safety card leads, yet a reassuring "0 vomiting · was 20" would render over a
   // starving cat (the B-494 anorexic-cat case). Home computes this from the SAME `trialInput`
-  // the strip withholds its vomit line on (`isAnimalNotEating`), so the card and the strip
+  // the strip withholds a falling vomit line on (`isAnimalNotEating`), so the card and the strip
   // can never disagree. Default false: every non-Home caller is unaffected.
   withholdFallingVomit?: boolean;
   // CUL-1360 — the pet's trial row and the clock it was read on, with the pet it was read
