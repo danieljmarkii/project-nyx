@@ -34,6 +34,7 @@ import type { PopulationRow } from './historyDays';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { timingNoneTimeableLine } from './patternsTiming';
 import { EATING_DAYS, GAP_DAYS, RELOG_MS, behindLine, readArriving, shortWarningsOf, type ShortWarning } from './recordBehind';
+import type { AppBowl } from './mealBowls';
 import { hereWords, type FoundEntries } from './recordViews';
 import type { CachedFinding, SignalCacheRow } from './signal';
 
@@ -190,6 +191,9 @@ describe('today’s meals all on another phone, over a day nobody rated', () => 
     expect(held([...two, ...bowls])).toBe(false);
     expect(held([...two, ...bowls.map((x) => ({ ...x, foodItemId: 'f9', foodType: null }))])).toBe(false);
     expect(held([...two, eat('t1', ago(0, 4), 'refused'), eat('t2', ago(0, 3), 'refused')])).toBe(true);
+    // A mix is a meal, though the food it starts with is the one left out.
+    const mix = (id: string, when: Date) => ({ ...eat(id, when, 'refused', 'bowl'), bowl: { status: 'mix', compositionKey: 'bowl|f1', components: [] } as unknown as AppBowl });
+    expect(held([...two, mix('t1', ago(0, 4)), mix('t2', ago(0, 3))])).toBe(true);
   });
   it('with a bowl left out rated today, which is no watched meal', () => {
     const spans: FreeFedIntakeSpan[] = [{ foodItemId: 'bowl', fromMs: NOW - 90 * DAY, untilMs: NOW + DAY }];

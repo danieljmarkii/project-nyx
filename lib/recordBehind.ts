@@ -61,7 +61,7 @@ export interface ShortWarning {
   /** Short of photos alone: a photo can be taken off an entry and leave no trace here, so nothing is
    *  ever said to be on its way. */
   photos?: true;
-  /** This phone could not tell whether anything is missing. */
+  /** Its entries do not give the warning, and why is not known. */
   unsure?: true;
   types: readonly string[];
   /** Where its window starts, and when it was built (null when the row does not say). */
@@ -226,7 +226,8 @@ function sameCard(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: r
 function eatingNeeds(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: readonly FreeFedIntakeSpan[], toMs: number, episodes: (sign: string, days: number, count: unknown) => Need): Need[] {
   const ratedAll = rows
     .filter((r) => r.eventType === 'meal' && r.intakeRating !== null)
-    .map((r) => ({ ...r, ms: Date.parse(r.occurredAt), rating: r.intakeRating as string }))
+    // A mixed bowl is no one food's, so its first food being left out says nothing of it.
+    .map((r) => ({ ...r, foodItemId: r.bowl ? null : r.foodItemId, ms: Date.parse(r.occurredAt), rating: r.intakeRating as string }))
     .filter((r) => Number.isFinite(r.ms));
   const rated = ratedAll.filter((r) => watched(r, freeFedSpans));
   const need = (fromMs: number, endMs: number, count: number, which: (rating: string) => boolean = () => true): Need => ({
