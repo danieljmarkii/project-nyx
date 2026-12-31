@@ -116,7 +116,7 @@ import { AccessibilityInfo, RefreshControl, StyleSheet } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { RECORD_READING_COPY_VERSION } from '../../constants/aiConsentCopy';
-import { recheckSummary, useWrittenByAi } from '../../hooks/useRecordSummary';
+import { recheckSummary, useKeepSummary, useWrittenByAi } from '../../hooks/useRecordSummary';
 import { TRIAL_OVERRUN_GRACE_DAYS } from '../../lib/dietTrial';
 import { applyColumnUpgrades, BASE_SCHEMA_SQL } from '../../lib/localSchema';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
@@ -978,6 +978,39 @@ describe('when it is read, and when it goes', () => {
       first(await served()());
       await settle();
       expect(parts()).toEqual([false, false, false, false]);
+    });
+
+    // The server gave this yes before the no, and it is the newest read, so nothing else would drop it.
+    it.each<[string, () => void]>([
+      ['the same Record', () => { fireEvent.press(screen.getByTestId('record-summary-more')); fireEvent.press(screen.getByTestId('record-summary-more')); }],
+      ['a second Record, open over the first', () => { renderHook(() => useKeepSummary(NYX.id, true)); }],
+    ])('a yes from before the no, the last to land, puts nothing back: %s', async (_name, secondRead) => {
+      const page = await open();
+      // `renderHook` takes `screen` over, so the page is asked by name.
+      const words = () => ['record-summary', 'record-chart-pin'].map((id) => page.queryAllByTestId(id).length > 0);
+      expect(words()).toEqual([true, true]);
+      const reads: ((v: unknown) => void)[] = [];
+      mockRead = () => new Promise((r) => { reads.push(r); });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      secondRead();
+      await settle();
+      expect(reads).toHaveLength(2);
+      const yes = await served()();
+      // Asked again after it, and there is no signal by then.
+      mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+      const [no, late] = _name === 'the same Record' ? [reads[0], reads[1]] : [reads[1], reads[0]];
+      no(await none('consent_needed')());
+      await settle();
+      expect(words()).toEqual([false, false]);
+      late(yes);
+      await settle();
+      expect([useRecordSummaryStore.getState().slot, ...words()]).toEqual([null, false, false]);
+      // A yes that stands is still heard.
+      mockRead = served();
+      await act(async () => { useRecordSummaryStore.getState().look(); });
+      await settle();
+      expect(words()).toEqual([true, true]);
     });
 
     describe.each(MOMENTS)('%s', (_name, scale, before, act_) => {

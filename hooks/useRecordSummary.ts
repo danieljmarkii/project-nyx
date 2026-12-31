@@ -87,6 +87,9 @@ export function useNamedChapters(petId: string, chapters: readonly RecordChapter
 
 /** The server's word that nothing by AI may be shown on this account: a yes taken back, or the switch off. */
 const SAID_NO: ReadonlySet<string> = new Set(['consent_needed', 'flag_off']);
+/** How many of those this phone has heard, over every Record open: an answer asked for before the last
+ *  one may be a yes from before it. */
+let noes = 0;
 
 /** One request for a new summary per pet in this long: the server's own limit is three a day. */
 const WRITE_EVERY_MS = 3_600_000;
@@ -153,7 +156,7 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
 
 /**
  * Checks the summary in memory against this phone's record again, asking nothing of the server: for
- * the entries behind a number (`SourceBar`), where the page's own keeper is not mounted.
+ * the entries behind a number (`SourceBar`), whose data moves without the page's own keeper.
  */
 export async function recheckSummary(petId: string): Promise<void> {
   const held = useRecordSummaryStore.getState().slot;
@@ -205,13 +208,18 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   // The server's copy is short, and what is missing may be the symptom.
   if (unsentRows || unsaved.size > 0) return;
 
+  const heard = noes;
   const read = await readSummary(petId);
   // A no is heard whichever pass brings it: the owner's next touch retires this one, and the read that
   // replaces it may find no signal (CUL-3586). One from before a new yes only hides words until the next read.
-  if (read.kind === 'none' && SAID_NO.has(read.reason)) store.clear();
+  if (read.kind === 'none' && SAID_NO.has(read.reason)) {
+    noes += 1;
+    store.clear();
+  }
   // A photo's details moved meanwhile, so this may be from before them. Their change asks again. (`live` says so
   // too once this hook has rendered; the set says it at once.)
   if (!live() || read.kind === 'unreached' || usePhotoMarkStore.getState().unsaved !== unsaved) return;
+  if (read.kind === 'answer' && noes !== heard) return again();
   // Judged beside a Signal this phone has not read: what that one warns of is not on this page.
   // The strip's next read brings it, and this asks again.
   if (read.kind === 'answer' && read.signalAtMs !== builtMsOf(signalAt)) {
