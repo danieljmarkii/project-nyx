@@ -922,6 +922,9 @@ const sentRows = new Map<string, SignalCacheRow>();
 const landedAt = new Map<string, number>();
 const emptyAt = new Map<string, number>();
 const unsureAt = new Map<string, number>();
+/** The same count when a read of the build in hand last could not be read in full. Apart from `landedAt`,
+ *  which orders builds: this one only says which read may take that mark down (CUL-3643). */
+const damagedAt = new Map<string, number>();
 /** When it was last left open which row the server holds, and the one read out to settle it. */
 const openAt = new Map<string, number>();
 const questions = new Map<string, number>();
@@ -1018,6 +1021,9 @@ function keepRow(petId: string, row: SignalCacheRow | null, asked: number): bool
   const lastWord = askedAfter(emptyAt) && askedAfter(openAt) && !gone;
   let next = kept && row.findingsUnreadable ? withWarningsBeside(row, kept) : row;
   if (held && kept && sameBuild(next, kept)) {
+    // The words match, so only the mark can differ, and only a read asked after it landed takes it down.
+    if (row.findingsUnreadable) damagedAt.set(petId, readsAsked);
+    else if (kept.findingsUnreadable && !(askedAfter(landedAt) && askedAfter(damagedAt))) next = { ...next, findingsUnreadable: true };
     keep(petId, { row: next, lastWord: lastWord || held.lastWord });
     return true;
   }
@@ -1569,6 +1575,7 @@ export function cancelPendingSignalRegens(): void {
   landedAt.clear();
   emptyAt.clear();
   unsureAt.clear();
+  damagedAt.clear();
   openAt.clear();
   questions.clear();
   goneBuild.clear();

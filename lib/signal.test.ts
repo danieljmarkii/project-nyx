@@ -606,6 +606,64 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
       await ask()({ ...damaged, data: { ...damaged.data, expires_at: soon } });
       expect(lastAnsweredSignal('P')?.row?.expiresAt).toBe(soon);
     });
+
+    // CUL-3643. The saved row damaged in place: one build, the same words, read whole and in part.
+    describe('and the same build read whole', () => {
+      const [whole, damaged] = [built(2, [other]), built(2, [other, null])];
+      const unread = (pet = 'P') => lastAnsweredSignal(pet)?.row?.findingsUnreadable === true;
+
+      it('asked before the damaged one, landing last, it does not take the mark down', async () => {
+        const early = ask();
+        await ask()(damaged);
+        expect((await early(whole))?.findingsUnreadable).toBe(true);
+        expect(unread()).toBe(true);
+        expect(held()).toEqual([other]);
+      });
+      it('nor when the build was in hand whole before the damage, and this was asked in between', async () => {
+        await ask()(whole);
+        const [between, last] = [ask(), ask()];
+        await last(damaged);
+        await between(whole);
+        expect(unread()).toBe(true);
+      });
+      it('nor when a second damaged read landed after it was asked', async () => {
+        const second = ask();
+        await ask()(damaged);
+        const between = ask();
+        await second(damaged);
+        await between(whole);
+        expect(unread()).toBe(true);
+      });
+      it('asked after the damaged one landed, it takes the mark down, however the damage arrived', async () => {
+        await ask()(damaged);
+        await ask()(whole);
+        expect(unread()).toBe(false);
+        await ask()(damaged);
+        expect(unread()).toBe(true);
+        await ask()(whole);
+        expect(unread()).toBe(false);
+        expect(lastAnsweredSignal('P')?.lastWord).toBe(true);
+      });
+      it('a mark that outlived a late read comes down with the next one', async () => {
+        const early = ask();
+        await ask()(damaged);
+        await early(whole);
+        await ask()(whole);
+        expect(unread()).toBe(false);
+      });
+      it('the mark is one pet’s, and does not outlive a sign-out', async () => {
+        const early = ask();
+        await ask()(damaged);
+        const theirs = readSignalCacheOrLast('Q');
+        asks[asks.length - 1](whole);
+        expect((await theirs).row?.findingsUnreadable).toBeUndefined();
+        await early(whole);
+        expect([unread(), unread('Q')]).toEqual([true, false]);
+        cancelPendingSignalRegens();
+        await ask()(whole);
+        expect(unread()).toBe(false);
+      });
+    });
   });
 });
 
