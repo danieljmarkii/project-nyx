@@ -131,7 +131,7 @@
 // script says so and returns REVIEW, by inspection).
 
 import { createHash } from 'crypto';
-import { execFileSync, spawnSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createFixtureRoot, removeFixtureRoot } from './fixtureRoot';
@@ -1410,7 +1410,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const main = (files: Record<string, string>) => {
           landOnMain(fx, files, 'another PR');
           git(s, ['fetch', '--quiet', 'origin']);
-          spawnSync('git', ['merge', '--quiet', '--no-edit', 'origin/main'], { cwd: s });
+          gitStatus(s, ['merge', '--quiet', '--no-edit', 'origin/main']);
         };
         // The review failed at `from`, look 1 failed at `one`, and look 2 passes at the head.
         const run = (from: string, one: string, first?: string) => {
@@ -1419,7 +1419,8 @@ describe('scripts/steward/merge-check.sh', () => {
           const r = reviewed(s, [...(first ? [`Review: adversarial-reviewer · FAIL · at ${first} · pass 1 of 2`] : []), `Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, look('FAIL', from, one), look('PASS', one, at(s))], '**Plan** Edit `lib/signalCopy.ts`, `lib/moved.ts` and `lib/fixed.ts`. **Reviews.** `adversarial-reviewer`.');
           return check(s, r.args, r.env).out;
         };
-        return { s, put, main, run, from: at(s) };
+        const merges = () => git(s, ['rev-list', '--count', '--merges', 'HEAD']).trim();
+        return { s, put, main, run, merges, from: at(s) };
       };
       const failed = (sha: string) => `has back what a fix took out since ${sha}, which failed`;
 
@@ -1458,6 +1459,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
         t.main({ [F]: file('main', 'b', 'c', 'd', 'e') });
         t.put(file('main BUG', 'b', 'c', 'd', 'e'));
+        expect(t.merges()).toBe('1');
         expect(t.run(t.from, one)).toContain(failed(t.from));
       });
       it('and a real fix over a merge of main that left the file alone is none of these', () => {
@@ -1465,6 +1467,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
         t.main({ 'lib/other.ts': 'export const o = 2;\n' });
         t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.merges()).toBe('1');
         expect(t.run(t.from, one)).toContain('self-merge: open');
       });
     });
