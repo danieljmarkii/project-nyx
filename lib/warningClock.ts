@@ -136,6 +136,18 @@ export function intakeMeetsCatFloor(finding: WarningFields, nowMs: number = Date
   return !Number.isFinite(t) || !Number.isFinite(nowMs) || mealIsAhead(t, nowMs) || nowMs - t >= NO_GOOD_MEAL_HOURS * 3_600_000;
 }
 
+/**
+ * True when a card calls ONLY because its last good meal is ahead of the clock. That call ends when the
+ * clock gets there, so it never outranks one that stands on a meal somebody read (`safetyAskLevel`), and
+ * when it began cannot be said (`lib/vetContactLine.ts`).
+ */
+export function callsOnMealAhead(finding: WarningFields, nowMs: number = Date.now()): boolean {
+  if (finding.type !== 'intake_decline') return false;
+  const anchor = finding.lastGoodMealIso;
+  if (typeof anchor !== 'string' || !Number.isFinite(nowMs) || !mealIsAhead(Date.parse(anchor), nowMs)) return false;
+  return intakeMeetsCatFloor(finding, nowMs) && !intakeMeetsCatFloor({ ...finding, lastGoodMealIso: new Date(nowMs).toISOString() }, nowMs);
+}
+
 /** How soon a safety card's own ask is, most urgent first (PM ruling A, CUL-3473 and CUL-3491). */
 export const WARNING_URGENCY = { call: 0, asks: 1, vetKnows: 2 } as const;
 

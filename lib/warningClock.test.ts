@@ -4,8 +4,9 @@
 jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { FLOOR_ASK } from './incidentAskWords';
-import type { CachedFinding, SignalFinding } from './signal';
+import type { CachedFinding, SignalCacheRow, SignalFinding } from './signal';
 import { evidenceText, intakeMeetsCatFloor, intakeSentenceAt, NO_GOOD_MEAL_CLAUSE, WARNING_URGENCY, warningUrgency } from './signalCopy';
+import { withWarningsBeside } from './signalKept';
 import { visibleFindings } from './signalVisible';
 
 // Required, not imported: Ask's files name their Supabase types by URL, which `tsc` cannot resolve.
@@ -74,7 +75,7 @@ describe('a last good meal dated ahead of the clock', () => {
   const MIN = 60_000;
   const ahead = (ms: number, over: object = {}) => ({ ...intake, priorityClass: 'safety', lastGoodMealIso: new Date(NOW + ms).toISOString(), ...over }) as unknown as SignalFinding;
 
-  it.each(['consecutive_low', 'refused_normal_food', 'refused_then_vomited'])('%s: every surface calls, and none says the 24 hours were checked', (trigger) => {
+  it.each(['consecutive_low', 'refused_normal_food', 'refused_then_vomited'])('%s: the phone calls, and never says the 24 hours were checked', (trigger) => {
     for (const ms of [5 * MIN + 1, 3 * HOUR, 200 * 24 * HOUR]) {
       const card = ahead(ms, { trigger });
       expect(warningUrgency(card, NOW)).toBe(WARNING_URGENCY.call);
@@ -94,6 +95,13 @@ describe('a last good meal dated ahead of the clock', () => {
     const card = ahead(3 * HOUR);
     expect(intakeSentenceAt(card, 'Luna', SOFT, NOW + 3 * HOUR)).toBe(SOFT);
     expect(intakeSentenceAt(card, 'Luna', SOFT, NOW + 27 * HOUR)).toContain(NO_GOOD_MEAL_CLAUSE);
+  });
+
+  // Adversarial pass 1, B1: the later copy won the tie, and its call ended when the clock reached its meal.
+  it.each([[-30 * HOUR, 3 * HOUR], [3 * HOUR, -30 * HOUR]])('of two copies that call, the one whose call will not lapse stands (%d in hand, %d saved)', (held, saved) => {
+    const row = (ms: number, builtMs: number) => ({ findings: [{ rank: 0, text: SOFT, finding: ahead(ms) }], generatedAt: new Date(builtMs).toISOString() }) as unknown as SignalCacheRow;
+    const both = withWarningsBeside(row(held, NOW - 5 * HOUR), row(saved, NOW - HOUR), false, NOW);
+    expect(both.findings.map((f) => warningUrgency(f.finding, NOW + 4 * HOUR))).toEqual([WARNING_URGENCY.call]);
   });
 
   it('a dog’s card never takes it', () => {

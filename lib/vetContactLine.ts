@@ -1,6 +1,6 @@
 import { getDb } from './db';
 import type { SignalFinding } from './signal';
-import { NO_GOOD_MEAL_HOURS } from './signalCopy';
+import { callsOnMealAhead, NO_GOOD_MEAL_HOURS } from './signalCopy';
 import { dayKeyToLocalDate, toLocalDayKey } from './utils';
 import { formatClockTime } from './vetVisits';
 
@@ -121,6 +121,8 @@ function cardWindow(finding: SignalFinding, anchor: CardAnchor, nowMs: number): 
   }
   // The phone's own rise: an intake card firms up to the floor 24 hours after its last good meal
   // (`intakeMeetsCatFloor`), with no engine run to stamp it. Once that has happened, it is a start.
+  // A call that rests on a meal dated ahead of the clock began at no instant anyone can say: no line.
+  if (callsOnMealAhead(finding, nowMs)) return null;
   const floorMs = clockFloorMs(finding);
   if (floorMs !== null && floorMs <= nowMs) {
     start = laterStart(start, { day: toLocalDayKey(new Date(floorMs)), instant: floorMs });
