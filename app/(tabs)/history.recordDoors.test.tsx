@@ -409,6 +409,29 @@ describe('the doors under what was found', () => {
     expect({ drawnWithRecordOpen: toPatterns > 0 }).toEqual({ drawnWithRecordOpen: row?.closedOnly !== true });
   }, 120000);
 
+  // Record's own line under the chart sends from the same row of the door list.
+  it('with no search open, the line under the chart opens none of Patterns either', async () => {
+    await openApp();
+    await go(ofRoute('/(tabs)/history'));
+    const push = jest.spyOn(router, 'push');
+    for (const view of ['all', 'eating', 'vomit']) {
+      fireEvent.press(screen.getByTestId(`record-view-${view}`));
+      await settle();
+      const doors = screen.queryAllByTestId(/^record-door-/).map((n) => ({ id: n.props.testID as string, label: n.props.accessibilityLabel as string }));
+      expect(doors.map((d) => d.label)).toEqual(['Outside the trial diet']);
+      for (const { id } of doors) {
+        push.mockClear();
+        fireEvent.press(screen.getByTestId(id));
+        await settle();
+        expect(push.mock.calls).toEqual([['/trial-exposures']]);
+        act(() => router.back());
+        await settle();
+        expect(shown()).toMatchObject({ view });
+      }
+    }
+    push.mockRestore();
+  });
+
   it('with words typed the line draws no door, and the words stay', async () => {
     await openApp();
     await go(ofRoute('/(tabs)/history'));
