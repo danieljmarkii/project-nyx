@@ -632,3 +632,48 @@ Deno.test('CUL-3527 wiring — one select of the saved warnings, and one judge o
   assert.equal(answer.split('safetyCardsAt(').length - 1, 3) // its definition and its two readers
   assert.doesNotMatch(tools, /with_vet|visit_booked|recheck_booked/)
 })
+
+// ── CUL-3481: the time zone and a booked visit's code stay on our server ──
+const ZONE = 'America/Los_Angeles'
+const BOOKING = '57568862-6ca2-49c8-8a68-bdd3235638e2'
+const VISIT = { on: '2027-01-04', appointmentId: BOOKING, passed: false }
+/** Every finding the engine writes, in care and out of it, with both values everywhere one could sit. */
+const planted = () => [...CALM, ...LOUD, ...CARED].map((e) => ({
+  text: e.text,
+  finding: {
+    ...e.finding, timezone: ZONE, bookedVisit: VISIT, careContext: [{ kind: 'visit', anchorOn: '2026-12-01', timezone: ZONE, deeper: { appointmentId: BOOKING, kept: 1 } }],
+    ...(e.finding.careState ? { careState: { ...(e.finding.careState as Row), timezone: ZONE, bookedVisit: VISIT } } : {}),
+  } as Row,
+}))
+
+Deno.test('CUL-3481 — a relayed finding of every kind carries no time zone and no booking code, and loses nothing else', () => {
+  const seen = new Set<string>()
+  for (const e of planted()) {
+    const raw = mapEngineFindings([{ findings: [e] }])!
+    const { findings } = dispatchTool('engine_findings', {}, { engineFindingsRaw: raw, petName: NAME, nowMs: START } as AskDataContext).result as ReturnType<typeof handed>
+    assert.equal(findings.length, 1)
+    seen.add(String(e.finding.type))
+    const { careState: told, ...sent } = findings[0].payload
+    const said = JSON.stringify(findings)
+    for (const gone of [ZONE, BOOKING, 'timezone', 'appointmentId']) assert.equal(said.includes(gone), false, `${e.finding.type} relayed ${gone}`)
+    // Beside what the warnings' one judge hands over, only the two values are gone.
+    const { careState: judged, ...whole } = findingsAt(raw, NAME, START)[0].payload as Row
+    assert.deepEqual(sent, {
+      ...Object.fromEntries(Object.entries(whole).filter(([k]) => k !== 'timezone')),
+      bookedVisit: { on: VISIT.on, passed: false }, careContext: [{ kind: 'visit', anchorOn: '2026-12-01', deeper: { kept: 1 } }],
+    })
+    assert.deepEqual(told, judged ? { state: (judged as Row).state } : judged)
+  }
+  // The marker is planted under a warning's field, so it is relayed as an unnamed one and is counted here too.
+  assert.deepEqual([...seen].sort(), [...INSIGHT_TYPES, ...Object.keys(WARNINGS)].sort())
+})
+
+Deno.test('CUL-3481 — neither is anywhere in what Ask sends the AI, and the time of day card keeps its local hours', noTimers, async () => {
+  const run = await ask({ findings: planted() }, { asked: { timezone: ZONE } })
+  assert.ok(run.sent.length >= 2)
+  for (const body of run.sent) for (const gone of [ZONE, BOOKING, 'appointmentId']) assert.equal(body.includes(gone), false, gone)
+  // The card alone, as the engine saves it: the words and the hours an answer rests on are there.
+  const clock = CALM.find((e) => e.finding.type === 'timeofday_clustering')!
+  const [{ payload }] = handed(await ask({ findings: [clock] })).findings
+  assert.deepEqual([payload.text, payload.clusterStartLocalHour, payload.clusterWindowHours], [clock.text, 4, 4])
+})

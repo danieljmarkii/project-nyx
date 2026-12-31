@@ -1768,12 +1768,26 @@ export function engineFindings(
 // The bare re-raise latch a skipped run stamps on a concern (CUL-1600) is the same working, a
 // dated instant with no state word beside it, so it never reaches the model at all.
 function relayPayload(payload: unknown): unknown {
-  if (!payload || typeof payload !== 'object') return payload
+  const sent = withoutUnsent(payload)
+  if (!sent || typeof sent !== 'object' || Array.isArray(sent)) return sent
   // CUL-2662: a skipped run's `careCarry` is answer ids and a reason code, never for the model.
-  const { raisedAgainLatch, careCarry, ...p } = payload as Record<string, unknown>
-  if (!('careState' in p)) return raisedAgainLatch === undefined && careCarry === undefined ? payload : p
+  const { raisedAgainLatch: _latch, careCarry: _carry, ...p } = sent as Record<string, unknown>
+  if (!('careState' in p)) return p
   const state = (p.careState as { state?: unknown } | null)?.state
   return { ...p, careState: typeof state === 'string' ? { state } : null }
+}
+
+/** What no answer needs, so it never leaves our server (CUL-3481): the owner's time zone, whose hours are
+ *  already local on the card, and a booked visit's database id. The privacy policy (§3, Ask) does not name
+ *  either, so sending one again means naming it there first. */
+const NEVER_SENT: ReadonlySet<string> = new Set(['timezone', 'appointmentId'])
+
+/** The same value less `NEVER_SENT`, at any depth. Last before the model: `findingsAt` (answer.ts) still
+ *  reads the id to tell a real booking. */
+function withoutUnsent(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutUnsent)
+  if (!value || typeof value !== 'object') return value
+  return Object.fromEntries(Object.entries(value).filter(([k]) => !NEVER_SENT.has(k)).map(([k, v]) => [k, withoutUnsent(v)]))
 }
 
 function rankPriority(p: 'safety' | 'insight'): number {
