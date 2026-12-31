@@ -139,6 +139,8 @@ export interface AskCapReached {
   grain: 'conversation' | 'message';
   cap: 'daily' | 'monthly';
   resets_at: string;
+  /** The pet's live warning, in its saved words (CUL-3672). Null: none, or it could not be read. */
+  safetyLead: string | null;
 }
 
 /** The feature-disabled body — the flag is off for this caller (fail-closed). */
@@ -250,7 +252,7 @@ export function parseAskResponse(data: unknown): AskResponse {
     const grain = d.grain === 'conversation' ? 'conversation' : 'message';
     const cap = d.cap === 'monthly' ? 'monthly' : 'daily';
     const resets_at = typeof d.resets_at === 'string' ? d.resets_at : '';
-    return { ok: true, capped: { cap_reached: true, grain, cap, resets_at } };
+    return { ok: true, capped: { cap_reached: true, grain, cap, resets_at, safetyLead: typeof d.safetyLead === 'string' && d.safetyLead ? d.safetyLead : null } };
   }
   if (typeof d.outcome === 'string' && typeof d.headline === 'string') {
     return { ok: true, answer: coerceAnswerBody(d) };

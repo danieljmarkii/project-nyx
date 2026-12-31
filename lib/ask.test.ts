@@ -137,9 +137,15 @@ describe('parseAskResponse — the typed response contract', () => {
     if (res.ok && 'capped' in res) {
       expect(res.capped.grain).toBe('conversation');
       expect(res.capped.cap).toBe('monthly');
+      expect(res.capped.safetyLead).toBeNull();
     } else {
       throw new Error('expected capped branch');
     }
+  });
+
+  it.each([['Call your vet now.', 'Call your vet now.'], ['', null], [null, null], [7, null]])('a limit reply keeps its warning %p (CUL-3672)', (safetyLead, kept) => {
+    const res = parseAskResponse({ cap_reached: true, grain: 'message', cap: 'daily', resets_at: '', safetyLead });
+    expect(res).toEqual({ ok: true, capped: { cap_reached: true, grain: 'message', cap: 'daily', resets_at: '', safetyLead: kept } });
   });
 
   it('discriminates feature_disabled', () => {

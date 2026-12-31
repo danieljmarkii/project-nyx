@@ -160,9 +160,11 @@ const VISION_MAX_TOKENS = 1500 // planning + phrasing headroom for the tool loop
 function answerResponse(body: AskAnswerBody): Response {
   return Response.json({ ...body, success: true }, { headers: CORS_HEADERS })
 }
-function capReachedResponse(grain: 'conversation' | 'message', cap: 'daily' | 'monthly', nowMs: number): Response {
+/** `safetyLead` is the pet's live warning (CUL-3672). Null sends no field: an unread list is never told apart
+ *  from a quiet one here, so nothing in the body may look like an answer about it. */
+function capReachedResponse(grain: 'conversation' | 'message', cap: 'daily' | 'monthly', nowMs: number, safetyLead: string | null): Response {
   return Response.json(
-    { cap_reached: true, grain, cap, function: grain === 'conversation' ? CONVERSATION_KEY : MESSAGE_KEY, resets_at: computeResetsAt(cap, nowMs) },
+    { cap_reached: true, grain, cap, function: grain === 'conversation' ? CONVERSATION_KEY : MESSAGE_KEY, resets_at: computeResetsAt(cap, nowMs), ...(safetyLead === null ? {} : { safetyLead }) },
     { headers: CORS_HEADERS },
   )
 }
@@ -207,17 +209,20 @@ export const SECOND_READ_MS = 1_000
 /** The longest it waits in all, for a first read still on its way or for the only one. */
 export const ONLY_READ_MS = 4_000
 
-/** A read's answer, or null once `ms` is up. `readSavedFindings` never rejects. */
-async function inTime(read: Promise<Saved>, ms: number): Promise<Saved> {
+/** The longest a reply waits for its credit to be saved: a warning saved meanwhile is not in it (CUL-3673). */
+export const CREDIT_SAVE_MS = 500
+
+/** What `work` gives, or null once `ms` is up. It is left running, never cancelled. `work` must not reject. */
+async function inTime<T>(work: Promise<T | null>, ms: number, what = 'a read of the saved warnings'): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<null>((resolve) => {
     timer = setTimeout(() => {
-      console.warn('ask: a read of the saved warnings took too long')
+      console.warn(`ask: ${what} took too long`)
       resolve(null)
     }, ms)
   })
   try {
-    return await Promise.race([read, late])
+    return await Promise.race([work, late])
   } finally {
     clearTimeout(timer)
   }
@@ -236,12 +241,12 @@ async function readSavedAgain(client: SupabaseClient, petId: string, first: Prom
   return bothReads(had, await inTime(again, had === null ? left : Math.min(SECOND_READ_MS, left)))
 }
 
-// The engine's live safety finding alone, for a decline that answers before any record read (consent
-// off, a refused entry, a withheld suggestion) or because one failed. A failed read leads with nothing and needs no words of
+// The engine's live safety finding alone, for a reply that goes out before any record read (consent off, a
+// refused entry, a withheld suggestion, a limit) or because one failed. A failed or late read leads with nothing and needs no words of
 // its own (CUL-3522): each of those replies says only that Ask is not answering and why, with no count,
 // date or word about the pet that could read as "all quiet".
 async function cachedSafetyLead(client: SupabaseClient, petId: string, petName: string): Promise<string | null> {
-  return leadingSafetyText(await readSavedFindings(client, petId), petName, Date.now())
+  return leadingSafetyText(await inTime(readSavedFindings(client, petId), ONLY_READ_MS), petName, Date.now())
 }
 
 // CUL-2004: the phone sends `refused_rows: true` when it holds an entry the server refused
@@ -284,6 +289,19 @@ async function recordUsage(client: SupabaseClient, functionKey: string): Promise
   return row && typeof row.month_count === 'number' && typeof row.day_count === 'number'
     ? (functionKey === CONVERSATION_KEY ? row.month_count : row.day_count)
     : null
+}
+
+// The credit for a conversation (D9), waited for only so long (CUL-3673). It is sent once and never
+// cancelled or retried: a cut-off save may already have counted, so a second one could charge twice. Past the
+// limit the runtime is asked to stay up until it lands, so a slow database does not leave use uncounted.
+async function saveCredit(client: SupabaseClient): Promise<void> {
+  const save = recordUsage(client, CONVERSATION_KEY).catch((err) => {
+    console.warn('ask: the credit could not be saved:', err instanceof Error ? err.message : String(err))
+    return null
+  })
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (work: Promise<unknown>) => void } }).EdgeRuntime
+  runtime?.waitUntil?.(save)
+  await inTime(save, CREDIT_SAVE_MS, 'saving the credit')
 }
 
 // Read (WITHOUT incrementing) the caller's ask_conversation total for the current UTC
@@ -1552,14 +1570,16 @@ export const handler = async (req: Request): Promise<Response> => {
     const preGate = resolvePreModelGate({ flagEnabled: askEnabled, alreadyCredited, priorAssistantTurns: priorTurns, conversationMonthCount: convMonthCount, caps })
     if (!preGate.allow) {
       if (preGate.reason === 'feature_disabled') return featureDisabledResponse()
-      return capReachedResponse(preGate.grain, preGate.cap, nowMs)
+      return capReachedResponse(preGate.grain, preGate.cap, nowMs, await cachedSafetyLead(client, petId, pet.name || 'your pet'))
     }
 
     // 4. Increment ask_message — the COST grain, every model-answering turn (D9). Over the
     //    daily backstop ⇒ typed cap body (the unit is already burned — abuse-safe direction).
     const messageDayCount = await recordUsage(client, MESSAGE_KEY)
     const msgGate = resolveMessageCap(messageDayCount, caps)
-    if (!msgGate.allow && msgGate.reason === 'cap_reached') return capReachedResponse(msgGate.grain, msgGate.cap, nowMs)
+    if (!msgGate.allow && msgGate.reason === 'cap_reached') {
+      return capReachedResponse(msgGate.grain, msgGate.cap, nowMs, await cachedSafetyLead(client, petId, pet.name || 'your pet'))
+    }
 
     // 5. The model path. No API key ⇒ honest llm_unavailable (non-substantive, no credit) —
     //    Ask needs the network for an LLM answer (the deliberate online-only exception, §3.2).
@@ -1636,11 +1656,11 @@ export const handler = async (req: Request): Promise<Response> => {
     //    an already-credited conversation does not commit a second credit (D8/D9).
     let conversationCredited = alreadyCredited
     if (isSubstantiveOutcome(answerBody.outcome) && !alreadyCredited) {
-      // Best-effort commit. Even if the RPC failed (null), the answer stands and we still mark
+      // Best-effort commit. Even if the save failed or is still on its way, the answer stands and we still mark
       // the conversation credited so the client's follow-ups in THIS conversation don't attempt
       // a re-commit (abuse-safe: an uncounted conversation is still bounded by the ask_message
       // daily backstop, so a lost increment can't be farmed for unlimited value).
-      await recordUsage(client, CONVERSATION_KEY)
+      await saveCredit(client)
       conversationCredited = true
     }
     return answerResponse({ ...answerBody, conversationCredited, notesReadable: wordsAllowed })

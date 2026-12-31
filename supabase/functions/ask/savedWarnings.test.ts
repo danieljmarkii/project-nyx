@@ -6,7 +6,7 @@
 // handler over a stubbed network. A rule one reader misses shows up as two readers disagreeing.
 
 import * as assert from 'node:assert/strict'
-import { handler, mapEngineFindings, ONLY_READ_MS, refusedRowsAnswer, SECOND_READ_MS } from './index.ts'
+import { CREDIT_SAVE_MS, handler, mapEngineFindings, ONLY_READ_MS, refusedRowsAnswer, SECOND_READ_MS } from './index.ts'
 import { bothReads, buildDeflection, dispatchTool, everySavedWarning, GENERIC_SAFETY_LEAD, findingsAt, leadingSafetyText, NOT_EATING_FIELDS, type AskDataContext } from './answer.ts'
 import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { INSIGHT_TYPES, WARNING_ONLY_FIELDS } from '../../../lib/savedInsight.ts'
@@ -414,7 +414,7 @@ Deno.test('CUL-3598 — no warning under another warning’s name asks for less 
   assert.ok(raised > 40)
 })
 
-interface Run { sent: string[]; body: Row; rpcs: string[]; selects: string[] }
+interface Run { sent: string[]; body: Row; rpcs: string[]; selects: string[]; landed?: number }
 type Said = { name: string; input: Row }
 const wait = (ms = 0) => new Promise<void>((done) => { if (ms > 0) Deno.unrefTimer(setTimeout(done, ms)); else done() })
 /** What the second read of the saved row finds. Absent: the same row. */
@@ -423,7 +423,7 @@ const ANSWER: Said = { name: 'provide_answer', input: { headline: `${NAME} had a
 
 /** The real handler over a stubbed network. The clock is START, moved on by `writesFor` hours once the
  *  model's last request is in: the time it spends writing. */
-async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean; breaks?: 'trial' | 'key' | 'events'; again?: Again; firstAfterMs?: number } = {}): Promise<Run> {
+async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean; breaks?: 'trial' | 'key' | 'events'; again?: Again; firstAfterMs?: number; caps?: Row; dayCount?: number; monthCount?: number; credit?: Again } = {}): Promise<Run> {
   const run: Run = { sent: [], body: {}, rpcs: [], selects: [] }
   const script = [opts.open ?? [{ name: 'engine_findings', input: {} }], [opts.say ?? ANSWER]]
   let clock = START
@@ -431,7 +431,8 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
   const tables: Record<string, Row[]> = {
     pets: [{ name: NAME, species: 'cat' }],
     ai_consent: [yes('ai_boundary'), yes('record_reading')],
-    app_config: [{ key: 'ask_enabled', value: { enabled: false, allowlist: [UID] } }],
+    app_config: [{ key: 'ask_enabled', value: { enabled: false, allowlist: [UID] } }, ...(opts.caps ? [{ key: 'ai_caps', value: { ask: opts.caps } }] : [])],
+    ai_usage: opts.monthCount === undefined ? [] : [{ count: opts.monthCount }],
     ai_signals: [{ findings: row.findings }],
     events: [{ id: EVENT, event_type: 'vomit', occurred_at: new Date(START - 5 * HOUR).toISOString(), occurred_at_confidence: 'witnessed', event_attachments: [{ id: 'a' }] }],
     event_ai_analysis: opts.bloody ? [{ event_id: EVENT, incident_type: 'vomit', status: 'completed', blood_present: 'fresh_red', recommendation: 'worth_a_call' }] : [],
@@ -449,7 +450,18 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
       return Response.json({ content: script[n - 1].map((t, i) => ({ type: 'tool_use', id: `t${n}${i}`, ...t })), stop_reason: 'tool_use' })
     }
     if (url.pathname.startsWith('/auth/')) return Response.json({ id: UID, aud: 'authenticated', role: 'authenticated' })
-    if (url.pathname.includes('/rpc/')) { run.rpcs.push(String(init?.body)); return Response.json([{ day_count: 1, month_count: 1 }]) }
+    if (url.pathname.includes('/rpc/')) {
+      const sent = String(init?.body)
+      run.rpcs.push(sent)
+      if (sent.includes('ask_conversation') && opts.credit !== undefined) {
+        if (opts.credit === 'never') return await new Promise<Response>(() => {})
+        if (opts.credit === 'throws') throw new TypeError('network')
+        if (opts.credit === 'fails') return Response.json({ message: 'unreachable' }, { status: 500 })
+        await wait(opts.credit.afterMs)
+        run.landed = (run.landed ?? 0) + 1
+      }
+      return Response.json([{ day_count: opts.dayCount ?? 1, month_count: 1 }])
+    }
     const table = url.pathname.split('/').pop()!
     run.selects.push(table)
     if (table === 'diet_trials' && opts.breaks === 'trial') return Response.json({ message: 'unreachable' }, { status: 500 })
@@ -757,6 +769,69 @@ Deno.test('CUL-3544 — two reads together never ask for less than either, for e
     for (const f of findingsAt(a, NAME, START).filter((x) => x.priorityClass === 'safety')) assert.ok(said.includes(String((f.payload as Row).text)), said)
   }
   assert.equal(bothReads(null, null), null)
+})
+
+// ── CUL-3672: a limit reply leads with the saved warning ──
+const turns = (n: number, substantive = true) => Array.from({ length: n }, () => [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a', substantive }]).flat()
+const FULL = { asked: { conversation: turns(10) } }
+const LIMITS = [
+  ['this conversation is full', FULL, 'message', 'daily'],
+  ['the month is used up', { caps: { conversation_monthly: 3 }, monthCount: 3 }, 'conversation', 'monthly'],
+  ['the day is used up', { dayCount: 41 }, 'message', 'daily'],
+] as const
+
+Deno.test('CUL-3672 — every limit reply carries the saved warning, and is as it was without one', noTimers, async () => {
+  for (const [name, opts, grain, cap] of LIMITS) {
+    const bare = { cap_reached: true, grain, cap, function: grain === 'message' ? 'ask_message' : 'ask_conversation', resets_at: cap === 'daily' ? '2026-12-30T00:00:00.000Z' : '2027-01-01T00:00:00.000Z' }
+    for (const row of TABLE.filter((r) => !r.atHours)) {
+      const run = await ask(row, opts)
+      assert.deepEqual(run.body, row.lead === null ? bare : { ...bare, safetyLead: row.lead }, `${name}: ${row.name}`)
+      assert.deepEqual([run.sent.length, credits(run)], [0, 0])
+    }
+  }
+})
+
+Deno.test('CUL-3672, CUL-3673 — a stuck read holds no limit reply and no decline', noTimers, async () => {
+  // One of each, since they share one read; the test above drives all three limits.
+  for (const opts of [FULL, { asked: { refused_rows: true } }]) {
+    const at = performance.now()
+    const { body } = await ask({ findings: [NOW_CARD] }, { ...opts, firstAfterMs: 60_000 })
+    assert.equal(body.safetyLead ?? null, null)
+    assert.ok(performance.now() - at < ONLY_READ_MS + 1_500)
+  }
+  // A slow one that still makes it is said.
+  assert.equal((await ask({ findings: [NOW_CARD] }, { ...FULL, firstAfterMs: SECOND_READ_MS + 300 })).body.safetyLead, NOW_WORDS)
+})
+
+// ── CUL-3673: the credit save has an end ──
+Deno.test('CUL-3673 — a stuck, failed or slow credit save never holds or changes the reply, and is sent once', noTimers, async () => {
+  const usual = await ask({ findings: [NOW_CARD] })
+  for (const credit of ['never', 'throws', 'fails', { findings: [], afterMs: CREDIT_SAVE_MS + 300 }] as Again[]) {
+    const from = performance.now()
+    const run = await ask({ findings: [NOW_CARD] }, { credit })
+    assert.ok(performance.now() - from < CREDIT_SAVE_MS + 1_000)
+    assert.deepEqual(run.body, usual.body, JSON.stringify(credit))
+    assert.equal(run.body.conversationCredited, true)
+    assert.equal(credits(run), 1)
+  }
+  // The next question in that conversation is not charged again, whatever became of the save.
+  assert.equal(credits(await ask({ findings: [] }, { asked: { conversation: turns(1) }, credit: 'never' })), 0)
+})
+
+Deno.test('CUL-3673 — a save past its limit is left to land, and the runtime is asked to wait for it', noTimers, async () => {
+  const kept: Promise<unknown>[] = []
+  const g = globalThis as { EdgeRuntime?: unknown }
+  g.EdgeRuntime = { waitUntil: (p: Promise<unknown>) => { kept.push(p) } }
+  try {
+    const run = await ask({ findings: [] }, { credit: { findings: [], afterMs: CREDIT_SAVE_MS + 300 } })
+    assert.deepEqual([credits(run), run.landed ?? 0, kept.length], [1, 0, 1]) // the reply is out before it lands
+    const held = setTimeout(() => {}, 5_000) // the stub's own timer does not keep the test alive
+    await kept[0]
+    clearTimeout(held)
+    assert.equal(run.landed, 1)
+  } finally { delete g.EdgeRuntime }
+  // The limits themselves never move: a day or a month used up still stops the next question.
+  for (const [, opts] of LIMITS) assert.equal((await ask({ findings: [] }, { ...opts, credit: 'never' })).body.cap_reached, true)
 })
 
 Deno.test('CUL-3522 — a read that throws is a read that failed, on the paths that answer before the record', async () => {

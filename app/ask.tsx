@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  type LayoutChangeEvent,
   type ScrollViewInstance,
   View,
   Text,
@@ -25,7 +26,7 @@ import { useEventStore } from '../store/eventStore';
 import { WhorlSpinner } from '../components/brand/WhorlSpinner';
 import { Skeleton } from '../components/ui/Skeleton';
 import { AskChip } from '../components/ask/AskChip';
-import { AskAnswerCard } from '../components/ask/AskAnswerCard';
+import { AskAnswerCard, AskSafetyLead } from '../components/ask/AskAnswerCard';
 import {
   askQuestion,
   loadAskSuggestions,
@@ -152,14 +153,15 @@ export default function AskScreen() {
   // Keep the newest message in view as the conversation grows / a think starts.
   // Under Reduce Motion the view jumps (CUL-1123), read when the scroll fires.
   // An answer is met at its top: its warning is drawn first, and the end of a long one would put that
-  // off the screen (CUL-3511). Once an answer, so a later relayout never moves a reader.
+  // off the screen (CUL-3511). So is a limit note that carries one (CUL-3672). Once an answer, so a later relayout never moves a reader.
   const answerPlaced = useRef<string | null>(null);
   const placeAnswer = useCallback((id: string, y: number) => {
     if (answerPlaced.current === id) return;
     answerPlaced.current = id;
     scrollRef.current?.scrollTo({ y, animated: !reducedMotionNow() });
   }, []);
-  const answered = !thinking && messages[messages.length - 1]?.role === 'assistant';
+  const lastMessage = messages[messages.length - 1];
+  const answered = !thinking && (lastMessage?.role === 'assistant' || !!capped?.safetyLead);
   useEffect(() => {
     if (!answered && (messages.length > 0 || thinking)) {
       const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: !reducedMotionNow() }), 60);
@@ -308,7 +310,10 @@ export default function AskScreen() {
               grain={capped.grain}
               cap={capped.cap}
               resetsAt={capped.resets_at}
-              symptomShaped={isSymptomShapedQuestion(lastQuestion ?? '')}
+              safetyLead={capped.safetyLead}
+              // A warning is a symptom on the screen, so no Premium line may sit beside it (§16.1 #3).
+              symptomShaped={!!capped.safetyLead || isSymptomShapedQuestion(lastQuestion ?? '')}
+              onLayout={capped.safetyLead ? (e) => placeAnswer(`limit:${lastMessage?.id ?? ''}`, e.nativeEvent.layout.y) : undefined}
               onNavigate={goTapThrough}
             />
           ) : null}
@@ -506,20 +511,26 @@ function CapBand({
   grain,
   cap,
   resetsAt,
+  safetyLead,
   symptomShaped,
+  onLayout,
   onNavigate,
 }: {
   petName: string;
   grain: 'conversation' | 'message';
   cap: 'daily' | 'monthly';
   resetsAt: string;
+  safetyLead: string | null;
   symptomShaped: boolean;
+  /** Where the band landed, when it carries a warning. */
+  onLayout?: (e: LayoutChangeEvent) => void;
   onNavigate: (nav: AskNav) => void;
 }) {
   const recordOpen = useAllowlistFlag('record');
   const copy = askCapCopy({ grain, cap, resetLabel: formatResetLabel(cap, resetsAt), petName, symptomShaped });
   return (
-    <View style={styles.capWrap}>
+    <View style={styles.capWrap} onLayout={onLayout}>
+      {safetyLead ? <AskSafetyLead text={safetyLead} /> : null}
       <View style={styles.capBand}>
         <Text style={styles.capPrimary}>{copy.primary}</Text>
         {copy.care ? <Text style={styles.capCare}>{copy.care}</Text> : null}
