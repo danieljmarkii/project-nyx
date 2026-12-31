@@ -197,9 +197,10 @@ Deno.test('CUL-3651: past its days, a weight card under a name nobody knows give
 
 Deno.test('CUL-3651: and the one it stood in for is still there when its days end, however many rebuilds come between', () => {
   const [own, ran] = ['2026-12-28T09:00:00.000Z', '2026-12-18T09:00:00.000Z']
-  for (const type of ['weight_loss', 'zz', undefined, 'reflection']) {
+  for (const type of ['weight_loss', 'zz', undefined, 'reflection', 'symptom_chronicity', 'symptom_worsening', 'symptom_burden', 'incident_red_flag']) {
     let row = runOver([{ rank: 0, text: SAVED, finding: { ...weight, type, tier: 'firm', carriedFrom: ran }, memory: { ownCard: { finding: weight, from: own } } }], GEN)
-    if (type !== 'weight_loss') assertEquals(row.findings.map((e) => (e.finding as unknown as Row).tier), ['soft', 'firm'])
+    // Until then the louder one is the only one said: Ask leads with a named card over a line that asks for more.
+    assertEquals([row.findings.length, row.findings[0].text.includes('raising')], [1, false])
     for (const d of [1, 2, 3]) row = runOver(row.findings, new Date(NOW_MS + (d - 1) * DAY).toISOString(), { nowMs: NOW_MS + d * DAY })
     assertEquals(row.findings.map((e) => { const f = e.finding as unknown as Row; return [f.type, f.tier, f.carriedFrom] }), [['weight_loss', 'soft', own]], String(type))
   }

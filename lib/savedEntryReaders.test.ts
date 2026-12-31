@@ -151,8 +151,7 @@ describe('a damaged saved entry, read by all three', () => {
   it('CUL-3625: what the engine keeps beside a warning marks one to all three', () => {
     for (const memory of [{ ownCard: { finding: HEALTHY.weight } }, { photoReads: [] }, { earlierCall: null }]) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }];
-      // A warning kept there comes back as itself, beside the mark (CUL-3651).
-      expect([askSees(saved), rebuilt(saved).map((e) => e.finding.type), phoneSees(saved).unreadable]).toEqual([true, 'ownCard' in memory ? ['weight_loss', undefined] : [undefined], true]);
+      expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([true, 1, true]);
     }
     for (const memory of [null, 7, 'x', {}]) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }];
@@ -281,6 +280,14 @@ describe('a damaged saved entry, read by all three', () => {
       const written = rebuilt(saved);
       for (const seen of [phoneSees(saved), phoneSees(written)]) expect([over, seen.warnings.map((w) => w.finding.type), seen.urgency, seen.unreadable]).toEqual([over, ['intake_decline'], 0, true]);
       if ('tier' in over) expect(written[1].text).toContain(over.tier === 'call_now' ? 'call your vet now' : 'call your vet today');
+    }
+  });
+
+  it('CUL-3651: Ask leads with the ask of a weight card nobody can name, not the softer one it holds', () => {
+    for (const type of ['zzz', undefined, 'reflection', 'symptom_chronicity', 'incident_red_flag']) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.weight, type, tier: 'firm', carriedFrom: ago(72) }, memory: { ownCard: { finding: HEALTHY.weight, from: ago(24) } } }];
+      const raw = rebuilt(saved).map((e) => ({ type: e.finding.type, priorityClass: 'safety', payload: { ...(e.finding as unknown as Row), text: e.text } }));
+      expect([type, leadingSafetyText(raw, 'Rex', NOW)]).toEqual([type, expect.stringMatching(/booking a vet visit|call your vet today/)]);
     }
   });
 

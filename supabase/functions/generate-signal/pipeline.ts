@@ -1423,10 +1423,12 @@ const UNNAMED_ASKS = {
 } as const
 type UnnamedTier = keyof typeof UNNAMED_ASKS
 
-/** A warning whose kind cannot be named: how soon it asked for the vet, and the read that said so. */
+/** A warning whose kind cannot be named: how soon it asked for the vet, and the read that said so. `ownCard` is
+ *  the softer card it stood in for, held until its own days end, as a carried card holds one. */
 interface UnnamedWarning {
   tier: UnnamedTier
   fromIso: string
+  ownCard?: object
 }
 
 /**
@@ -1485,10 +1487,20 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
   const lost = (originMs: number) => {
     if (recent(originMs)) lostMs = Math.max(lostMs, originMs)
   }
-  const unnamedMs = new Map<UnnamedTier, number>()
-  const lostWarning = (originMs: number, tier: UnnamedTier | null) => {
+  const isoOf = (at: number) => new Date(at).toISOString()
+  const fromOf = (from: unknown) => isoOf(originOf(from, generatedMs, nowMs))
+  const unnamed: UnnamedWarning[] = []
+  // One line for each ask, at its latest day. A card that holds another keeps its own line, and so its own days;
+  // the engine holds one only beside a warning, so with no tier to go by it asks for today.
+  const lostWarning = (originMs: number, tier: UnnamedTier | null, own: object | null) => {
     lost(originMs)
-    if (tier !== null && recent(originMs)) unnamedMs.set(tier, Math.max(unnamedMs.get(tier) ?? -Infinity, originMs))
+    if (!recent(originMs)) return
+    if (own !== null) unnamed.push({ tier: tier ?? 'call_today', fromIso: isoOf(originMs), ownCard: own })
+    else if (tier !== null) {
+      const said = unnamed.find((w) => w.tier === tier && w.ownCard === undefined)
+      if (said === undefined) unnamed.push({ tier, fromIso: isoOf(originMs) })
+      else if (Date.parse(said.fromIso) < originMs) said.fromIso = isoOf(originMs)
+    }
   }
   const visit = (e: unknown, i: number): void => {
     const { finding, rank, text, memory } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown; memory?: unknown }
@@ -1503,24 +1515,22 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     // So is any other kept beside it, which `withMemory` leaves behind.
     if (!hasWarningField(memory) && isPlainInsight({ ...saved, ...f }, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
-    // A carried weight or eating card past its days gives way to the softer one it stood in for. One nobody can
-    // name does at once, beside its own line: what it leaves cannot hold the softer one until then (CUL-3651).
-    if (!CARRYABLE.has(type)) lostWarning(originMs, unnamedTierOf(saved, f.tier, named))
+    // A carried weight or eating card past its days gives way to the softer one it stood in for, which has its own
+    // name: this card's may be the damage (CUL-3651).
     const own = f.ownCard as { finding?: unknown; from?: unknown } | null | undefined
-    if ((!recent(originMs) || !CARRYABLE.has(type)) && own && typeof own === 'object' && own.finding && typeof own.finding === 'object') {
-      const { ownCard: _spent, ...softer } = own.finding as Record<string, unknown>
-      return visit({ rank, finding: { ...softer, ...(CARRYABLE.has(type) ? { type } : {}), carriedFrom: own.from } }, i)
+    const held = own && typeof own === 'object' && own.finding && typeof own.finding === 'object' ? { ...own, from: fromOf(own.from) } : null
+    if (!recent(originMs) && held && own) {
+      const { ownCard: _spent, ...softer } = held.finding as Record<string, unknown>
+      return visit({ rank, finding: { ...softer, ...(CARRYABLE.has(String(softer.type)) || !CARRYABLE.has(type) ? {} : { type }), carriedFrom: own.from } }, i)
     }
-    if (!CARRYABLE.has(type)) return
+    if (!CARRYABLE.has(type)) return lostWarning(originMs, unnamedTierOf(saved, f.tier, named), held)
     const { finding: mended, lostSome: lostField } = mendCarried({ ...f, type })
     const lostSome = lostField || type !== readings[0].type || !CARRYABLE.has(named)
-    if (!canRenderCarried(mended)) return lostWarning(originMs, unnamedTierOf(saved, mended.tier, named))
+    if (!canRenderCarried(mended)) return lostWarning(originMs, unnamedTierOf(saved, mended.tier, named), held)
     // An eating card has no tier, so one on it under no lane's name may be another warning's: its ask is kept too.
-    if (!CARRYABLE.has(named) && type === 'intake_decline' && f.tier != null) lostWarning(originMs, unnamedTierOf(saved, f.tier, named))
+    if (!CARRYABLE.has(named) && type === 'intake_decline' && f.tier != null) lostWarning(originMs, unnamedTierOf(saved, f.tier, named), null)
     else if (lostSome) lost(originMs)
     if (!recent(originMs)) return
-    const isoOf = (at: number) => new Date(at).toISOString()
-    const fromOf = (from: unknown) => isoOf(originOf(from, generatedMs, nowMs))
     const card = mended as unknown as PhotoCard & { ownCard?: object }
     const photos = type === 'incident_red_flag'
       ? photoMemoryOf(card, isoOf(originMs), fromOf, (iso) => recent(Date.parse(iso)))
@@ -1537,10 +1547,8 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
   }
   if (!Array.isArray(raw)) lost(originOf(undefined, generatedMs, nowMs))
   else raw.forEach(visit)
-  const unnamed = (Object.keys(UNNAMED_ASKS) as UnnamedTier[]).flatMap((tier) => {
-    const ms = unnamedMs.get(tier)
-    return ms === undefined ? [] : [{ tier, fromIso: new Date(ms).toISOString() }]
-  })
+  const order = Object.keys(UNNAMED_ASKS)
+  unnamed.sort((a, b) => order.indexOf(a.tier) - order.indexOf(b.tier))
   return { entries: entries.sort((a, b) => a.rank - b.rank), lostFromIso: lostMs === -Infinity ? null : new Date(lostMs).toISOString(), unnamed }
 }
 
@@ -1560,12 +1568,12 @@ function unreadEntry(lostFromIso: string, rank: number): CachedEntry {
  * sentence for a lane it does not know, with the ask of the tier. Still no type, so every phone reads it as
  * unread; Ask says the words. The tier goes on it for the next incomplete read, which says it all again.
  */
-function unnamedEntry({ tier, fromIso }: UnnamedWarning, petName: string, rank: number): CachedEntry {
+function unnamedEntry({ tier, fromIso, ownCard }: UnnamedWarning, petName: string, rank: number): CachedEntry {
   const said = templateCarried({} as Finding, petName, fromIso)
   // The last one: a pet's name comes before it, and can be anything.
   const at = said.lastIndexOf(UNNAMED_ASKS.standard)
   const text = said.slice(0, at) + UNNAMED_ASKS[tier] + said.slice(at + UNNAMED_ASKS.standard.length)
-  return { rank, text, finding: { priorityClass: 'safety', tier, carriedFrom: fromIso } } as unknown as CachedEntry
+  return { rank, text, finding: { priorityClass: 'safety', tier, carriedFrom: fromIso, ...(ownCard ? { ownCard } : {}) } } as unknown as CachedEntry
 }
 
 /**
