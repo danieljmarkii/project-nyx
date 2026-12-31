@@ -514,6 +514,8 @@ export async function loadDietTrialFacts(args: {
       rememberTrialWarnings(pet.id, known, began);
       return known;
     }
+    // The eating check may have answered, and a decline held from before must not outlive that.
+    rememberTrialWarnings(pet.id, { ...today, unreadParts: ['trial'] }, began);
     throw new TrialRowUnreadError(e, today);
   }
   if (!core) {

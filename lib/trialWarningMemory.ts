@@ -1,36 +1,45 @@
-import { cardSaysWarning, heldRiseCounts, keepTrialWarnings, trialReadGap, trialRowUnread, vomitingRose, type TrialCardInput } from './dietTrialCard';
+import { cardSaysWarning, heldRiseCounts, keepTrialWarnings, refusalRank, trialEatingPartUnread, trialReadGap, trialRowUnread, vomitingRose, type TrialCardInput } from './dietTrialCard';
 import { currentSignOutEpoch } from './signOutEpoch';
 
-// The last trial read per pet, for one purpose (CUL-3554): when a later read fails in part, the
-// refusal or decline this phone already found stays up, and so do the trial food's note and a rise
-// in vomiting (CUL-3636, CUL-3637). In memory only. After a restart nothing
-// is known, and the screens say what could not be read instead. A read that finds no trial leaves
-// it alone: the refusal is matched on its trial, and the decline is the pet's.
-const lastRead = new Map<string, { input: TrialCardInput; order: number }>();
-// What the trial's own row last answered: a trial, or none. Only a read whose row answered writes it, so a
-// quick read that failed never makes a replaced trial the last one again (CUL-3574, CUL-3637).
-const rowSaid = new Map<string, { trial: TrialCardInput['trial']; order: number }>();
-// Trials the owner ended on this phone, and when, in the same order as the reads (CUL-3636).
+// What the phone's reads of a pet's trial last found, for one purpose (CUL-3554): when a later read
+// fails, a warning already found stays up, and so do the trial food's note and a rise in vomiting
+// (CUL-3636, CUL-3637). In memory only. After a restart nothing is known, and the screens say what could
+// not be read instead.
+//
+// EACH FACT HAS ITS OWN SLOT, filled by the newest read that answered it. Home, a trial screen and the
+// widget read one pet at once, and each read can fail in a different part, so no single read is "the last
+// one": sharing one order lost a decline, a refusal, a note or a rise each time it was tried. A slot
+// depends on when its reads STARTED, never on which finished first.
+
+/** One read's answer to one question. `order` is when that read started. */
+interface Answer<T> {
+  value: T;
+  order: number;
+}
+type Note = NonNullable<TrialCardInput['standingNote']>;
+
+/** The trial's own row: a trial, or none. By pet. */
+const rows = new Map<string, Answer<TrialCardInput['trial']>>();
+/** The eating check. By pet: a decline outlives a change of trial. */
+const declines = new Map<string, Answer<Pick<TrialCardInput, 'intakeDeclineHeadline' | 'intakeDeclineFacts'>>>();
+/** The rest are one trial's, so they are kept by pet and trial (`keyOf`). */
+const counts = new Map<string, Answer<TrialCardInput['trialResponse']>>();
+/** `paused` is the note a read can give without the ingredients: the checks are paused. */
+const notes = new Map<string, { read?: Answer<Note | null>; paused?: Answer<Note> }>();
+/** The refusal as a whole read found it, and as reads missing a part did, the newest at each strength: one
+ *  that is missing meals can find a refusal, and can never find that there is none. */
+interface Refusal {
+  whole?: Answer<TrialCardInput>;
+  part: Map<number, Answer<TrialCardInput>>;
+}
+const refusals = new Map<string, Refusal>();
+/** Trials the owner ended on this phone. By trial. */
 const endedHere = new Map<string, number>();
 let reads = 0;
 
-/** What else a trial read found, each by the newest read that answered it (CUL-3636, CUL-3637): reads
- *  overlap, and one that failed or never counted must not stand in for one that did. */
-interface Found<T> {
-  trialId: string;
-  value: T | null;
-  order: number;
-  /** Said without the ingredients having been read (the checks are paused), so any read of them outranks it. */
-  partial?: boolean;
-}
-
+const keyOf = (petId: string, trialId: string): string => `${petId}|${trialId}`;
+const newer = <T>(held: Answer<T> | undefined, next: Answer<T>): Answer<T> => (held && held.order > next.order ? held : next);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const notes = new Map<string, Found<NonNullable<TrialCardInput['standingNote']>>>();
-const counts = new Map<string, Found<NonNullable<TrialCardInput['trialResponse']>>>();
-
-function found<T>(into: Map<string, Found<T>>, petId: string, next: Found<T>): void {
-  if (next.order >= (into.get(petId)?.order ?? 0)) into.set(petId, next);
-}
 
 /** The owner ended this trial on this phone, so what was found about it goes now, even if every read
  *  after fails, or one begun before it lands late. Its eating warnings stay: they are the pet's. */
@@ -41,9 +50,9 @@ export function forgetTrialFindings(trialId: string): void {
 
 /** Whether something newer than a read of this trial says it is not the pet's running one any more. */
 function isOver(petId: string, trialId: string | undefined): boolean {
-  const row = rowSaid.get(petId);
+  const row = rows.get(petId);
   if (!row) return trialId !== undefined && endedHere.has(trialId);
-  return row.trial?.id !== trialId || row.trial?.status !== 'active' || (endedHere.get(trialId ?? '') ?? 0) > row.order;
+  return row.value?.id !== trialId || row.value?.status !== 'active' || (endedHere.get(trialId ?? '') ?? 0) > row.order;
 }
 
 /** Taken when a read STARTS: Home, a trial screen and the widget can read the same pet at once. */
@@ -57,44 +66,66 @@ export function beginTrialRead(): TrialReadStart {
   return { order: reads, epoch: currentSignOutEpoch() };
 }
 
-/** Note a read; one that failed in part keeps what it could not check. A read that began before the
- *  one already held only fills in what that one could not check. One that began before a sign-out
- *  is dropped. */
+/** Note a read, as read: each part it answered, and nothing for one it could not. One that began before
+ *  a sign-out is dropped. */
 export function rememberTrialWarnings(petId: string, input: TrialCardInput, began: TrialReadStart): void {
   if (began.epoch !== currentSignOutEpoch()) return;
-  const held = lastRead.get(petId);
-  const answered = Boolean(input.trial?.id) && !trialRowUnread(input);
-  const newestRow = answered && began.order >= (rowSaid.get(petId)?.order ?? 0);
-  if (newestRow) rowSaid.set(petId, { trial: input.trial, order: began.order });
-  if (!held || began.order >= held.order) {
-    lastRead.set(petId, { input: keepTrialWarnings(held?.input ?? null, input, true), order: began.order });
-  } else if (newestRow && held.input.trial?.id !== input.trial?.id) {
-    // The one held drew an older trial over a row it could not read. This trial is the pet's; only what
-    // the eating check found, or was still held from it, is newer there.
-    const { intakeDeclineHeadline, intakeDeclineFacts, intakeDeclineUnknown } = held.input;
-    const later = intakeDeclineUnknown && !intakeDeclineHeadline ? {} : { intakeDeclineHeadline, intakeDeclineFacts, intakeDeclineUnknown };
-    lastRead.set(petId, { input: keepTrialWarnings(held.input, { ...input, ...later }, true), order: held.order });
-  } else {
-    lastRead.set(petId, { input: keepTrialWarnings(input, held.input, true), order: held.order });
+  const { order } = began;
+  if (!input.intakeDeclineUnknown) {
+    const { intakeDeclineHeadline, intakeDeclineFacts } = input;
+    declines.set(petId, newer(declines.get(petId), { value: { intakeDeclineHeadline, intakeDeclineFacts }, order }));
   }
-  if (!answered || !input.trial?.id) return;
-  const at = { trialId: input.trial.id, order: began.order };
-  const note = input.standingNote ?? null;
-  const before = notes.get(petId);
-  // The loader can say the checks are paused without the ingredients. That stands only where no read of
-  // them found something about this food.
-  const partial = input.unreadParts?.includes('ingredients') === true;
-  if (!partial || (note && !(before?.trialId === at.trialId && before.value && !before.partial))) {
-    found(notes, petId, { ...at, value: note, partial });
-  }
+  if (!input.trial?.id || trialRowUnread(input)) return;
+  rows.set(petId, newer(rows.get(petId), { value: input.trial, order }));
+  const key = keyOf(petId, input.trial.id);
+
   // Undefined is a caller that never counts vomiting (the widget's), which says nothing about it.
-  if (input.trialResponse !== undefined && !input.unreadParts?.includes('vomiting')) found(counts, petId, { ...at, value: input.trialResponse });
+  if (input.trialResponse !== undefined && !input.unreadParts?.includes('vomiting')) {
+    counts.set(key, newer(counts.get(key), { value: input.trialResponse, order }));
+  }
+
+  const note = input.standingNote ?? null;
+  const noted = notes.get(key) ?? {};
+  if (!input.unreadParts?.includes('ingredients')) notes.set(key, { ...noted, read: newer(noted.read, { value: note, order }) });
+  else if (note) notes.set(key, { ...noted, paused: newer(noted.paused, { value: note, order }) });
+
+  const refusal: Refusal = refusals.get(key) ?? { part: new Map() };
+  const rank = refusalRank(input);
+  if (!trialEatingPartUnread(input)) refusal.whole = newer(refusal.whole, { value: input, order });
+  else if (rank > 0) refusal.part.set(rank, newer(refusal.part.get(rank), { value: input, order }));
+  refusals.set(key, refusal);
 }
 
 /** Note that a read answered: this pet has no trial. */
 export function rememberNoTrial(petId: string, began: TrialReadStart): void {
   if (began.epoch !== currentSignOutEpoch()) return;
-  if (began.order >= (rowSaid.get(petId)?.order ?? 0)) rowSaid.set(petId, { trial: null, order: began.order });
+  rows.set(petId, newer(rows.get(petId), { value: null, order: began.order }));
+}
+
+/** The food note to stand on, or null where the last word is that there is none, or undefined with no word.
+ *  Something found about the food outranks a later "the checks are paused". */
+function noteOf(key: string): Note | null | undefined {
+  const { read, paused } = notes.get(key) ?? {};
+  if (read?.value) return read.value;
+  return paused && paused.order > (read?.order ?? 0) ? paused.value : read?.value;
+}
+
+/** The last whole read's refusal, or a stronger one a later read found while missing a part. */
+function refusalOf(key: string): TrialCardInput | null {
+  const { whole, part }: Partial<Refusal> = refusals.get(key) ?? {};
+  const later = [...(part ?? [])].filter(([, a]) => a.order > (whole?.order ?? 0)).sort(([a], [b]) => b - a)[0];
+  return later && later[0] > (whole ? refusalRank(whole.value) : 0) ? later[1].value : whole?.value ?? null;
+}
+
+/** The eating warnings held for this input's pet and trial, as the earlier input `keepTrialWarnings` takes. */
+function heldWarnings(petId: string, input: TrialCardInput): TrialCardInput {
+  const refusal = input.trial?.id ? refusalOf(keyOf(petId, input.trial.id)) : null;
+  const decline = declines.get(petId)?.value;
+  return {
+    ...(refusal ?? { trial: input.trial, nowMs: input.nowMs, petName: input.petName }),
+    intakeDeclineHeadline: decline?.intakeDeclineHeadline ?? null,
+    intakeDeclineFacts: decline?.intakeDeclineFacts,
+  };
 }
 
 /**
@@ -106,7 +137,7 @@ export function rememberNoTrial(petId: string, began: TrialReadStart): void {
  * from before.
  */
 export function knownOverUnreadTrial(petId: string, today: TrialCardInput): TrialCardInput | null {
-  const trial = rowSaid.get(petId)?.trial;
+  const trial = rows.get(petId)?.value;
   if (!trial) return null;
   const unread: TrialCardInput = { ...today, trial, unreadParts: ['trial'] };
   const laid = withEveryKnownTrialWarning(petId, unread);
@@ -179,13 +210,14 @@ function withFindings(petId: string, input: TrialCardInput): TrialCardInput {
     if (!rowUnread) return input;
     return { ...out, standingNote: null, keptNote: undefined, ...(vomitingRose(input.trialResponse) ? { trialResponse: null, keptRise: undefined } : {}) };
   }
-  const note = notes.get(petId);
-  if (note && note.trialId === trial.id && (rowUnread || (input.unreadParts?.includes('ingredients') && note.value && !same(note.value, input.standingNote)))) {
-    out.standingNote = note.value;
-    out.keptNote = note.value ? true : undefined;
+  const key = keyOf(petId, trial.id ?? '');
+  const note = noteOf(key);
+  if (note !== undefined && (rowUnread || (input.unreadParts?.includes('ingredients') && note && !same(note, input.standingNote)))) {
+    out.standingNote = note;
+    out.keptNote = note ? true : undefined;
   }
-  const last = counts.get(petId);
-  if (last && last.trialId === trial.id && (rowUnread || input.unreadParts?.includes('vomiting'))) {
+  const last = counts.get(key);
+  if (last && (rowUnread || input.unreadParts?.includes('vomiting'))) {
     if (last.value && vomitingRose(last.value)) {
       out.trialResponse = heldRiseCounts(last.value);
       out.keptRise = true;
@@ -206,34 +238,27 @@ export interface LatestFindings {
 }
 
 export function latestFindings(petId: string): LatestFindings | null {
-  const row = rowSaid.get(petId);
+  const row = rows.get(petId);
   if (!row) return null;
-  const id = row.trial?.id ?? null;
+  const id = row.value?.id ?? null;
   if (id === null || isOver(petId, id)) return { trialId: id, counts: null, note: null };
-  const [c, n] = [counts.get(petId), notes.get(petId)];
-  return {
-    trialId: id,
-    ...(c?.trialId === id ? { counts: c.value } : {}),
-    ...(n?.trialId === id ? { note: n.value } : {}),
-  };
+  const key = keyOf(petId, id);
+  const [c, note] = [counts.get(key), noteOf(key)];
+  return { trialId: id, ...(c ? { counts: c.value } : {}), ...(note !== undefined ? { note } : {}) };
 }
 
 /** The input as a screen should draw it: with the warnings this read could not check. */
 export function withKnownTrialWarnings(petId: string, input: TrialCardInput): TrialCardInput {
-  return keepTrialWarnings(lastRead.get(petId)?.input ?? null, withFindings(petId, input));
+  return keepTrialWarnings(heldWarnings(petId, input), withFindings(petId, input));
 }
 
 /** The same, with a held decline kept even under a refusal read today. For a page that does not draw
  *  the refusal (an ended trial has no row on the page before a visit), so neither goes missing. */
 export function withEveryKnownTrialWarning(petId: string, input: TrialCardInput): TrialCardInput {
-  return keepTrialWarnings(lastRead.get(petId)?.input ?? null, withFindings(petId, input), true);
+  return keepTrialWarnings(heldWarnings(petId, input), withFindings(petId, input), true);
 }
 
 /** Sign-out teardown, wired into `wipeLocalSession`. */
 export function clearTrialWarnings(): void {
-  lastRead.clear();
-  rowSaid.clear();
-  endedHere.clear();
-  notes.clear();
-  counts.clear();
+  for (const slot of [rows, declines, counts, notes, refusals, endedHere]) slot.clear();
 }

@@ -48,7 +48,7 @@ import { loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { buildTrialDoorRow } from './trialDoorRow';
 import { buildTrialScreenModel, type TrialScreenTrial } from './trialScreenModel';
 import { toLocalDayKey } from './utils';
-import { beginTrialRead, clearTrialWarnings, forgetTrialFindings, knownOverUnreadTrial, overShownTrial, rememberNoTrial, rememberTrialWarnings, shownAfterFailedRead, withKnownTrialWarnings } from './trialWarningMemory';
+import { beginTrialRead, clearTrialWarnings, forgetTrialFindings, knownOverUnreadTrial, latestFindings, overShownTrial, rememberNoTrial, rememberTrialWarnings, shownAfterFailedRead, withKnownTrialWarnings } from './trialWarningMemory';
 
 const NOW = new Date(2026, 6, 12, 20).getTime();
 const MEALS = 'FROM meals m';
@@ -897,6 +897,65 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     forgetTrialFindings('t1');
     rowFails();
     await expect(read()).rejects.toThrow('database is locked');
+  });
+
+  // Hand-picked orders missed a case in every review of this change, so: any reads, finishing in any order,
+  // leave the phone knowing what it would had each finished before the next began.
+  it('which read finishes first never changes what is known', async () => {
+    seed('refused');
+    const refused = (await draw()).input;
+    seed('all');
+    const calm = (await draw()).input;
+    let n = 7;
+    const pick = <T,>(of: readonly T[]): T => { n = (n * 48271) % 2147483647; return of[n % of.length]; };
+    const one = (): TrialCardInput | null => {
+      const eating = pick([{}, { intakeDeclineHeadline: `decline ${n}` }, { intakeDeclineUnknown: true }]);
+      const base = { ...pick([refused, calm]), ...eating };
+      const failed = pick([[], [], ['trial'], ['meals'], ['vomiting'], ['ingredients']] as const);
+      if (failed[0] === 'trial') return { petName: 'Mochi', nowMs: NOW, trial: null, unreadParts: ['trial'], ...eating };
+      if (pick([0, 0, 0, 0, 0, 0, 0, 1])) return null;
+      return {
+        ...base, trial: { ...base.trial!, id: pick(['t1', 't2']) },
+        standingNote: pick([null, { title: `note ${n}`, body: 'b' }]),
+        trialResponse: failed[0] === 'vomiting' ? null : pick([undefined, { ...calm.trialResponse!, trialCount: pick([0, 1, 9, 12]) }]),
+        ...(failed.length > 0 ? { unreadParts: failed } : {}),
+      };
+    };
+    const known = () => {
+      const today = { petName: 'Mochi', nowMs: NOW, trial: null, intakeDeclineUnknown: true };
+      const held = knownOverUnreadTrial(pet.id, today);
+      const partly = (id: string) => withKnownTrialWarnings(pet.id, { ...calm, trial: { ...calm.trial!, id }, standingNote: null, trialResponse: null, intakeDeclineUnknown: true, unreadParts: ['meals', 'vomiting', 'ingredients'] });
+      return JSON.stringify([held && withKnownTrialWarnings(pet.id, held), partly('t1'), partly('t2'), latestFindings(pet.id)]);
+    };
+    const seen = new Set<string>();
+    for (let round = 0; round < 1500; round += 1) {
+      const done = Array.from({ length: pick([2, 3, 4, 5]) }, () => ({ input: one(), began: beginTrialRead() }));
+      const land = (all: typeof done) => {
+        clearTrialWarnings();
+        for (const { input, began } of all) if (input) rememberTrialWarnings(pet.id, input, began); else rememberNoTrial(pet.id, began);
+        return known();
+      };
+      const inOrder = land(done);
+      seen.add(inOrder);
+      const shuffled = done.map((d) => ({ d, k: pick([1, 2, 3, 4, 5, 6, 7, 8, 9]) })).sort((a, b) => a.k - b.k).map(({ d }) => d);
+      expect(land(shuffled)).toBe(inOrder);
+      expect(land([...done].reverse())).toBe(inOrder);
+      // The newest eating check that answered is the one held.
+      const eating = [...done].reverse().find(({ input }) => input && !input.intakeDeclineUnknown)?.input;
+      if (eating?.intakeDeclineHeadline) expect(inOrder).toContain(eating.intakeDeclineHeadline);
+      else expect(inOrder).not.toContain('decline ');
+    }
+    expect(seen.size).toBeGreaterThan(200);
+  });
+
+  it('found about the food, then the checks paused by a quicker, later read: what was found stays', async () => {
+    seed('all');
+    const whole = (await draw()).input;
+    const slow = beginTrialRead();
+    rememberTrialWarnings(pet.id, { ...whole, standingNote: { title: 'paused', body: 'p' }, unreadParts: ['ingredients'] }, beginTrialRead());
+    rememberTrialWarnings(pet.id, { ...whole, standingNote: NOTE }, slow);
+    rowFails();
+    expect((await cold()).screen.standingNote?.title).toBe(NOTE.title);
   });
 
   it('a calm trial alone still brings nothing back', async () => {

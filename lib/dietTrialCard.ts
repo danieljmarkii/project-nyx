@@ -968,7 +968,7 @@ export function withholdingReasons(input: TrialCardInput): TrialCardWithholding[
   // reason: it is ignorance, which withholds a reassurance but never raises an alarm.
   if (input.intakeDeclineUnknown && !input.intakeDeclineHeadline) reasons.push('intake_unknown');
   // CUL-3554: the same ignorance, for the parts the refusal is worked out from.
-  if (eatingPartUnread(input)) reasons.push('trial_unread');
+  if (trialEatingPartUnread(input)) reasons.push('trial_unread');
   return reasons;
 }
 
@@ -1010,7 +1010,7 @@ export function isAnimalNotEating(input: TrialCardInput): boolean {
 }
 
 /** The refusal is worked out from every part but these two, which only cost a line of their own. */
-function eatingPartUnread(input: TrialCardInput): boolean {
+export function trialEatingPartUnread(input: TrialCardInput): boolean {
   return (input.unreadParts ?? []).some((p) => p !== 'vomiting' && p !== 'ingredients');
 }
 
@@ -1020,7 +1020,7 @@ function eatingPartUnread(input: TrialCardInput): boolean {
  * so a new one cannot read a failed read as "eating".
  */
 export function trialEatingUnknown(input: TrialCardInput): boolean {
-  return input.intakeDeclineUnknown === true || eatingPartUnread(input);
+  return input.intakeDeclineUnknown === true || trialEatingPartUnread(input);
 }
 
 /** Whether any part of the trial went unread, so the surface owes the owner a line saying so. */
@@ -1140,7 +1140,7 @@ function refusalSpeaksToday(input: TrialCardInput): boolean {
 }
 
 /** Which of two readings of the refusal warns more: today's, then the live range, then a past one. */
-function refusalRank(input: TrialCardInput): number {
+export function refusalRank(input: TrialCardInput): number {
   if (input.trialDietRefusal) return 3;
   if (liveRefusal(input)) return 2;
   return input.rangeRefusal ? 1 : 0;
@@ -1155,12 +1155,12 @@ function refusalRank(input: TrialCardInput): number {
  * are a ratio over one population.
  *
  * A held decline never covers a refusal read today: the card draws one register, the decline's
- * first, and both carry the call. `forMemory` keeps it anyway, for the read after.
+ * first, and both carry the call. `both` keeps it anyway, for a page that does not draw the refusal.
  */
 export function keepTrialWarnings<T extends TrialCardInput>(
   earlier: TrialCardInput | null,
   next: T,
-  forMemory = false,
+  both = false,
 ): T {
   if (!earlier || !next.trial || !trialReadGap(next)) return next;
   const out: T = { ...next };
@@ -1168,13 +1168,13 @@ export function keepTrialWarnings<T extends TrialCardInput>(
   const kept: ('decline' | 'refusal')[] = [];
   if (
     next.intakeDeclineUnknown && !next.intakeDeclineHeadline && earlier.intakeDeclineHeadline &&
-    (forMemory || !refusalSpeaksToday(next))
+    (both || !refusalSpeaksToday(next))
   ) {
     out.intakeDeclineHeadline = earlier.intakeDeclineHeadline;
     out.intakeDeclineFacts = earlier.intakeDeclineFacts;
     kept.push('decline');
   }
-  if (sameTrial && eatingPartUnread(next) && refusalRank(earlier) > refusalRank(next)) {
+  if (sameTrial && trialEatingPartUnread(next) && refusalRank(earlier) > refusalRank(next)) {
     out.trialDietRefusal = earlier.trialDietRefusal;
     out.rangeRefusal = earlier.rangeRefusal;
     out.rangeRefusalSpansEpisodes = earlier.rangeRefusalSpansEpisodes;
