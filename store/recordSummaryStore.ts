@@ -37,6 +37,11 @@ interface RecordSummaryState {
   /** A chart note is open, and wants the room the summary has. */
   noted: boolean;
   setNoted: (noted: boolean) => void;
+  /** Counts the owner's own looks: more of the words brought onto the page, or a pull for what is new.
+   *  A no given on another phone reaches this one only when it asks, so the keeper
+   *  (`useKeepSummary`) reads again at each (CUL-3586). */
+  looks: number;
+  look: () => void;
   /** The entries' own height while nothing of this stands above them, or null before it is known. */
   room: number | null;
   /** The entries were laid out this tall. */
@@ -67,6 +72,8 @@ export const useRecordSummaryStore = create<RecordSummaryState>((set) => ({
   setTucked: (tucked) => set((s) => (s.tucked === tucked ? s : { tucked })),
   noted: false,
   setNoted: (noted) => set((s) => (s.noted === noted ? s : { noted })),
+  looks: 0,
+  look: () => set((s) => ({ looks: s.looks + 1 })),
   room: null,
   above: 0,
   setAbove: (above) => set((s) => (s.above === above ? s : { above })),

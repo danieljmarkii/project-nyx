@@ -100,6 +100,11 @@ export function ChartBlock({ data, view, lookPet, petName, looksOpen, width, onS
     [notes, onSettle],
   );
 
+  // By the week and not by the note, which can come and go with the answer this asks for.
+  useEffect(() => {
+    if (noted !== null) useRecordSummaryStore.getState().look();
+  }, [noted]);
+
   const note = notes.find((n) => n.week === noted) ?? null;
   const open = note !== null;
   // The summary steps aside for it, as it does for the entries. On a page that scrolls as one

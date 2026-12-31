@@ -92,8 +92,8 @@ const DAY_MS = 86_400_000;
 /**
  * Keeps the store's summary true while the page is open. Mounted only with the flag on and beside
  * known warnings. Reads again when the page is opened, when this phone's entries or a photo's
- * details change, when the Signal is rebuilt and when the clock takes the words down, and each time checks what it holds
- * against this phone's record first.
+ * details change, when the Signal is rebuilt, when the owner looks again (`look`) and when the clock
+ * takes the words down, and each time checks what it holds against this phone's record first.
  *
  * Returns whether the record holds enough to write about: the ask waits for that too.
  */
@@ -104,6 +104,7 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   const todayEvents = useEventStore((s) => s.todayEvents);
   const unsaved = usePhotoMarkStore((s) => s.unsaved);
+  const looks = useRecordSummaryStore((s) => s.looks);
   const [again, setAgain] = useState(0);
   const navigation = useNavigation();
   const inView = useRef<() => boolean>(() => true);
@@ -143,7 +144,7 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
     return () => {
       seq.current += 1;
     };
-  }, [petId, granted, signalAt, hydrationTick, todayEvents, unsaved, again]);
+  }, [petId, granted, signalAt, hydrationTick, todayEvents, unsaved, looks, again]);
   return enough;
 }
 

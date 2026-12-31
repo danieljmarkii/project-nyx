@@ -111,7 +111,7 @@ jest.mock('expo-sqlite', () => ({
   }),
 }));
 
-import { AccessibilityInfo, StyleSheet } from 'react-native';
+import { AccessibilityInfo, RefreshControl, StyleSheet } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { RECORD_READING_COPY_VERSION } from '../../constants/aiConsentCopy';
@@ -923,6 +923,61 @@ describe('when it is read, and when it goes', () => {
     await act(async () => { mockFocus?.(); });
     await settle();
     expect(has('record-summary')).toBe(true);
+  });
+
+  // CUL-3586: a no given on another phone. This one hears of it only by asking, so each time the owner
+  // brings more of the words onto the page, or pulls for what is new, it asks.
+  describe('a no given on another phone', () => {
+    const EATING = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: new Date(NOW.getTime() - 20 * 3_600_000).toISOString() };
+    const parts = () => [has('record-summary'), has('record-chart-pin'), has('record-chart-note'), anyAi()];
+    const toNote = async () => {
+      for (let i = 0; i < 9 && !has('record-chart-note'); i++) {
+        act(() => { fireEvent(screen.getByTestId('record-chart'), 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } }); });
+        await settle();
+      }
+    };
+    /** The page before the no, and the owner's act that comes after it. */
+    const MOMENTS: [string, number, () => Promise<void>, () => Promise<void>][] = [
+      ['Read the rest', 1, async () => {}, async () => { fireEvent.press(screen.getByTestId('record-summary-more')); }],
+      ['a note opened on the chart', 1, async () => {}, toNote],
+      ['a note opened at the largest text', 3, async () => {}, toNote],
+      ['back to All from another view', 1, async () => { fireEvent.press(screen.getByTestId('record-view-vomit')); await settle(); }, async () => { fireEvent.press(screen.getByTestId('record-view-all')); }],
+      ['a pull to refresh', 1, async () => {}, async () => { await act(async () => { await screen.UNSAFE_getByType(RefreshControl).props.onRefresh(); }); }],
+    ];
+    describe.each(MOMENTS)('%s', (_name, scale, before, act_) => {
+      beforeEach(async () => {
+        mockScale = scale;
+        mockSignal = signal([{ rank: 0, text: 'x', finding: EATING }]);
+        await open();
+        await before();
+        expect(useRecordSummaryStore.getState().slot?.drawn).toBeTruthy();
+      });
+
+      it.each(['consent_needed', 'flag_off'])('takes every word down on %s, for good, and the warning stays', async (reason) => {
+        const warned = shown('record-warning-text');
+        mockRead = none(reason);
+        await act_();
+        await settle();
+        expect(parts()).toEqual([false, false, false, false]);
+        expect(useRecordSummaryStore.getState().slot).toBeNull();
+        // No connection after it: nothing is left on the phone to come back.
+        mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+        await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+        await settle();
+        expect(parts()).toEqual([false, false, false, false]);
+        expect(shown('record-warning-text')).toBe(warned);
+      });
+
+      it('with no connection the words stay, and so does the warning', async () => {
+        const asked = calls().length;
+        mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+        await act_();
+        await settle();
+        expect(calls().slice(asked)).toEqual(['read']);
+        expect(useRecordSummaryStore.getState().slot?.drawn).toBeTruthy();
+        expect([has('record-warning-text'), anyAi()]).toEqual([true, true]);
+      });
+    });
   });
 
   it('a removed pet and a sign out leave nothing in memory', async () => {
