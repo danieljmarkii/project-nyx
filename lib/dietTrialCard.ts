@@ -995,7 +995,7 @@ const NOT_EATING_WITHHOLDING: readonly TrialCardWithholding[] = [
  *
  * ONE PREDICATE, TWO CONSUMERS. The Home trial strip's standing vomit line
  * (`resolveTrialStrip`) and the event-driven Signal trial card (B-789, dropped in
- * `SignalZone`'s LiveStack) both suppress on THIS, so the two surfaces can never
+ * `SignalZone`'s LiveStack) both suppress what is not a rise on THIS, so the two surfaces can never
  * disagree about the same refusal — the card reassuring "0 vomiting · was 20"
  * while the strip withholds the identical line was the exact split B-789 closed.
  * It reads the SAME `withholdingReasons` list both surfaces already share (scoped
@@ -3427,7 +3427,7 @@ export interface TrialStripModel {
    * Signals v2 (B-755 / CUL-13, §4.2) — the standing one-line vomit count, a SECOND line below
    * `line`: "Vomiting: 4 in the trial's 20 days · 20 in the 7 weeks before." (the B1 mock form). Null
    * when `signals_v2` is off (no `input.trialResponse` computed → byte-identical strip), when a safety
-   * flag suppresses the strip's lines, or when there is no vomiting on record to describe. A
+   * flag suppresses it (all but a rise, `vomitingLineOf`), or when there is no vomiting on record to describe. A
    * DESCRIPTION, never a control (§4.2 second-door rule intact).
    */
   trialResponseLine: string | null;
@@ -3508,7 +3508,7 @@ export function vomitLineMayReassure(counts: TrialResponseCounts | null | undefi
 
 /** Whether the standing line compares its two windows and does not read as a fall. An equal pair passes:
  *  a caller that needs more episodes than before asks that too (`vomitingLineOf`). */
-export function vomitingRises(counts: TrialResponseCounts | null | undefined): boolean {
+export function vomitingComparesWithoutFall(counts: TrialResponseCounts | null | undefined): boolean {
   return !!counts && trialResponseLineCompares(counts) && !vomitLineMayReassure(counts);
 }
 
@@ -3539,12 +3539,17 @@ export function trialResponseSoFarLine(counts: TrialResponseCounts): string | nu
 }
 
 /** The strip's vomiting line. Over a pet known today not to be eating, only a comparison that shows more
- *  episodes than before (PM, 2026-12-31, CUL-3660): a fall, an equal pair or a count alone could read as
+ *  episodes than before, in all and a day (PM, 2026-12-31, CUL-3660): a fall, an equal pair or a count alone could read as
  *  good news there. The count alone where nobody could check and it fell, else the standing line. */
 function vomitingLineOf(input: TrialCardInput): string | null {
   const counts = input.trialResponse;
   if (!counts) return null;
-  const moreThanBefore = vomitingRises(counts) && counts.trialCount > counts.baselineCount;
+  // More in all AND more a day: past day 49 the trial is the longer window, so 9 in its 84 days against
+  // 8 in the 49 before is fewer a day.
+  const moreThanBefore =
+    vomitingComparesWithoutFall(counts) &&
+    counts.trialCount > counts.baselineCount &&
+    counts.trialCount * counts.baselineWindowDays > counts.baselineCount * counts.trialDayNumber;
   if (isAnimalNotEating(input) && !onlyKeptWarnings(input) && !moreThanBefore) return null;
   const line = trialEatingUnknown(input) && vomitLineMayReassure(counts)
     ? trialResponseSoFarLine(counts)
@@ -3640,7 +3645,7 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
   }
 
   // The standing vomit-count line is a REASSURING record summary (a falling count reads as
-  // improvement), so §5.2 forbids it beside a record that says the animal ISN'T EATING — the same
+  // improvement), so all but a rise (CUL-3660) is off a record that says the animal ISN'T EATING (§5.2): the same
   // composition the `intakeDeclineHeadline` early-return above already blocks, but that early-return
   // only covers RELATIVE intake decline. The adversarial-reviewer (B-766/B-775 session) surfaced the
   // hole: a diet-trial cat REFUSING the prescribed diet from day 1 has a uniformly-low intake, so the

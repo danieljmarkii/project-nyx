@@ -670,6 +670,38 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(said(out)).toContain('from the trial, read earlier');
   });
 
+  // Adversarial pass 1 (CUL-3660): today's rise carries no date, so it never takes the dated count off.
+  it.each(['FROM diet_trials', 'FROM meals m'])('a refusal’s dated count stays beside today’s decline and its rise: %s failed', async (part) => {
+    rise('refused');
+    const before = await build();
+    const dated = "Vomiting logged: 7 in the trial's 10 days, the last on Jul 10";
+    expect(said(before)).toContain(dated);
+    decline();
+    mockDb.fails = [part];
+    let out = carryUnanswered(before, await build(), clock);
+    for (let n = 0; n < 2; n += 1) {
+      expect(said(out)).toContain(CALL);
+      expect(said(out).split(dated)).toHaveLength(2);
+      expect(said(out).split(RISE)).toHaveLength(2);
+      out = carryUnanswered(out, await build(), clock);
+    }
+  });
+
+  it('a refusal’s count that has moved is the newer one, dated, before the rise', async () => {
+    rise('refused');
+    const all = mockDb.events;
+    mockDb.events = all.filter((e, i) => e.event_type === 'meal' || i === all.length - 7);
+    const before = await build();
+    mockDb.events = all;
+    await elsewhere();
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    const symptoms = out.rows.flatMap((r) => r.recheck?.questions ?? []).filter((q) => q.key === 'symptoms');
+    expect(symptoms.map((q) => q.answers.map((a) => a.text))).toEqual([
+      ["Vomiting logged: 7 in the trial's 10 days, the last on Jul 10 (read earlier)", `${RISE} ${MARK}`],
+    ]);
+  });
+
   it('a rise a day that a decline’s row left out is added to it, marked', async () => {
     rise();
     // Ten in the 49 days before, nine in the trial's ten.

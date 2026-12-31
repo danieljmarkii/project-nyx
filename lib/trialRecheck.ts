@@ -36,8 +36,8 @@
 // Nothing here counts, windows or re-phrases (G6, CUL-746).
 //
 // ── A QUESTION THE RECORD CAN'T ANSWER IS LEFT OUT (PM ruling D1, 2026-09-27) ────────
-// Never answered with a "none" or a gap line. The case that decided it: the vomiting line
-// is WITHHELD over a pet that may not be eating, and a heading with nothing under it (or
+// Never answered with a "none" or a gap line. The case that decided it: a vomiting line
+// that did not rise is WITHHELD over a pet that may not be eating, and a heading with nothing under it (or
 // "nothing logged") would read as "no vomiting" over exactly that cat. Silence is never
 // an answer.
 //
@@ -119,6 +119,8 @@ export interface RecheckAnswer {
   /** A tile's label ("Cerenia") when the answer quotes a rundown tile; null otherwise. */
   label: string | null;
   role: 'flag' | 'fact' | 'quiet';
+  /** The vomiting count that carries its last date (T-4). No comparison may take its place (CUL-3660). */
+  dated?: true;
 }
 
 export interface RecheckQuestion {
@@ -294,9 +296,9 @@ export function buildTrialRecheck(args: TrialRecheckArgs): TrialRecheck | null {
   // logged, always with its last date (*For the call*, TS-7). Both are quoted where the screen prints
   // both (a rise, CUL-3660), the dated count first: a rise counted over the whole trial says nothing
   // about when the last one was, and Get ready must not say less than the screen.
-  const symptoms: RecheckAnswer[] = [screen.forTheCall?.vomiting ?? null, screen.vomiting]
-    .filter((text): text is string => text !== null)
-    .map((text) => ({ text, label: null, role: 'fact' }));
+  const symptoms: RecheckAnswer[] = [];
+  if (screen.forTheCall?.vomiting) symptoms.push({ text: screen.forTheCall.vomiting, label: null, role: 'fact', dated: true });
+  if (screen.vomiting) symptoms.push({ text: screen.vomiting, label: null, role: 'fact' });
 
   const answers: Record<RecheckQuestionKey, RecheckAnswer[]> = {
     by_mouth: byMouth,

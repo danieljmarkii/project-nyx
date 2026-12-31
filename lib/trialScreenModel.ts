@@ -40,7 +40,7 @@ import {
   trialGapLine,
   trialRowUnread,
   viewAllowedFoodsAction,
-  vomitingRises,
+  vomitingComparesWithoutFall,
   type TrialCardAction,
   type TrialCardInput,
   type TrialCardLine,
@@ -426,7 +426,7 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
     facts: factLines,
     // Beside a refusal the facts for the call already state the count with its date: said once,
     // unless the line adds a rise (CUL-3554, CUL-3660).
-    vomiting: forTheCall?.vomiting && !vomitingRises(input.trialResponse) ? null : strip?.trialResponseLine ?? null,
+    vomiting: forTheCall?.vomiting && !vomitingComparesWithoutFall(input.trialResponse) ? null : strip?.trialResponseLine ?? null,
     freeFed: planTrialCard(screenCardInput(input)).register === 'free_fed',
     notEating,
     qualifier,

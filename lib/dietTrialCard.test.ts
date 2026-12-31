@@ -1921,6 +1921,7 @@ describe('resolveTrialStrip — the standing line wiring (CUL-13)', () => {
       expect(lineOf({ trialCount: 9, baselineCount: 3 }))
         .toBe("Vomiting: 9 in the trial's 20 days · 3 in the 49 days before, a longer stretch.");
       expect(lineOf({ trialCount: 4, baselineCount: 3 })).toContain('4 in the trial');
+      expect(lineOf({ trialCount: 10, baselineCount: 8, trialDayNumber: 56 })).toContain("10 in the trial's 56 days");
       // Days logged unevenly never hold back a rise.
       expect(lineOf({ trialCount: 9, baselineCount: 3, densityComparable: false })).toContain('9 in the trial');
     });
@@ -1929,6 +1930,8 @@ describe('resolveTrialStrip — the standing line wiring (CUL-13)', () => {
       ['a fall', { trialCount: 2, baselineCount: 3 }],
       ['a fall in the count that is a rise a day', { trialCount: 9, baselineCount: 10, trialDayNumber: 10 }],
       ['a fall on uneven logging', { trialCount: 2, baselineCount: 3, densityComparable: false }],
+      ['more in all but fewer a day, day 84', { trialCount: 9, baselineCount: 8, trialDayNumber: 84, trialLoggedDays: 84 }],
+      ['more in all but fewer a day, day 56', { trialCount: 9, baselineCount: 8, trialDayNumber: 56, trialLoggedDays: 56 }],
       ['an equal pair', { trialCount: 3, baselineCount: 3 }],
       ['none at all', { trialCount: 0, baselineCount: 0 }],
       ['too few days logged in the trial', { trialCount: 9, baselineCount: 3, trialLoggedDays: 6 }],
