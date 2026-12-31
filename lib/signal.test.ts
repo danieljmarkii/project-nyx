@@ -702,6 +702,16 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
         expect([unread(), held()]).toEqual([false, [other]]);
       });
 
+      it('and the row in hand counts as holding a possible warning, so an earlier calm build does not replace it', async () => {
+        const early = ask();
+        await ask()(built(2, [null]));
+        await early(built(2, []));
+        await ask()(built(1, []));
+        expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: false, row: { generatedAt: at(2), findingsUnreadable: true } });
+        await ask()(built(3, []));
+        expect(unread()).toBe(false);
+      });
+
       it('goes up over a row that does not itself change, and the read that settles it takes it down', async () => {
         const slow = ask();
         await together(built(1, [safetyFinding()]), built(3, [other]));
