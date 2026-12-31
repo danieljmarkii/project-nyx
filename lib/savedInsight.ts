@@ -8,7 +8,7 @@
 //
 // Pure, and it imports only modules Deno and the phone both load. A change here redeploys `ask` and
 // `generate-signal`. A phone keeps the lists it was built with, so a field or a vet's mention newly given
-// to an insight, or a new insight with one of a warning's fields, makes older builds say they could not
+// to an insight, or a new insight with one of a warning's fields or a new tier, makes older builds say they could not
 // read everything: check the installed builds first.
 //
 // `savedKind` is the other half (CUL-3598): what a warning is, when its name is another warning's.
@@ -123,9 +123,12 @@ export interface KeptReading<T> {
  * loudest at once. The other is for a reader that cannot say the first (`readPriorSafetyEntries`).
  */
 export function keptReadings<T extends object>(named: string, fields: T, text: unknown, nowMs: number): KeptReading<T>[] {
-  const own = kindOfFields(fields, warningKind({ ...fields, type: named }) !== UNKNOWN_KIND);
+  const known = warningKind({ ...fields, type: named }) !== UNKNOWN_KIND;
+  const own = kindOfFields(fields, known);
   const asNamed = { type: named, fields };
   if (own === null || own === named) return [asNamed];
+  // Home draws no row for a name it does not know, whatever its words say.
+  if (!known) return [{ type: own, fields }, asNamed];
   const unread = 'lastGoodMealIso' in fields ? { ...fields, lastGoodMealIso: undefined } : fields;
   const now = savedKind(named, fields, text, nowMs);
   const asOwn = { type: own, fields: now === own || own !== 'intake_decline' ? fields : unread };

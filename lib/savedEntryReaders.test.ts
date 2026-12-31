@@ -206,6 +206,13 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3598: a warning under a name nobody knows is drawn as what its fields say, whatever its words', () => {
+    for (const text of ['Saved words.', 'Call your vet now.']) {
+      const cat = phoneSees([{ rank: 0, text, finding: { ...HEALTHY.intake, species: 'cat', lastGoodMealIso: ago(30), type: 'zzz' } }]);
+      expect([cat.warnings[0].finding.type, cat.urgency, cat.unreadable]).toEqual(['intake_decline', 0, true]);
+    }
+  });
+
   it('CUL-3598: a rebuild carries an eating card under any warning’s name, and never asks for less than Home did', () => {
     for (const type of ['incident_red_flag', 'symptom_burden', 'symptom_worsening', 'symptom_chronicity', 'weight_loss']) for (const species of ['cat', 'dog']) for (const hours of [1, 23, 30]) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species, lastGoodMealIso: ago(hours), type } }];
