@@ -107,7 +107,7 @@ Deno.test('no way out is missing from the table, and none goes round `leave`', a
     for (const m of code.matchAll(/\breturn (?:done\()?leave\(/g)) {
       let at = m.index + m[0].length
       for (let deep = 1; deep > 0; at++) deep += code[at] === '(' ? 1 : code[at] === ')' ? -1 : 0
-      assert.match(code.slice(at), where === 'decline' ? /^, itsQuestion\)\n/ : /^\n/, `${where}: something follows leave(…)`)
+      assert.match(code.slice(at), where === 'decline' ? /^, itsQuestion\)\n/ : /^(?:\n|$)/, `${where}: something follows leave(…)`)
     }
     for (const r of returns) assert.match(r, where === 'decline' ? /^return done\(leave\(/ : /^return leave\(/, `${where}: ${r}`)
     assert.equal(returns.length, EXITS.filter((e) => e.in === where).length, `${where} has an exit with no row in EXITS`)
