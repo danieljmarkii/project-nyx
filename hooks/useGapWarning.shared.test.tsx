@@ -507,6 +507,20 @@ describe('the entries still raise it, and every check since has failed', () => {
     expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
   });
 
+  it('an edit saved over a vomit another phone has deleted', async () => {
+    mockRows = vomits(22 * 24, 10 * 24, 3 * 24, 10, 0);
+    mockFocus.set('home', true);
+    mount('home');
+    await flush();
+    fails();
+    const record = mount('record');
+    await open('record');
+    act(() => noteGapEntry('v10', null, { petId: 'pet-a', type: 'vomit' }));
+    expect(record.current.text).toMatch(SAYS);
+    act(() => noteGapEntry('v10', new Date(L - 60 * HOUR).toISOString()));
+    expect(record.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
   it('a vomit moved after 48 hours with nothing logged', async () => {
     const { other } = await foundOn('home', 'record', fails);
     jest.setSystemTime(L + 60 * HOUR);

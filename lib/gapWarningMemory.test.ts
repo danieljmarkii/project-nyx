@@ -108,6 +108,38 @@ it('a write noted late does not undo one made after it', () => {
   expect(keptGapAnswer('p')?.rows.vomits.map((e) => [e.id, e.ms])).toEqual([['a', 110], ['b', 260], ['new', 310]]);
 });
 
+describe('an edit saved over an entry another device deleted does not bring it back', () => {
+  const as = { petId: 'p', type: 'vomit' };
+  const ids = () => keptGapAnswer('p')?.rows.vomits.map((e) => e.id);
+  beforeEach(() => keepGapAnswer('p', rows(), beginGapRead()));
+
+  it.each([['named by the delete', as], ['never named', undefined]])('the delete noted first, %s', (_how, named) => {
+    noteGapEntry('b', null, named);
+    noteGapEntry('b', at(150));
+    expect(ids()).toEqual(['a']);
+    const slow = beginGapRead();
+    noteGapEntry('b', at(160));
+    keepGapAnswer('p', { vomits: [v('a', 100)], logs: [] }, slow);
+    expect(ids()).toEqual(['a']);
+  });
+
+  it.each([['an entry named before', true], ['one never named', false]])('the edit noted first, the older delete after: %s', (_how, named) => {
+    if (named) noteGapEntry('b', at(200), as);
+    const deleted = nextGapOrder();
+    noteGapEntry('b', at(150));
+    noteGapEntries([{ id: 'b', occurredAt: null, as, order: deleted }]);
+    expect(ids()).toEqual(['a']);
+  });
+
+  it('but a sync that restores it does, and an older delete noted late does not undo that', () => {
+    const deleted = nextGapOrder();
+    noteGapEntry('b', null, as);
+    noteGapEntry('b', at(200), as);
+    noteGapEntries([{ id: 'b', occurredAt: null, as, order: deleted }]);
+    expect(ids()).toEqual(['a', 'b']);
+  });
+});
+
 it('many at once redraw once', () => {
   keepGapAnswer('p', rows(), beginGapRead());
   const heard = jest.fn();

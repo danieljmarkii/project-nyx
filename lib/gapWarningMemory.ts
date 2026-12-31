@@ -65,6 +65,8 @@ interface Written {
   order: number;
   ms: number | null;
   as?: LoggedAs;
+  /** The last write that said whose entry it is (an add, or anything a sync brings), or 0. */
+  asOrder: number;
 }
 
 const kept = new Map<string, KeptGapAnswer>();
@@ -111,10 +113,8 @@ export function noteGapEntries(notes: readonly GapEntryNote[]): void {
     const ms = occurredAt === null ? null : Date.parse(occurredAt);
     if (ms !== null && !Number.isFinite(ms)) continue;
     const last = written.get(id);
-    const newer = last !== undefined && last.order > at;
-    // A newer write keeps its time and its place. It may not have said whose entry it is.
-    if (newer && (last.as !== undefined || as === undefined)) continue;
-    const w = newer ? { ...last, as } : { order: at, ms, as: as ?? last?.as };
+    const w = afterWrite(last, { order: at, ms, as, asOrder: as === undefined ? 0 : at });
+    if (w === last) continue;
     written.set(id, w);
     now.set(id, w);
   }
@@ -126,6 +126,20 @@ export function noteGapEntries(notes: readonly GapEntryNote[]): void {
     changed = true;
   }
   if (changed) tell();
+}
+
+/**
+ * An entry's state after one more write, which a sync may note after a newer one. An edit made here
+ * knows only the time, and saves over an entry another device has deleted: that never brings it back,
+ * whichever is noted first.
+ */
+function afterWrite(last: Written | undefined, w: Written): Written {
+  if (last === undefined) return w;
+  if (last.ms === null && w.ms !== null && w.as === undefined) return last;
+  if (last.order < w.order) return w.as === undefined ? { ...w, as: last.as, asOrder: last.asOrder } : w;
+  if (last.asOrder > w.order) return last;
+  if (w.ms === null) return { ...last, ms: null };
+  return w.as === undefined ? last : { ...last, as: w.as, asOrder: w.asOrder };
 }
 
 /** The same rows with these writes made: the same object, and the same lists, where none counts. */
