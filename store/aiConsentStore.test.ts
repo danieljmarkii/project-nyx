@@ -114,6 +114,23 @@ describe('keyed by user id', () => {
     expect(useAiConsentStore.getState()).toMatchObject({ userId: null, row: undefined });
   });
 
+  it('of two reads answered out of order the later decision stands, whichever was asked first (CUL-3677)', async () => {
+    const LATER_NO = { ...NO, decidedAt: '2026-10-14T09:05:00+00:00' };
+    const replies: ((v: unknown) => void)[] = [];
+    fetchMock.mockImplementation(() => new Promise((r) => { replies.push(r); }));
+    const reads = [loadAiConsent('a'), loadAiConsent('a'), loadAiConsent('a'), loadAiConsent('a')];
+    const land = async (i: number, row: AiConsentRow | null) => { replies[i]({ status: 'ok', row }); await reads[i]; return cachedAiConsent('a'); };
+    expect(await land(1, YES)).toEqual(YES);
+    expect(await land(0, LATER_NO)).toEqual(LATER_NO);
+    expect(await land(2, YES)).toEqual(LATER_NO);
+    expect(await land(3, null)).toEqual(LATER_NO);
+    // Two phones can save at one moment, and the last to land carry the earlier time.
+    const again = loadAiConsent('a');
+    replies[4]({ status: 'ok', row: YES });
+    await again;
+    expect(cachedAiConsent('a')).toEqual(YES);
+  });
+
   it('a read that started before a saved write never puts the older answer back', async () => {
     let release: (v: unknown) => void = () => {};
     fetchMock.mockReturnValue(new Promise((r) => { release = r; }));

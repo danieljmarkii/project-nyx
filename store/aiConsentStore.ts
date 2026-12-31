@@ -30,10 +30,21 @@ export { cachedAiConsent, useAiConsentStore };
 // racing a Settings flip would otherwise put the previous answer back).
 let writeSeq = 0;
 
+/** Whether a read brings an answer older than the one in hand, by the database's own time for each:
+ *  two reads can be answered out of order, and an older no would end an Ask conversation begun since
+ *  (CUL-3677). Only where the one in hand landed while the read was out (`atStart` is what was held when
+ *  it began): a read begun after that is the row as it stands, whatever its time. "No answer" is older
+ *  than any, since a row is never deleted. */
+export function isOlderAnswer(read: AiConsentRow | null, held: AiConsentRow | null | undefined, atStart: unknown): boolean {
+  if (!held) return false;
+  return read === null || (held !== atStart && Date.parse(read.decidedAt) < Date.parse(held.decidedAt));
+}
+
 export async function loadAiConsent(userId: string): Promise<AiConsentRead> {
   const seqAtStart = writeSeq;
+  const atStart = cachedAiConsent(userId);
   const read = await fetchAiConsent(userId);
-  if (read.status === 'ok' && isCurrentUser(userId) && writeSeq === seqAtStart) {
+  if (read.status === 'ok' && isCurrentUser(userId) && writeSeq === seqAtStart && !isOlderAnswer(read.row, cachedAiConsent(userId), atStart)) {
     useAiConsentStore.getState().setRow(userId, read.row);
   }
   return read;
