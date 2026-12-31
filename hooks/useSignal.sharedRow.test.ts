@@ -155,6 +155,27 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current.findingsUnreadable).toBe(unread);
   });
 
+  it('a late whole read of one build leaves Home saying part was not read; a later one, or another pet, does not (CUL-3643)', async () => {
+    const whole = built(1, [warning]);
+    const damaged = { ...whole, findings: [warning, null] };
+    let answer: (v: Reply) => void = () => undefined;
+    server[PET_A.id] = () => new Promise<Reply>((r) => { answer = r; });
+    const { result, focus } = await mount(useSignal);
+    await anotherScreenReads(PET_A.id, damaged);
+    await act(async () => { answer({ data: whole, error: null }); });
+    await settle();
+    expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: true });
+    await focus(false);
+    act(() => usePetStore.setState({ activePet: PET_B }));
+    await focus(true);
+    expect(result.current.findingsUnreadable).toBe(false);
+    await focus(false);
+    act(() => usePetStore.setState({ activePet: PET_A }));
+    server[PET_A.id] = says(whole);
+    await focus(true);
+    expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: false });
+  });
+
   it('a rise that is not safety class is drawn for a pet Home has not drawn', async () => {
     await anotherScreenReads(PET_A.id, built(1, [rising, steady]));
     const { result } = await mount(useSignal);
