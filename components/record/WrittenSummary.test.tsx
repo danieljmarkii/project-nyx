@@ -1186,6 +1186,8 @@ describe('the ask', () => {
     await open();
     expect(has('record-reading-card')).toBe(false);
     screen.unmount();
+    // Another owner: an answer once given is never deleted.
+    useAiConsentStore.getState().reset();
     mockConsent.ai_boundary = null;
     await open();
     await press('record-reading-open');

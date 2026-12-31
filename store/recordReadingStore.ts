@@ -3,7 +3,7 @@ import type { AiConsentRead, AiConsentSource } from '../lib/aiConsent';
 import type { AiConsentRow } from '../lib/aiConsentTypes';
 import { fetchRecordReading, writeRecordReading } from '../lib/recordReading';
 import { cachedAiConsent, useAiConsentStore } from './aiConsentState';
-import { loadAiConsent } from './aiConsentStore';
+import { isOlderAnswer, loadAiConsent } from './aiConsentStore';
 import { useAskStore } from './askStore';
 import { useAuthStore } from './authStore';
 import { useRecordSummaryStore } from './recordSummaryStore';
@@ -32,9 +32,6 @@ export const useRecordReadingStore = create<RecordReadingState>((set) => ({
 
 /** A read that began before a write landed carries the older answer, so it is dropped. */
 let writes = 0;
-/** Reads in the order they were asked: an answer older than one already in hand is dropped too. */
-let asked = 0;
-let landed = 0;
 const isCurrent = (userId: string): boolean => useAuthStore.getState().user?.id === userId;
 
 /** What the yes let AI write goes from this phone. The open Ask conversation too (CUL-3456): a
@@ -67,7 +64,6 @@ async function boundaryOf(userId: string): Promise<AiConsentRead | null> {
 
 export async function loadRecordReading(userId: string): Promise<void> {
   const began = writes;
-  const mine = ++asked;
   const [read, boundary] = await Promise.all([
     fetchRecordReading(userId),
     boundaryOf(userId),
@@ -76,8 +72,7 @@ export async function loadRecordReading(userId: string): Promise<void> {
   if (!isCurrent(userId) || writes !== began) return;
   const { set, userId: held, row } = useRecordReadingStore.getState();
   if (read.status === 'ok') {
-    if (mine < landed) return;
-    landed = mine;
+    if (held === userId && row !== 'unread' && isOlderAnswer(read.row, row)) return;
     set(userId, read.row);
     // Taken back on another phone, or never given: only the first has a conversation to end.
     if (read.row?.granted !== true) {

@@ -239,18 +239,25 @@ describe('the phone’s copy', () => {
       expect(turns()).toBe(1);
     });
 
-    it('a no asked for before a newer yes, and landing after it, ends nothing', async () => {
-      const record = deferred();
-      const boundary = deferred();
-      mockRead = record.read;
-      mockBoundary = boundary.read;
-      const [older, newer] = [rereadAnswers(), rereadAnswers()];
-      for (const d of [record, boundary]) d.replies[1]({ data: dbRow(true), error: null });
-      await newer;
-      for (const d of [record, boundary]) d.replies[0]({ data: dbRow(false), error: null });
-      await older;
-      expect(turns()).toBe(1);
-      expect((useRecordReadingStore.getState().row as { granted: boolean }).granted).toBe(true);
+    it.each<[string, 'record' | 'boundary']>([['the record', 'record'], ['AI reading itself', 'boundary']])(
+      'of two reads of %s answered out of order, a no from before a newer yes ends nothing, and one from after it ends it', async (_name, which) => {
+        const at = (granted: boolean, minute: number) => ({ data: { ...dbRow(granted), decided_at: `2026-12-30T12:0${minute}:00Z` }, error: null });
+        for (const [minute, left] of [[1, 1], [3, 0]]) {
+          const d = deferred();
+          if (which === 'record') mockRead = d.read; else mockBoundary = d.read;
+          const [first, second] = [rereadAnswers(), rereadAnswers()];
+          d.replies[1](at(true, 2));
+          await second;
+          d.replies[0](at(false, minute));
+          await first;
+          expect(turns()).toBe(left);
+        }
+      });
+
+    it('no answer never replaces one: a row is never deleted', async () => {
+      mockRead = async () => ({ data: null, error: null });
+      await rereadAnswers();
+      expect([turns(), (useRecordReadingStore.getState().row as { granted: boolean }).granted]).toEqual([1, true]);
     });
 
     it('a no to AI reading takes back only a yes to the record given by the same account', async () => {

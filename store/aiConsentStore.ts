@@ -29,17 +29,19 @@ export { cachedAiConsent, useAiConsentStore };
 // the older answer, so it never overwrites the newer one in the cache (a focus read
 // racing a Settings flip would otherwise put the previous answer back).
 let writeSeq = 0;
-// Reads in the order they were asked: one that lands after a newer one carries the older answer too,
-// and a no in it would end an Ask conversation begun since (CUL-3677).
-let readSeq = 0;
-let landedSeq = 0;
+
+/** Whether a read brings an answer older than the one in hand, by the database's own time for each:
+ *  two reads can be answered out of order, and an older no would end an Ask conversation begun since
+ *  (CUL-3677). "No answer" is older than any, since a row is never deleted. */
+export function isOlderAnswer(read: AiConsentRow | null, held: AiConsentRow | null | undefined): boolean {
+  if (!held) return false;
+  return read === null || Date.parse(read.decidedAt) < Date.parse(held.decidedAt);
+}
 
 export async function loadAiConsent(userId: string): Promise<AiConsentRead> {
   const seqAtStart = writeSeq;
-  const mine = ++readSeq;
   const read = await fetchAiConsent(userId);
-  if (read.status === 'ok' && isCurrentUser(userId) && writeSeq === seqAtStart && mine > landedSeq) {
-    landedSeq = mine;
+  if (read.status === 'ok' && isCurrentUser(userId) && writeSeq === seqAtStart && !isOlderAnswer(read.row, cachedAiConsent(userId))) {
     useAiConsentStore.getState().setRow(userId, read.row);
   }
   return read;
