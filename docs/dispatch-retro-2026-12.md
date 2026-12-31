@@ -659,7 +659,7 @@ On Links, at every one of the moments something moved, no fix that could wait st
 
 Record: Patterns and History ran on the finished workflow from 3:36 PM on December 28, when the PM typed `go project`. This reads it up to 11:50 AM on December 31, at the PM's ask, before the phone check and the launch. The launch result is therefore **pending**. The dispatcher is `session_01RLToCYjkv4iFq5EGvgeDmN`, one chat throughout. The issue is [CUL-3227](https://linear.app/projectnyx/issue/CUL-3227).
 
-**The verdict: building works, stopping does not.** 20 core pieces were built in 21 and a half hours. Then 98 fixes followed in under three days, most of them to other parts of the app, and by dispatch's own count the core never stayed "done". Keep one go. Fix the finish before the next large project.
+**The verdict: building works, stopping does not.** 20 core pieces were built in 21 and a half hours. Then 98 fixes followed in under three days, most of them to other parts of the app, and by dispatch's own count the core never stayed "done". Keep one go. The PM's answer to the finish is below: what matters is how fast the finds move.
 
 **The three numbers this was opened to measure**
 
@@ -718,7 +718,7 @@ None of this says the fixes were wrong. Many hid or softened a "call your vet" t
 | Every review passed, and the change touched something else the gate always holds, such as a test that guards a rule | 22 |
 | A failed review with no second look | 2 |
 
-§ 11.3 expected about three looks in four to pass. **15 of 73 did, and one of those merged itself.** The gate stops on any harm left over, and does not ask whether the change caused it or `main` already had it. On a part of the app this closely read, something is always left over. How many of the 71 left the app worse off than `main` nobody has counted, and that number decides what to do next.
+§ 11.3 expected about three looks in four to pass. **15 of 73 did, and one of those merged itself.** The gate stops on any harm left over, and does not ask whether the change caused it or `main` already had it. On a part of the app this closely read, something is always left over. How many of the 71 left the app worse off than `main` is counted below.
 
 **What worked, and should stay.** One go, one chat, launches with no second word, the simulator off the path, one ask naming several merges by number, and answers typed in dispatch. No rollback, and no launch or merge the PM had not covered.
 
@@ -730,26 +730,39 @@ None of this says the fixes were wrong. Many hid or softened a "call your vet" t
 - A change can merge without the line that says who said the word.
 - After a shortening, nothing makes dispatch read its rules before it writes.
 
-**Three decisions**
+**What the PM ruled, December 31**
 
-**1 · What holds a launch**
-- **Deciding:** which open fixes a finished project waits for.
-- **Options:** (a) **Only fixes to a fault the project itself adds, or one its own new screens show in ordinary use. Every other find goes to `/sweep` that day, harm first. Recommended:** a fault owners can already meet is no worse for the launch, and it keeps its place at the front of its own line. (b) As now: all harm filed on the project holds it. (c) As (a), and dispatch stops at the size and asks.
-- **Consequence:** (a) is § 11.2 as ruled, enforced by the script instead of described by it. It unseats only "harm always goes in". The phone build is offered the hour the core lands.
-- **Forecast:** 1 row.
+**1 · What holds a launch: speed, not the count.** Asked whether a launch should wait only for the project's own faults, the PM said it depends on the project, and that Record felt smooth because its fixes moved. "Typically what I get most annoyed about is when workflow logs like.. 50 'found along the way' issues and then those issues move super slowly… If we find issues along the way and those issues move quickly.. I'm all for hardening that experience." The record agrees:
 
-**2 · When a second look needs the PM**
-- **Deciding:** whether a second look that leaves the app no worse than today still stops for a typed `merge`.
-- **Options:** (a) **Read those 71 first and count the ones that made something worse, then rule. Recommended:** it is a safety gate, and the count costs one session. (b) Let those merge themselves now, with what is left filed. (c) Keep it.
-- **Consequence:** if most are no worse than today, this is the largest saving left in typed words. If they are not, the gate has earned its place.
-- **Forecast:** 1 row to count, 1 more to build.
+| Finds made during the project | Visit summary | Links | Record |
+|---|---|---|---|
+| Filed | 62 | 76 | 148 |
+| Filed to fixed, median of those fixed | 5.8 h | 12.8 h | **4.9 h** |
+| Fixed within a day, of all filed | 65% | 49% | **76%** |
 
-**3 · What Record waits for now**
-- **Deciding:** whether the open fixes hold the phone build.
-- **Options:** (a) **None do. Cut the build, and let only what the phone check finds, and anything rule 1 (a) keeps, hold the switch. Recommended.** (b) Finish the open harm fixes first; 13 are open, and each has been bringing more.
-- **Consequence:** the launch result can be written here.
-- **Forecast:** none.
+So the count no longer decides anything by itself. Dispatch watches how fast finds close and speaks up when they slow, and it offers the phone build the hour the core lands, whatever is still open. This sets aside the recommendation this section first made, and § 11.2's "the core is not done". The issue is [CUL-3704](https://linear.app/projectnyx/issue/CUL-3704).
 
-**Limits.** One project, one PM, three days. Record was on for the PM's account alone, so no owner has tested any of it. "Touched no Record file" is a match on file names. What was said aloud or read on screen is not in any record.
+**2 · Merging: "let's remove my dependency on merging where it makes sense to do so."** The five minute median owes a lot to the PM being there. "I was pretty on top of this project", and the nights waited 7 to 10 hours. Before changing the gate, the 71 merges held after a second look were read again, from what each description says it left behind:
+
+| What it left, against `main` the day it merged | Merges |
+|---|---|
+| Nothing worse | 13 |
+| Worse only on the loud side, or in looks | 25 |
+| Quieter, in a rare case | 13 |
+| Quieter, in ordinary use | 8 |
+| The description does not say | 12 |
+
+A plain "let them through" would have been wrong at least 21 times. In 44 of the 71 the reviewer that failed the change never read the last fix. So the rule needs both halves: **a change merges itself when the reviewer has read the exact code that merges and it leaves nothing quieter than today.** Everything else asks as now, and so do database changes, spec edits, guard tests and the gate's own files.
+
+- **12 of the 95 asks could go** as those merges stood.
+- **Up to 17 more go** if their last fix is read once more and holds, so at most 12 to 29: the gate's other rules were not replayed. That costs one more read each.
+- 7 more were otherwise clear and held only because they touched a guard test. Guard tests protect the warnings, so they stay with the PM.
+- 7 of the 22 where every review had passed touched no migration, spec, guard test or script. Why each was held was not traced, and it is the first thing to find out.
+
+This is a smaller saving than the ruling hoped for. The issue is [CUL-3705](https://linear.app/projectnyx/issue/CUL-3705).
+
+**3 · What Record waits for:** nothing. The PM is cutting the build next.
+
+**Limits.** One project, one PM, three days. The 71 were judged from their own descriptions, one reader each, and no code was opened; several calls were close. Finds include nights, and on Links a weekend. Record was on for the PM's account alone, so no owner has tested any of it. "Touched no Record file" is a match on file names. What was said aloud or read on screen is not in any record.
 
 **Still owed, and when:** the native wait (the next native change), the five mornings (January 4), what is unused (January 11), and the launch.
