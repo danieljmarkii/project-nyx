@@ -21,7 +21,8 @@
 // Everything degrades to a clean no-op without the native module (Android, Expo
 // Go, a dev client built before the widget shipped) — same posture as lib/appGroup.
 
-import { softDeleteEvent } from './db';
+import { noteGapEntry } from './gapWarningMemory';
+import { getEventById, softDeleteEvent } from './db';
 import { usePetStore } from '../store/petStore';
 import { logMealIntent, logTreatIntent, topUpBowlIntent } from './widgetCapture';
 import { widgetPublishEpoch } from './widgetSnapshot';
@@ -154,7 +155,16 @@ function defaultDrainDeps(): DrainDeps {
     // exactly as it was before this fix. If either fact changes — the widget writes
     // again, or revokes stop trailing an ingest — this loop owes its own
     // `triggerSignalRegenDebounced` per revoked pet.
-    revokeEvent: softDeleteEvent,
+    revokeEvent: async (id) => {
+      try {
+        await softDeleteEvent(id);
+      } catch (e) {
+        // As in lib/undoLog.ts: a delete that landed and then threw still left the record.
+        if ((await getEventById(id).catch(() => undefined)) === null) noteGapEntry(id, null);
+        throw e;
+      }
+      noteGapEntry(id, null); // CUL-3665
+    },
   };
 }
 

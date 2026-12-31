@@ -45,6 +45,7 @@ jest.mock('./utils', () => ({
 import * as fs from 'fs';
 import * as path from 'path';
 import { blankComments } from '../guards/blankComments';
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer } from './gapWarningMemory';
 import { insertMeal, rateMealIntake } from './meals';
 import { useSyncStore } from '../store/syncStore';
 
@@ -411,5 +412,24 @@ describe('insertMeal — the tail after the commit never rejects (CUL-3197)', ()
     const res = await insertMeal(MEAL);
     expect(res.eventId).toEqual(expect.any(String));
     expect(committed()).toBe(true);
+  });
+});
+
+describe('the kept gap warning follows a new entry (CUL-3665)', () => {
+  beforeEach(() => {
+    clearGapWarnings();
+    keepGapAnswer('pet-1', { vomits: [], logs: [] }, beginGapRead());
+  });
+
+  it('one that saved', async () => {
+    const { eventId, occurredAtIso } = await insertMeal(PARAMS);
+    const entry = { id: eventId, ms: Date.parse(occurredAtIso) };
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [], logs: [entry] });
+  });
+
+  it('and not one that did not', async () => {
+    mockRunAsync.mockRejectedValueOnce(new Error('database is locked'));
+    await expect(insertMeal(PARAMS)).rejects.toThrow('database is locked');
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [], logs: [] });
   });
 });

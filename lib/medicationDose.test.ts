@@ -45,6 +45,7 @@ jest.mock('../store/momentStore', () => ({
 import * as fs from 'fs';
 import * as path from 'path';
 import { blankComments } from '../guards/blankComments';
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer } from './gapWarningMemory';
 import {
   insertMedicationDose,
   optimisticDoseRow,
@@ -293,5 +294,24 @@ describe('one write path for re-rating a dose (HV-6, B2)', () => {
   it('no other file names updateDoseAdherence or updateDoseHowGiven: they go through this module', () => {
     // Named, not just called: an import is a reach, and an alias would hide a call.
     expect(namers.filter((f) => !ALLOWED.has(f))).toEqual([]);
+  });
+});
+
+describe('the kept gap warning follows a new entry (CUL-3665)', () => {
+  beforeEach(() => {
+    clearGapWarnings();
+    keepGapAnswer('pet-1', { vomits: [], logs: [] }, beginGapRead());
+  });
+
+  it('one that saved', async () => {
+    const { eventId, occurredAtIso } = await insertMedicationDose({ petId: 'pet-1', medicationItemId: DRUG.id, adherence: 'given', occurredAt: new Date('2026-08-13T17:33:00.000Z') });
+    const entry = { id: eventId, ms: Date.parse(occurredAtIso) };
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [], logs: [entry] });
+  });
+
+  it('and not one that did not', async () => {
+    mockRunAsync.mockRejectedValueOnce(new Error('database is locked'));
+    await expect(insertMedicationDose({ petId: 'pet-1', medicationItemId: DRUG.id, adherence: 'given', occurredAt: new Date('2026-08-13T17:33:00.000Z') })).rejects.toThrow('database is locked');
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [], logs: [] });
   });
 });

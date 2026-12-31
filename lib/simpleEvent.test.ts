@@ -83,6 +83,7 @@ jest.mock('./utils', () => {
   return { ...actual, uuid: () => `id-${++mockIdCounter}` };
 });
 
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer } from './gapWarningMemory';
 import { insertSimpleEvent, PREVIEW_BUDGET_MS } from './simpleEvent';
 
 // Let the fire-and-forget photo/upload chain settle (several hops: the chain
@@ -519,5 +520,24 @@ describe('insertSimpleEvent — the tail after the commit never rejects (CUL-317
     const res = await insertSimpleEvent({ ...base });
     expect(res.eventId).toBe('id-1');
     expect(res.floor).toEqual(floor);
+  });
+});
+
+describe('the kept gap warning follows a new entry (CUL-3665)', () => {
+  beforeEach(() => {
+    clearGapWarnings();
+    keepGapAnswer('pet-1', { vomits: [], logs: [] }, beginGapRead());
+  });
+
+  it('one that saved', async () => {
+    const { eventId, occurredAtIso } = await insertSimpleEvent(base);
+    const entry = { id: eventId, ms: Date.parse(occurredAtIso) };
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [{ ...entry, confidence: null }], logs: [entry] });
+  });
+
+  it('and not one that did not', async () => {
+    mockRunAsync.mockRejectedValueOnce(new Error('database is locked'));
+    await expect(insertSimpleEvent(base)).rejects.toThrow('database is locked');
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [], logs: [] });
   });
 });

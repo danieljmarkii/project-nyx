@@ -16,6 +16,7 @@
 // unchanged write would spend a unit of the daily cap on an identical read (CUL-1087).
 // The pet is always the dose row's own, never the active pet (C-9).
 
+import { noteGapEntry } from './gapWarningMemory';
 import { getDb, getDoubleDoseFlag, getEventPetId, updateDoseAdherence, updateDoseHowGiven } from './db';
 import { syncPendingEvents, syncPendingMedicationAdministrations } from './sync';
 import { triggerSignalRegenDebounced } from './signal';
@@ -186,6 +187,8 @@ export async function insertMedicationDose(
       [administrationId, eventId, petId, medicationId, medicationItemId, adherence, doseAmount, howGiven, pairedEventId, now, now],
     );
   });
+  // CUL-3665: the kept gap warning follows a new entry, so a failed check does not miss it.
+  noteGapEntry(eventId, occurredAtIso, { petId, type: 'medication' });
 
   // Push immediately: events before administrations (the dose child FK→events.id),
   // and presyncMedicationItems (inside syncPendingMedicationAdministrations) pushes

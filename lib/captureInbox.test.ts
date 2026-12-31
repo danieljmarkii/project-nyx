@@ -55,6 +55,7 @@ jest.mock('./appGroup', () => {
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { DatabaseSync } = require('node:sqlite');
 
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer, noteGapEntry } from './gapWarningMemory';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import {
   classifyInboxPayload,
@@ -90,8 +91,8 @@ type RawDb = InstanceType<typeof DatabaseSync>;
 
 function asyncAdapter(db: RawDb): InboxDb {
   return {
-    async runAsync(sql: string, params: (string | number | null)[]): Promise<unknown> {
-      return db.prepare(sql).run(...params);
+    async runAsync(sql: string, params: (string | number | null)[]): Promise<{ changes: number }> {
+      return { changes: Number(db.prepare(sql).run(...params).changes) };
     },
     async getFirstAsync<T>(sql: string, params: (string | number | null)[]): Promise<T | null> {
       return (db.prepare(sql).get(...params) as T) ?? null;
@@ -306,6 +307,18 @@ describe('ingestCaptureRecords (inbox → SQLite + sync queue)', () => {
     expect(decisions[0].action).toBe('applied'); // so the wrapper deletes the file
     expect((raw.prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n).toBe(1);
     expect((raw.prepare('SELECT COUNT(*) AS n FROM meals').get() as { n: number }).n).toBe(1);
+  });
+
+  it('the kept gap warning follows a capture that landed, and not one already here (CUL-3665)', async () => {
+    const at = Date.parse('2026-07-24T19:00:00.000Z');
+    clearGapWarnings();
+    keepGapAnswer(PET, { vomits: [], logs: [] }, beginGapRead());
+    await ingestCaptureRecords(db, files(validRecord()), new Set([PET]), NOW);
+    expect(keptGapAnswer(PET)?.rows.logs.map((l) => l.id)).toEqual([EVT]);
+    // Its time since edited: the same capture read again must not put the old one back.
+    noteGapEntry(EVT, new Date(at).toISOString());
+    await ingestCaptureRecords(db, files(validRecord()), new Set([PET]), NOW);
+    expect(keptGapAnswer(PET)?.rows.logs).toEqual([{ id: EVT, ms: at }]);
   });
 
   it('never clobbers an existing row — a direct REST write that already hydrated wins untouched', async () => {

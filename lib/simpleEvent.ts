@@ -23,6 +23,7 @@
 // keeping them out keeps lib/ free of a store/router dependency. Each caller calls
 // prependEvent with the ids this helper returns.
 
+import { noteGapEntry } from './gapWarningMemory';
 import { getDb } from './db';
 import { supabase } from './supabase';
 import { syncPendingEvents, syncPendingMeals } from './sync';
@@ -136,6 +137,8 @@ export async function insertSimpleEvent(
   } else {
     await writeEvent();
   }
+  // CUL-3665: the kept gap warning follows a new entry, so a failed check does not miss it.
+  noteGapEntry(eventId, occurredAtIso, { petId: params.petId, type: params.eventType });
 
   // Photo attachment (optional). Deliberately AFTER the event is committed and
   // best-effort: the event IS the record, the photo an enrichment — so a photo

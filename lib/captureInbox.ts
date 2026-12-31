@@ -27,6 +27,7 @@
 // ('widget'/'intent' — lib/loggedVia.ts), so the inbox can never forge an
 // in-app write.
 
+import { noteGapEntry } from './gapWarningMemory';
 import { getDb } from './db';
 import { File } from 'expo-file-system';
 import { getCaptureInboxDirectory, openCaptureInbox } from './appGroup';
@@ -294,7 +295,7 @@ export function classifyInboxPayload(raw: string): InboxClassification {
 // test (the cacheFlush pattern: the production function runs against a real
 // SQL engine in jest, not a copy of itself).
 export interface InboxDb {
-  runAsync(sql: string, params: (string | number | null)[]): Promise<unknown>;
+  runAsync(sql: string, params: (string | number | null)[]): Promise<{ changes: number }>;
   getFirstAsync<T>(sql: string, params: (string | number | null)[]): Promise<T | null>;
   getAllAsync<T>(sql: string, params: (string | number | null)[]): Promise<T[]>;
 }
@@ -544,7 +545,7 @@ export async function ingestCaptureRecords(
       stoppedAt = index;
       break;
     }
-    await db.runAsync(
+    const wrote = await db.runAsync(
       `INSERT OR IGNORE INTO events
          (id, pet_id, event_type, occurred_at, severity, notes, source, occurred_at_source,
           occurred_at_confidence, occurred_at_earliest, occurred_at_latest,
@@ -552,6 +553,11 @@ export async function ingestCaptureRecords(
        VALUES (?, ?, 'meal', ?, NULL, NULL, 'manual', 'now', 'witnessed', NULL, NULL, ?, ?, ?, 0)`,
       [record.id, record.petId, record.occurredAt, record.loggedVia, record.createdAt, tapIso],
     );
+    // CUL-3665: the kept gap warning follows a new entry. Zero changes is a row already here, whose
+    // time may since have been edited.
+    if (wrote.changes > 0 && !fenced()) {
+      noteGapEntry(record.id, record.occurredAt, { petId: record.petId, type: 'meal' });
+    }
     // Assumed portion, unrated (spec §2.3): quantity 'unknown', no
     // intake_rating — a widget tap is not a witnessed rating, and the engine
     // must never conflate the two (§3).

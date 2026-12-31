@@ -28,15 +28,17 @@ jest.mock('expo-router', () => {
 let mockRecordOn = true;
 jest.mock('./useAppConfig', () => ({ useAllowlistFlag: (k: string) => k === 'record' && mockRecordOn }));
 
-type Row = { id: string; pet_id: string; occurred_at: string; occurred_at_confidence: null };
+type Row = { id: string; pet_id: string; occurred_at: string; occurred_at_confidence: null; type?: string };
 let mockRows: Row[] = [];
 let mockRead: (rows: () => Row[]) => Promise<Row[]> = async (rows) => rows();
 jest.mock('../lib/db', () => ({
-  getDb: () => ({ getAllAsync: (_sql: string, [petId]: string[]) => mockRead(() => mockRows.filter((r) => r.pet_id === petId)) }),
+  getDb: () => ({ getAllAsync: (sql: string, [petId, type]: string[]) => mockRead(() => mockRows.filter((r) =>
+    r.pet_id === petId && ((r.type ?? 'vomit') === type) === sql.includes('event_type = ?'))) }),
 }));
 
 import { GAP_READ_TIMEOUT_MS, useGapWarning } from './useGapWarning';
 import { clearGapWarnings, noteGapEntry } from '../lib/gapWarningMemory';
+import { getGapWarning } from '../lib/signalWatching';
 import { notifySignedOut } from '../lib/signOutEpoch';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
@@ -192,7 +194,7 @@ describe('what a kept warning was built from', () => {
     expect(finder.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
   });
 
-  it('and in its own words, a vomit moved under it included', async () => {
+  it('and says the new gaps when a vomit is moved under it, as the other screen does', async () => {
     mockFocus.set('home', true);
     const home = mount('home');
     await flush();
@@ -200,7 +202,7 @@ describe('what a kept warning was built from', () => {
     act(() => noteGapEntry('v0', new Date(L - 24 * HOUR).toISOString()));
     act(() => home.current.retry());
     await flush();
-    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(/12 days, then 7, then 2/) });
   });
 
   it('but not once the other screen has found none since, whatever it found after', async () => {
@@ -257,7 +259,7 @@ describe('what a kept warning was built from', () => {
     expect(record.current.text).toBeNull();
   });
 
-  it('and it does not come back when the quiet since would have brought it back', async () => {
+  it('and it comes back when the quiet since brings it back (CUL-3665)', async () => {
     mockRows = vomits(200, 100, 40, 10, 0);
     mockFocus.set('home', true);
     mount('home');
@@ -265,10 +267,14 @@ describe('what a kept warning was built from', () => {
     fails();
     const record = mount('record');
     await open('record');
-    jest.setSystemTime(L + 60 * HOUR);
+    jest.setSystemTime(L + 21 * HOUR);
     act(() => record.current.retry());
     await flush();
     expect(record.current).toMatchObject({ failed: true, text: null });
+    jest.setSystemTime(L + 60 * HOUR);
+    act(() => record.current.retry());
+    await flush();
+    expect(record.current).toMatchObject({ failed: true, text: expect.stringMatching(/getting shorter/) });
   });
 
   it('and with a check that never answers, which is left to answer', async () => {
@@ -429,4 +435,135 @@ describe('Record off: Home is what it was', () => {
     await flush();
     expect(home.current).toMatchObject({ failed: true, text: null });
   });
+});
+
+// CUL-3665: a warning goes only when the entries no longer raise it. Each of these read "couldn't
+// check" with no warning, over entries that raised one.
+describe('the entries still raise it, and every check since has failed', () => {
+  // Gaps of 100, 60, 30 and 10 hours: over after 20 logged hours, due again after 48 silent ones.
+  const DUE_AGAIN = [200, 100, 40, 10, 0];
+  const RAISED = /getting shorter/;
+
+  it('a clean check on the other screen, then 48 hours with nothing logged', async () => {
+    mockRows = vomits(...DUE_AGAIN);
+    mockFocus.set('home', true);
+    const home = mount('home');
+    await flush();
+    expect(home.current.text).toMatch(RAISED);
+    act(() => { mockFocus.set('home', false); mockHeard.forEach((l) => l()); });
+    jest.setSystemTime(L + 21 * HOUR);
+    const record = mount('record');
+    await open('record');
+    expect(record.current).toMatchObject({ failed: false, text: null });
+    expect(home.current.text).toBeNull();
+    fails();
+    jest.setSystemTime(L + 49 * HOUR);
+    await open('home');
+    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(RAISED) });
+    expect(record.current.text).toMatch(RAISED);
+  });
+
+  it('a clean check on the other screen, then the moved vomit is moved back', async () => {
+    const { finder } = await foundOn('home', 'record', () => {
+      mockRows = vomits(22 * 24, 10 * 24, 9 * 24, 0);
+    });
+    expect(finder.current.text).toBeNull();
+    fails();
+    act(() => noteGapEntry('v216', new Date(L - 72 * HOUR).toISOString()));
+    await open('home');
+    expect(finder.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it('a vomit logged since makes it worse: it stays up on that vomit’s clock', async () => {
+    mockRows = vomits(...DUE_AGAIN);
+    mockFocus.set('home', true);
+    mount('home');
+    await flush();
+    fails();
+    const record = mount('record');
+    await open('record');
+    jest.setSystemTime(L + 9 * HOUR);
+    act(() => noteGapEntry('new', new Date(L + 9 * HOUR).toISOString(), { petId: 'pet-a', type: 'vomit' }));
+    await advance(12 * HOUR);
+    expect(record.current).toMatchObject({ failed: true, text: expect.stringMatching(RAISED) });
+    await advance(6 * HOUR);
+    expect(record.current.text).toMatch(RAISED);
+    await advance(1);
+    expect(record.current.text).toBeNull();
+  });
+
+  it('a vomit logged after a clean check on this very screen', async () => {
+    mockRows = vomits(22 * 24, 10 * 24, 3 * 24);
+    mockFocus.set('home', true);
+    const home = mount('home');
+    await flush();
+    expect(home.current).toMatchObject({ failed: false, text: null });
+    fails();
+    act(() => {
+      noteGapEntry('v0', new Date(L).toISOString(), { petId: 'pet-a', type: 'vomit' });
+      useSyncStore.getState().bumpRecordTick();
+    });
+    await flush();
+    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it('an edit saved over a vomit another phone has deleted', async () => {
+    mockRows = vomits(22 * 24, 10 * 24, 3 * 24, 10, 0);
+    mockFocus.set('home', true);
+    mount('home');
+    await flush();
+    fails();
+    const record = mount('record');
+    await open('record');
+    act(() => noteGapEntry('v10', null, { petId: 'pet-a', type: 'vomit' }));
+    expect(record.current.text).toMatch(SAYS);
+    act(() => noteGapEntry('v10', new Date(L - 60 * HOUR).toISOString()));
+    expect(record.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it('a vomit moved after 48 hours with nothing logged', async () => {
+    const { other } = await foundOn('home', 'record', fails);
+    jest.setSystemTime(L + 60 * HOUR);
+    act(() => noteGapEntry('v72', new Date(L - 10 * HOUR).toISOString()));
+    expect(other.current).toMatchObject({ failed: true, text: expect.stringMatching(RAISED) });
+  });
+});
+
+// CUL-3665, the rule over random orders of logs, edits, deletes, time, tabs and failed checks: while
+// a pet's entries raise a warning, both screens show one, and never another pet's.
+it.each([1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13])('entries that raise a warning are never without one (order %i)', async (seed) => {
+  let n = seed * 7919;
+  const pick = <T,>(of: T[]): T => of[(n = (n * 48271) % 2147483647) % of.length];
+  let id = 0;
+  const row = (ms: number, type: string): Row => ({ id: `r${id++}`, pet_id: 'pet-a', occurred_at: new Date(ms).toISOString(), occurred_at_confidence: null, type });
+  mockRows = [200, 100, 40, 10, 0].map((h) => row(L - h * HOUR, 'vomit'));
+  mockFocus.set('home', true);
+  const screens = [mount('home'), mount('record')];
+  await flush();
+  let raised = 0;
+  for (let step = 0; step < 40; step++) {
+    pick([answers, fails, fails, hangs])();
+    const e = pick(mockRows);
+    const moved = { ...e, occurred_at: new Date(Date.parse(e.occurred_at) + pick([-30, -8, 8, 30]) * HOUR).toISOString() };
+    const added = row(Date.now() - pick([0, 6, 20]) * HOUR, pick(['vomit', 'meal', 'check_in']));
+    const did = pick<() => unknown>([
+      () => advance(pick([3, 12, 25, 49]) * HOUR),
+      () => open(pick(['home', 'record'])),
+      () => { mockRows = [...mockRows, added]; act(() => noteGapEntry(added.id, added.occurred_at, { petId: 'pet-a', type: added.type! })); },
+      () => { mockRows = mockRows.map((r) => (r === e ? moved : r)); act(() => noteGapEntry(e.id, moved.occurred_at)); },
+      () => { if (mockRows.length > 4) { mockRows = mockRows.filter((r) => r !== e); act(() => noteGapEntry(e.id, null)); } },
+      () => act(() => useSyncStore.getState().bumpRecordTick()),
+    ]);
+    await did();
+    await flush();
+    answers();
+    if ((await getGapWarning('pet-a', Date.now())) === null) continue;
+    raised += 1;
+    for (const screen of screens) expect(screen.current.text).not.toBeNull();
+  }
+  expect(raised).toBeGreaterThan(0);
+  fails();
+  act(() => usePetStore.setState({ activePet: MOCHI } as any));
+  await flush();
+  for (const screen of screens) expect(screen.current.text).toBeNull();
 });

@@ -4223,9 +4223,11 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
         e.logged_via ?? 'app', e.deleted_at ?? null, e.created_at, e.updated_at,
       ],
     );
-    // CUL-3653: a gap warning kept from before follows an entry deleted or moved on another device.
+    // CUL-3653: a gap warning kept from before follows an entry added, deleted or moved on another device.
     // Zero changes is a row this phone still has to send, which stands as it is.
-    if (wrote.changes > 0 && !stale()) noteGapEntry(e.id, e.deleted_at ? null : e.occurred_at);
+    if (wrote.changes > 0 && !stale()) {
+      noteGapEntry(e.id, e.deleted_at ? null : e.occurred_at, { petId: e.pet_id, type: e.event_type }, 'soon');
+    }
   }
   // FR-3: advance the watermark to the max updated_at we OBSERVED this pull (all
   // fetched rows, not just the ones we wrote — a row we skipped under LWW has

@@ -21,6 +21,7 @@
 // this file renders a verdict — it only stores the number — but the rule travels
 // with the data so the trend/report surfaces (PR 3+) honour it.
 
+import { noteGapEntry } from './gapWarningMemory';
 import { getDb } from './db';
 import { supabase } from './supabase';
 import { syncPendingEvents, syncPendingWeightChecks } from './sync';
@@ -158,6 +159,8 @@ export async function insertWeightCheck(
       [weightCheckId, eventId, petId, weightKg, now, now],
     );
   });
+  // CUL-3665: the kept gap warning follows a new entry, so a failed check does not miss it.
+  noteGapEntry(eventId, occurredAtIso, { petId, type: 'weight_check' });
 
   // Push immediately: events before weight_checks (the child FK→events.id), so
   // the reading reaches Supabase without waiting for the next foreground.
