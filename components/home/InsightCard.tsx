@@ -75,6 +75,7 @@ import {
   worseningNewSampleLine,
   type PhoneScriptCounting,
 } from '../../lib/signalCopy';
+import { trialWent } from '../../lib/trialNumbers';
 import { factsLessLost, holdsLost, withClaimWhole, withLostMarked } from '../../lib/warningNumbers';
 import type { PhoneScriptMasking } from '../../lib/screenMasking';
 import { DotLane, EvidenceBox, PhoneScript, StackedCompare } from './SignalReceipts';
@@ -258,7 +259,7 @@ function TrialResponseExpanded({ finding }: { finding: SignalFinding }) {
   // only the fewer strings, verbatim, no MORE variant); until it lands, a more card omits this box —
   // the direction-neutral "What else changed" (diet structure) below still shows, and the lead already
   // routes to the vet. (code-reviewer / Dr. Chen, CUL-13.)
-  const showRtm = finding.comparisonDirection === 'fewer_during_trial';
+  const showRtm = trialWent(finding) === 'fall';
   return (
     <>
       {showRtm ? (

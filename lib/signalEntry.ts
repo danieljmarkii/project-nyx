@@ -10,6 +10,7 @@ import type { CachedFinding, IntakeDeclineFinding, SignalFinding } from './signa
 import { bannerCopy, isBannerSafetyFinding, warningUrgency } from './signalCopy';
 import { signalHomeLabel, signalHomeLine } from './signalHomeLine';
 import { isFallingVomitPair } from './signalVisible';
+import { trialWent } from './trialNumbers';
 
 /** Every safety type the client knows. The type settles the class: stored without it, or as an
  *  insight, it is still a warning, and the class is what draws, sorts and speaks it as one. */
@@ -22,10 +23,11 @@ const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['
   weight_loss: true,
 };
 
-/** A finding that raises something: a warning, or one of the two rises ranked with the insights. */
+/** A finding that raises something: a warning, or one of the two rises ranked with the insights. A trial
+ *  card whose direction was lost may be a rise, so only a known fall is not one (CUL-3618). */
 export function raises(cached: CachedFinding): boolean {
   const f = cached?.finding;
-  if (f?.type === 'trial_response') return f.comparisonDirection === 'more_during_trial';
+  if (f?.type === 'trial_response') return trialWent(f) !== 'fall';
   // The engine emits `gap_shortening` and this build's types do not list it (`lib/signalTitle.ts`).
   const type: string | undefined = f?.type;
   return f?.priorityClass === 'safety' || type === 'gap_shortening';

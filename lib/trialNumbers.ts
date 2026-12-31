@@ -5,6 +5,7 @@
 // threw on the way to a date and took down the page holding the card, or printed as "day null".
 // A number this cannot read is null: the caller leaves it out and keeps the card. Pure.
 import type { TrialResponseFinding } from './signal';
+import { TRIAL_RESPONSE_COUNTS_DEFAULTS } from './trialResponseCounts';
 
 /** Ten years: past any trial the app can run, so a longer one was not counted. */
 export const MAX_DAYS = 3650;
@@ -31,7 +32,7 @@ export interface TrialNumbers {
  * Which way a card that lost a number went. Something over none is a rise whatever was saved, and none in
  * the trial is never one. Else the saved direction answers. Where that was lost too nobody can say: the two
  * windows differ in length, so more episodes can still be fewer a day. Only for a card that lost a number;
- * a whole one is judged by its rates.
+ * `trialWent` judges a whole one by its rates.
  */
 export function damagedTrialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' {
   const [trial, baseline] = [episodesOf(f.pooledTrialCount), episodesOf(f.pooledBaselineCount)];
@@ -40,6 +41,33 @@ export function damagedTrialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'un
   const overNone = baseline === 0 && (trial === null ? !savedAsFall : trial > 0);
   if (savedAsRise(f) || overNone) return 'rise';
   return savedAsFall || trial === 0 ? 'fall' : 'unknown';
+}
+
+/**
+ * Which way a trial card went, the one answer for every reader (CUL-3618). A saved direction that can be read
+ * is the answer. Where it was lost, the card's numbers answer when they prove it, and `unknown` is never good
+ * news: the card is withheld where a fall is, keeps its count, and is not calm.
+ */
+export function trialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' {
+  if (savedAsRise(f)) return 'rise';
+  if (f.comparisonDirection === 'fewer_during_trial') return 'fall';
+  const went = damagedTrialWent(f);
+  const { day, baselineDays, trial, baseline } = trialNumbersOf(f);
+  if (went !== 'unknown' || day === null || baselineDays === null || trial === null || baseline === null) return went;
+  const during = loggedRange(f.trialLoggedDays, day);
+  const before = loggedRange(f.baselineLoggedDays, baselineDays);
+  if (trial / during.most > baseline / before.least) return 'rise';
+  return trial / during.least < baseline / before.most ? 'fall' : 'unknown';
+}
+
+/**
+ * The days a window was logged on. The engine compares episodes per LOGGED day (`detectTrialResponse`), so a
+ * thinly logged rise can be a fall by the calendar. A count that was lost is anything from the fewest days the
+ * engine compares over to the whole window.
+ */
+function loggedRange(logged: unknown, window: number): { least: number; most: number } {
+  const days = whole(logged, 1, window);
+  return days === null ? { least: Math.min(TRIAL_RESPONSE_COUNTS_DEFAULTS.minLoggingDaysPerWindow, window), most: window } : { least: days, most: days };
 }
 
 /** True when a number the card compares by could not be read. */

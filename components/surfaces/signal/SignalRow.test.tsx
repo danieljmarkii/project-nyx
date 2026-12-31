@@ -307,6 +307,16 @@ describe('the row states the screen’s counts (CUL-1569, GC-4 PR 2)', () => {
     const quiet = render(<SignalRow cached={cached(falling)} petId="pet-1" onOpen={jest.fn()} generatedAt={null} />);
     await act(async () => {});
     expect(quiet.queryByTestId('signal-row-sub')).toBeNull();
+    // CUL-3618: the direction lost. A rise, and one nobody can tell, keep the trial's count; a fall its counts prove does not.
+    const lost = (over: object) => ({ ...(rising as object), comparisonDirection: undefined, ...over }) as unknown as SignalFinding;
+    const said = async (finding: SignalFinding) => {
+      const row = render(<SignalRow cached={cached(finding)} petId="pet-1" onOpen={jest.fn()} generatedAt={null} />);
+      await act(async () => {});
+      return row.queryByTestId('signal-row-sub')?.props.children ?? null;
+    };
+    expect(await said(lost({}))).toBe("8 episodes of vomiting in the trial's 14 days");
+    expect(await said(lost({ pooledTrialCount: 4, pooledBaselineCount: 10, trialLoggedDays: null }))).toBe("4 episodes of vomiting in the trial's 14 days");
+    expect(await said(lost({ pooledTrialCount: 1, pooledBaselineCount: 12 }))).toBeNull();
   });
 
   it('a log or a sync re-reads the screen (the lead card’s ticks)', async () => {

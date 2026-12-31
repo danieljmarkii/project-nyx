@@ -1,0 +1,112 @@
+// CUL-3618: which way a saved trial card went is one answer, asked by every reader, and a direction that was
+// lost is never read as good news.
+import type { CachedFinding, SignalCacheRow, SignalFinding, TrialResponseFinding } from './signal';
+import { raises, readEntries } from './signalEntry';
+import { holdsWarning, withWarningsBeside } from './signalKept';
+import { isOtherTrialReassurance, type SignalTrialAnchor } from './signalTrialAnchor';
+import { isFallingVomitPair, visibleFindings } from './signalVisible';
+import { trialWent } from './trialNumbers';
+
+const NOW = Date.UTC(2026, 11, 30, 12);
+const trial = (over: Record<string, unknown> = {}): TrialResponseFinding =>
+  ({
+    type: 'trial_response', priorityClass: 'insight', trialDayNumber: 30, targetDurationDays: 56, trialLoggedDays: 28, baselineLoggedDays: 45, baselineWindowDays: 49,
+    pooledTrialCount: 6, pooledBaselineCount: 2, rapid: { trial: 0, baseline: 0 }, mid: { trial: 0, baseline: 0 }, long: { trial: 0, baseline: 0 }, rapidWindowMinutes: 30, longGapHours: 6,
+    treatShare: { trial: null, baseline: null }, mealsPerDay: { trial: null, baseline: null }, comparisonDirection: 'more_during_trial', trialWindowDays: 30, ...over,
+  }) as TrialResponseFinding;
+const lost = (over: Record<string, unknown> = {}) => trial({ comparisonDirection: undefined, ...over });
+const FALL = { pooledTrialCount: 1, pooledBaselineCount: 12 };
+// 5 in 30 days against 10 in 49: fewer a day by the calendar, and the logged days that would settle it are gone.
+const CANT_TELL = { pooledTrialCount: 5, pooledBaselineCount: 10, trialLoggedDays: null, baselineLoggedDays: null };
+
+const entry = (finding: SignalFinding | TrialResponseFinding, rank = 0): CachedFinding => ({ rank, text: finding.type, finding: finding as SignalFinding });
+const row = (findings: CachedFinding[], over: Partial<SignalCacheRow> = {}) =>
+  ({ findings, generatedAt: new Date(NOW - 3_600_000).toISOString(), isBuilding: false, ...over }) as SignalCacheRow;
+const itch = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'itch', tier: 'standard', episodeCount: 9, activeWeeks: 5, windowDays: 56 } as unknown as SignalFinding;
+/** Another trial runs here now, so every card below counted one since replaced. */
+const REPLACED: SignalTrialAnchor = { generatedAt: new Date(NOW).toISOString(), trial: { startDay: '2026-12-30' } as SignalTrialAnchor['trial'] };
+const DAMAGE = [undefined, null, 'x', 7, {}, '', 'MORE_DURING_TRIAL'];
+
+describe('a direction that can be read is the answer', () => {
+  it('every reader of a whole card says what it said before, whatever the numbers beside it', () => {
+    let seen = 0;
+    for (const day of [5, 7, 30, 300]) for (const t of [0, 1, 6, 40]) for (const b of [0, 2, 12]) for (const logged of [7, 28, null]) {
+      for (const comparisonDirection of ['more_during_trial', 'fewer_during_trial']) {
+        const f = trial({ trialDayNumber: day, pooledTrialCount: t, pooledBaselineCount: b, trialLoggedDays: logged, comparisonDirection });
+        const more = comparisonDirection === 'more_during_trial';
+        expect(trialWent(f)).toBe(more ? 'rise' : 'fall');
+        expect(isFallingVomitPair(f)).toBe(!more);
+        expect(raises(entry(f))).toBe(more);
+        expect(isOtherTrialReassurance(f, REPLACED)).toBe(!more);
+        const beside = withWarningsBeside(row([entry(f)]), row([entry(itch)]), true, NOW).findings.map((x) => x.finding.type);
+        expect(beside).toEqual(more ? ['symptom_chronicity', 'trial_response'] : ['symptom_chronicity']);
+        seen += 1;
+      }
+    }
+    expect(seen).toBe(288);
+  });
+});
+
+describe('a direction that was lost', () => {
+  it.each(DAMAGE)('saved as %p: the card’s own rates answer', (comparisonDirection) => {
+    expect(trialWent(lost({ comparisonDirection }))).toBe('rise');
+    expect(trialWent(lost({ comparisonDirection, ...FALL }))).toBe('fall');
+    expect(trialWent(lost({ comparisonDirection, ...CANT_TELL }))).toBe('unknown');
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['more episodes over a longer trial are fewer a day', { pooledTrialCount: 15, pooledBaselineCount: 12, trialDayNumber: 180, trialLoggedDays: 170 }, 'fall'],
+    ['fewer episodes over a shorter trial are more a day', { pooledTrialCount: 4, pooledBaselineCount: 8, trialDayNumber: 10, trialLoggedDays: 10 }, 'rise'],
+    // The engine compares by logged day: by the calendar this one fell.
+    ['a rise in a trial logged on few days', { pooledTrialCount: 4, pooledBaselineCount: 10, trialLoggedDays: 8 }, 'rise'],
+    ['one a day against one a day', { pooledTrialCount: 28, pooledBaselineCount: 45 }, 'unknown'],
+    ['some over none', { pooledBaselineCount: 0, trialLoggedDays: null, baselineLoggedDays: null }, 'rise'],
+    ['none in the trial', { pooledTrialCount: 0 }, 'fall'],
+    ['a fall whatever days were logged', { ...FALL, trialLoggedDays: null, baselineLoggedDays: null }, 'fall'],
+    ['a rise whatever days were logged', { pooledTrialCount: 20, pooledBaselineCount: 2, trialLoggedDays: null, baselineLoggedDays: null }, 'rise'],
+    ['logged on more days than there were', { pooledTrialCount: 5, pooledBaselineCount: 10, trialLoggedDays: 400 }, 'unknown'],
+    ['its day lost too', { ...FALL, trialDayNumber: null }, 'unknown'],
+  ])('%s', (_name, over, went) => {
+    expect(trialWent(lost(over))).toBe(went);
+  });
+
+  it('is never answered against the engine: over every card it could write, less the word and either count of logged days', () => {
+    let told = 0;
+    for (const day of [7, 14, 30, 120]) for (const t of [0, 1, 4, 9, 40]) for (const b of [0, 1, 8, 30]) {
+      for (const during of [7, Math.ceil(day / 2), day]) for (const before of [7, 25, 49]) {
+        if (during < 7 || t / during === b / before) continue;
+        const truth = t / during > b / before ? 'rise' : 'fall';
+        const whole = { trialDayNumber: day, pooledTrialCount: t, pooledBaselineCount: b, trialLoggedDays: during, baselineLoggedDays: before };
+        expect([whole, trialWent(lost(whole))]).toEqual([whole, truth]);
+        for (const gone of [{ trialLoggedDays: null }, { baselineLoggedDays: null }, { trialLoggedDays: null, baselineLoggedDays: null }]) {
+          const went = trialWent(lost({ ...whole, ...gone }));
+          expect([whole, gone, [truth, 'unknown'].includes(went)]).toEqual([whole, gone, true]);
+          if (went === truth) told += 1;
+        }
+      }
+    }
+    expect(told).toBeGreaterThan(200);
+  });
+});
+
+describe('what each reader does with it', () => {
+  const [ROSE, FELL, UNSURE] = [lost(), lost(FALL), lost(CANT_TELL)];
+
+  it('beside a pet that is not eating, only a known rise is drawn', () => {
+    expect([ROSE, FELL, UNSURE].map((f) => visibleFindings([entry(f)], true, NOW).length)).toEqual([1, 0, 0]);
+    expect([ROSE, FELL, UNSURE].map((f) => visibleFindings([entry(f)], false, NOW).length)).toEqual([1, 1, 1]);
+  });
+
+  it('nor is anything but a rise drawn from a list that lost something, or from another trial’s days', () => {
+    expect([ROSE, FELL, UNSURE].map((f) => readEntries([entry(f), null], NOW).findings.length)).toEqual([1, 0, 0]);
+    expect([ROSE, FELL, UNSURE].map((f) => visibleFindings([entry(f)], false, NOW, REPLACED).length)).toEqual([1, 0, 0]);
+  });
+
+  it('only a known fall is calm: the rest are carried between two saved Signals, and kept beside a warning', () => {
+    expect([ROSE, FELL, UNSURE].map((f) => holdsWarning(row([entry(f)])))).toEqual([true, false, true]);
+    const carried = [ROSE, FELL, UNSURE].map((f) => withWarningsBeside(row([entry(itch)]), row([entry(f)]), true, NOW).findings.length);
+    expect(carried).toEqual([2, 1, 2]);
+    const kept = [ROSE, FELL, UNSURE].map((f) => withWarningsBeside(row([entry(f)]), row([entry(itch)]), true, NOW).findings.length);
+    expect(kept).toEqual([2, 1, 2]);
+  });
+});

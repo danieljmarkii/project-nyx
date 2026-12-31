@@ -43,6 +43,7 @@
 import type { SignalFinding, TrialResponseFinding } from './signal';
 import type { SignalTrialWindow } from './signalWindows';
 import { localDayIndex, localDayIndexOf } from './utils';
+import { trialWent } from './trialNumbers';
 
 /**
  * How long after the engine's clock read the cache row can be stamped. Since CUL-2844
@@ -101,7 +102,8 @@ export function signalTrialWindowFor(finding: SignalFinding, anchor: SignalTrial
   return countedAnotherTrial(finding, anchor) ? null : anchor.trial;
 }
 
-/** A falling trial pair counted over another trial's days: dropped by `visibleFindings`. */
+/** A falling trial pair, or one that may be (`trialWent`), counted over another trial's days: dropped by
+ *  `visibleFindings`. */
 export function isOtherTrialReassurance(finding: SignalFinding, anchor: SignalTrialAnchor): boolean {
-  return finding.type === 'trial_response' && finding.comparisonDirection === 'fewer_during_trial' && countedAnotherTrial(finding, anchor);
+  return finding.type === 'trial_response' && trialWent(finding) !== 'rise' && countedAnotherTrial(finding, anchor);
 }

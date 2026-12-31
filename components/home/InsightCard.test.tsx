@@ -655,6 +655,12 @@ describe('InsightCard — CUL-13 trial card', () => {
     // Direction-neutral confound context still renders.
     expect(view.queryByText('What else changed')).toBeTruthy();
   });
+
+  it('a fall whose direction was lost keeps the box, by its own counts (CUL-3618)', () => {
+    const view = render(<InsightCard cached={anyCached(trialResponse({ comparisonDirection: undefined }), 'A sentence.')} petName="Nyx" />);
+    fireEvent.press(view.getByTestId('insight-face'));
+    expect(view.queryByText('Reading this stretch honestly')).toBeTruthy();
+  });
 });
 
 describe('InsightCard — G10: the renderer registry safely ignores an unknown finding type', () => {
