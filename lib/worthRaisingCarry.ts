@@ -95,9 +95,9 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   if (row.source !== 'trial' || !row.recheck || !known || !said) return row;
   const latest = known.trialId === row.trialId ? known : { counts: null, note: null, riseLine: null, countLine: null };
   const byKey = new Map(row.recheck.questions.map((q) => [q.key, q]));
-  const answersNow = next.rows
-    .filter((r) => !dropped.has(r) && r.source === 'trial' && r.trialId === row.trialId)
-    .flatMap((r) => r.recheck?.questions.find((q) => q.key === 'symptoms')?.answers ?? []);
+  const symptomsOf = (r: WorthRaisingRow) => r.recheck?.questions.find((q) => q.key === 'symptoms')?.answers ?? [];
+  const rowsNow = next.rows.filter((r) => !dropped.has(r) && r.source === 'trial' && r.trialId === row.trialId);
+  const answersNow = rowsNow.flatMap(symptomsOf);
   const saidNow = answersNow.length > 0 || next.rows.some((r) =>
     !dropped.has(r) &&
     r.source === 'signal' && r.finding !== undefined && sameVomitingSnapshot(r.finding, latest.counts ?? null));
@@ -107,7 +107,9 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   const had = byKey.get('symptoms');
   const fact = (text: string | null | undefined): RecheckAnswer[] => (text ? [{ text, label: null, role: 'fact' }] : []);
   const undated = (had?.answers ?? []).filter((a) => !a.dated);
-  const datedNow = answersNow.some((a) => a.dated);
+  // Only a row dating the latest count takes this row's: one built before it was counted would hide it.
+  const datedNow = rowsNow.some((r) =>
+    symptomsOf(r).some((a) => a.dated) && (latest.counts === undefined || episodes(r.trialSaid?.counts) === episodes(latest.counts)));
   const proven = vomitingProvenRise(latest.counts);
   const hadDated = (had?.answers ?? []).filter((a) => a.dated);
   let dated = datedNow ? [] : hadDated;

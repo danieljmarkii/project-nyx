@@ -319,8 +319,9 @@ describe('the trial’s own row could not be read, and a warning is known', () =
     expect(out.rows.map((r) => [r.source, r.isSafety, r.sourceLabel, r.fromBefore])).toEqual([['trial', true, EARLIER, true]]);
     expect(said(out)).toContain(CALL);
     expect(out).toMatchObject({ trialUnavailable: true, intakeUnavailable: failing });
-    // Nothing counted before comes back as today's, and no fall is raised.
-    expect(said(out)).not.toContain('Vomiting');
+    // Nothing counted before comes back as today's, and no fall is raised: the count is marked, with its date
+    // (CUL-3678).
+    expect(said(out).match(/Vomiting[^"]*/g)).toEqual(["Vomiting logged: 1 in the trial's 10 days, on Jul 5 (read earlier)"]);
     expect(rundownToPlainText(rundown, [], out)).toContain('marked “read earlier” may be out of date');
     // Rebuilt, failing again: said once.
     expect(carryUnanswered(out, await build(), clock).rows).toHaveLength(1);
@@ -357,10 +358,11 @@ describe('the trial’s own row could not be read, and a warning is known', () =
     const before = await build();
     mockDb.fails = ['FROM diet_trials'];
     const next = await build();
-    expect(next.rows[0].recheck!.questions.map((q) => q.key)).not.toContain('symptoms');
+    expect(said(next)).toContain('(read earlier)');
     const out = carryUnanswered(before, next, clock);
     expect(out.rows).toHaveLength(1);
-    expect(out.rows[0].recheck!.questions.map((q) => q.key)).toContain('symptoms');
+    // The fuller row's own words, not the memory's copy of them.
+    expect(said(out).match(/Vomiting logged[^"]*/g)).toEqual(["Vomiting logged: 1 in the trial's 10 days, on Jul 5"]);
     // Said once when today's check says the same decline: the fuller row, and the check's own row.
     seed('all');
     watch();
@@ -1063,6 +1065,80 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     const out = carryUnanswered(before, await build(), clock);
     expect(said(out)).toContain(DATED);
     expect(said(out)).not.toContain('Vomiting logged: 6');
+  });
+
+  // Adversarial pass 2.
+  it('a refusal known from another screen keeps its newest dated count when the trial’s row then fails', async () => {
+    seed('refused');
+    signalQuiet();
+    const all = mockEvents;
+    mockDb.events = all;
+    await elsewhere();
+    rowFails();
+    let out = await build();
+    expect(said(out)).toContain("Vomiting logged: 1 in the trial's 10 days, on Jul 5 (read earlier)");
+    mockDb.events = [...all, { event_type: 'vomit', occurred_at: new Date(2026, 6, 9, 9).toISOString() }];
+    mockDb.fails = [];
+    await elsewhere();
+    decline();
+    mockDb.fails = ['FROM meals m'];
+    out = carryUnanswered(out, await build(), clock);
+    const two = "Vomiting logged: 2 in the trial's 10 days, the last on Jul 9 (read earlier)";
+    expect(said(out)).toContain(two);
+    rowFails();
+    for (let n = 0; n < 2; n += 1) {
+      out = carryUnanswered(out, await build(), clock);
+      expect(said(out)).toContain(CALL);
+      expect(said(out)).toContain(two);
+      eatingAgain();
+    }
+  });
+
+  it('a count that lands while the page waits is the one a refusal’s own row says', async () => {
+    seed('refused');
+    signalQuiet();
+    await build();
+    (readScreenSentences as jest.Mock).mockImplementationOnce(async () => {
+      mockDb.fails = [];
+      mockDb.events = [...mockEvents, { event_type: 'vomit', occurred_at: new Date(2026, 6, 9, 9).toISOString() }];
+      await elsewhere();
+      return new Map();
+    });
+    mockDb.fails = ['SELECT event_type, occurred_at FROM events'];
+    const out = await build();
+    expect(said(out)).toContain("Vomiting logged: 2 in the trial's 10 days, the last on Jul 9 (read earlier)");
+    expect(said(out)).not.toContain('Vomiting logged: 1');
+  });
+
+  it('a row built on an older count does not take the newer one off a kept row', async () => {
+    rise('refused');
+    const whole = await build();
+    const [row] = trialRows(whole);
+    const older = { ...row.trialSaid!.counts!, trialCount: 3 };
+    const text = "Vomiting logged: 3 in the trial's 10 days, the last on Jul 6";
+    const today = {
+      ...(JSON.parse(JSON.stringify(row).replace(DATED, text)) as typeof row), id: 'today', isSafety: false, trialSafetyRead: false, trialSaid: { counts: older, note: null },
+    };
+    today.recheck!.questions = today.recheck!.questions.filter((q) => q.key === 'symptoms');
+    const out = carryUnanswered(whole, { ...whole, trialUnavailable: true, rows: [today] }, clock);
+    expect(said(out)).toContain(text);
+    expect(said(out)).toContain(DATED);
+  });
+
+  it('a count said from memory goes once another screen reads the trial as ended', async () => {
+    seed('refused');
+    signalQuiet();
+    let out = await build();
+    mockDb.fails = ['SELECT event_type, occurred_at FROM events'];
+    out = carryUnanswered(out, await build(), clock);
+    expect(said(out)).toContain('Vomiting logged: 1');
+    mockDb.fails = [];
+    mockDb.trial = { ...mockDb.trial, status: 'completed', ended_at: '2026-07-12' };
+    await elsewhere();
+    rowFails();
+    out = carryUnanswered(out, await build(), clock);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).not.toContain('Vomiting');
   });
 
   // The three together: every order of two rebuilds after a refusal with a dated count.
