@@ -1744,7 +1744,7 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
 function bookingFirst(cards: SafetyCardAt[]): SafetyCardAt[] {
   const asks = (f: SafetyCardAt) => f.urgency === WARNING_URGENCY.asks
   const books = (f: SafetyCardAt) => /\bbooking a vet visit\b/i.test(f.text)
-  const moved = cards.filter((f) => asks(f) && !f.renamed && warningKind(f) === UNKNOWN_KIND && books(f))
+  const moved = cards.filter((f) => asks(f) && f.sure && !f.renamed && warningKind(f) === UNKNOWN_KIND && books(f))
   const rest = cards.filter((f) => !moved.includes(f))
   const at = rest.findIndex((f) => asks(f) && !books(f))
   return moved.length === 0 || at === -1 ? cards : [...rest.slice(0, at), ...moved, ...rest.slice(at)]

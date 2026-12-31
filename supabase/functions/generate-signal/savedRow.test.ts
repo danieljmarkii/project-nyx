@@ -84,7 +84,7 @@ const CASES: { name: string; findings: unknown; text: string | null; asks?: stri
   { name: 'an insight with a call tier', findings: saved({ type: 'reflection', priorityClass: 'insight', tier: 'call_now' }), text: null, asks: 'call_now' },
   { name: 'an insight with a not-eating field', findings: saved({ type: 'timing_story', priorityClass: 'insight', noGoodMeal24h: false }), text: null },
   { name: 'an insight with an intake trigger', findings: saved({ type: 'timing_story', priorityClass: 'insight', trigger: 'sustained_refusal' }), text: null },
-  { name: 'an insight whose saved words are a call', findings: [{ rank: 0, text: 'Rex has refused every meal: call your vet today.', finding: { type: 'reflection', priorityClass: 'insight' } }], text: null },
+  { name: 'an insight whose saved words are a call', findings: [{ rank: 0, text: 'Rex has refused every meal: call your vet today.', finding: { type: 'reflection', priorityClass: 'insight' } }], text: null, asks: 'call_today' },
   { name: 'a week whose count cannot be read', findings: saved({ type: 'reflection', priorityClass: 'insight', currentCount: '1', priorCount: 2 }), text: null },
   { name: 'a stand-down with no sentence', findings: [{ rank: 0, text: '', finding: { type: 'stood_down', priorityClass: 'insight' } }], text: null },
   // CUL-3651: a warning nobody can name keeps the call its tier states, and one that states none asks for today.
@@ -238,9 +238,28 @@ Deno.test('CUL-3664: a call the card cannot make is said beside it, and a health
   assertEquals(lines({ ...flag, tier: 'call_now' }, NOW_WORDS).length, 1)
 })
 
-Deno.test('CUL-3664: a soft eating card under a calm name stays unread, so it never leads over a firmer one', () => {
+Deno.test('CUL-3664: a call only the words make is kept, on a card with another tier or no name', () => {
+  const lines = (finding: Row, text: string) => runOver([{ rank: 0, text, finding }]).findings.map((e) => e.text)
+  const [today, now] = ['Worth a call to your vet today.', 'Call your vet now.']
+  assertEquals(lines(burden, today), [line('vomiting on several days close together', 'worth booking a vet visit'), general('call_today').text])
+  assertEquals(lines({ ...chronic, type: 'zz' }, now), [general('call_now').text])
+  assertEquals(lines({ ...chronic, type: 'zz' }, today), [general('call_today').text])
+  assertEquals(lines({ ...burden, tier: 'today' }, today).length, 1)
+  assertEquals(lines({ ...intake, trigger: 'sustained_refusal' }, today).length, 1)
+})
+
+Deno.test('CUL-3664: a calm-named photo keeps its "now" when this run reads the photo again, or its reads run out', () => {
+  const at = '2026-12-28T09:00:00.000Z'
+  const photo: Row = { ...flag, type: 'reflection', priorityClass: 'insight', mostRecentFlaggedIso: at, flaggedIncidentCount: 1, tier: 'call_now', tierIso: at, tierReadIso: at }
+  const old = { id: null, at: '2026-12-15T09:00:00.000Z', call: 'call_now', said: '2026-12-15T09:00:00.000Z', flags: [], from: '2026-12-16T01:00:00.000Z' }
+  const all = (row: ReturnType<typeof runOver>) => row.findings.map((e) => e.text)
+  assertEquals(all(runOver([{ rank: 0, text: SAVED, finding: photo, memory: { photoReads: [old] } }])).at(-1), general('call_now').text)
+  assertEquals(all(runOver(saved(photo))), [line('a photo of vomiting showing possible blood', 'call your vet now'), general('call_now').text])
+})
+
+Deno.test('CUL-3664: a soft eating card under a calm name leaves the general line, so it never leads over a firmer one', () => {
   const dog = { ...intake, type: 'gap_shortening', priorityClass: 'insight', daysBelowBaseline: 1, ratedMealsConsidered: 9, lastGoodMealIso: GEN, noGoodMeal24h: false }
-  assertEquals(runOver([...saved(dog), ...saved(chronic)]).findings.map((e) => e.text), [CHRONIC, ''])
+  assertEquals(runOver([...saved(dog), ...saved(chronic)]).findings.map((e) => e.text), [CHRONIC, general('standard').text])
 })
 
 Deno.test('CUL-3651: nothing the owner can write on a lost warning is sent on', () => {

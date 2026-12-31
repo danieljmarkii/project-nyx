@@ -138,7 +138,8 @@ describe('a damaged saved entry, read by all three', () => {
       // The rebuild hands on that it was lost, and none of its words.
       const written = rebuilt(saved);
       expect(written.map((e) => e.finding.type)).toEqual(whole === null ? [undefined] : [whole, undefined]);
-      expect(written[written.length - 1]).toMatchObject({ text: '', finding: { priorityClass: 'safety' } });
+      // A whole eating card that does not call leaves the general line.
+      expect(written[written.length - 1]).toMatchObject({ text: 'ratedMealsConsidered' in finding && 'species' in finding ? expect.stringContaining('showed a pattern — worth a word with your vet') : '', finding: { priorityClass: 'safety' } });
       expect(phoneSees(written).unreadable).toBe(true);
     }
   });
@@ -374,6 +375,15 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3664: a whole eating card under a calm name that does not call yet leaves the general line, a cat’s at today', () => {
+    for (const type of INSIGHT_TYPES) for (const [over, ask] of [[{ species: 'cat', lastGoodMealIso: ago(20) }, 'call your vet today'], [{ species: 'cat', lastGoodMealIso: ago(-48) }, 'call your vet today'], [{ species: 'dog' }, 'worth a word with your vet']] as const) {
+      const written = rebuiltRows(one({ ...HEALTHY.intake, ...over, type, priorityClass: 'insight' }));
+      expect([type, over, written.map((e) => e.text)]).toEqual([type, over, [expect.stringContaining(`showed a pattern — ${ask}. Part of`)]]);
+    }
+    // A stray trigger never hides a whole photo.
+    expect(rebuiltRows(one({ ...HEALTHY.photo, trigger: 'consecutive_low', type: 'reflection', priorityClass: 'insight' }))[0].text).toContain('possible blood — call your vet today');
+  });
+
   it('CUL-3664: a stray warning field or two on a calm card never makes a rebuild name a warning', () => {
     const stray: Row = { ...HEALTHY.photo, ...HEALTHY.intake };
     const keys = Object.keys(stray).filter((k) => WARNING_ONLY_FIELDS.has(k));
@@ -397,6 +407,10 @@ describe('a damaged saved entry, read by all three', () => {
     for (const over of [{ tier: 'firm' }, { symptomType: 'vomit' }, { highBefore: null }, { incidentType: null }]) for (const lost of [{}, { trigger: undefined }]) {
       expect(rebuiltRows(one({ ...HEALTHY.intake, species: 'cat', ...over, ...lost }))[0].text).toContain('eating less than usual');
     }
+  });
+
+  it('CUL-3664: with only its trigger left, an eating card is still one', () => {
+    expect(rebuiltRows(one({ type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', tier: 'firm' }))[0].text).toContain('eating less than usual');
   });
 
   it('checked both answers, and leaves a healthy calm row calm', () => {
