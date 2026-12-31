@@ -65,6 +65,7 @@ describe('a direction that was lost', () => {
     ['a fall whatever days were logged', { ...FALL, trialLoggedDays: null, baselineLoggedDays: null }, 'fall'],
     ['a rise whatever days were logged', { pooledTrialCount: 20, pooledBaselineCount: 2, trialLoggedDays: null, baselineLoggedDays: null }, 'rise'],
     ['logged on more days than there were', { pooledTrialCount: 5, pooledBaselineCount: 10, trialLoggedDays: 400 }, 'unknown'],
+    ['the length of the weeks before lost too', { ...FALL, baselineWindowDays: null, trialLoggedDays: null, baselineLoggedDays: null }, 'fall'],
     ['its day lost too', { ...FALL, trialDayNumber: null }, 'unknown'],
   ])('%s', (_name, over, went) => {
     expect(trialWent(lost(over))).toBe(went);

@@ -53,9 +53,10 @@ export function trialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' 
   if (f.comparisonDirection === 'fewer_during_trial') return 'fall';
   const went = damagedTrialWent(f);
   const { day, baselineDays, trial, baseline } = trialNumbersOf(f);
-  if (went !== 'unknown' || day === null || baselineDays === null || trial === null || baseline === null) return went;
+  if (went !== 'unknown' || day === null || trial === null || baseline === null) return went;
   const during = loggedRange(f.trialLoggedDays, day);
-  const before = loggedRange(f.baselineLoggedDays, baselineDays);
+  // The stretch before a trial is one length unless the card says another (as Get ready's `isRise` reads it).
+  const before = loggedRange(f.baselineLoggedDays, baselineDays ?? TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays);
   if (trial / during.most > baseline / before.least) return 'rise';
   return trial / during.least < baseline / before.most ? 'fall' : 'unknown';
 }
