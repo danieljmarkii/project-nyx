@@ -11,11 +11,13 @@
 // The screen is focused throughout, and expo-router's useFocusEffect re-runs a focused
 // screen's effect whenever its callback changes, which is what the record re-read below
 // rides on. Modelled here as an effect keyed on the callback.
+let mockFocused = true;
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), back: jest.fn() },
   useFocusEffect: (cb: () => void | (() => void)) => {
     const { useEffect } = require('react');
-    useEffect(() => cb(), [cb]);
+    const focused = mockFocused;
+    useEffect(() => (focused ? cb() : undefined), [cb, focused]);
   },
 }));
 jest.mock('react-native-safe-area-context', () => {
@@ -43,7 +45,7 @@ jest.mock('../lib/ask', () => ({
 }));
 
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { ScrollView, Text } from 'react-native';
+import { AccessibilityInfo, AppState, Platform, ScrollView, Text } from 'react-native';
 import { router } from 'expo-router';
 import AskScreen from './ask';
 import { askQuestion, loadAskSuggestions } from '../lib/ask';
@@ -53,6 +55,7 @@ import { usePetStore } from '../store/petStore';
 import { useUiStore } from '../store/uiStore';
 import { useAskStore } from '../store/askStore';
 import { useEventStore, type NyxEvent } from '../store/eventStore';
+import { floorMaySpeak, markFloorSpoken, resetFloorSpeechForTests } from '../lib/floorSpeech';
 
 const mockedSuggestions = loadAskSuggestions as jest.Mock;
 
@@ -66,7 +69,7 @@ beforeEach(() => {
   useEventStore.setState({ todayEvents: [] });
   useAskStore.setState({
     petId: null, messages: [], thinking: false, capped: null, disabled: false,
-    lastQuestion: null, lastActivityMs: 0,
+    lastQuestion: null, lastActivityMs: 0, unsaid: [],
   });
   mockedSuggestions.mockImplementation(() => ({ total: 0, chips: [], hasLooks: false }));
 });
@@ -375,5 +378,149 @@ describe('Ask at its limit: the saved warning', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+const VET_TODAY = 'Nyx has vomited 4 times this week. Call your vet today.';
+const replied = (safetyLead: string | null, followups: string[] = []) =>
+  ({ outcome: 'answer' as const, headline: 'Chicken.', detail: '', substantive: true, component: null, provenance: null, safetyLead, readLine: null, followups, conversationCredited: true, generalMode: false });
+const limited = (safetyLead: string | null) =>
+  ({ cap_reached: true as const, grain: 'message' as const, cap: 'daily' as const, resets_at: '2027-01-01T00:00:00Z', safetyLead });
+
+// CUL-3682: Ask can be switched off for an account between two questions.
+describe('Ask switched off mid conversation', () => {
+  const OFF = "Ask isn't available on this account right now.";
+  const drawn = () => screen.UNSAFE_getAllByType(Text).map((t) => [t.props.children].flat().join(''));
+
+  it.each([
+    ['an answer', () => useAskStore.getState().resolveAnswer(replied(VET_TODAY, ['And how often?']))],
+    ['a limit reply', () => useAskStore.getState().resolveCapped(limited(VET_TODAY))],
+  ])('keeps the warning drawn with %s, once, above its line', (_name, land) => {
+    render(<AskScreen />);
+    act(() => useAskStore.getState().pushQuestion('What does Nyx eat?'));
+    act(land);
+    act(() => useAskStore.getState().pushQuestion('And this week?'));
+    act(() => useAskStore.getState().resolveDisabled());
+    const said = drawn();
+    expect(said.filter((w) => w === VET_TODAY)).toHaveLength(1);
+    expect(said.indexOf(OFF)).toBeGreaterThan(said.indexOf(VET_TODAY));
+    expect(said.indexOf(OFF)).toBe(said.length - 1);
+    // Nothing on the screen sends.
+    expect(screen.queryByPlaceholderText(/Ask about/)).toBeNull();
+    expect(screen.queryByText('And how often?')).toBeNull();
+  });
+
+  it('keeps it above the line when the limit note is still up', () => {
+    render(<AskScreen />);
+    act(() => useAskStore.getState().resolveDisabled());
+    act(() => useAskStore.getState().resolveCapped(limited(VET_TODAY)));
+    const said = drawn();
+    expect(said.filter((w) => w === VET_TODAY)).toHaveLength(1);
+    expect(said.indexOf(OFF)).toBeGreaterThan(said.indexOf(VET_TODAY));
+  });
+
+  it('with no conversation, is its line alone', () => {
+    render(<AskScreen />);
+    act(() => useAskStore.getState().resolveDisabled());
+    expect(drawn()).toEqual(['Ask', 'Nyx', OFF]);
+  });
+});
+
+// CUL-3683: the alert role speaks on neither platform, so the screen does.
+describe('Ask says a warning aloud when it lands', () => {
+  const OTHER = 'Nyx has had loose stool on 5 of the last 7 days.';
+  const os = Platform.OS;
+  let plain: jest.SpyInstance;
+  let queued: jest.SpyInstance;
+  const land = (lead: string | null) => act(() => useAskStore.getState().resolveAnswer(replied(lead)));
+  const said = () => [...plain.mock.calls, ...queued.mock.calls].map(([m]) => m);
+
+  beforeEach(() => {
+    Platform.OS = 'ios';
+    AppState.currentState = 'active';
+    resetFloorSpeechForTests();
+    plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    plain.mockClear();
+    queued.mockClear();
+  });
+  afterEach(() => {
+    plain.mockRestore();
+    queued.mockRestore();
+    Platform.OS = os;
+    mockFocused = true;
+    resetFloorSpeechForTests();
+  });
+
+  it.each([
+    ['ios', 'an answer', () => useAskStore.getState().resolveAnswer(replied(VET_TODAY))],
+    ['ios', 'a limit reply', () => useAskStore.getState().resolveCapped(limited(VET_TODAY))],
+    ['android', 'an answer', () => useAskStore.getState().resolveAnswer(replied(VET_TODAY))],
+  ] as const)('on %s, word for word, once, with %s', (platform, _name, reply) => {
+    Platform.OS = platform;
+    const view = render(<AskScreen />);
+    act(reply);
+    expect(plain.mock.calls).toEqual([[VET_TODAY]]);
+    // The next question redraws a limit reply's card; leaving and coming back redraws every one.
+    act(() => useAskStore.getState().pushQuestion('And how often?'));
+    view.unmount();
+    render(<AskScreen />);
+    expect(screen.getByText(VET_TODAY)).toBeTruthy();
+    expect(said()).toEqual([VET_TODAY]);
+  });
+
+  it('again with the next reply that carries it, and never for one that does not', () => {
+    render(<AskScreen />);
+    land(VET_TODAY);
+    land(null);
+    expect(said()).toEqual([VET_TODAY]);
+    land(VET_TODAY);
+    expect(said()).toEqual([VET_TODAY, VET_TODAY]);
+  });
+
+  it('holds the floor, and waits its turn behind another warning still being read', () => {
+    markFloorSpoken(undefined, 'Biscuit: call your vet now.', 'another-read');
+    render(<AskScreen />);
+    land(VET_TODAY);
+    expect(plain).not.toHaveBeenCalled();
+    expect(queued.mock.calls).toEqual([[VET_TODAY, { queue: true }]]);
+    resetFloorSpeechForTests();
+    land(VET_TODAY);
+    expect(floorMaySpeak()).toBe(true);
+  });
+
+  it('waits while Ask is behind another screen, then says both that landed', () => {
+    mockFocused = false;
+    useAskStore.setState({ petId: 'p1' });
+    const view = render(<AskScreen />);
+    land(VET_TODAY);
+    land(OTHER);
+    expect(said()).toEqual([]);
+    mockFocused = true;
+    view.rerender(<AskScreen />);
+    expect(said()).toEqual([`${VET_TODAY} ${OTHER}`]);
+  });
+
+  it('waits while the app is not in front', () => {
+    try {
+      AppState.currentState = 'inactive';
+      render(<AskScreen />);
+      land(VET_TODAY);
+      expect(said()).toEqual([]);
+      AppState.currentState = 'active';
+      const listeners = (AppState.addEventListener as jest.Mock).mock.calls.map(([, cb]) => cb as (s: string) => void);
+      act(() => listeners.forEach((l) => l('active')));
+      expect(said()).toEqual([VET_TODAY]);
+    } finally {
+      AppState.currentState = 'active';
+    }
+  });
+
+  it('never says one pet\u2019s warning after a switch to another', () => {
+    useAskStore.setState({ petId: 'p2' });
+    land(VET_TODAY);
+    render(<AskScreen />);
+    expect(said()).toEqual([]);
+    expect(screen.queryByText(VET_TODAY)).toBeNull();
   });
 });

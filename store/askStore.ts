@@ -55,6 +55,9 @@ interface AskState {
   /** The last question asked, for the §16.1 #3 symptom-shaped cap-copy branch. */
   lastQuestion: string | null;
   lastActivityMs: number;
+  /** Warnings that landed and have not been spoken yet (CUL-3683). Held here, not in the screen: a remount
+   *  must not say one again, and one that lands while the owner is elsewhere is said when Ask is next in front. */
+  unsaid: string[];
   /** Which conversation this is, counted by `startNew` and a pet switch: an answer asked for in an earlier one is
    *  dropped, since that one was ended on purpose (`app/ask.tsx`; CUL-3456). */
   conversation: number;
@@ -74,6 +77,8 @@ interface AskState {
   resolveCapped: (cap: AskCapReached) => void;
   /** Resolve with feature-disabled (flag off). */
   resolveDisabled: () => void;
+  /** The screen has spoken every warning in `unsaid`. */
+  markSaid: () => void;
   /** The prior conversation as wire turns (D8/D9) — sent so the server serves follow-ups
    *  and honors the credit rule without persisting a transcript. */
   askTurns: () => AskTurn[];
@@ -87,7 +92,12 @@ const FRESH = {
   capped: null as AskCapReached | null,
   disabled: false,
   lastQuestion: null as string | null,
+  unsaid: [] as string[],
 };
+
+/** Said with every reply that carries it, as it is drawn with every one; never twice in one utterance. */
+const toSay = (unsaid: string[], lead: string | null | undefined): string[] =>
+  !lead || unsaid.includes(lead) ? unsaid : [...unsaid, lead];
 
 export const useAskStore = create<AskState>((set, get) => ({
   petId: null,
@@ -121,6 +131,7 @@ export const useAskStore = create<AskState>((set, get) => ({
       messages: [...s.messages, { id: uuid(), role: 'assistant', body }],
       thinking: false,
       capped: null,
+      unsaid: toSay(s.unsaid, body.safetyLead),
       lastActivityMs: Date.now(),
     })),
 
@@ -132,10 +143,13 @@ export const useAskStore = create<AskState>((set, get) => ({
       const lead = cap.safetyLead;
       const kept = !lead || s.messages.some((m) => m.role === 'warning' && m.text === lead);
       const messages = kept ? s.messages : [...s.messages, { id: uuid(), role: 'warning' as const, text: lead }];
-      return { messages, thinking: false, capped: cap, lastActivityMs: Date.now() };
+      return { messages, thinking: false, capped: cap, unsaid: toSay(s.unsaid, lead), lastActivityMs: Date.now() };
     }),
 
+  // The conversation stays: a warning shown in it must not go with the switch (CUL-3682).
   resolveDisabled: () => set({ thinking: false, disabled: true, lastActivityMs: Date.now() }),
+
+  markSaid: () => set({ unsaid: [] }),
 
   askTurns: () => {
     const msgs = get().messages;

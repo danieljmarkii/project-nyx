@@ -19,7 +19,9 @@ import { colorRoles, theme } from '../constants/theme';
 import { usePetStore } from '../store/petStore';
 import { useAllowlistFlag } from '../hooks/useAppConfig';
 import { patternsHref } from '../lib/historyDoors';
+import { useAppActive } from '../hooks/useAppActive';
 import { useIsOnline } from '../hooks/useIsOnline';
+import { announceCallVerdict } from '../lib/floorSpeech';
 import { useAskStore } from '../store/askStore';
 import { useUiStore } from '../store/uiStore';
 import { useEventStore } from '../store/eventStore';
@@ -133,6 +135,22 @@ export default function AskScreen() {
     useCallback(() => {
       focusPet(petId);
     }, [petId, focusPet]),
+  );
+
+  // A warning is spoken once when its reply lands (CUL-3683), on the one path a call-level line uses, so
+  // later speech queues behind it. Only while Ask is in front: until then it stays unsaid. Read from the
+  // store, not the render: the focus effect above may have just ended the conversation it belonged to.
+  const appActive = useAppActive();
+  const unsaid = useAskStore((s) => s.unsaid);
+  useFocusEffect(
+    useCallback(() => {
+      const { unsaid: waiting, markSaid } = useAskStore.getState();
+      if (!appActive || waiting.length === 0) return;
+      const said = waiting.join(' ');
+      announceCallVerdict(said, `ask:${said}`);
+      markSaid();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- `unsaid` is the trigger; its value is read fresh
+    }, [appActive, unsaid]),
   );
 
   // (Re)load the data-aware suggested chips from local SQLite: on focus, and again when
@@ -253,6 +271,7 @@ export default function AskScreen() {
   // `disabled` (flag flipped off server-side mid-session) is an EXCLUSIVE state — it must
   // not compose on top of an inviting fresh/chips view (that reads as "ask me… but you
   // can't"). fresh/empty only apply when the feature is on and there's no conversation.
+  // A conversation already on the screen stays above its line, warnings included (CUL-3682).
   const fresh = messages.length === 0 && !capped && !disabled;
   const emptyRecord = fresh && suggestions.total === 0;
 
@@ -284,9 +303,7 @@ export default function AskScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {disabled ? (
-            <Text style={styles.disabledLine}>Ask isn't available on this account right now.</Text>
-          ) : emptyRecord ? (
+          {emptyRecord ? (
             <EmptyRecord petName={petName} hasLooks={suggestions.hasLooks} onLog={() => openLogSheet()} />
           ) : fresh ? (
             <FreshState
@@ -299,7 +316,7 @@ export default function AskScreen() {
           ) : (
             <Conversation
               petName={petName}
-              onAsk={send}
+              onAsk={disabled ? undefined : send}
               onTapThrough={goTapThrough}
               thinking={thinking}
               limitLead={capped?.safetyLead ?? null}
@@ -319,6 +336,8 @@ export default function AskScreen() {
               onNavigate={goTapThrough}
             />
           ) : null}
+
+          {disabled ? <Text style={styles.disabledLine}>Ask isn't available on this account right now.</Text> : null}
         </ScrollView>
 
         {/* Input — hidden when capped (chips degrade to navigation, §9.3) or the flag is
@@ -448,7 +467,8 @@ function Conversation({
   onAnswerLayout,
 }: {
   petName: string;
-  onAsk: (q: string, mayQuoteNotes: boolean) => void;
+  /** Absent once Ask is switched off: nothing on the screen may send. */
+  onAsk?: (q: string, mayQuoteNotes: boolean) => void;
   onTapThrough: (nav: AskNav) => void;
   thinking: boolean;
   /** The warning the limit note draws itself, so it is not drawn twice. */

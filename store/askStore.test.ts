@@ -171,3 +171,34 @@ describe('startNew + endOnBackground', () => {
     expect(useAskStore.getState()).toBe(before);
   });
 });
+
+// CUL-3683: what the screen still has to say aloud.
+describe('unsaid: warnings that landed and were not spoken yet', () => {
+  const cap = (safetyLead: string | null): AskCapReached => ({ cap_reached: true, grain: 'message', cap: 'daily', resets_at: 'x', safetyLead });
+  const s = () => useAskStore.getState();
+  beforeEach(() => s().startNew());
+
+  it('holds each reply\u2019s warning in order, a repeat once, until it is said', () => {
+    s().resolveAnswer(answer({ safetyLead: 'A.' }));
+    s().resolveCapped(cap('B.'));
+    s().resolveCapped(cap('A.'));
+    s().resolveAnswer(answer());
+    s().resolveCapped(cap(null));
+    expect(s().unsaid).toEqual(['A.', 'B.']);
+    s().markSaid();
+    expect(s().unsaid).toEqual([]);
+    s().resolveCapped(cap('B.'));
+    expect(s().unsaid).toEqual(['B.']);
+  });
+
+  it('goes with the conversation it belonged to, and stays when Ask is switched off', () => {
+    for (const end of [() => s().startNew(), () => s().endOnBackground(), () => s().focusPet('another')]) {
+      s().resolveAnswer(answer({ safetyLead: 'A.' }));
+      s().resolveDisabled();
+      expect(s().unsaid).toEqual(['A.']);
+      expect(s().messages).toHaveLength(1);
+      end();
+      expect(s().unsaid).toEqual([]);
+    }
+  });
+});
