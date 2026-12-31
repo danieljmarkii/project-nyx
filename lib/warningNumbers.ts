@@ -96,13 +96,49 @@ export function saysLost(finding: SignalFinding, words: string): boolean {
 }
 
 /**
- * The lines to read to a clinic without what could not be read: "5 episodes on NaN days" keeps its 5
- * episodes, "NaN episodes on 4 days" its days. A line with nothing left to say goes.
+ * A sustained refusal as its short claim needs it ("refused every meal you rated"): how many meals and how
+ * many were refused. A lost span beside them must not soften it, so stand-ins no claim prints fill that.
+ * For the claim alone, never for words that say a span.
  */
-export function factsLessLost<F extends { label: string; value: string }>(finding: SignalFinding, facts: F[]): F[] {
-  return facts.flatMap((f) => {
+export function withClaimWhole<F extends SignalFinding>(marked: F): F {
+  if (marked.type !== 'intake_decline' || marked.trigger !== 'sustained_refusal' || !marked.sustainedRefusal || !holdsLost(marked.sustainedRefusal)) return marked;
+  const { meals, refused, refusedRun } = marked.sustainedRefusal;
+  if (Number.isNaN(meals) || Number.isNaN(refused)) return marked;
+  return { ...marked, sustainedRefusal: { ...marked.sustainedRefusal, days: 1, windowHours: 1, picked: 0, some: 0, refusedRun: Number.isNaN(refusedRun) ? undefined : refusedRun } };
+}
+
+/** "vomited soon after turning down a meal, on 2 days", where a number in that fact was lost and the card's
+ *  own words drop it whole. Null when they say it, or its own claim does. */
+export function refusalVomitLessLost(marked: SignalFinding): string | null {
+  if (marked.type !== 'intake_decline' || marked.trigger === 'refused_then_vomited') return null;
+  const facts = marked.refusedThenVomited;
+  if (!facts || !holdsLost(facts)) return null;
+  const say = (n: number, one: string) => (Number.isNaN(n) ? '' : `${n} ${one}${n === 1 ? '' : 's'}`);
+  const [times, days] = [say(facts.episodeCount, 'time'), say(facts.dayCount, 'day')];
+  return `vomited soon after turning down a meal${times && ` ${times}`}${days && `, on ${days}`}`;
+}
+
+/** The sentences that print no lost number, in order. A name with a full stop in it is not an ending. */
+export function sentencesLessLost(finding: SignalFinding, words: string, petName: string): string {
+  if (!saysLost(finding, words)) return words;
+  const held = petName ? words.split(petName).join('\u0001') : words;
+  return held.split(/(?<=\.) /).filter((s) => !saysLost(finding, s)).join(' ').split('\u0001').join(petName);
+}
+
+/**
+ * The lines to read to a clinic without what could not be read: "5 episodes on NaN days" keeps its 5
+ * episodes, "NaN episodes on 4 days" its days. A line with nothing left to say goes, and so does one that
+ * sets two counts side by side.
+ */
+export function factsLessLost<F extends { label: string; value: string }>(finding: SignalFinding, facts: F[]): { label: string; value: string }[] {
+  const kept = facts.flatMap((f) => {
     if (!saysLost(finding, `${f.label} ${f.value}`)) return [f];
-    const value = f.value.replace(/ (?:on|across) [^·]*\bNaN\b[^·]*$/, '').replace(/^(?:at least )?NaN \w+ (?=(?:on|across) )/, '');
+    const value = f.value
+      .replace(/ of NaN (?=weeks$)/, ' ')
+      .replace(/^([^·]*?) (?:on|across) [^·]*\bNaN\b[^·]*$/, '$1')
+      .replace(/^(?:at least )?NaN \w+ (?=(?:on|across) )/, '');
     return saysLost(finding, `${f.label} ${value}`) ? [] : [{ ...f, value }];
   });
+  const vomited = refusalVomitLessLost(finding);
+  return vomited ? [...kept, { label: 'Also mention', value: vomited }] : kept;
 }

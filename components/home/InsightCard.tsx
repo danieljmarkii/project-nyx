@@ -75,7 +75,7 @@ import {
   worseningNewSampleLine,
   type PhoneScriptCounting,
 } from '../../lib/signalCopy';
-import { factsLessLost, holdsLost, withLostMarked } from '../../lib/warningNumbers';
+import { factsLessLost, holdsLost, withClaimWhole, withLostMarked } from '../../lib/warningNumbers';
 import type { PhoneScriptMasking } from '../../lib/screenMasking';
 import { DotLane, EvidenceBox, PhoneScript, StackedCompare } from './SignalReceipts';
 import { signalRailStyle } from '../surfaces/signal/railTint';
@@ -396,7 +396,10 @@ export function ExpandedReceipts({
   // Nothing here prints a number that could not be read (CUL-3615).
   const marked = withLostMarked(finding);
   const script = phoneScript(marked, petName, withholdFallingVomit, masking, counting);
-  const facts = script && factsLessLost(marked, script);
+  // Its first line is the claim, which a lost span must not soften.
+  const claimed = withClaimWhole(marked);
+  const claim = claimed === marked ? null : phoneScript(claimed, petName, withholdFallingVomit, masking, counting)?.slice(0, 1);
+  const facts = script && factsLessLost(marked, claim ? [...claim, ...script.slice(1)] : script);
   if (facts) {
     // v1.1-b (CUL-787): a chronicity finding whose cache carries the counted 4-week halves
     // draws them ABOVE the script, in the same "Counted honestly" box the reflection lane

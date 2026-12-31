@@ -20,11 +20,12 @@ import { ExpandedReceipts } from '../components/home/InsightCard';
 import { usePetStore } from '../store/petStore';
 import { findingIdentity } from './findingIdentity';
 import type { SignalFinding } from './signal';
+import { chronicityComparePhoneScriptFact } from './signalCopy';
 import { readEntries } from './signalEntry';
 import { loadSignalScreen, NUMBERS_LOST_LINE, type SignalScreenModel } from './signalScreen';
 import { signalTitle } from './signalTitle';
 import { toLocalDayKey } from './utils';
-import { factsLessLost, saysLost, WARNING_NUMBERS, withLostMarked, type ScreenWarning } from './warningNumbers';
+import { factsLessLost, saysLost, sentencesLessLost, WARNING_NUMBERS, withLostMarked, type ScreenWarning } from './warningNumbers';
 
 const now = Date.now();
 const at = (daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
@@ -119,8 +120,8 @@ it.each(CASES)('%s, %s damaged: the screen opens, keeps its ask and prints no da
   for (const [days, drug, flags] of HOLDINGS) {
     phoneHolds(days, drug);
     const whole = script(await open(WARNINGS[name], flags));
-    // Lines the number has no part in: the same when it is one more. The half boxes and an intake card's
-    // own facts are read all together or not at all.
+    // Lines the number has no part in: the same when it is one more. The halves, and an
+    // intake card's own facts, are read all together or not at all: what they keep has its own tests below.
     const more = script(await open(damaged(WARNINGS[name], path, valueAt(WARNINGS[name], path) + (path === 'windowDays' ? 7 : 1)), flags));
     const apart = path.includes('.') || days.length > 0 || flags !== null ? [] : whole.filter((r) => more.includes(r));
     for (const [what, v] of BAD) {
@@ -137,7 +138,7 @@ it.each(CASES)('%s, %s damaged: the screen opens, keeps its ask and prints no da
       const lost = saysLost(m.scriptFinding, 'NaN');
       if (!lost) continue;
       const partOf = (r: string) => whole.some((w) => w === r || (w.split(': ')[0] === r.split(': ')[0] && w.split(': ')[1]?.includes(r.split(': ')[1])));
-      if (days.length === 0) expect([where, rows.filter((r) => !partOf(r) && !/what you usually log|no meal eaten well/.test(r))]).toEqual([where, []]);
+      if (days.length === 0) expect([where, rows.filter((r) => !partOf(r) && !/what you usually log|no meal eaten well|across 7 weeks|^Also mention: vomited soon after/.test(r))]).toEqual([where, []]);
       // The week before goes with the count it is compared with: alone, it would read as the calmer one.
       const comparedLost = path === (name === 'worse in days' ? 'currentDays' : 'currentCount');
       if (comparedLost && !m.composed) expect([where, rows.some((r) => r.startsWith('Week before'))]).toEqual([where, false]);
@@ -197,7 +198,7 @@ describe('what a lost number leaves standing', () => {
     phoneHolds([], 3);
     const m = await open(damaged(WARNINGS['worse, firm'], 'currentDays', null), null);
     expect([value(script(m), 'This week'), value(script(m), 'Week before')]).toEqual(['5 episodes', '2 episodes']);
-    expect(m.why[0]).toBe(NUMBERS_LOST_LINE);
+    expect(m.why[0]).toBe(`${NUMBERS_LOST_LINE} Symptoms on most days is a pattern worth a vet visit soon — a read of your logs, not a diagnosis.`);
   });
 
   it('worse, its days lost: the phone’s count speaks where it cannot be the lower one', async () => {
@@ -228,6 +229,54 @@ describe('what a lost number leaves standing', () => {
     const m = await open(damaged(WARNINGS['worse, firm'], 'windowDays', null), EN10);
     expect(m.sentence).toMatch(/and 2 episodes in the 7 before/);
     expect(value(script(m), 'The 7 before')).toBe('2 episodes');
+  });
+
+  it('weeks, its week count lost: the phone’s speaks only where every week is filled', async () => {
+    const f = damaged(WARNINGS.weeks, 'episodeWeeks', 0);
+    phoneHolds(DAYS, null);
+    const m = await open(f, null);
+    expect([m.title, value(script(m), 'How often')]).toEqual(['Vomiting in 8 of the last 8 weeks', '16 episodes across 8 of 8 weeks']);
+    phoneHolds(Array.from({ length: 16 }, (_, i) => i), null);
+    expect((await open(f, null)).composed).toBeNull();
+  });
+
+  const DOG = { ...WARNINGS['eating less'], species: 'dog' } as ScreenWarning;
+  it.each(BAD)('eating less, how often she vomited after refusing %s: that she did is still said, with its ask', async (_what, v) => {
+    phoneHolds([], null);
+    const m = await open(damaged(DOG, 'refusedThenVomited.episodeCount', v), null);
+    expect(m.why[0]).toMatch(new RegExp(`^${NUMBERS_LOST_LINE}.*Nyx vomited soon after turning down a meal, on 2 days\\. That's worth mentioning to your vet\\.$`));
+    expect(value(script(m), 'Also mention')).toBe('vomited soon after turning down a meal, on 2 days');
+  });
+
+  it('eating less, only its half hour lost: how often still counts', async () => {
+    phoneHolds([], null);
+    const m = await open(damaged(DOG, 'refusedThenVomited.windowMinutes', 1e18), null);
+    expect(value(script(m), 'Also mention')).toBe('vomited soon after turning down a meal 3 times, on 2 days');
+  });
+
+  it('eating less, for how long lost: the vomiting after a refusal keeps its own words', async () => {
+    phoneHolds([], null);
+    const m = await open(damaged(DOG, 'daysBelowBaseline', null), null);
+    expect(m.why[0]).toMatch(/3 times, on 2 days since September 1\. That's worth mentioning to your vet\.$/);
+  });
+
+  it.each(['windowHours', 'days', 'picked', 'some'])('refusing every meal, %s lost: the claim is not softened', async (field) => {
+    phoneHolds([], null);
+    const every = damaged(damaged(WARNINGS['refusing for days'], 'sustainedRefusal.refused', 6), 'sustainedRefusal.picked', 0);
+    const m = await open(damaged(every, `sustainedRefusal.${field}`, 1e18), null);
+    expect(m.title).toBe('Refused every meal you rated');
+    expect(value(script(m), 'Concern')).toBe('refused every meal you rated');
+    expect(m.why[0]).toMatch(/Nyx refused every meal you rated\..*vet/);
+  });
+
+  it('a pet’s name with a full stop in it is not an ending', () => {
+    const lost = withLostMarked(damaged(WARNINGS.weeks, 'episodeCount', null));
+    expect(sentencesLessLost(lost, 'We’ve logged NaN episodes for Mr. Whiskers. Mr. Whiskers may need a visit.', 'Mr. Whiskers')).toBe('Mr. Whiskers may need a visit.');
+  });
+
+  it('two counts side by side go together, never cut off part way', () => {
+    const lost = withLostMarked(damaged(WARNINGS.weeks, 'compare.priorLoggingDays', null)) as Extract<ScreenWarning, { type: 'symptom_chronicity' }>;
+    expect(factsLessLost(lost, [chronicityComparePhoneScriptFact(lost.compare!)])).toEqual([]);
   });
 
   it('a row with nothing left to say goes', () => {

@@ -71,8 +71,8 @@ import {
   type ScreenMasking,
 } from './screenMasking';
 import { trialNumberLost } from './trialNumbers';
-import { holdsLost, saysLost, withLostMarked } from './warningNumbers';
-import { DENSITY_WITHHELD, evidenceText, hasBannedSignalVocabulary, incidentRedFlagSentenceAt, intakeSentenceAt, reflectionExpandedExtras, symptomWord, type PhoneScriptCounting } from './signalCopy';
+import { holdsLost, refusalVomitLessLost, sentencesLessLost, withClaimWhole, withLostMarked } from './warningNumbers';
+import { DENSITY_WITHHELD, evidenceText, hasBannedSignalVocabulary, incidentRedFlagSentenceAt, intakeSentenceAt, reflectionExpandedExtras, REFUSAL_VET_TAIL, symptomWord, type PhoneScriptCounting } from './signalCopy';
 import { isFallingVomitPair, signalSaysNotEating, visibleFindings } from './signalVisible';
 import {
   compareGateCounts,
@@ -705,8 +705,7 @@ export function whyLines(
   // A composed sentence carries the chart's numbers (GC-4); the server's evidence restated the
   // engine's, so *Why* says instead what a bar and an episode are. Where the engine's sentence
   // stands, its own evidence stands with it.
-  const evidence = composed ? countedUnitLine() : evidenceText(finding, input.petName, input.nowMs);
-  const lines: string[] = [saysLost(finding, evidence) ? NUMBERS_LOST_LINE : evidence];
+  const lines: string[] = [composed ? countedUnitLine() : evidenceLessLost(finding, input.petName, input.nowMs)];
   // A correlation's own window (CUL-1218): the matched days above come from the engine's
   // whole read, which the payload does not carry and nothing else on the screen states. No
   // chart sits under it to disagree — a correlation draws none (`signalChartSymptomOf`).
@@ -769,8 +768,25 @@ export function whyLines(
   return lines.filter((l) => l.trim().length > 0 && !hasBannedSignalVocabulary(l));
 }
 
-/** *Why*'s first line where its own would print a number that could not be read (CUL-3615). */
-export const NUMBERS_LOST_LINE = "Part of this couldn't be read, so some of its numbers are left out. What it asks you to do still stands.";
+/** Leads *Why* where its own words lost a number that could not be read (CUL-3615). */
+export const NUMBERS_LOST_LINE = "Part of this couldn't be read, so some of its numbers are left out.";
+
+/** The evidence with only what could not be read left out: every other sentence, its ask among them,
+ *  stays, and a fact the words drop whole is said without its number. */
+function evidenceLessLost(marked: SignalFinding, petName: string, nowMs: number | undefined): string {
+  const whole = evidenceText(marked, petName, nowMs);
+  const kept = sentencesLessLost(marked, whole, petName);
+  const claimed = withClaimWhole(marked);
+  const claim = claimed === marked ? '' : signalTitle(claimed, null);
+  const vomited = refusalVomitLessLost(marked);
+  if (kept === whole && !claim && !vomited) return whole;
+  return [
+    NUMBERS_LOST_LINE,
+    /^Refused/.test(claim) ? `${petName} ${claim[0].toLowerCase()}${claim.slice(1)}.` : '',
+    kept,
+    vomited ? `${petName} ${vomited}. ${REFUSAL_VET_TAIL}` : '',
+  ].filter(Boolean).join(' ');
+}
 
 /** The burden screen's two units, in words (CUL-1576 (a)). */
 export function burdenUnitLine(): string {
@@ -1074,8 +1090,8 @@ function laneSplitOf(
   return null;
 }
 
-/** The script's comparing row needs a number that cannot be read (CUL-3615): one it prints or, where a
- *  drug could hide the sign, the window that says which days the drug would have to touch. */
+/** The script's comparing row needs a number that cannot be read (CUL-3615): one it prints or, where the
+ *  screen checks for a drug that hides the sign, the window that says which days to check. */
 function scriptCompareLost(f: SignalFinding, masked: boolean): boolean {
   if (f.type === 'symptom_chronicity') return f.compare != null && (typeof f.compare !== 'object' || holdsLost(f.compare));
   if (f.type !== 'symptom_worsening') return false;

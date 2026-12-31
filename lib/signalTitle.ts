@@ -25,7 +25,7 @@
 import type { SignalFinding } from './signal';
 import { chronicityWeeks, incidentFlagPhrase, isCallOnlyFinding, localHourBand, stripNameLine, symptomWord } from './signalCopy';
 import { trialNumbersOf } from './trialNumbers';
-import { saysLost, withLostMarked } from './warningNumbers';
+import { saysLost, withClaimWhole, withLostMarked } from './warningNumbers';
 import type { SignalTrialWindow } from './signalWindows';
 import { signalWindowDays } from './signalWindows';
 import { weightHeadline } from './weightFinding';
@@ -149,7 +149,7 @@ export function hasSignalTitleRule(finding: SignalFinding): boolean {
  */
 export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | null): string {
   const marked = withLostMarked(finding);
-  const title = claimOf(marked, trial);
+  const title = claimOf(withClaimWhole(marked), trial);
   return 'symptomType' in marked && saysLost(marked, title) ? symptomThing(marked.symptomType) : title;
 }
 

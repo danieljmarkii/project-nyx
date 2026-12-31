@@ -210,7 +210,10 @@ export function countsMayCompose(
       // Weeks alone never refuse (CUL-3200): `statedCounts` lifts them to the number the engine's
       // sentence says. Refusing dropped the phone's newer episodes with them ("9 days ago" over a
       // vomit logged today). Only a count that cannot be said of the drawn weeks still refuses.
-      return chronicityWeeks(finding) <= c.lookbackWeeks && c.lookbackEpisodes >= finding.episodeCount && c.lookbackEpisodes > 0 && freshEnough;
+      // Weeks that were lost were at most all of them, so only bars that are all filled pass (CUL-3615).
+      const engineWeeks = episodesOf(chronicityWeeks(finding));
+      const weeksHold = engineWeeks === null ? c.activeWeeks >= c.lookbackWeeks : engineWeeks <= c.lookbackWeeks;
+      return weeksHold && c.lookbackEpisodes >= finding.episodeCount && c.lookbackEpisodes > 0 && freshEnough;
     }
     case 'symptom_worsening': {
       // Its days were at most one an episode and seven in all, so a lost one is bounded by those
@@ -238,7 +241,7 @@ export function countsMayCompose(
 export function statedCounts(finding: CountedFinding, c: SignalCounts): SignalCounts {
   if (finding.type !== 'symptom_chronicity') return c;
   const lift = Math.max(0, chronicityWeeks(finding) - c.activeWeeks);
-  if (lift === 0) return c;
+  if (!(lift > 0)) return c;
   return { ...c, activeWeeks: c.activeWeeks + lift, carriedWeeks: Math.max(0, c.carriedWeeks - lift) };
 }
 
