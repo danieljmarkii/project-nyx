@@ -3,11 +3,13 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 
-import { lookKey, lookLines, reviewLines } from './selfMerge.ts';
+import { isTest } from './planRead.ts';
+import { lookKey, lookLines, PRODUCT, reviewLines } from './selfMerge.ts';
 
 export type Evidence = {
   afterReview: Record<string, string[] | string>;
   fixes: Record<string, string[] | string>;
+  mainSince: Record<string, string[] | string>;
 };
 
 /** `files` are the ones the landing changes; `head` and `base` resolve to commits. */
@@ -55,5 +57,13 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
       fixes[lookKey(l)] = moved(from.c, to.c).filter((f) => !merged || own(from.c, f) !== own(to.c, f));
     }
   }
-  return { afterReview, fixes };
+  // What landed on main after the look compared with it (CUL-3706): `base` is main as it is now.
+  const mainSince: Evidence['mainSince'] = {};
+  for (const sha of new Set(looks.map((l) => l.main))) {
+    const c = commit(sha);
+    if (!c) mainSince[sha] = 'is not a commit this clone holds, or is ambiguous';
+    else if (!ok(['merge-base', '--is-ancestor', c, base])) mainSince[sha] = 'is not on main';
+    else mainSince[sha] = git(['diff', '--name-only', '--no-renames', c, base]).split('\n').filter((f) => PRODUCT.test(f) && !isTest(f));
+  }
+  return { afterReview, fixes, mainSince };
 }

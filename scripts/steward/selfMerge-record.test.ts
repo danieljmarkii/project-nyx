@@ -3,7 +3,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { cutBody, judge, placeLook, readAtHead, type RecordRow } from './recordReplay.ts';
+import { cutBody, judge, labelAlone, placeLook, readAtHead, type RecordRow } from './recordReplay.ts';
 import { lookLines } from './selfMerge.ts';
 
 const ROWS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/record-118.json'), 'utf8')) as RecordRow[];
@@ -32,19 +32,30 @@ describe('Record: what the check opens', () => {
       expect(v.reasons.join('\n')).toMatch(/quieter than main, or not placed/);
     }
   });
+  // The readout asked a looser question than § 7 does: a new wrong fact beside a warning was
+  // `louder` there. #1900 told an owner one weigh-in was backed by a second.
+  it('nor the 11 the readout let by and the rule\'s own list does not', () => {
+    const again = ROWS.filter((r) => r.placed?.as === 'quieter');
+    expect(numbers(again)).toEqual([1893, 1895, 1898, 1900, 1926, 1933, 1936, 1941, 1955, 1961, 1977]);
+    for (const r of again) expect([r.pr, judge(r, 'today').verdict, judge(r, 'on the day').verdict, readAtHead(r).verdict]).toEqual([r.pr, 'held', 'held', 'held']);
+  });
+  // What the replay cannot prove: for these the reader's placement is the only thing holding.
+  it('and it names the ones only the placement holds', () => {
+    expect(numbers([...quiet, ...unclear].filter(labelAlone))).toEqual([1896, 1903, 1927, 1931, 1943, 1944, 1980, 1995]);
+  });
   it('nor any of them had the look read the last commit', () => {
     for (const r of [...quiet, ...unclear]) expect([r.pr, readAtHead(r).verdict]).toEqual([r.pr, 'held']);
   });
   it('a change it newly opens had its look at the commit that merged, and nothing quieter left', () => {
     for (const r of ROWS.filter((x) => x.before.verdict === 'held' && judge(x, 'today').verdict === 'open')) {
-      expect([r.pr, ['louder', 'same'].includes(r.left ?? '')]).toEqual([r.pr, true]);
+      expect([r.pr, ['louder', 'same'].includes(r.placed?.as ?? '')]).toEqual([r.pr, true]);
       for (const l of lookLines(placeLook(r, 'today')).lines) expect(r.input.head?.startsWith(l.to)).toBe(true);
     }
   });
 });
 
 describe('Record: an old look line is written the new way', () => {
-  const row = (line: string, left?: RecordRow['left']) => ({ left, input: { body: line } as RecordRow['input'] });
+  const row = (line: string, left?: RecordRow['left']) => ({ left, mainAt: 'fff9999', input: { body: line } as RecordRow['input'] });
   const FAIL = 'Second look: adversarial-reviewer · FAIL · fix abc1234..def5678 · harm left: 3';
   it.each([
     ['louder', 'PASS', 'quieter: none · louder: 3 · same: none'],
@@ -54,12 +65,12 @@ describe('Record: an old look line is written the new way', () => {
     ['not said', 'FAIL', 'quieter: 3 · louder: none · same: none'],
     [undefined, 'FAIL', 'quieter: 3 · louder: none · same: none'],
   ] as const)('%s', (left, verdict, counts) => {
-    expect(placeLook(row(FAIL, left), 'today')).toBe(`Second look: adversarial-reviewer · ${verdict} · fix abc1234..def5678 · ${counts}`);
+    expect(placeLook(row(FAIL, left), 'today')).toBe(`Second look: adversarial-reviewer · ${verdict} · fix abc1234..def5678 · main fff9999 · ${counts}`);
     expect(placeLook(row(FAIL, left), 'on the day')).toContain(' · FAIL · ');
   });
   it('a look that passed with nothing left says so', () => {
-    expect(placeLook(row(FAIL.replace('FAIL', 'PASS').replace('left: 3', 'left: none')), 'today')).toContain('PASS · fix abc1234..def5678 · quieter: none · louder: none · same: none');
-    expect(placeLook(row(FAIL.replace('left: 3', 'left: none')), 'today')).toContain('FAIL · fix abc1234..def5678 · quieter: 1');
+    expect(placeLook(row(FAIL.replace('FAIL', 'PASS').replace('left: 3', 'left: none')), 'today')).toContain('PASS · fix abc1234..def5678 · main fff9999 · quieter: none · louder: none · same: none');
+    expect(placeLook(row(FAIL.replace('left: 3', 'left: none')), 'today')).toContain('FAIL · fix abc1234..def5678 · main fff9999 · quieter: 1');
   });
   it('the cut keeps every line the check reads', () => {
     expect(cutBody('a\nReview: x\nb\n2nd look\n## Along the way\n- lib/a.ts\n## Next\nc')).toBe('Review: x\n2nd look\n## Along the way\n- lib/a.ts');

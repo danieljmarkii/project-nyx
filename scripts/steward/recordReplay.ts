@@ -21,6 +21,10 @@ export type RecordRow = {
   before: { verdict: 'open' | 'held'; reasons: string[] }; // the rule of 2026-12-28 to 31
   left?: Left;
   why?: string; // the words it was placed on
+  // The 38 `louder` and `same` ones, placed again by the list in the steward skill § 7 (the
+  // readout asked a looser question: a new wrong fact beside a warning was `louder` there).
+  placed?: { as: 'quieter' | 'louder' | 'same'; why: string };
+  mainAt: string; // main when the last commit was made: the oldest the look can have compared with
   plans: string[]; // its plan comments, oldest first
   input: Omit<SelfMergeInput, 'plan'>; // body and changed lines cut to what the check reads
 };
@@ -29,7 +33,7 @@ export type RecordRow = {
  *  that the check says the same of the cut body as of the whole one. */
 export function cutBody(body: string): string {
   const along = alongTheWay(body);
-  return [...body.split('\n').filter((l) => /review|look|2nd/i.test(l)), ...(along.trim() ? ['## Along the way', along] : [])].join('\n');
+  return [...body.split('\n').filter((l) => /review|look|second|2nd/i.test(l)), ...(along.trim() ? ['## Along the way', along] : [])].join('\n');
 }
 
 const OLD_LOOK = /^(Second look: [\w-]+ · )(PASS|FAIL)( · fix [0-9a-f]+\.\.[0-9a-f]+ · )harm left: (none|\d+)\s*$/;
@@ -38,25 +42,31 @@ const OLD_LOOK = /^(Second look: [\w-]+ · )(PASS|FAIL)( · fix [0-9a-f]+\.\.[0-
  *  is taken to be: what it said on the day (which failed a change for harm main had too), or
  *  what the new question makes it, PASS exactly when nothing is quieter. A leftover nobody
  *  placed is quieter, as the rule says. */
-export function placeLook(row: Pick<RecordRow, 'left' | 'input'>, asked: 'on the day' | 'today'): string {
+export function placeLook(row: Pick<RecordRow, 'left' | 'placed' | 'mainAt' | 'input'>, asked: 'on the day' | 'today'): string {
   return (row.input.body ?? '').split('\n').map((l) => {
     const m = OLD_LOOK.exec(l);
     if (!m) return l;
     const n = m[4] === 'none' ? 0 : Number(m[4]);
-    const kind = row.left === 'louder' || row.left === 'same' ? row.left : row.left || n || m[2] !== 'PASS' ? 'quieter' : null;
+    const left = row.placed?.as ?? row.left;
+    const kind = left === 'louder' || left === 'same' ? left : left || n || m[2] !== 'PASS' ? 'quieter' : null;
     const say = (k: string) => `${k}: ${kind === k ? n || 1 : 'none'}`;
     const verdict = asked === 'on the day' ? m[2] : kind === 'quieter' ? 'FAIL' : 'PASS';
-    return `${m[1]}${verdict}${m[3]}${say('quieter')} · ${say('louder')} · ${say('same')}`;
+    return `${m[1]}${verdict}${m[3]}main ${row.mainAt} · ${say('quieter')} · ${say('louder')} · ${say('same')}`;
   }).join('\n');
 }
 
 /** A row judged by today's check. Its plan comments are read together and the last one alone,
- *  and it opens when either opens it: the reading that lets the most through. */
-export function judge(row: RecordRow, asked: 'on the day' | 'today', over: Partial<SelfMergeInput> = {}): SelfMerge {
+ *  and it opens when either opens it, and main is taken not to have moved since the look
+ *  unless `moved`: the reading that lets the most through. */
+export function judge(row: RecordRow, asked: 'on the day' | 'today', over: Partial<SelfMergeInput> = {}, moved = false): SelfMerge {
   const body = placeLook(row, asked);
-  const by = [row.plans.join('\n\n'), row.plans[row.plans.length - 1]].map((plan) => selfMerge({ ...row.input, body, plan: plan ?? null, ...over }));
+  const by = [row.plans.join('\n\n'), row.plans[row.plans.length - 1]].map((plan) => selfMerge({ ...row.input, body, plan: plan ?? null, ...(moved ? {} : { mainSince: { [row.mainAt]: [] } }), ...over }));
   return by.find((r) => r.verdict === 'open') ?? by[0];
 }
+
+/** Would this row open had its reader called what it left the same as main? Then the reader's
+ *  placement is all that holds it, which is what the replay cannot prove right. */
+export const labelAlone = (row: RecordRow): boolean => judge({ ...row, left: 'same', placed: undefined }, 'today').verdict === 'open';
 
 /** The same row, had its look read the commit that merged: what one more read could open. */
 export function readAtHead(row: RecordRow): SelfMerge {
