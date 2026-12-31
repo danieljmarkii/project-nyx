@@ -704,7 +704,12 @@ Deno.test('CUL-3544 — a first read still on its way when another read fails is
     const run = await ask({ findings: [NOW_CARD] }, { breaks: 'events', firstAfterMs, again: next })
     assert.equal(run.body.headline, buildDeflection('llm_unavailable', NAME).headline)
     assert.equal(run.body.safetyLead, NOW_WORDS, JSON.stringify(next))
-    assert.ok(performance.now() - from < SECOND_READ_MS + 1_500)
+    assert.ok(performance.now() - from < 2 * SECOND_READ_MS + 1_500)
+  }
+  // The other way round: a late first read leaves the second one its time.
+  for (const findings of [[], [SOFT]]) {
+    const run = await ask({ findings }, { breaks: 'events', firstAfterMs: SECOND_READ_MS + 300, again: { findings: [NOW_CARD], afterMs: SECOND_READ_MS + 500 } })
+    assert.equal(run.body.safetyLead, NOW_WORDS)
   }
   // Neither ever answers: the reply still goes out.
   const from = performance.now()

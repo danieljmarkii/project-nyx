@@ -204,7 +204,7 @@ type Saved = AskDataContext['engineFindingsRaw']
 
 /** The longest a reply waits for one more look at the saved warnings, once it has a read of them. */
 export const SECOND_READ_MS = 1_000
-/** The longest it waits in all while it has none: for a first read still on its way, or for the only one. */
+/** The longest it waits in all, for a first read still on its way or for the only one. */
 export const ONLY_READ_MS = 4_000
 
 /** A read's answer, or null once `ms` is up. `readSavedFindings` never rejects. */
@@ -231,8 +231,9 @@ async function readSavedAgain(client: SupabaseClient, petId: string, first: Prom
   const from = performance.now()
   const again = readSavedFindings(client, petId)
   const had = await inTime(first, ONLY_READ_MS)
-  const limit = had === null ? ONLY_READ_MS : SECOND_READ_MS
-  return bothReads(had, await inTime(again, Math.max(0, limit - (performance.now() - from))))
+  // A late first read never uses up the second one's own second: only the second may hold the newest warning.
+  const left = Math.max(0, ONLY_READ_MS - (performance.now() - from))
+  return bothReads(had, await inTime(again, had === null ? left : Math.min(SECOND_READ_MS, left)))
 }
 
 // The engine's live safety finding alone, for a decline that answers before any record read (consent
