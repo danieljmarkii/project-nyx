@@ -63,7 +63,7 @@ const ILLNESSES: readonly string[] = [
 const NAME = new RegExp(String.raw`(?<![\w])(?:${ILLNESSES.join('|')})(?![\w])`, 'gi')
 
 /** A curly apostrophe, an unseen character, bold marks or a hyphen between two words is not a way past. */
-const plain = (s: string): string =>
+export const plain = (s: string): string =>
   s.replace(/[\u00ad\u200b-\u200d\u2060]/g, '').replace(/[*_"“”]/g, ' ').replace(/&/g, ' and ').replace(/[’‘ʼ]/g, "'").replace(/[\u2010-\u2015]/g, '-')
     .replace(/(?<=[a-z]{3})-(?=[a-z]{4})/gi, ' ').replace(/\s+/g, ' ').trim()
 
@@ -141,7 +141,7 @@ function setAside(text: string, ctx: IllnessContext): string {
   return pet ? out.replace(new RegExp(String.raw`(?<!\w)${pet}(?!\w)`, 'gi'), 'he') : out
 }
 
-const sentencesOf = (s: string): string[] => s.replace(/\b(dr)\. /gi, '$1 ').split(/(?<=[.?!])\s+|\n+/).filter(Boolean)
+export const sentencesOf = (s: string): string[] => s.replace(/\b(dr)\. /gi, '$1 ').split(/(?<=[.?!])\s+|\n+/).filter(Boolean)
 
 // ── 1. The owner's own note ──────────────────────────────────────────────────────
 
@@ -324,6 +324,15 @@ export function louderCall(fromLists: string | null, judged: 'none' | 'today' | 
 export function loudestCall(call: string, saved: { call: string | null; lead: string } | undefined): string {
   const its = saved?.call ? `${saved.call}.` : null
   return saved && (its === CALL_NOW || (its === CALL_TODAY && call !== CALL_NOW)) ? saved.lead : call
+}
+
+/** The call in words the owner reads that may hold the headline over a saved warning (CUL-3495), or null. Order
+ *  only: nothing leaves the screen. So the second reader's word stands, "none" too, because the lists start loud
+ *  and hear "now" in "there is no emergency". With no verdict the lists decide, so a softer line never goes over a
+ *  call. "Call your vet now." told straight out always holds. */
+export function callHeld(parts: readonly string[], judged: 'none' | 'today' | 'now' | null): string | null {
+  if (judged !== null) return saysCallNow(parts) ? CALL_NOW : louderCall(null, judged)
+  return nowInDropped(parts) ? CALL_NOW : callInShown(parts)
 }
 
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is

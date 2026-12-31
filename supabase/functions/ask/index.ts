@@ -109,6 +109,7 @@ import {
   withWarningsInHand,
   withStoredWarning,
   holdsWarning,
+  leftOut,
   photoLineFor,
   screenPhotoWords,
   readAlready,
@@ -128,7 +129,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { CALL_NOW, CALL_TODAY, callInRefused, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, nowInDropped, refusedCall, saysCallNow, splitReply, vetCallIn } from './illness.ts'
+import { CALL_NOW, CALL_TODAY, callHeld, callInRefused, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, nowInDropped, refusedCall, saysCallNow, splitReply, vetCallIn } from './illness.ts'
 import { judgeReply, readsAsNow, type JudgedCall, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
@@ -762,7 +763,7 @@ async function finalizeAnswer(
   // round-3 residuals (present-tense "looks", and capped/unavailable turns). A present-flag read
   // is exempt so the model can still name the concern (escalate). With a warning in hand the code's own
   // takes the headline, below (CUL-2209).
-  const photo = photoLineFor(opened, ctx, visitResults.length > 0 || unheard.length > 0)
+  let photo = photoLineFor(opened, ctx, visitResults.length > 0 || unheard.length > 0)
   const screen = (text: string) => screenPhotoWords(text, captured, photo.warnings.length > 0 || photo.unread, petName)
   let headlineOut = screen(headline)
   let detailOut = screen(detail)
@@ -857,6 +858,18 @@ async function finalizeAnswer(
   }
   detailOut = trimLongDetail(headlineOut, detailOut)
 
+  // CUL-3495: nothing asked for a photo, so a call on an entry it looked up is only in the model's words. Read
+  // last, as the owner will. Where they leave it out it is said as it is beside a photo.
+  let warningLeads = photo.warnings.length > 0
+  const owed = warningLeads ? null : leftOut(cutOff ? null : [headlineOut, detailOut], callHeld(wrote, read?.call ?? null), opened, ctx)
+  if (owed) {
+    photo = owed
+    headlineOut = screenPhotoWords(headlineOut, [], true, petName)
+    detailOut = screenPhotoWords(detailOut, [], true, petName)
+    // With none of its words left there is nothing for the warning to sit under.
+    warningLeads = owed.leads || (!headlineOut && !detailOut)
+  }
+
   // Server-built provenance + component from the FEATURED tool result (never model-authored
   // numbers, so the denominator/window is present by construction — AC-8).
   const featured = pickFeatured(featureName, captured)
@@ -870,7 +883,7 @@ async function finalizeAnswer(
   const photoLine = photo.line
   // The answer leads with the loudest warning, whatever the model wrote, and the model's words follow it:
   // a filter over them either missed a "no blood in either one" or deleted a refused meal (CUL-2209).
-  if (photo.warnings.length > 0) {
+  if (warningLeads) {
     const its = [headlineOut === SCRUBBED_READ_HEADLINE ? '' : headlineOut, detailOut].filter(Boolean)
     detailOut = its.map((t, i) => (i < its.length - 1 && !/[.?:…]$/.test(t) ? `${t}.` : t)).join(' ')
     // The card's "not from the record" label would cover the warning too, so it goes on the words it is

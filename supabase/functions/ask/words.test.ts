@@ -226,8 +226,16 @@ Deno.test('CUL-3340 — no warning, sign or refused meal is ever cut', opts, asy
   for (const s of WARNINGS) {
     assert.equal(dropWordsDenials(s), s)
     const { body } = await ask(NEVER, [], false, { headline: s, detail: '', photo: false })
-    assert.equal(body.headline, s)
-    assert.equal(body.detail, WORDS_UNREAD_LINE)
+    // The entry it looked up holds a call this leaves out, so the app says it, and every word stays (CUL-3495).
+    // It leads, but never over a call to go now.
+    const today = /^\w{3} \d+, \d{4}: Call your vet today\./
+    assert.match(String(body.readLine), today)
+    if (/don't wait|not wait/.test(s)) assert.equal(body.headline, s)
+    else {
+      assert.match(String(body.headline), today)
+      assert.equal(body.detail, s)
+    }
+    assert.equal(COUNT_LINE(body), 1)
   }
 })
 

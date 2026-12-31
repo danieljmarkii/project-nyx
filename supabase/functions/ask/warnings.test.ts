@@ -179,8 +179,8 @@ Deno.test('a quiet photo that cuts the model\'s sentence does not lose the call 
       assert.deepEqual(stands.tap, ['a'])
     }
   }
-  // No photo asked for, so the model's words carry what they recalled.
-  assert.equal((await run({ reads }, [recall('a')], answer('Call your vet now about Tuesday.'))).body.readLine, null)
+  // No photo asked for, and the model's words carry the call.
+  assert.equal((await run({ reads }, [recall('a')], answer('Call your vet now about Dec 1.'))).body.readLine, null)
   // No warning anywhere: the headline is the fixed one.
   const quiet = await run({ reads: [stored('b')] }, [photo('b')], answer('The photo looks clear.'))
   assert.equal(quiet.body.headline, SCRUBBED_READ_HEADLINE)
@@ -497,4 +497,122 @@ Deno.test('general mode: a warning is never labelled as not from the record', as
 Deno.test('a doubt never contradicts a sign another read of the entry found', async () => {
   const { line } = await run({ reads: [stored('a', { ...BLOOD, status: 'failed' })], after: row('a', { ...CALLED, status: 'uncertain', blood_present: 'unsure', foreign_material_present: 'unsure' }) }, [recall('a')], [photo('a')], answer('It is in the record.'))
   assert.match(line, /^Dec 1, 2026: Call your vet now\. Logged with what looks like blood\. The read couldn't tell whether there was something that doesn't look like food\./)
+})
+
+// ── No photo asked for: the call on an entry Ask only looked up (CUL-3495) ───────────────────
+
+const ALL: [string, Row] = ['recent_events', { window: 'all', type: 'vomit' }]
+const LOOKED_UP: [string, Row][] = [recall('a'), ALL, ['last_symptom', { symptom_type: 'vomit' }]]
+const FEATURE = 'recent_events'
+
+Deno.test('an entry only looked up: a call the reply leaves out is said by the app', async () => {
+  for (const look of LOOKED_UP) for (const general of [false, true]) {
+    const { body, line, tap } = await run({ reads: [stored('a', CALL)], events: [EVENTS[0]], general }, [look], answer('Biscuit vomited once this month.', 'It was in the morning.', look[0]))
+    assert.equal(body.headline, 'Dec 1, 2026: Call your vet now.', look[0])
+    assert.equal(body.detail, 'Biscuit vomited once this month. It was in the morning.', look[0])
+    assert.equal(line, 'Dec 1, 2026: Call your vet now.', look[0])
+    assert.equal(body.outcome, 'answer')
+    assert.deepEqual(tap, ['a'])
+  }
+})
+
+Deno.test('an entry only looked up: a reply that carries the call is left exactly as it was', async () => {
+  for (const look of LOOKED_UP) {
+    const { body } = await run({ reads: [stored('a', CALL)], events: [EVENTS[0]] }, [look], answer('The Dec 1 read says "Call your vet now".', 'Biscuit vomited once this month.', look[0]))
+    assert.equal(body.headline, 'The Dec 1 read says "Call your vet now".')
+    assert.equal(body.detail, 'Biscuit vomited once this month.')
+    assert.equal(body.readLine, null)
+  }
+})
+
+Deno.test('several entries looked up: one line, the most urgent call the reply leaves out', async () => {
+  const soft = { tierWords: 'Worth a call', readText: 'Softer.' }
+  // A list of every older call is what the ruling rules out.
+  const all = await run({ reads: [stored('a', CALL), stored('b', CALL), stored('c', { ...soft, ...BLOOD })] }, [ALL], answer('Biscuit vomited 3 times this month.', '', FEATURE))
+  assert.equal(all.line, 'Dec 4, 2026: Call your vet now.')
+  assert.equal(all.body.headline, all.line)
+  // The softer one is newer, and never stands in for the louder.
+  const louder = await run({ reads: [stored('a', CALL), stored('c', soft)] }, [ALL], answer('The Dec 8 read says "Worth a call".', '', FEATURE))
+  assert.equal(louder.body.headline, 'Dec 1, 2026: Call your vet now.')
+  assert.equal(louder.body.detail, 'The Dec 8 read says "Worth a call".')
+  // The louder is carried: the softer is said under it, and never above it.
+  const under = await run({ reads: [stored('a', CALL), stored('c', soft)] }, [ALL], answer('The Dec 1 read says "Call your vet now".', '', FEATURE))
+  assert.equal(under.body.headline, 'The Dec 1 read says "Call your vet now".')
+  assert.equal(under.line, 'Dec 8, 2026: Worth a call.')
+  // Nor an older one that is as loud, where the reply carries the newer.
+  const older = await run({ reads: [stored('a', CALL), stored('b', CALL)] }, [ALL], answer('The Dec 4 read says "Call your vet now".', '', FEATURE))
+  assert.equal(older.body.headline, 'The Dec 4 read says "Call your vet now".')
+  assert.equal(older.line, 'Dec 1, 2026: Call your vet now.')
+  // Nor above a louder call the reply makes in any words of its own.
+  for (const headline of ['Call your vet now.', 'Go to an emergency vet now.', 'Drive there now.']) for (const read of [soft, BLOOD, { tierWords: 'Worth a call today' }]) {
+    const own = await run({ reads: [stored('c', read)] }, [ALL], answer(headline, "Biscuit has vomited and can't keep water down.", FEATURE))
+    assert.equal(own.body.headline, headline)
+    assert.match(own.line, /^Dec 8, 2026: /)
+  }
+  // "The read" is one of three, so which one it means can't be told.
+  const which = await run({ reads: [stored('a', CALL)] }, [ALL], answer('The read says "Call your vet now".', '', FEATURE))
+  assert.equal(which.body.headline, 'Dec 1, 2026: Call your vet now.')
+  // Both carried.
+  const both = await run({ reads: [stored('a', CALL), stored('c', soft)] }, [ALL], answer('The Dec 1 read says "Call your vet now".', 'The Dec 8 read says "Worth a call".', FEATURE))
+  assert.equal(both.body.readLine, null)
+})
+
+Deno.test('who leads, a softer saved warning or the reply: the second reader says, and with no verdict the louder list does', async () => {
+  const heard = (call: string, n: number) => JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ texts: Array.from({ length: n }, (_, i) => ({ text: i + 1, problem: 'none' })), call }) }] })
+  const reads = [{ tierWords: 'Worth a call', readText: 'Softer.' }, BLOOD]
+  const leads = async (said: string, read: Partial<AskCachedReadRow>, call?: string) => {
+    const n = said.split(/(?<=[.?]) /).length
+    const { body, line } = await run({ reads: [stored('c', read)] }, [ALL], answer(said, '', FEATURE), ...(call ? [heard(call, n)] : []))
+    assert.match(line, /^Dec 8, 2026: /, said)
+    assert.ok(`${body.headline} ${body.detail}`.includes(said), said)
+    return body.headline !== said
+  }
+  // A call it makes, in any words, is never under a softer line.
+  for (const said of ['Take him to the vet this afternoon.', 'He needs to see your vet this evening.', 'You have not called your vet yet, so please do it today.', 'Why not call your vet now?', "Don't wait. Drive there now.", 'Not urinating is an emergency.']) for (const read of reads) {
+    for (const call of [undefined, 'today', 'now']) assert.equal(await leads(said, read, call), false, `${said} ${call}`)
+  }
+  assert.equal(await leads('Call your vet now.', BLOOD, 'none'), false)
+  // One it denies, or a vet only mentioned, is no call to the reader, so the warning leads.
+  for (const said of ['This is not a medical emergency.', "This doesn't sound like an emergency.", 'None of this is urgent.', 'I would not call your vet now.', 'He vomited once today, and you can share this with your vet at his next checkup.', 'You can call your vet with questions at his next checkup.']) for (const read of [...reads, { tierWords: 'Call your vet today' }]) {
+    assert.equal(await leads(said, read, 'none'), true, said)
+  }
+  // A saved call now leads over everything.
+  for (const call of [undefined, 'none', 'now']) assert.equal(await leads('Take him to the vet this afternoon.', CALL, call), true)
+})
+
+Deno.test('an entry only looked up: a sign with no call standing is said where the reply leaves it out', async () => {
+  const world = { reads: [stored('a', BLOOD)], events: [EVENTS[0]] }
+  const out = await run(world, [recall('a')], answer('Biscuit vomited once.', '', FEATURE))
+  assert.equal(out.body.headline, 'Dec 1, 2026: Logged with what looks like blood.')
+  const said = await run(world, [recall('a')], answer('The Dec 1 vomit had fresh red blood.', '', FEATURE))
+  assert.equal(said.body.readLine, null)
+  // A denial beside the warning goes, as it does beside a photo's.
+  const denied = await run(world, [recall('a')], answer('Biscuit vomited once.', 'There was no blood in that one.', FEATURE))
+  assert.equal(denied.body.detail, 'Biscuit vomited once.')
+})
+
+Deno.test('an entry only looked up: a quiet record adds nothing, and a cut off reply never counts as carrying a call', async () => {
+  const quiet = await run({ reads: [stored('a')] }, [ALL], answer('Biscuit vomited 3 times.', '', FEATURE))
+  assert.equal(quiet.body.headline, 'Biscuit vomited 3 times.')
+  assert.equal(quiet.body.readLine, null)
+  const said = 'The Dec 1 read says "Call your vet now".'
+  const cut = JSON.stringify({ stop_reason: 'max_tokens', content: [{ type: 'tool_use', id: 't', name: 'provide_answer', input: { headline: said } }] })
+  const { line } = await run({ reads: [stored('a', CALL)], events: [EVENTS[0]] }, [recall('a')], cut)
+  assert.equal(line, 'Dec 1, 2026: Call your vet now.')
+})
+
+Deno.test('an entry only looked up: the warning leads where nothing of the reply is left, whatever the second reader heard', async () => {
+  const heard = JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ texts: [{ text: 1, problem: 'none' }], call: 'now' }) }] })
+  const { body } = await run({ reads: [stored('a', BLOOD)], events: [EVENTS[0]] }, [recall('a')], answer('There was no blood in that one.', '', FEATURE), heard)
+  assert.equal(body.headline, 'Dec 1, 2026: Logged with what looks like blood.')
+  const kept = await run({ reads: [stored('a', BLOOD)], events: [EVENTS[0]] }, [recall('a')], answer('He seems very weak.', '', FEATURE), heard)
+  assert.equal(kept.body.headline, 'He seems very weak.')
+})
+
+Deno.test('an entry only looked up: with notes unread, the fixed line is said once', async () => {
+  const world = { reads: [stored('a', CALL)], events: [EVENTS[0]], wordsAllowed: false }
+  for (const said of ['Biscuit vomited once.', 'Call your vet now.']) {
+    const { body } = await run(world, [recall('a')], answer(said, '', FEATURE))
+    assert.equal(`${body.detail} ${body.readLine ?? ''}`.split(WORDS_UNREAD_LINE).length - 1, 1)
+  }
 })
