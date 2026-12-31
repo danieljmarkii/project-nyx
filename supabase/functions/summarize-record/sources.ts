@@ -110,11 +110,11 @@ function denied(note: string): string {
 /** Those that can also say how sure, or how much: "Mostly no blood", "Some or no blood". */
 const HOW_MUCH: ReadonlySet<string> = new Set(['mostly', 'partly', 'partially', 'or'])
 /** The same once the owner has edited the photo's details, when the words can be theirs (CUL-3629): let go only where
- *  EVERY other word, before it too, is how the rest looked. A list of what doubts it missed one each time it was
+ *  EVERY other word, before it too, is how the rest looked (or it opens "There is no"). A list of what doubts it missed one each time it was
  *  read ("Almost no blood", "Can't really tell, no blood"). One word more, and it is said: loud, where the words
  *  are still the photo read's own, and never silent. */
 function deniedByOwner(note: string): string {
-  const rest = note.replace(NO_BLOOD, ' ').replace(/^\s*there (?:is|was)(?=\s*(?:[.]\s*)?$)/i, ' ')
+  const rest = note.replace(/^\s*there (?:is|was) (?=(?:no|without)\b)/i, '').replace(NO_BLOOD, ' ')
   const words = rest.toLowerCase().match(/[^\s.,;:]+/g) ?? []
   return words.every((w) => LOOKED.has(w) && !HOW_MUCH.has(w)) ? rest : note
 }
