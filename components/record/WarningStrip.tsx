@@ -23,6 +23,10 @@
 // warning of its own: no box, no colour of concern, and it opens nothing. A Signal never read at all
 // has no row to be damaged, and says nothing here.
 //
+// THE PHONE'S OWN VOMITING CHECK DID NOT RUN (CUL-3642): the same line in the same place, on Home's
+// rule, so not while a vomiting gap warning is in hand. When both are due both are drawn, in Home's
+// order: each names a different thing that was not checked.
+//
 // No haptic, and no motion: it is there or it is not.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
@@ -36,7 +40,7 @@ import { isSignalCacheStale, lastAnsweredSignal, onSignalAnswered, type SignalFi
 import { foldIdentity } from '../../lib/signalFold';
 import { rowReadsScreen } from '../../lib/signalHomeLine';
 import { loadSignalRowScreen, type SignalRowScreen } from '../../lib/signalLead';
-import { signalUnreadCopy } from '../../lib/signalUnread';
+import { gapReadFailedCopy, signalUnreadCopy } from '../../lib/signalUnread';
 import { useHistoryScopeStore } from '../../store/historyScopeStore';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useRecordWarningStore } from '../../store/recordWarningStore';
@@ -111,6 +115,8 @@ export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () =
     return () => setKnown(petId, false);
   }, [petId, known, setKnown]);
 
+  const gaps = gapWarnings(gap.text, row?.findings ?? []);
+  const gapUnread = gap.failed && !gaps.some((g) => g.sign === 'vomit');
   const petName = usePetStore((s) => resolveRecordPetName(s.pets, petId));
   const generatedAt = row?.generatedAt ?? null;
   return (
@@ -121,10 +127,11 @@ export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () =
         const key = said.findIndex((s) => foldIdentity(s.finding) === id) === i ? id : `${id}#${rank}#${i}`;
         return <Warning key={key} finding={finding} petId={petId} generatedAt={generatedAt} nowMs={nowMs} onWords={onWords} />;
       })}
-      {gapWarnings(gap.text, row?.findings ?? []).map(({ sign, words, door }) => (
+      {gaps.map(({ sign, words, door }) => (
         <WarningRow key={`gap ${sign}`} words={words} door={door} petId={petId} onWords={onWords} />
       ))}
-      {row?.findingsUnreadable ? <UnreadLine text={signalUnreadCopy(petName)} petId={petId} onWords={onWords} /> : null}
+      {gapUnread ? <UnreadLine text={gapReadFailedCopy(petName)} petId={petId} onWords={onWords} testID="record-gap-unread" /> : null}
+      {row?.findingsUnreadable ? <UnreadLine text={signalUnreadCopy(petName)} petId={petId} onWords={onWords} testID="record-signal-unread" /> : null}
     </>
   );
 }
@@ -184,12 +191,12 @@ function WarningRow({ words, door, petId, onWords }: { words: WarningWords; door
   );
 }
 
-function UnreadLine({ text, petId, onWords }: { text: string; petId: string; onWords?: () => void }) {
+function UnreadLine({ text, petId, onWords, testID }: { text: string; petId: string; onWords?: () => void; testID: 'record-gap-unread' | 'record-signal-unread' }) {
   useEffect(() => {
     onWords?.();
   }, [petId, text, onWords]);
   return (
-    <View style={styles.unread} testID="record-signal-unread">
+    <View style={styles.unread} testID={testID}>
       <View style={[styles.rail, styles.railNeutral]} />
       <ThemedText style={styles.unreadText} accessibilityRole="text">{text}</ThemedText>
     </View>
