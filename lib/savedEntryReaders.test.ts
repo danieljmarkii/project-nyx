@@ -250,6 +250,7 @@ describe('a damaged saved entry, read by all three', () => {
     for (const [name, over, ask] of lost) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY[name], ...over } }];
       if (ask !== null) expect([name, over, phoneSees(saved).unreadable]).toEqual([name, over, true]);
+      else expect(phoneSees(saved).warnings).toHaveLength(1);
       const written = rebuilt(saved);
       const said = ask ?? { chronicity: 'worth a word with your vet', burden: 'call your vet today', photoNow: 'call your vet now', photo: 'call your vet today' }[name];
       expect([name, over, written.map((e) => e.text)]).toEqual([name, over, [expect.stringContaining(`showed a pattern — ${said}. Part of`)]]);
@@ -271,6 +272,25 @@ describe('a damaged saved entry, read by all three', () => {
         expect([seen.unreadable, seen.warnings.map((w) => signalHomeLine(w.finding, null, NOW)?.ask)]).toEqual([true, ['call your vet now']]);
       }
     }
+  });
+
+  it('CUL-3651: nor does a photo’s stray field, or a call’s tier, take an eating card nobody named off Home or a rebuild', () => {
+    for (const over of [{ tier: 'call_today' }, { tier: 'call_now' }, { incidentType: null }, { incidentType: 'vomit' }, { flags: [] }, { mostRecentFlaggedIso: null }]) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species: 'cat', lastGoodMealIso: ago(30), ...over, type: 'zzz' } }];
+      const written = rebuilt(saved);
+      for (const seen of [phoneSees(saved), phoneSees(written)]) expect([over, seen.warnings.map((w) => w.finding.type), seen.urgency, seen.unreadable]).toEqual([over, ['intake_decline'], 0, true]);
+      if ('tier' in over) expect(written[1].text).toContain(over.tier === 'call_now' ? 'call your vet now' : 'call your vet today');
+    }
+  });
+
+  it('CUL-3651: Ask leads with a card it can name over a general line that asks for the same', () => {
+    const [entry] = rebuilt([{ rank: 0, text: 'Saved words.', finding: { type: 'zzz', priorityClass: 'safety', symptomType: 'vomit', tier: 'today' } }]);
+    const refused = 'Rex has refused every meal you rated: call your vet today.';
+    const raw = [
+      { type: undefined, priorityClass: 'safety', payload: { ...(entry.finding as unknown as Row), text: entry.text } },
+      { type: 'intake_decline', priorityClass: 'safety', payload: { ...HEALTHY.intake, text: refused } },
+    ];
+    expect([entry.text.includes('call your vet today'), leadingSafetyText(raw, 'Rex', NOW)]).toEqual([true, refused]);
   });
 
   it('CUL-3625: a warning’s field beside any calm name, or on one nobody knows, is one to all three', () => {
