@@ -22,7 +22,7 @@ jest.mock('./supabase', () => ({
   },
 }));
 
-import { RECORD_READING_COPY_VERSION, recordReadingCopy } from '../constants/aiConsentCopy';
+import { RECORD_READING_COPY_VERSION, recordReadingCopy, recordReadingSettingsBody } from '../constants/aiConsentCopy';
 import { useAskStore } from '../store/askStore';
 import { useAuthStore } from '../store/authStore';
 import { loadRecordReading, saveRecordReading, useRecordReadingStore } from '../store/recordReadingStore';
@@ -54,9 +54,19 @@ it('the ask names both features, who gets it, and every kind of thing the two fu
   // `summarize-record/model.ts` WHAT IS SENT, and the two columns and the notes `ask` adds on the yes.
   for (const named of [
     /summary at the top of Record/, /lets Ask read/, /Nyx's name/, /she, he or they/, /counts and dates/, /symptoms/, /how much was eaten/, /doses/, /weights/,
-    /Food and medicine names/, /diet trial's name/, /dates of vet visits/, /notes on symptoms/, /warning is showing, its words/,
+    /diet trial's dates/, /dates of vet visits/, /notes on symptoms/, /warning is showing, its words/,
     /notes on the entries/, /What it looked like/, /What was it\?/, /Never used to train AI/, /can't tell you Nyx is fine/, /Turning it off deletes the summary/,
   ]) expect(all).toMatch(named);
+  // CUL-3529: neither request the summary makes holds one (CUL-3445), and the policy says the same.
+  const policy = read('docs/legal/privacy-policy.md').split('**The summary on Record**')[1].split('**Ask, reading')[0];
+  for (const words of [copy.sent[0].body, policy]) {
+    expect(words).not.toMatch(/food and medicine names|trial's name/i);
+    expect(words).toMatch(/diet trial's dates, and the dates of vet visits/);
+  }
+  expect(copy.sent[0].body).not.toMatch(/\bfoods?\b|medicine names?/i);
+  expect(policy).toContain('its words, with any food or medicine name taken out;');
+  // Ask still sends them, so the line that covers both features keeps them.
+  expect(recordReadingSettingsBody('Nyx')).toContain('food and medicine names');
   expect(recordReadingCopy(null).title).toBe("Let AI read your pet's record");
 });
 
@@ -65,6 +75,8 @@ it('asks on no row and on a yes to older words; a no is kept whatever it was giv
   expect(readingAnswerOf(null)).toBe('ask');
   expect(readingAnswerOf(row(true, RECORD_READING_COPY_VERSION))).toBe('granted');
   expect(readingAnswerOf(row(true, '2026-12-29'))).toBe('ask');
+  // The words that still named foods, medicines and a trial (CUL-3529).
+  expect(readingAnswerOf(row(true, '2026-12-30'))).toBe('ask');
   expect(readingAnswerOf(row(false, '2020-01-01'))).toBe('declined');
 });
 

@@ -26,7 +26,7 @@ export const USAGE_KEY = 'record_summary'
 // The wording of the ask a yes must have been given to. The same constant is in
 // `constants/aiConsentCopy.ts`, beside the words themselves, and `lib/recordReading.test.ts` holds
 // the two equal: they change in one commit. Ask reads under the same yes (`ask/index.ts`).
-export const RECORD_READING_COPY_VERSION = '2026-12-30'
+export const RECORD_READING_COPY_VERSION = '2026-12-30.2'
 
 export interface Caps { daily: number; monthly: number }
 // Per pet. A new one is due at most once a day (index.ts), so three leaves room for a draft that
