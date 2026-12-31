@@ -71,6 +71,7 @@ import { readAnalysisRows } from '../lib/spineReads';
 import { pullToRefresh } from '../lib/sync';
 import { toLocalDayKey } from '../lib/utils';
 import { useEventStore } from '../store/eventStore';
+import { useRecordSummaryStore } from '../store/recordSummaryStore';
 import { snackbarEpoch, useSnackbarStore } from '../store/snackbarStore';
 import { useSyncStore } from '../store/syncStore';
 
@@ -551,6 +552,7 @@ export function useRecordPage(pet: Pet): RecordPage {
       console.warn('[record] manual sync failed:', e);
     }
     const ok = await reload();
+    useRecordSummaryStore.getState().look();
     if (alive.current) setRefreshing(false);
     // The phone's own copy reads fine with no signal, so `ok` says nothing about the server
     // (CUL-3437). Said once, as Home and History say it: the `behind` line's *Try again*

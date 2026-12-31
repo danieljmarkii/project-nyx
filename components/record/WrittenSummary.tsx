@@ -56,12 +56,36 @@ export function WrittenSummary(props: Props) {
   );
 }
 
+/** Nothing drawn, and the words still kept true: for a search, which takes the summary's place while
+ *  the chart goes on drawing AI's notes and names (CUL-3586). */
+export function SummaryKept({ petId }: { petId: string }) {
+  const on = useAllowlistFlag('record_ai');
+  if (!on) return null;
+  return (
+    <BesideWarning petId={petId}>
+      <Kept petId={petId} />
+    </BesideWarning>
+  );
+}
+
+function Kept({ petId }: { petId: string }) {
+  useKeepSummary(petId, useRecordReading(true).state === 'granted');
+  return null;
+}
+
 function Summary({ petId, view }: Props) {
   const enough = useKeepSummary(petId, useRecordReading(true).state === 'granted');
   const tucked = useRecordSummaryStore((s) => s.tucked || s.noted);
   const below = useRecordSummaryStore((s) => s.below);
   const piece = usePiece(petId, enough);
-  if (view.kind !== 'all' || piece === null || below === piece.name) return null;
+  // Back on All, the words are put back on the page.
+  const all = view.kind === 'all';
+  const wasAll = useRef(all);
+  useEffect(() => {
+    if (all && !wasAll.current) useRecordSummaryStore.getState().look();
+    wasAll.current = all;
+  }, [all]);
+  if (!all || piece === null || below === piece.name) return null;
   return (
     <Tuck key={piece.name} name={piece.name} away={tucked}>
       {piece.draw('above')}
@@ -182,7 +206,10 @@ function Words({ petId, drawn, at }: { petId: string; drawn: Drawn; at: Place })
         <ThemedText style={styles.stamp}>{`Written ${date}`}</ThemedText>
         {drawn.more.length > 0 ? (
           <TouchableOpacity
-            onPress={() => setOpen((was) => !was)}
+            onPress={() => {
+              if (!open) useRecordSummaryStore.getState().look();
+              setOpen(!open);
+            }}
             style={styles.door}
             activeOpacity={0.7}
             accessibilityRole="button"

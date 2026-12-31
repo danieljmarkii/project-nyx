@@ -75,6 +75,7 @@ jest.mock('./WrittenSummary', () => {
   // As elements, so each keeps its own hooks.
   return {
     WrittenSummary: (p: object) => (mockAbsent ? null : React.createElement(actual.WrittenSummary, p)),
+    SummaryKept: (p: object) => (mockAbsent ? null : React.createElement(actual.SummaryKept, p)),
     SummaryBelow: (p: object) => (mockAbsent ? null : React.createElement(actual.SummaryBelow, p)),
   };
 });
@@ -111,11 +112,11 @@ jest.mock('expo-sqlite', () => ({
   }),
 }));
 
-import { AccessibilityInfo, StyleSheet } from 'react-native';
+import { AccessibilityInfo, RefreshControl, StyleSheet } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { RECORD_READING_COPY_VERSION } from '../../constants/aiConsentCopy';
-import { recheckSummary, useWrittenByAi } from '../../hooks/useRecordSummary';
+import { recheckSummary, useKeepSummary, useWrittenByAi } from '../../hooks/useRecordSummary';
 import { TRIAL_OVERRUN_GRACE_DAYS } from '../../lib/dietTrial';
 import { applyColumnUpgrades, BASE_SCHEMA_SQL } from '../../lib/localSchema';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
@@ -923,6 +924,154 @@ describe('when it is read, and when it goes', () => {
     await act(async () => { mockFocus?.(); });
     await settle();
     expect(has('record-summary')).toBe(true);
+  });
+
+  // CUL-3586: a no given on another phone. This one hears of it only by asking, so each time the owner
+  // brings more of the words onto the page, or pulls for what is new, it asks.
+  describe('a no given on another phone', () => {
+    const EATING = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: new Date(NOW.getTime() - 20 * 3_600_000).toISOString() };
+    const parts = () => [has('record-summary'), has('record-chart-pin'), has('record-chart-note'), anyAi()];
+    const toNote = async () => {
+      for (let i = 0; i < 9 && !has('record-chart-note'); i++) {
+        act(() => { fireEvent(screen.getByTestId('record-chart'), 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } }); });
+        await settle();
+      }
+    };
+    /** The page before the no, and the owner's act that comes after it. */
+    const search = async () => { act(() => useHistoryScopeStore.getState().openSearch(NYX.id)); await settle(); };
+    const pull = async () => { await act(async () => { await screen.UNSAFE_getByType(RefreshControl).props.onRefresh(); }); };
+    const MOMENTS: [string, number, () => Promise<void>, () => Promise<void>][] = [
+      ['Read the rest', 1, async () => {}, async () => { fireEvent.press(screen.getByTestId('record-summary-more')); }],
+      ['a note opened on the chart', 1, async () => {}, toNote],
+      ['a note opened at the largest text', 3, async () => {}, toNote],
+      ['back to All from another view', 1, async () => { fireEvent.press(screen.getByTestId('record-view-vomit')); await settle(); }, async () => { fireEvent.press(screen.getByTestId('record-view-all')); }],
+      ['a pull to refresh', 1, async () => {}, pull],
+      ['a note opened with search open', 1, search, toNote],
+      ['a pull to refresh with search open', 1, search, pull],
+    ];
+    // The owner's touch retires the read before it, but never what that read came back with.
+    it.each(['consent_needed', 'flag_off'])('%s on its way as the owner touches the page again is still heard, with no signal for the second read', async (reason) => {
+      await open();
+      let first!: (v: unknown) => void;
+      mockRead = () => new Promise((r) => { first = r; });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      expect(has('record-summary')).toBe(true);
+      first(await none(reason)());
+      await settle();
+      expect([useRecordSummaryStore.getState().slot, ...parts()]).toEqual([null, false, false, false, false]);
+    });
+
+    it('a yes from before the no, landing after it, puts nothing back', async () => {
+      await open();
+      let first!: (v: unknown) => void;
+      mockRead = () => new Promise((r) => { first = r; });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      mockRead = none('consent_needed');
+      await act(async () => { useRecordSummaryStore.getState().look(); });
+      await settle();
+      first(await served()());
+      await settle();
+      expect(parts()).toEqual([false, false, false, false]);
+    });
+
+    // The server gave this yes before the no, and it is the newest read, so nothing else would drop it.
+    it.each<[string, () => void]>([
+      ['the same Record', () => { fireEvent.press(screen.getByTestId('record-summary-more')); fireEvent.press(screen.getByTestId('record-summary-more')); }],
+      ['a second Record, open over the first', () => { renderHook(() => useKeepSummary(NYX.id, true)); }],
+    ])('a yes from before the no, the last to land, puts nothing back: %s', async (_name, secondRead) => {
+      const page = await open();
+      // `renderHook` takes `screen` over, so the page is asked by name.
+      const words = () => ['record-summary', 'record-chart-pin'].map((id) => page.queryAllByTestId(id).length > 0);
+      expect(words()).toEqual([true, true]);
+      const reads: ((v: unknown) => void)[] = [];
+      mockRead = () => new Promise((r) => { reads.push(r); });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      secondRead();
+      await settle();
+      expect(reads).toHaveLength(2);
+      const yes = await served()();
+      // Asked again after it, and there is no signal by then.
+      mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+      const [no, late] = _name === 'the same Record' ? [reads[0], reads[1]] : [reads[1], reads[0]];
+      no(await none('consent_needed')());
+      await settle();
+      expect(words()).toEqual([false, false]);
+      const asked = calls().length;
+      late(yes);
+      await settle();
+      expect(calls().slice(asked)).toEqual(['read']);
+      expect([useRecordSummaryStore.getState().slot, ...words()]).toEqual([null, false, false]);
+      // A yes that stands is still heard.
+      mockRead = served();
+      await act(async () => { useRecordSummaryStore.getState().look(); });
+      await settle();
+      expect(words()).toEqual([true, true]);
+    });
+
+    // An answer over a day old is still drawn while a new one is asked for, which can take minutes.
+    it.each(['consent_needed', 'no_consent', 'flag_off'])('%s in reply to asking for a new one takes the words down, for good', async (reason) => {
+      mockRead = served(ANSWER(), new Date(NOW.getTime() - 30 * 3_600_000));
+      let reply!: (v: unknown) => void;
+      mockWrite = () => new Promise((r) => { reply = r; });
+      await open();
+      expect([calls(), has('record-summary'), has('record-chart-pin')]).toEqual([['read', 'write'], true, true]);
+      mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+      reply(await none(reason)());
+      await settle();
+      expect([useRecordSummaryStore.getState().slot, ...parts()]).toEqual([null, false, false, false, false]);
+      await act(async () => { useRecordSummaryStore.getState().look(); });
+      await settle();
+      expect(parts()).toEqual([false, false, false, false]);
+    });
+
+    it('any other reply to it leaves the words as they are', async () => {
+      mockRead = served(ANSWER(), new Date(NOW.getTime() - 30 * 3_600_000));
+      mockWrite = none('model_failed');
+      await open();
+      expect([calls(), has('record-summary')]).toEqual([['read', 'write'], true]);
+    });
+
+    describe.each(MOMENTS)('%s', (_name, scale, before, act_) => {
+      beforeEach(async () => {
+        mockScale = scale;
+        mockSignal = signal([{ rank: 0, text: 'x', finding: EATING }]);
+        await open();
+        await before();
+        expect(useRecordSummaryStore.getState().slot?.drawn).toBeTruthy();
+      });
+
+      it.each(['consent_needed', 'flag_off'])('takes every word down on %s, for good, and the warning stays', async (reason) => {
+        const warned = shown('record-warning-text');
+        mockRead = none(reason);
+        await act_();
+        await settle();
+        expect(parts()).toEqual([false, false, false, false]);
+        expect(useRecordSummaryStore.getState().slot).toBeNull();
+        // No connection after it: nothing is left on the phone to come back.
+        mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+        await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+        await settle();
+        expect(parts()).toEqual([false, false, false, false]);
+        expect(shown('record-warning-text')).toBe(warned);
+      });
+
+      it('with no connection the words stay, and so does the warning', async () => {
+        const asked = calls().length;
+        mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+        await act_();
+        await settle();
+        expect(calls().slice(asked)).toEqual(['read']);
+        expect(useRecordSummaryStore.getState().slot?.drawn).toBeTruthy();
+        expect([has('record-warning-text'), anyAi()]).toEqual([true, true]);
+      });
+    });
   });
 
   it('a removed pet and a sign out leave nothing in memory', async () => {

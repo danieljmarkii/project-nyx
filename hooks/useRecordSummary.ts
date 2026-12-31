@@ -85,6 +85,18 @@ export function useNamedChapters(petId: string, chapters: readonly RecordChapter
   return useMemo(() => namedChapters(chapters, drawn), [chapters, drawn]);
 }
 
+/** The server's word that nothing by AI may be shown on this account: a yes taken back, or the switch off. */
+const SAID_NO: ReadonlySet<string> = new Set(['consent_needed', 'no_consent', 'flag_off']);
+/** How many of those this phone has heard, over every Record open: an answer asked for before the last
+ *  one may be a yes from before it. */
+let noes = 0;
+/** A no takes the words down whichever request brings it (CUL-3586). */
+function hearNo(reason: string | null): void {
+  if (reason === null || !SAID_NO.has(reason)) return;
+  noes += 1;
+  useRecordSummaryStore.getState().clear();
+}
+
 /** One request for a new summary per pet in this long: the server's own limit is three a day. */
 const WRITE_EVERY_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -92,8 +104,8 @@ const DAY_MS = 86_400_000;
 /**
  * Keeps the store's summary true while the page is open. Mounted only with the flag on and beside
  * known warnings. Reads again when the page is opened, when this phone's entries or a photo's
- * details change, when the Signal is rebuilt and when the clock takes the words down, and each time checks what it holds
- * against this phone's record first.
+ * details change, when the Signal is rebuilt, when the owner looks again (`look`) and when the clock
+ * takes the words down, and each time checks what it holds against this phone's record first.
  *
  * Returns whether the record holds enough to write about: the ask waits for that too.
  */
@@ -104,6 +116,7 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   const todayEvents = useEventStore((s) => s.todayEvents);
   const unsaved = usePhotoMarkStore((s) => s.unsaved);
+  const looks = useRecordSummaryStore((s) => s.looks);
   const [again, setAgain] = useState(0);
   const navigation = useNavigation();
   const inView = useRef<() => boolean>(() => true);
@@ -143,13 +156,13 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
     return () => {
       seq.current += 1;
     };
-  }, [petId, granted, signalAt, hydrationTick, todayEvents, unsaved, again]);
+  }, [petId, granted, signalAt, hydrationTick, todayEvents, unsaved, looks, again]);
   return enough;
 }
 
 /**
  * Checks the summary in memory against this phone's record again, asking nothing of the server: for
- * the entries behind a number (`SourceBar`), where the page's own keeper is not mounted.
+ * the entries behind a number (`SourceBar`), whose data moves without the page's own keeper.
  */
 export async function recheckSummary(petId: string): Promise<void> {
   const held = useRecordSummaryStore.getState().slot;
@@ -201,10 +214,15 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   // The server's copy is short, and what is missing may be the symptom.
   if (unsentRows || unsaved.size > 0) return;
 
+  const heard = noes;
   const read = await readSummary(petId);
+  // Before `live` is asked: the owner's next touch retires this pass, and the read that replaces it may
+  // find no signal. A no from before a new yes only hides words until the next read.
+  if (read.kind === 'none') hearNo(read.reason);
   // A photo's details moved meanwhile, so this may be from before them. Their change asks again. (`live` says so
   // too once this hook has rendered; the set says it at once.)
   if (!live() || read.kind === 'unreached' || usePhotoMarkStore.getState().unsaved !== unsaved) return;
+  if (read.kind === 'answer' && noes !== heard) return again();
   // Judged beside a Signal this phone has not read: what that one warns of is not on this page.
   // The strip's next read brings it, and this asks again.
   if (read.kind === 'answer' && read.signalAtMs !== builtMsOf(signalAt)) {
@@ -236,7 +254,9 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   // to `live`, since an entry logged meanwhile starts a new pass that would then find nothing.
   store.setWriting(true);
   try {
-    if (await writeSummary(petId)) again();
+    const reply = await writeSummary(petId);
+    hearNo(reply.reason);
+    if (reply.written) again();
   } finally {
     store.setWriting(false);
   }
