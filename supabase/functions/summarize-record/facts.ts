@@ -565,6 +565,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       if (mineAll.length === 0) return
       // One word for the whole line, or "3 refused, and 9 in all" would call 9 refused.
       const word = kind === 'unmarked' ? 'unconfirmed' : mineAll.every((e) => e.dose!.adherence === 'refused') ? 'refused' : 'not given in full'
+      // Straight after its own count. After "(41 doses logged)" it reads as the day of the last dose, and a wrong
+      // last dose can bring a second one (CUL-3641).
+      const day = say(dayOf(mineAll[mineAll.length - 1])), latest = mineAll.length === 1 ? `, on ${day},` : `, most recently on ${day},`
       /** From a day on, beside how many were logged: few can mean few logged. */
       const since = (a: number, when: string, all: boolean): Part[] => {
         const mine = mineAll.filter((e) => dayOf(e) >= a), refused = mine.filter((e) => e.dose!.adherence === 'refused').length
@@ -573,12 +576,12 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
         const t = all ? count(mine.length) : plural(mine.length, 'dose', 'doses')
         // A number opens one medicine's doses: a selector over all of them is one installed phones don't know.
         return [drugKeys.length === 1 ? { t, n: mine.length, src: doses(drugKeys[0], a, kind) } : { t },
-          { t: ` ${all ? 'in all' : word}${word === 'not given in full' && refused > 0 ? ` (${count(refused)} refused)` : ''} ${when} (${plural(logged, 'dose', 'doses')} logged)` }]
+          { t: ` ${all ? 'in all' : word}${word === 'not given in full' && refused > 0 ? ` (${count(refused)} refused)` : ''}${all ? '' : latest} ${when} (${plural(logged, 'dose', 'doses')} logged)` }]
       }
       const lately = mineAll.some((e) => dayOf(e) >= recentIx), older = mineAll.some((e) => dayOf(e) < recentIx)
       const whole = `since ${say(startIx)}`
       const parts = !lately ? since(startIx, whole, false) : [...since(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...since(startIx, whole, true)] : [])]
-      out.push({ id, classes: ['medicine'], parts: [...parts, { t: mineAll.length === 1 ? `,${lastOf(mineAll)}` : lastOf(mineAll) }] })
+      out.push({ id, classes: ['medicine'], parts })
     }
     doseLine('told_doses', 'short', entries.filter(isShort))
     doseLine('told_unconfirmed', 'unmarked', entries.filter((e) => e.dose && e.dose.adherence === null))

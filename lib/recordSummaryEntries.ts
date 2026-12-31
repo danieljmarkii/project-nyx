@@ -71,9 +71,9 @@ export const isShort = (e: Entry): boolean => !!e.dose && e.dose.adherence !== n
 
 /** What an owner's note can say of blood, or of what looks like it (CUL-3585). */
 export type BloodSign = 'blood' | 'red' | 'black' | 'grounds';
-// "Bloodwork" and "blood pressure" are the clinic's. Everything else errs toward saying it: a note this misses is one nobody hears of.
+// Errs toward saying it: a note this misses is one nobody hears of. A test for it counts, whatever it found.
 const BLOOD_WORDS: readonly (readonly [BloodSign, RegExp])[] = [
-  ['blood', /bl+(?:o+|ou|u)d(?![\s-]*(?:work|tests?\b|panel|draw|pressure)|g)|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
+  ['blood', /bl+(?:o+|ou|u)d(?!geon)|\bha?emoc|\boccult\b|\bguaiac|\bfobt\b|bleed|\b(?:nose)?bled\b|\bha?emor|\bha?emat|\bha?emopt|epistaxis|\bmela?ena\b|(?<!\b(?:milk|cream|fur|hair) )\bclot(?:s|ted)?\b(?! (?:of )?(?:cream|milk|fur|hair|litter))|\u{1FA78}/iu],
   ['red', /\b(?:red(?:d?ish|ness|dened)?|pink(?:ish)?|maroon|burgundy|crimson|scarlet|rust(?:y|[\s-]colou?red)?|raspberry|wine[\s-]colou?red)\b/i],
   ['black', /\b(?:black(?:ish|ened)?|tar(?:ry|[\s-]?like)?)\b/i],
   ['grounds', /\bcoff?ee?[\s-]*(?:grounds?|colou?red)\b|\bground\s+coff?ee?\b/i],
@@ -96,10 +96,14 @@ const ONLY_NO_BLOOD = /^(?:(?:and|bile|clear|foam|foamy|formed|froth|frothy|liqu
 /** A reading off a meter, where the note opens with it. Anywhere else "blood, glucose 250" is two things. */
 const BLOOD_SUGAR = /^blood[ -](?:glucose|sugar)\b/i;
 
+/** A note that is only the clinic's: "Bloodwork booked", "Blood pressure 140" (CUL-3641). The WHOLE note and one
+ *  line of it: "Blood test strip positive on stool" holds a word more, and is said. So is a result, whatever it is. */
+const ONLY_THE_CLINICS = /^(?:(?:the|a|an|her|his|their|for|at|and|vet|clinic|booked|scheduled|due|done|taken|today|tomorrow|meds?|medication|medicine|pills?|tablets?|given|blood[ -]?(?:work|tests?|panels?|draws?)|blood[ -]?pressure(?::? \d{2,3}(?:\/\d{2,3})?)?)(?:, ?|\. ?| |$))+$/i;
+
 /** Read off the raw note, whatever kind of entry holds it. */
 export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
   const note = (e.note ?? '').normalize('NFKC').trim().replace(/[ \t]+/g, ' ');
-  return ONLY_NO_BLOOD.test(note) ? [] : bloodNamed({ type: e.type, note: note.replace(BLOOD_SUGAR, '') });
+  return ONLY_NO_BLOOD.test(note) || ONLY_THE_CLINICS.test(note) ? [] : bloodNamed({ type: e.type, note: note.replace(BLOOD_SUGAR, '') });
 }
 
 /** Every blood word in it, "no blood" included: what is typed on a photo is let go by the field beside it alone. */
