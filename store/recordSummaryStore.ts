@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { Answer, Drawn } from '../lib/recordSummary';
+import { usePhotoMarkStore } from './photoMarkStore';
 
 // The last written summary this phone read, for one pet (CUL-3339; docs/nyx-record-requirements.md
 // §6, §7). The summary, the chapters' names and the chart's notes sit apart on the page and all
@@ -29,6 +30,7 @@ interface RecordSummaryState {
   slot: SummarySlot | null;
   /** The entries have been scrolled, so the summary is out of the way (§1). */
   tucked: boolean;
+  /** Keeps none while details the owner marked on a photo are not known to be saved (`photoMarkStore`). */
   put: (slot: SummarySlot) => void;
   clear: () => void;
   setTucked: (tucked: boolean) => void;
@@ -60,7 +62,7 @@ interface RecordSummaryState {
 export const useRecordSummaryStore = create<RecordSummaryState>((set) => ({
   slot: null,
   tucked: false,
-  put: (slot) => set({ slot }),
+  put: (slot) => set({ slot: usePhotoMarkStore.getState().unsaved.size > 0 ? null : slot }),
   clear: () => set((s) => (s.slot === null ? s : { slot: null })),
   setTucked: (tucked) => set((s) => (s.tucked === tucked ? s : { tucked })),
   noted: false,
@@ -79,3 +81,6 @@ export const useRecordSummaryStore = create<RecordSummaryState>((set) => ({
   allowed: () => set({ awaited: true, askedAt: {} }),
   reset: () => set({ slot: null, tucked: false, noted: false, room: null, above: 0, below: null, awaited: false, writing: false, askedAt: {} }),
 }));
+
+// What a photo shows has moved, and these words were not told (CUL-3630).
+usePhotoMarkStore.subscribe(() => useRecordSummaryStore.getState().clear());

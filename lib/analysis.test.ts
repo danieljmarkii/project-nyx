@@ -53,6 +53,8 @@ jest.mock('./db', () => ({ getEventPetId: (id: string) => mockEventPetId(id) }))
 const mockRegen = jest.fn();
 jest.mock('./signal', () => ({ triggerSignalRegenDebounced: (petId: string) => mockRegen(petId) }));
 
+import { usePhotoMarkStore } from '../store/photoMarkStore';
+import { useRecordSummaryStore, type SummarySlot } from '../store/recordSummaryStore';
 import {
   EDITABLE_VOMIT_FIELDS,
   EDITABLE_STOOL_FIELDS,
@@ -1150,6 +1152,69 @@ describe('a landed read that failed to copy is watched until it lands (CUL-1198 
 
 // CUL-2678: the copy now mirrors the read's sign columns, so an owner's edit to one refreshes
 // it at once; a list chip never waits a sync cycle to say the floor over blood the owner added.
+// CUL-3630: the phone keeps no copy of a photo's details, so Record's written summary is told only that they
+// moved. It comes down before the write, and none is kept until the write lands.
+describe('a photo’s details take the written summary down (CUL-3630)', () => {
+  const slot = { petId: 'p' } as unknown as SummarySlot;
+  const up = () => useRecordSummaryStore.getState().slot !== null;
+  const put = () => useRecordSummaryStore.getState().put(slot);
+  beforeEach(() => {
+    usePhotoMarkStore.getState().reset();
+    put();
+  });
+  afterEach(() => usePhotoMarkStore.getState().reset());
+
+  const V = (e: object) => () => saveVomitFieldEdits('ev-1', e as VomitEditableFields, {}, null);
+  const S = (e: object) => () => saveStoolFieldEdits('ev-1', e as StoolEditableFields, {}, null);
+  const saves: [string, () => Promise<unknown>][] = [
+    ['vomit blood', V({ blood_present: 'fresh_red' })],
+    ['vomit color', V({ colour: 'pink_red' })],
+    ['vomit foreign material', V({ foreign_material_present: 'yes' })],
+    ['vomit foreign material words', V({ foreign_material_note: 'red thread' })],
+    ['vomit words', V({ description: 'streaks of blood' })],
+    ['stool blood', S({ stool_blood_present: 'yes' })],
+    ['stool blood type', S({ stool_blood_type: 'dark_tarry' })],
+    ['stool color', S({ stool_colour: 'black_tarry' })],
+    ['stool foreign material', S({ foreign_material_present: 'yes' })],
+    ['stool words', S({ description: 'streaks of blood' })],
+  ];
+  it.each(saves)('%s: it goes as Save is pressed, and one may be kept once the save has landed', async (_name, save) => {
+    editChain(null);
+    expect(up()).toBe(true);
+    const done = save();
+    expect(up()).toBe(false);
+    put();
+    expect(up()).toBe(false);
+    await done;
+    expect(up()).toBe(false);
+    put();
+    expect(up()).toBe(true);
+  });
+
+  it.each(saves)('%s: a save that failed leaves none up, until one of that entry lands', async (_name, save) => {
+    editChain({ message: 'offline' });
+    await save();
+    put();
+    expect(up()).toBe(false);
+    // Another entry's says nothing of this one.
+    editChain(null);
+    await saveVomitFieldEdits('ev-2', {} as VomitEditableFields, {}, null);
+    put();
+    expect(up()).toBe(false);
+    await save();
+    put();
+    expect(up()).toBe(true);
+  });
+
+  it.each([['vomit', triggerVomitAnalysis], ['stool', triggerStoolAnalysis]])('AI’s own read of a %s photo takes it down as it lands, and holds nothing back', async (_kind, trigger) => {
+    (refreshReadCopyOutcome as jest.Mock).mockResolvedValueOnce('changed');
+    await trigger('ev-3');
+    expect(up()).toBe(false);
+    put();
+    expect(up()).toBe(true);
+  });
+});
+
 describe('an owner edit refreshes the read copy (CUL-2678)', () => {
   const update = (error: { message: string } | null) => editChain(error);
   beforeEach(() => (refreshReadCopyOutcome as jest.Mock).mockClear());

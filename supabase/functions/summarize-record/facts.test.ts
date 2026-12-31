@@ -528,7 +528,7 @@ Deno.test('CUL-3445: a medicine is told by its first day, and no dose missed goe
     ['medicine_1', 'medicine 1 of 2 first logged on Dec 9, 1 dose logged since then, 1 not given in full'],
     ['medicine_1_start', 'more than one medicine first logged on Dec 9'],
     ['medicine_2', 'medicine 2 of 2 first logged on Dec 9, 1 dose logged since then'],
-    ['medicine_3', 'a medicine first logged on Nov 21, 3 doses logged since then, the last on Nov 23, 1 not given in full, 1 unconfirmed'],
+    ['medicine_3', 'a medicine first logged on Nov 21, 3 doses logged, 1 not given in full, 1 unconfirmed'], // Others came after it (CUL-3629).
     ['medicine_3_start', 'a medicine first logged on Nov 21'],
   ])
   // Newer ones never crowd out an older one with a dose missed or unconfirmed. Doses with no medicine on
@@ -1002,5 +1002,29 @@ Deno.test('CUL-3604, 3: a medicine’s day is of the doses counted beside it, wh
   assertEquals(line(daily().dose(0, 'maropitant'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
   assertEquals(line(daily().dose(0, 'maropitant', 'refused'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
   assertEquals(line(daily().dose(35, 'maropitant').dose(34, 'maropitant'), 'Nov 16'), '2 doses logged since then, the last of those on Nov 17')
-  assertEquals(line(daily().dose(0, 'maropitant'), 'Nov 11', false), '11 doses logged since then, the last on Nov 21')
+})
+
+Deno.test('CUL-3629: a later dose that may be the same medicine leaves no last day to print, and no word that it goes on', () => {
+  const line = (p: Pet) => textOf(build(p).facts.find((f) => /^medicine_\d$/.test(f.id) && textOf(f).includes('first logged on Nov 11'))!)
+  const daily = () => { const p = new Pet().meals(60, 0); for (let a = 40; a >= 30; a--) p.dose(a, 'Cerenia'); return p }
+  const bare = 'a medicine first logged on Nov 11, 11 doses logged'
+  const dated = `${bare} since then, the last on Nov 21`
+  assertEquals(line(daily()), dated)
+  // Whatever became of it, and whether or not it has a name.
+  for (const how of ['given', 'refused', null] as const) assertEquals(line(daily().dose(25, 'maropitant', how)), bare)
+  const nameless = daily().dose(25, 'x')
+  Object.assign(nameless.entries[nameless.entries.length - 1].dose!, { drug: null, drugKey: 'dose:x' })
+  assertEquals(line(nameless), bare)
+  // Another library item is no proof of another medicine: one can be added twice.
+  const two = daily().dose(25, 'maropitant')
+  for (const e of two.entries) if (e.dose) e.dose.items = [e.dose.drug === 'Cerenia' ? 'item-1' : 'item-2']
+  assertEquals(line(two), bare)
+  // One known to be the same and one that may be: still none.
+  const both = daily().dose(26, 'maropitant').dose(25, 'Other')
+  for (const e of both.entries) if (e.dose && e.dose.drug !== 'Other') e.dose.items = ['item-1']
+  assertEquals(line(both), bare)
+  // On that last day or before it, the day is true whichever medicine it was.
+  assertEquals([line(daily().dose(30, 'maropitant')), line(daily().dose(35, 'maropitant'))], [dated, dated])
+  // What was missed is still said beside it.
+  assertEquals(line(daily().dose(31, 'Cerenia', 'refused').dose(25, 'maropitant')), 'a medicine first logged on Nov 11, 12 doses logged, 1 not given in full')
 })

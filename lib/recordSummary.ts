@@ -308,7 +308,7 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
   let holds = true;
   const line = (segs: readonly Seg[]): DrawnSeg[] =>
     segs.map((seg): DrawnSeg => {
-      if (seg.last !== undefined && !lastStands(seg.last, entries, { asOfMs, nowMs: at.nowMs, tz: at.tz })) holds = false;
+      if (seg.last !== undefined && !lastStands(seg.last, entries, { nowMs: at.nowMs, tz: at.tz })) holds = false;
       if (seg.src === undefined) return { t: seg.t };
       const found = matching(seg.src, then, at.tz);
       if (seg.src.what === 'entry' ? found.length !== 1 || !stillSays(seg, found[0]) : seg.n === undefined || found.length !== seg.n) holds = false;

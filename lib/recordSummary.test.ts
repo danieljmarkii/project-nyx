@@ -423,7 +423,7 @@ describe('"the last on" is still the last (CUL-3604)', () => {
   const meal = (treat: boolean): Partial<SummaryEntry> => ({ type: 'meal', meal: { foods: [], treat, rating: 'all', freeFed: false } });
   it.each<[string, RegExp, Partial<SummaryEntry>, boolean]>([
     ['a dose of it', /first logged on Dec 12/, dose('motozol', 'Motozol'), false],
-    ['a dose of another medicine', /first logged on Dec 12/, dose('other', 'Other'), true],
+    ['a dose under another name on record, which may be this medicine (CUL-3629)', /first logged on Dec 12/, dose('other', 'Other'), false],
     ['a dose whose medicine this phone has not got', /first logged on Dec 12/, dose('dose:x', null), false],
     ['a meal, beside a dose’s day', /first logged on Dec 12/, meal(false), true],
     ['a meal', /meals.* the last on/, meal(false), false],
@@ -440,7 +440,8 @@ describe('"the last on" is still the last (CUL-3604)', () => {
     ['the same medicine under another name', { dose: { drugKey: 'generic', drug: 'Generic', adherence: 'given', items: ['i1'] } }, false],
     ['a medicine nobody had logged before', dose('new', 'New'), false],
     ['one with no name, logged since and dated before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW + 1000 }, false],
-    ['one with no name, on record before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW - 3_600_000 }, true],
+    ['one with no name, on record before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW - 3_600_000 }, false],
+    ['one under another name, on that very day', { ...dose('other', 'Other'), ms: NOW - 86_400_000 }, true],
     ['one dated ahead of now', { ...dose('motozol', 'Motozol'), ms: later + 1000, touchedMs: later + 1000 }, true],
   ])('%s', (_name, more, stands) => {
     const pet = p();
@@ -460,6 +461,8 @@ describe('"the last on" is still the last (CUL-3604)', () => {
     expect(draw(a, phone(pet), { eatingWarned: true })).not.toBeNull();
     expect(with_('generic', 'Generic')).not.toBeNull();
     expect(with_('motozol', 'Motozol')).toBeNull();
+    // One that shares nothing with it may be it (CUL-3629).
+    expect(draw(a, add(pet, dose('other', 'Other')), { nowMs: later, eatingWarned: true })).toBeNull();
   });
   it('a plain last day goes with a later dose under a name already on record', () => {
     const pet = p();

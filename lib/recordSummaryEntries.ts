@@ -238,26 +238,26 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
   });
 }
 
-type Touched = Entry & { touchedMs?: number };
-
-/** The last day of what a selector counts, from its first day on, and the last day the same medicine has under
- *  any name: a dose of the same library item is one of it. */
-export function lastDays(src: Src, entries: readonly Entry[], tz: string): { own: string | null; any: string | null } {
-  if (src.what === 'entry') return { own: null, any: null };
-  const top = (es: readonly Entry[]) => es.reduce<string | null>((m, e) => { const d = dayIn(e, tz).key; return m === null || d > m ? d : m; }, null);
-  const own = matching({ ...src, to: '9999-12-31' }, entries, tz);
-  const items = new Set(own.flatMap((e) => e.dose?.items ?? []));
-  return { own: top(own), any: top(src.what === 'doses' ? [...own, ...entries.filter((e) => (e.dose?.items ?? []).some((i) => items.has(i)))] : own) };
+/** The last day that may be printed of what a selector counts, or null (CUL-3604, CUL-3629). The server prints
+ *  by this, and a printed day stands only while this still gives it.
+ *
+ *  A wrong last dose can bring a second one, and one medicine can be logged under two names. So a later dose under
+ *  another name, or none, is either known to be this medicine (they share a library item), and the day is said
+ *  "of those"; or it may be, and there is no day to print. Nothing on record can show that two names are two
+ *  medicines, and they are never guessed to be one. */
+export function lastSaid(src: Src, entries: readonly Entry[], tz: string): { day: string; own?: true } | null {
+  if (src.what === 'entry') return null;
+  const mine = matching({ ...src, to: '9999-12-31' }, entries, tz);
+  const day = mine.reduce<string | null>((m, e) => { const d = dayIn(e, tz).key; return m === null || d > m ? d : m; }, null);
+  if (day === null || src.what !== 'doses') return day === null ? null : { day };
+  const items = new Set(mine.flatMap((e) => e.dose?.items ?? []));
+  const later = entries.filter((e) => e.dose && e.dose.drugKey !== src.drug && dayIn(e, tz).key > day);
+  if (later.some((e) => !(e.dose!.items ?? []).some((i) => items.has(i)))) return null;
+  return later.length > 0 ? { day, own: true } : { day };
 }
 
-/** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a dose new
- *  since the answer, of no medicine on record then, counts as this one's: this phone may not know what it is. */
-export function lastStands(last: Last, entries: readonly Touched[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
-  const past = entries.filter((e) => e.ms <= at.nowMs);
-  const { own, any } = lastDays(last.src, past, at.tz);
-  if (own !== last.day || (!last.own && any !== last.day)) return false;
-  if (last.src.what !== 'doses') return true;
-  const isNew = (e: Touched) => e.ms > at.asOfMs || (e.touchedMs ?? 0) > at.asOfMs;
-  const known = new Set(past.filter((e) => e.dose && e.dose.drug !== null && !isNew(e)).map((e) => e.dose!.drugKey));
-  return !past.some((e) => e.dose && isNew(e) && !known.has(e.dose.drugKey) && dayIn(e, at.tz).key > last.day);
+/** Is a printed "the last on" still the last? "The last of those on" stays true when the other name's doses go. */
+export function lastStands(last: Last, entries: readonly Entry[], at: { nowMs: number; tz: string }): boolean {
+  const said = lastSaid(last.src, entries.filter((e) => e.ms <= at.nowMs), at.tz);
+  return said !== null && said.day === last.day && (last.own === true || said.own === undefined);
 }

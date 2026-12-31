@@ -124,7 +124,7 @@ export async function judge(s: Stored, rec: PetRecord, warnings: readonly Warnin
     return { hold: false, reason: 'out_of_date', remove: false }
   }
   const segs = [...s.answer.summary, ...s.answer.more, ...s.answer.notes.map((n) => n.body)].flat()
-  if (segs.some((x) => x.last && !lastStands(x.last, rec.entries, { asOfMs, nowMs, tz: s.scope.tz }))) return { hold: false, reason: 'out_of_date', remove: false }
+  if (segs.some((x) => x.last && !lastStands(x.last, rec.entries, { nowMs, tz: s.scope.tz }))) return { hold: false, reason: 'out_of_date', remove: false }
   const today = buildSheet(rec, { asOfMs: nowMs, tz: s.scope.tz }, warnings)
   if (!today.ok || owesMore(built.sheet, today.sheet) || mealsBack(built.sheet, rec, asOfMs, nowMs)) return { hold: false, reason: 'out_of_date', remove: false }
   return { hold: true }

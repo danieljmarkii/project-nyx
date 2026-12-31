@@ -1050,6 +1050,7 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
     momentStore: 'useMomentStore',
     onboardingDraftStore: 'useOnboardingDraftStore',
     petStore: 'usePetStore',
+    photoMarkStore: 'usePhotoMarkStore',
     recordReadingStore: 'useRecordReadingStore',
     recordSummaryStore: 'useRecordSummaryStore',
     snackbarStore: 'useSnackbarStore',

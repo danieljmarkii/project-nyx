@@ -11,6 +11,7 @@ import { toLocalDayKey } from '../lib/utils';
 import { useAiConsentStore } from '../store/aiConsentState';
 import { useEventStore } from '../store/eventStore';
 import { usePetStore } from '../store/petStore';
+import { usePhotoMarkStore } from '../store/photoMarkStore';
 import { useRecordSummaryStore, type SummarySlot } from '../store/recordSummaryStore';
 import { useRecordWarningStore } from '../store/recordWarningStore';
 import { useSyncStore } from '../store/syncStore';
@@ -102,6 +103,7 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
   const signalAt = useSignalAt(petId, nowMs);
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   const todayEvents = useEventStore((s) => s.todayEvents);
+  const unsaved = usePhotoMarkStore((s) => s.unsaved);
   const [again, setAgain] = useState(0);
   const navigation = useNavigation();
   const inView = useRef<() => boolean>(() => true);
@@ -141,7 +143,7 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
     return () => {
       seq.current += 1;
     };
-  }, [petId, granted, signalAt, hydrationTick, todayEvents, again]);
+  }, [petId, granted, signalAt, hydrationTick, todayEvents, unsaved, again]);
   return enough;
 }
 
@@ -174,6 +176,7 @@ interface Keep {
 
 async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep): Promise<void> {
   const tz = getDeviceTimezone();
+  const { unsaved } = usePhotoMarkStore.getState();
   const [entries, context, { unsentRows }] = await Promise.all([readSummaryEntries(petId), readSummaryContext(petId), readRecordGaps()]);
   if (!live()) return;
   const store = useRecordSummaryStore.getState();
@@ -196,10 +199,11 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
     else store.put({ ...held, drawn });
   }
   // The server's copy is short, and what is missing may be the symptom.
-  if (unsentRows) return;
+  if (unsentRows || unsaved.size > 0) return;
 
   const read = await readSummary(petId);
-  if (!live() || read.kind === 'unreached') return;
+  // A photo's details moved meanwhile, so this may be from before them. Their change asks again.
+  if (!live() || read.kind === 'unreached' || usePhotoMarkStore.getState().unsaved !== unsaved) return;
   // Judged beside a Signal this phone has not read: what that one warns of is not on this page.
   // The strip's next read brings it, and this asks again.
   if (read.kind === 'answer' && read.signalAtMs !== builtMsOf(signalAt)) {
