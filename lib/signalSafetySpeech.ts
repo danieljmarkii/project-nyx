@@ -1,6 +1,6 @@
 import type { CachedFinding } from './signal';
 import { careStateQuietsAsk } from './careState';
-import { foldIdentity } from './signalFold';
+import { warningCardKey } from './sameDecline';
 import { incidentAskLevel, incidentRedFlagSentenceAt, intakeSentenceAt, safetyAskLevel } from './signalCopy';
 import { urgentFirst } from './signalVisible';
 
@@ -37,9 +37,23 @@ export function speakableSafety(findings: CachedFinding[]): CachedFinding[] {
   );
 }
 
-/** The identity a spoken arrival is remembered by: the fold's, so a re-rank is not new. */
+/** The identity a spoken arrival is remembered by: the fold's, so a re-rank is not new, and for an eating
+ *  warning what tells it from another of its trigger (CUL-3606). A second food refused asks no louder than
+ *  the first, and has not been said. */
 export function safetySpeechIdentity(cached: CachedFinding): string {
-  return foldIdentity(cached.finding);
+  return warningCardKey(cached.finding);
+}
+
+/** The level last heard for a card. A day of less eaten and a day of every meal refused can be one card
+ *  that changed or two standing together. Changed, it is judged against what it was, so only a louder ask
+ *  is said again (CUL-2604). Joining a day of less eaten, every meal refused is news; the other way round,
+ *  the worse of the two was already said. */
+function heardLevel(prior: HeardSafety, f: CachedFinding, set: CachedFinding[]): number | undefined {
+  const own = prior.get(safetySpeechIdentity(f));
+  if (own !== undefined || f.finding.type !== 'intake_decline' || f.finding.trigger !== 'consecutive_low') return own;
+  const { finding } = f;
+  const other = safetySpeechIdentity({ ...f, finding: { ...finding, allRefused: finding.allRefused !== true } });
+  return finding.allRefused === true && set.some((c) => safetySpeechIdentity(c) === other) ? undefined : prior.get(other);
 }
 
 /**
@@ -86,7 +100,7 @@ export function safetyArrivals(
   for (const f of safety) {
     const id = safetySpeechIdentity(f);
     const level = safetySpeechLevel(f);
-    const before = prior.get(id);
+    const before = heardLevel(prior, f, safety);
     if (before === undefined || level > before) {
       arriving.push(f);
       // Unsaid, it keeps what it held (or nothing), so it stays an arrival until it is said.

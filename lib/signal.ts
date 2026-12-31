@@ -23,7 +23,7 @@ import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushIn
 import { currentSignOutEpoch } from './signOutEpoch';
 import { raises, readEntries } from './signalEntry';
 import { compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside } from './signalKept';
-import { findingIdentity } from './findingIdentity';
+import { sameWarning } from './sameDecline';
 import { NO_GOOD_MEAL_HOURS } from './warningClock';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
@@ -1119,7 +1119,7 @@ function withAdded(inHand: SignalInHand | undefined, { row }: { row: SignalCache
  *  one: a cat's day without a good meal, counted from an earlier meal. Once it has turned, what each asks
  *  and says now decides. */
 function callsBefore(first: CachedFinding, second: CachedFinding, row: SignalCacheRow): boolean {
-  if (first.finding.type !== 'intake_decline' || findingIdentity(first.finding) !== findingIdentity(second.finding)) return false;
+  if (first.finding.type !== 'intake_decline' || !sameWarning(first.finding, second.finding)) return false;
   const turns = Date.parse(first.finding.lastGoodMealIso ?? '') + NO_GOOD_MEAL_HOURS * 3_600_000;
   const ask = (f: CachedFinding, ms: number) => rowAsk({ ...row, findingsUnreadable: undefined, findings: [f] }, ms);
   return turns > Date.now() && ask(second, turns) > ask(first, turns);

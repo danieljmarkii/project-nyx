@@ -476,6 +476,28 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
     expect(held().map((f) => f.text)).toEqual(['placeholder', '6']);
   });
 
+  // CUL-3606: the server saves one refusal a trigger, so another food in the other row is another warning.
+  describe('two foods refused', () => {
+    const turned = (refusedFoodLabel: string) => entry({ type: 'intake_decline', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel, lastGoodMealIso: ahead(-3) }, refusedFoodLabel);
+    const foods = () => held().map((f) => f.text).sort();
+
+    it('a damaged reply holding one takes the other down only once a whole row does', async () => {
+      await ask()(built(1, [turned('Salmon')]));
+      await ask()(built(2, [null, turned('Chicken')]));
+      expect(foods()).toEqual(['Chicken', 'Salmon']);
+      await ask()(built(3, [turned('Chicken')]));
+      expect(foods()).toEqual(['Chicken']);
+    });
+
+    it.each([['Salmon', 'Chicken'], ['Chicken', 'Salmon']])('two builds in flight together, %s then %s: both stand until the server answers', async (one, two) => {
+      await together(built(1, [turned(one)]), built(2, [turned(two)]));
+      expect(foods()).toEqual(['Chicken', 'Salmon']);
+      asks[2](built(2, [turned('Chicken')]));
+      await flush();
+      expect(foods()).toEqual(['Chicken']);
+    });
+  });
+
   // A start seen not to order puts none of the reads still out in order either: the form that asks sooner
   // is up until the server answers, never the milder one its stamp would pick.
   describe('one card in two forms, where the starts do not order', () => {

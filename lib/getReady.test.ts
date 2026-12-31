@@ -1888,8 +1888,8 @@ describe('getReadyIntakeDeclines — every pet, never fewer rows', () => {
     ]);
   });
 
-  it('states one decline once when both reads hold it, case-folded on the food', () => {
-    const shouted = { ...pate, refusedFoodLabel: ' CHICKEN PÂTÉ ' };
+  it('states one decline once when both reads hold it, whatever the case and spacing of the food', () => {
+    const shouted = { ...pate, refusedFoodLabel: ' CHICKEN  PÂTÉ ' };
     expect(getReadyIntakeDeclines([low, pate], { intakeDeclineFacts: [low, shouted] })).toEqual([low, pate]);
   });
 

@@ -98,6 +98,16 @@ describe('what the read after a failed rebuild brings', () => {
     expect(types()).toEqual(['intake_decline']);
   });
 
+  // CUL-3606: a cat's second food refused, whose call comes sooner, is not the first one said later.
+  it('another food refused stands beside the one in hand, whichever call comes sooner', async () => {
+    const turned = (refusedFoodLabel: string, hoursAgo: number) => eating({ trigger: 'refused_normal_food', refusedFoodLabel, lastGoodMealIso: iso(Date.now() - hoursAgo * HOUR) });
+    for (const [held, now] of [[2, 20], [20, 2]]) {
+      await failsOver(built(5, [turned('Salmon', held)]), built(1, [turned('Chicken', now)]));
+      expect(lastAnsweredSignal('nyx')?.row?.findings.map((f) => (f.finding as { refusedFoodLabel?: string }).refusedFoodLabel).sort()).toEqual(['Chicken', 'Salmon']);
+      cancelPendingSignalRegens();
+    }
+  });
+
   it('a warning both hold takes the form that asks for more, from either side', async () => {
     await failsOver(built(5, [eating()]), built(1, [eating({ daysBelowBaseline: 4 })]));
     expect(finding('intake_decline')).toMatchObject({ daysBelowBaseline: 4 });

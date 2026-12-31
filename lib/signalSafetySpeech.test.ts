@@ -133,13 +133,34 @@ describe('safetyArrivals', () => {
   });
   const heardOf = (...fs: CachedFinding[]) => markHeard(new Map(), fs);
 
-  it('keeps the identity: the louder card is the same finding', () => {
-    expect(safetySpeechIdentity(allRefused(true))).toBe(safetySpeechIdentity(allRefused(false)));
+  it.each(['cat', 'dog'] as const)('every meal refused, joining a day of less eaten, is said once; the other way round it is not (CUL-3606): %s', (species) => {
+    // Past a day without a good meal both ask for the call, so neither is louder.
+    const past = (on: boolean) => intake({ finding: { ...(allRefused(on, species).finding as object), lastGoodMealIso: '2026-01-01T00:00:00.000Z' } as SignalFinding });
+    const [less, all] = [past(false), past(true)];
+    for (const both of [[less, all], [all, less]]) {
+      const { arriving, heard } = safetyArrivals(heardOf(less), both);
+      expect(arriving).toEqual([all]);
+      // Unsaid, it waits; said, it is not said again.
+      expect(safetyArrivals(heard, both).arriving).toEqual([all]);
+      expect(safetyArrivals(markHeard(heard, arriving), both).arriving).toEqual([]);
+      expect(safetyArrivals(heardOf(all), both).arriving).toEqual([]);
+    }
+    // One card that changed, at the same ask, is the same finding.
+    expect(safetyArrivals(heardOf(all), [less]).arriving).toEqual([]);
+    expect(safetyArrivals(heardOf(less), [all]).arriving).toEqual([]);
   });
 
   it('an intake card going to a call today arrives; a dog\'s all-refused card asks no louder', () => {
     expect(safetyArrivals(heardOf(allRefused(false)), [allRefused(true)]).arriving).toHaveLength(1);
     expect(safetyArrivals(heardOf(allRefused(false, 'dog')), [allRefused(true, 'dog')]).arriving).toEqual([]);
+  });
+
+  it('a second food refused is said though it asks no louder, once, and the first is not said again (CUL-3606)', () => {
+    const turned = (refusedFoodLabel: string) => intake({ finding: { ...(intake().finding as object), trigger: 'refused_normal_food', refusedFoodLabel } as SignalFinding });
+    const both = [turned('Salmon'), turned('Chicken')];
+    const { arriving, heard } = safetyArrivals(heardOf(both[0]), both);
+    expect(arriving).toEqual([both[1]]);
+    expect(safetyArrivals(markHeard(heard, arriving), [turned('SALMON '), both[1]]).arriving).toEqual([]);
   });
 
   it('a burden card from "soon" to "today" arrives', () => {

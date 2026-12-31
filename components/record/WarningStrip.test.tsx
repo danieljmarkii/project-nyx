@@ -231,6 +231,7 @@ describe('Home and Record say one thing (criterion 14)', () => {
     ['not eating and weight loss', [eatingLess, weightLoss]],
     ['four at once', [redFlag, refusesAll, chronic, weightLoss]],
     ['two about one thing', [worsening, { ...worsening, currentDays: 6 }]],
+    ['two foods refused (CUL-3606)', ['Salmon', 'Chicken'].map((refusedFoodLabel) => ({ ...eatingLess, trigger: 'refused_normal_food', refusedFoodLabel }))],
   ])('%s: every one is said, in Home’s order and words (CUL-3473)', async (_name, findings) => {
     signal(findings.map((f, i) => cached(f, i)));
     const view = render(<SignalZone />);

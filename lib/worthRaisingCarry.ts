@@ -1,6 +1,6 @@
-import { findingIdentity } from './findingIdentity';
-import { carriesFloorAsk, placeSafetyRows, sameSavedDecline, type WorthRaising, type WorthRaisingRow } from './getReady';
+import { carriesFloorAsk, placeSafetyRows, type WorthRaising, type WorthRaisingRow } from './getReady';
 import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warningUrgency } from './signalCopy';
+import { sameWarning } from './sameDecline';
 import { withWarningsBeside } from './signalKept';
 import type { SignalFinding } from './signal';
 import { worthRaisingChangesAtMs } from './visitClock';
@@ -133,7 +133,7 @@ function sameCounts(a: SignalFinding, b: SignalFinding): boolean {
 /** Whether `a` asks sooner than `b`, about one warning, over counts that are not `b`'s (CUL-3560). Then `b`
  *  is not taken out for it: it may be the one that says how bad it has become. */
 export function soonerOverOtherCounts(a: SignalFinding, b: SignalFinding, nowMs?: number): boolean {
-  if (findingIdentity(a) !== findingIdentity(b) || sameCounts(a, b)) return false;
+  if (!sameWarning(a, b) || sameCounts(a, b)) return false;
   const later = warningUrgency(b, nowMs) - warningUrgency(a, nowMs);
   return later > 0 || (later === 0 && a.type !== 'incident_red_flag' && safetyAskLevel(a, nowMs) > safetyAskLevel(b, nowMs));
 }
@@ -145,8 +145,7 @@ export function soonerOverOtherCounts(a: SignalFinding, b: SignalFinding, nowMs?
  *  counts, whoever made it ask: neither the call nor the newer count is the one dropped. */
 function saidOf(before: WorthRaisingRow, now: WorthRaisingRow, clock: CarryClock | undefined): { before: boolean; now: boolean } {
   const [b, n] = [before.finding, now.finding];
-  if (!b || !n || findingIdentity(b) !== findingIdentity(n)) return { before: true, now: true };
-  if (b.type === 'intake_decline' && n.type === 'intake_decline' && !sameSavedDecline(b, n)) return { before: true, now: true };
+  if (!b || !n || !sameWarning(b, n)) return { before: true, now: true };
   const oneCard = JSON.stringify(b) === JSON.stringify(n);
   const [bCalls, nCalls] = [carriesFloorAsk(carried(before, clock).text), carriesFloorAsk(now.text)];
   if (bCalls && !nCalls) return { before: true, now: !oneCard && !sameCounts(b, n) };

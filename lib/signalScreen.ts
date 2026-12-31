@@ -49,7 +49,7 @@ import { loadDietTrialFacts, loadTrialPredicateFacts, readIntakeDecline } from '
 import { classifyEpisodeSet, collapseEpisodes, compareOnsets, DEFAULT_MEAL_TIMING_CONFIG, type OnsetConfidence } from './mealTiming';
 import { drugDisplayName } from './medications';
 import { CORRELATION_SYMPTOM_TYPES, readFeedingRows, readFreeFedSpans, TIMING_SYMPTOM_TYPE } from './patternsTiming';
-import { soonestPhotoCard } from './signalKept';
+import { cardOpenedBy } from './signalKept';
 import { readSignalCacheOrLast, type CachedFinding, type SignalFinding } from './signal';
 import { careContextLinesOf } from './careContext';
 import {
@@ -282,7 +282,7 @@ export interface SignalScreenEpisodes {
 }
 
 export interface SignalScreenModel {
-  /** `foldIdentity(finding)` — the route's key. */
+  /** `foldIdentity(finding)`. The route's key is the card's (`warningCardKey`). */
   identity: string;
   finding: SignalFinding;
   title: string;
@@ -1527,9 +1527,9 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
   // meant, so the screen refuses to pick rather than drawing one card's evidence under the
   // other's title. Two photo cards of one sign are the exception (PM, 2026-12-30, CUL-3501): both are
   // warnings, beside a row that could not be read in full or until the server says which it holds. The
-  // one that asks soonest opens, so a live call is never said to be gone.
-  const matches = row?.findings.filter((f) => foldIdentity(f.finding) === identity) ?? [];
-  const cached = matches.length === 1 ? matches[0] : soonestPhotoCard(matches, nowMs);
+  // one that asks soonest opens, so a live call is never said to be gone. Two foods refused are the other
+  // (CUL-3606): the door names the food, so the card tapped is the one that opens.
+  const cached = cardOpenedBy(identity, row?.findings ?? [], nowMs);
   if (!cached) return { status: 'missing', petName };
   // A weight row has no screen of its own yet (CUL-1414): it opens the readings.
   if (!hasSignalTitleRule(cached.finding) || isWeightFinding(cached.finding)) return { status: 'unsupported', petName };

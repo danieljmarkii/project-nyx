@@ -1093,6 +1093,12 @@ describe('CUL-1213 — a fold is one finding’s, never its twin’s', () => {
     expect(sharedFoldIdentities([intake, refusal]).size).toBe(0);
   });
 
+  it('two foods refused share a key, so a fold on one is released and hides neither (CUL-3606)', () => {
+    const [salmon, chicken] = ['Salmon', 'Chicken'].map((refusedFoodLabel) => ({ ...intake, trigger: 'refused_normal_food' as const, refusedFoodLabel }));
+    const key = foldIdentity(salmon);
+    expect(reconcileFolds({ [key]: foldedEntry(salmon, NOW_ISO) }, [salmon, chicken], NOW_ISO).entries[key]).toBeUndefined();
+  });
+
   // The floor: a payload missing the field the key needs (here, two correlations without a
   // symptom) puts two findings under one key. Neither may fold or wear the other's line.
   it('a key more than one finding claims is released, never judged', () => {

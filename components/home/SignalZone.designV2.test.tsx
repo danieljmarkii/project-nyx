@@ -308,6 +308,14 @@ describe('the Signal stack on Home', () => {
     ]);
   });
 
+  it('two foods refused are two rows, and each opens its own (CUL-3606)', () => {
+    const turned = (refusedFoodLabel: string, rank: number) => ({ rank, text: `Nyx turned down ${refusedFoodLabel}.`, finding: { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel, daysBelowBaseline: 0, ratedMealsConsidered: 9 } }) as unknown as CachedFinding;
+    mockUseSignal.mockReturnValue(state([turned('Salmon', 0), turned('Chicken', 1)]));
+    const rows = render(<SignalZone />).getAllByTestId('signal-row');
+    const hrefs = rows.map((row) => { fireEvent.press(row); return (router.push as jest.Mock).mock.calls.at(-1)[0]; });
+    expect(hrefs).toEqual(['salmon', 'chicken'].map((food) => `/signal/${encodeURIComponent(`intake_decline:refused_normal_food:${food}`)}?pet=pet-1`));
+  });
+
   it('"not a diagnosis" is said once, at the foot, beside "All patterns ›" — never per card', async () => {
     mockUseSignal.mockReturnValue(state([redFlag, chronicityRow, timing]));
     const view = render(<SignalZone />);

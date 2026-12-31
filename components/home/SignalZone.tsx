@@ -58,6 +58,7 @@ import { toLocalDayKey } from '../../lib/utils';
 import { SIGNAL_RAIL } from '../../components/surfaces/signal/railTint';
 import { leadTakesChartCard } from '../../lib/signalWindows';
 import { SignalZoneFoot, type SignalVetDoor } from '../../components/surfaces/signal/SignalZoneFoot';
+import { warningCardKey } from '../../lib/sameDecline';
 import { signalScreenHref } from '../../lib/signalRoute';
 import { isWeightFinding } from '../../lib/weightFinding';
 import { foldIdentity, sharedFoldIdentities } from '../../lib/signalFold';
@@ -660,8 +661,8 @@ export function SignalZone({
 
   // D2-3 (CUL-1065) — Design v2: the lead insight card becomes a title + chart + line, and
   // every other card a ROW — headline, ask, chevron (CUL-1270 · D1 = B) — each a DOOR to its
-  // own finding's screen. The door is keyed on the finding's identity and THIS zone's pet
-  // (C-9) — `useSignal` pairs the two by construction.
+  // own finding's screen. The door is keyed on the card (its identity, and a refusal's food,
+  // CUL-3606) and THIS zone's pet (C-9) — `useSignal` pairs the two by construction.
   const openSignal = useCallback(
     (finding: SignalFinding) => {
       if (!petId) return;
@@ -671,7 +672,7 @@ export function SignalZone({
         router.push({ pathname: '/weight-history', params: { petId } });
         return;
       }
-      router.push(signalScreenHref(petId, foldIdentity(finding)));
+      router.push(signalScreenHref(petId, warningCardKey(finding)));
     },
     [petId],
   );
