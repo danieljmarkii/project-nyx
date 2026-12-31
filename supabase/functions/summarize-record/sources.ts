@@ -96,10 +96,11 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
 const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'black_coffee_ground', 'red_streaked', 'black_tarry', 'fresh_red', 'dark_tarry'])
 
 const NO_BLOOD = /\b(?:no|without)(?: (?:visible|obvious|signs? of|any))* (?:blood|bleeding)\b(?: (?:is |was )?(?:seen|visible))?(?: in (?:it|(?:the )?(?:vomit|stool|poop|photo|image)))?/gi
-/** What may stand after "no blood" in a photo's words and add nothing to it: how the rest looked. */
-const LOOKED: ReadonlySet<string> = new Set('no or and with the a of is was are it appears looks mostly partly partially well now recently eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects seen visible present stool vomit'.split(' '))
+/** What may stand after "no blood" in a photo's words and add nothing to it: what the rest looked like. No word
+ *  that something is there, or when, or where ("Now present", "It is now", "Stool: visible"). */
+const LOOKED: ReadonlySet<string> = new Set('no or and with the a mostly partly partially eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects'.split(' '))
 /** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600). A list of what
- *  turns it always missed one: "No blood in vomit, a streak in stool". This one can only err toward saying it. */
+ *  turns it always missed one: "No blood in vomit, a streak in stool". */
 function denied(note: string): string {
   const at = note.search(NO_BLOOD)
   if (at < 0) return note

@@ -461,6 +461,13 @@ describe('"the last on" is still the last (CUL-3604)', () => {
     expect(with_('generic', 'Generic')).not.toBeNull();
     expect(with_('motozol', 'Motozol')).toBeNull();
   });
+  it('a plain last day goes with a later dose under a name already on record', () => {
+    const pet = p();
+    pet.entries.forEach((e) => { if (e.dose) e.dose.items = ['i1']; });
+    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12.*the last on Dec 20/);
+    expect(draw(a, phone(pet), { nowMs: later, eatingWarned: true })).not.toBeNull();
+    expect(draw(a, add(pet, { dose: { drugKey: 'other', drug: 'Other', adherence: 'given', items: ['i1'] } }), { nowMs: later, eatingWarned: true })).toBeNull();
+  });
   it('goes when that last one is deleted', () => {
     const pet = p();
     const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12/);
@@ -499,6 +506,7 @@ describe('the decoder', () => {
     ['a later count with nothing behind it', (a) => { a.summary[0].push({ t: '2 notes', later: { n: 2 } }); }],
     ['a later count with no number', (a) => { a.summary[0].push({ t: '2 notes', later: { src: { what: 'notes', of: 'symptom', except: [], from: '2026-12-01', to: '2026-12-21' } } }); }],
     ['a kind of note this build does not know', (a) => { a.summary[0].push({ t: '2 notes', later: { n: 2, src: { what: 'notes', of: 'looks', except: [], from: '2026-12-01', to: '2026-12-21' } } }); }],
+    ['a last day said of nobody knows what', (a) => { a.summary[0].push({ t: ', the last on Dec 3', last: { src: { what: 'meals', kind: 'meal', from: '2026-12-01', to: '2026-12-21' }, day: '2026-12-03', own: 'x' } }); }],
     ['a last day of nothing', (a) => { a.summary[0].push({ t: ', the last on Dec 3', last: { day: '2026-12-03' } }); }],
     ['a span that is not days', (a) => { a.summary[0].find((x: any) => x.src).src.from = 'May'; }],
     ['one bad line in the second part', (a) => { a.more.push([{ t: 4 }]); }],
