@@ -98,6 +98,51 @@ describe('what the read after a failed rebuild brings', () => {
     expect(types()).toEqual(['intake_decline']);
   });
 
+  // CUL-3650: compared with when this read landed, not when it was asked.
+  it('a part it could not read stays said until a whole read asked after it landed', async () => {
+    const whole = built(1, [eating()]);
+    const replies: ((row: unknown) => void)[] = [];
+    holds(whole);
+    await readSignalCache('nyx');
+    saved = () => new Promise((resolve) => { replies.push((data) => resolve({ data, error: null })); });
+    await regenerateSignal('nyx', 'log');
+    await settle();
+    const early = readSignalCache('nyx');
+    replies[0]({ ...whole, findings: [null] });
+    await settle();
+    replies[1](whole);
+    await early;
+    expect([lastAnsweredSignal('nyx')?.row?.findingsUnreadable, types()]).toEqual([true, ['intake_decline']]);
+    holds(whole);
+    await readSignalCache('nyx');
+    expect([lastAnsweredSignal('nyx')?.row?.findingsUnreadable, types()]).toEqual([undefined, ['intake_decline']]);
+  });
+
+  it('its damage never makes an ordinary read, asked before it, the last word with a calm line (CUL-3650)', async () => {
+    const replies: ((row: unknown) => void)[] = [];
+    holds(built(1, [null]));
+    await readSignalCache('nyx');
+    saved = () => new Promise((resolve) => { replies.push((data) => resolve({ data, error: null })); });
+    const early = readSignalCache('nyx');
+    await regenerateSignal('nyx', 'log');
+    await settle();
+    replies[1](built(1, [null]));
+    await settle();
+    replies[0](built(1, []));
+    await early;
+    expect(lastAnsweredSignal('nyx')).toMatchObject({ lastWord: false, row: { findingsUnreadable: true } });
+  });
+
+  it('a part unread before a sign-out is not said of what is read after it (CUL-3650)', async () => {
+    holds(built(1, [null]));
+    await readSignalCache('nyx');
+    cancelPendingSignalRegens();
+    holds(built(1, [vomiting]));
+    await regenerateSignal('nyx', 'log');
+    await settle();
+    expect([types(), lastAnsweredSignal('nyx')?.row?.findingsUnreadable]).toEqual([['symptom_worsening'], undefined]);
+  });
+
   // CUL-3606: a cat's second food refused, whose call comes sooner, is not the first one said later.
   it('another food refused stands beside the one in hand, whichever call comes sooner', async () => {
     const turned = (refusedFoodLabel: string, hoursAgo: number) => eating({ trigger: 'refused_normal_food', refusedFoodLabel, lastGoodMealIso: iso(Date.now() - hoursAgo * HOUR) });

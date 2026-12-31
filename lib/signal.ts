@@ -925,6 +925,10 @@ const unsureAt = new Map<string, number>();
 /** The same count when a read of the build in hand last could not be read in full. Apart from `landedAt`,
  *  which orders builds: this one only says which read may take that mark down (CUL-3643). */
 const damagedAt = new Map<string, number>();
+/** The same count when any row that could not be read in full last landed, whichever read brought it: what
+ *  the line the screens draw waits on (`partUnread`). Apart from `damagedAt`, so that `keepRow` still
+ *  picks and orders the ordinary rows as if a failed rebuild's read had never been made. */
+const unreadAt = new Map<string, number>();
 /** When it was last left open which row the server holds, and the one read out to settle it. */
 const openAt = new Map<string, number>();
 const questions = new Map<string, number>();
@@ -992,6 +996,7 @@ function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): v
     addedRows.set(petId, (addedRows.get(petId) ?? []).filter((a) => a.asked > asked));
     answeredAt.set(petId, Math.max(asked, answeredAt.get(petId) ?? 0));
   }
+  if (row?.findingsUnreadable) unreadAt.set(petId, readsAsked);
   // Any answer asked for no earlier settles the question, so one that hangs never blocks the next.
   const question = questions.get(petId);
   const settling = question !== undefined && asked >= question;
@@ -1099,6 +1104,7 @@ function askAgain(petId: string): void {
  */
 function addWarnings(petId: string, row: SignalCacheRow | null, asked: number): void {
   if (row === null || asked < (answeredAt.get(petId) ?? 0)) return;
+  if (row.findingsUnreadable) unreadAt.set(petId, readsAsked);
   addedRows.set(petId, [...(addedRows.get(petId) ?? []), { row, asked }]);
   publish(petId);
 }
@@ -1137,9 +1143,16 @@ function keep(petId: string, next: SignalInHand): void {
   ordinaryRows.set(petId, next);
 }
 
-/** What every screen draws: the ordinary reads' row, with what was added on it. */
+/** True until a whole row asked for after the last damaged one landed has landed itself: any other says
+ *  nothing of what was lost. Decided once, here, for the row the screens draw, so it holds whichever way
+ *  either row came in (CUL-3650). */
+const partUnread = (petId: string): boolean => (answeredAt.get(petId) ?? 0) <= (unreadAt.get(petId) ?? -1);
+
+/** What every screen draws: the ordinary reads' row, with what was added on it, marked while a part of
+ *  the Signal is still unread. */
 function publish(petId: string): void {
-  const next = (addedRows.get(petId) ?? []).reduce(withAdded, ordinaryRows.get(petId));
+  let next = (addedRows.get(petId) ?? []).reduce(withAdded, ordinaryRows.get(petId));
+  if (next?.row && !next.row.findingsUnreadable && partUnread(petId)) next = { ...next, row: { ...next.row, findingsUnreadable: true } };
   if (next === undefined || next === lastAnsweredRows.get(petId)) return;
   lastAnsweredRows.set(petId, next);
   answerListeners.forEach((heard) => heard());
@@ -1576,6 +1589,7 @@ export function cancelPendingSignalRegens(): void {
   emptyAt.clear();
   unsureAt.clear();
   damagedAt.clear();
+  unreadAt.clear();
   openAt.clear();
   questions.clear();
   goneBuild.clear();

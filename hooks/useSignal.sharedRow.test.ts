@@ -176,6 +176,22 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: false });
   });
 
+  it('the same when the damage took a card Home could read, and the read that settles it takes the line down (CUL-3650)', async () => {
+    const whole = built(1, [warning]);
+    let answer: (v: Reply) => void = () => undefined;
+    server[PET_A.id] = () => new Promise<Reply>((r) => { answer = r; });
+    const { result } = await mount(useSignal);
+    const late = answer;
+    let settling: (v: Reply) => void = () => undefined;
+    await anotherScreenReads(PET_A.id, { ...whole, findings: [null] }, () => new Promise<Reply>((r) => { settling = r; }));
+    await act(async () => { late({ data: whole, error: null }); });
+    await settle();
+    expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: true });
+    await act(async () => { settling({ data: whole, error: null }); });
+    await settle();
+    expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: false });
+  });
+
   it('a rise that is not safety class is drawn for a pet Home has not drawn', async () => {
     await anotherScreenReads(PET_A.id, built(1, [rising, steady]));
     const { result } = await mount(useSignal);
