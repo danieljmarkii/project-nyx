@@ -337,7 +337,7 @@ function withCall(reply: AskAnswerBody, call: string | null, opened: readonly Ca
   return { ...reply, headline: said[0], detail: [...said.slice(1), headline, reply.detail].filter(Boolean).join(' ') }
 }
 
-/** Everything the model wrote in the turn that ended the question, whichever field or block it put it in. Its
+/** Everything the model wrote for the owner in one turn, whichever field or block it put it in. Its
  *  suggested questions are things to ask Ask, never advice. */
 const NOT_PROSE: ReadonlySet<string> = new Set(['feature_tool', 'visit_line_ids', 'followups'])
 const stringsIn = (v: unknown): string[] =>
@@ -348,6 +348,8 @@ const wroteIn = (blocks: readonly ClaudeContentBlock[]): string[] =>
 /** What an exit knows about the reply it is sending. */
 interface Leaving {
   wrote: readonly string[]
+  /** The model's words in `reply`, before a fixed line was put behind them. Absent: all of `reply`. */
+  shows?: readonly string[]
   /** The model's words may not be shown at all, so a "today" is kept too. Otherwise only "now" is. */
   refused: boolean
   /** Refused: the call owed. Shown: the call owed if the reply is taken down later. */
@@ -365,7 +367,7 @@ interface Leaving {
  *  Where the words were not refused only a call now is kept: "ask your vet about portions" is no call today. */
 function leave(reply: AskAnswerBody, out: Leaving, opened: readonly Captured[], ctx: AskDataContext): Finished {
   const finish = (body: AskAnswerBody, call: string | null): Finished => ({ body, refused: out.refused, call } as Finished)
-  const shown = [reply.headline, reply.detail]
+  const shown = out.shows ?? [reply.headline, reply.detail]
   const lost = missingFrom(out.wrote, shown)
   const isNow = out.heard === 'now' || nowInDropped(lost)
   const later = isNow || nowInDropped(out.wrote) ? CALL_NOW : out.call
@@ -442,7 +444,9 @@ export async function runAskLoop(
   // The question ended without the model's words: every warning already read still goes out.
   const inOurWords = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): AskAnswerBody =>
     withWarningsInHand(buildDeflection(reason, petName), [...captured, ...unheard], ctx, !wordsAllowed)
-  const ended = (reason: Parameters<typeof inOurWords>[0], wrote: readonly string[] = []): LoopResult => done(leave(inOurWords(reason), { wrote, refused: false, call: null }, [...captured, ...unheard], ctx))
+  // Everything it wrote for the owner so far, an earlier turn's words too.
+  const said: string[] = []
+  const ended = (reason: Parameters<typeof inOurWords>[0]): LoopResult => done(leave(inOurWords(reason), { wrote: said, refused: false, call: null }, [...captured, ...unheard], ctx))
   // CUL-3558: the second reader. A no that landed while the answer was written stops it like any other
   // request; the lists then decide alone, as they do whenever it gives no verdict.
   const judge = async (input: JudgeInput): Promise<JudgeVerdict | null> =>
@@ -495,10 +499,11 @@ export async function runAskLoop(
       console.warn('ask: Claude reply unreadable:', err instanceof Error ? err.message : String(err))
       return ended('llm_unavailable')
     }
+    said.push(...wroteIn(data.content ?? []))
     const blocks = (data.content ?? []).filter((b) => b?.type === 'tool_use')
     if (blocks.length === 0) {
       // The model returned no tool call (shouldn't happen with tool_choice=any) → unsupported.
-      return ended('unsupported', wroteIn(data.content))
+      return ended('unsupported')
     }
 
     // Terminal tools win: if the model asked to answer or decline, handle that now.
@@ -548,14 +553,14 @@ export async function runAskLoop(
         const asks = cutOff && itsQuestion
           ? { ...declined, detail: `${declined.detail} ${CUT_OFF_LINE}` }
           : declined
-        const said = inItsWords ? { ...asks, detail: `${asks.detail} ${WORDS_UNREAD_LINE}` } : asks
+        const lined = inItsWords ? { ...asks, detail: `${asks.detail} ${WORDS_UNREAD_LINE}` } : asks
         // A decline is the app's fixed words, so every warning in hand is said beside it (CUL-2209).
-        return done(leave(withWarningsInHand(said, opened, ctx, !wordsAllowed && !inItsWords), {
-          wrote: wroteIn(data.content ?? []), refused, call, heard: asksIt ? undefined : read?.call,
+        return done(leave(withWarningsInHand(lined, opened, ctx, !wordsAllowed && !inItsWords), {
+          wrote: said, shows: [declined.headline, declined.detail], refused, call, heard: asksIt ? undefined : read?.call,
         }, opened, ctx), itsQuestion)
       }
       // provide_answer — validate → maybe template fallback.
-      return done(await finalizeAnswer(terminal, wroteIn(data.content ?? []), captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, { judge, isNow }))
+      return done(await finalizeAnswer(terminal, said, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, { judge, isNow }))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -776,7 +781,7 @@ async function finalizeAnswer(
     // CUL-3558: the lists would have shown a reply only the reader refuses, so it never goes without a call.
     // The larger model is never sent what the photo screen took out. So it can't read that reply whole, and what
     // can't be read is a call now.
-    const call = await callOwed(wrote, read, toRead.texts.length > 0 && read === null, readerOnly, opened, ctx, () => (takenOut.length > 0 ? Promise.resolve(true) : readers.isNow(toRead)))
+    const call = await callOwed(wrote, read, read === null && written.some((t) => dropWordsDenials(t) !== ''), readerOnly, opened, ctx, () => (takenOut.length > 0 ? Promise.resolve(true) : readers.isNow(toRead)))
     const danger = named && isGeneral ? dangerIn(passed).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
     // Every warning on every entry the question opened, since none of the model's words go out.
     const inHand = photoLineFor(opened, ctx, true)
@@ -863,7 +868,7 @@ async function finalizeAnswer(
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
     generalMode: general,
   }, {
-    wrote: written, refused: false, call: louderCall(callInShown(wrote), read?.call ?? 'none'),
+    wrote: written, shows: [headlineOut, detailOut], refused: false, call: louderCall(callInShown(wrote), read?.call ?? 'none'),
     // Its call is on the whole reply, so it counts where a screen took a sentence out.
     heard: takenOut.length > 0 ? read?.call : undefined,
   }, opened, ctx)

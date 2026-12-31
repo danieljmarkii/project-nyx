@@ -300,9 +300,9 @@ const PLACE = '(?:emergency|urgent care) (?:vets?|clinics?|hospitals?|room|visit
 const HIM = '(?: (?:him|her|them|it|he))?'
 // Only a verb that says he was there counts, never a bare "taken to": "your vet wrote that he is best taken to
 // the emergency vet" and "the emergency clinic was the place for him" are still to do (CUL-3627).
-const WAS = String.raw`(?<!\b(?:should|must|could|would|ought to|to) have )(?:was|were|got|been)`
+const WAS = String.raw`(?<!\b(?:should|must|could|would|ought to|to) have )(?:was|were|got|been)(?: (?:also|later|then|already|first|recently))?`
 const SEEN_THERE = new RegExp(
-  String.raw`\b(?:(?:from|after|since|before|visited|called|saw${HIM} (?:at|by)|went to|(?:took|brought|rushed)${HIM} to)|${WAS} (?:(?:seen|checked|treated) (?:at|by)|(?:(?:taken|brought|rushed) )?to|at)) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran)\b)`,
+  String.raw`\b(?:(?:from|after|since|before|visited|called|(?:saw|checked|treated) (?:him|her|them|it|he) (?:at|by)|went to|(?:took|brought|rushed)${HIM} to)|${WAS} (?:(?:seen|checked|treated) (?:at|by)|(?:(?:taken|brought|rushed) )?to|at)) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran)\b)`,
   'gi',
 )
 const onlyPastVisit = (s: string): boolean =>
@@ -362,45 +362,60 @@ const TOLD_NOW = new RegExp(
 )
 const NO_NEED = /\b(?:no (?:need|reason) to|needn't|(?:don't|doesn't|do not|does not) (?:need|have) to) \w+/gi
 // Signs that are urgent on their own, each in the form that says the pet has it: "choking", not "a choking
-// hazard", and "nothing in the litter box", not "he used the litter box".
+// hazard", and "has not used the litter box", not "he used the litter box".
 const NOT = String.raw`(?:\b(?:not|never|cannot|unable to|stopped|barely|hardly)|n't)`
+const LIMB = '(?:legs?|paws?|feet|foot|hind end|back end|rear end)'
 const HAS_SIGN_NOW = new RegExp(
   [
-    String.raw`${NOT} (?:\w+ ){0,3}(?:pee\w*|urinat\w*|pass\w* (?:any )?urine)\b(?! on\b)`,
-    String.raw`\b(?:no|without) (?:pee|urine)\b`,
+    String.raw`${NOT} (?:\w+ ){0,3}(?:pee\w*|urinat\w*|pass\w* (?:any )?urine)\b(?! (?:more|on (?:the|a|my|your|his|her) (?:rug|carpet|floor|bed|sofa|couch|mat))\b)`,
+    String.raw`\b(?:no|without) (?:pee|urine)\b(?! (?:(?:is|was|entries|accidents?) ?)?(?:logged|accidents?))`,
     String.raw`\b(?:ha[ds]|have|having|a|another|his|her|\d+) (?:\w+ )?seizures?\b${GIVEN}`,
-    String.raw`(?<!\b(?:avoid|prevent|stop) )\bchok(?:ed|es|ing)\b(?! (?:hazard|risk|danger))`,
+    String.raw`(?<!\b(?:avoid|prevent) )\bchok(?:ed|es|ing)\b(?! (?:hazard|risk|danger))`,
     String.raw`\b(?:is|was|keeps?|been|still|he's|she's) (?:\w+ )?strain\w*|\bstrain\w* (?:[^.]{0,40}\b(?:nothing|no|without)\b|to (?:pee|go|urinate|poop))`,
-    String.raw`(?:${NOT}|\b(?:no|nothing)\b) [^.]{0,30}\blitter ?(?:box|tray)|\blitter ?(?:box|tray)\b[^.]{0,30}\b(?:nothing|dry|empty|again and again|over and over)\b`,
+    String.raw`${NOT} (?:\w+ ){0,3}(?:us(?:e|ed|ing)|been|go\w*|gone|visit\w*|touch\w*) [^.]{0,15}\blitter ?(?:box|tray)|\bnothing [^.]{0,20}\blitter ?(?:box|tray)|\blitter ?(?:box|tray)\b[^.]{0,30}\b(?:nothing|dry|empty|again and again|over and over)\b|\bdry litter\b`,
     String.raw`\b(?:retch\w*|bloated|trembl\w*|seizing|gasp\w*|faint(?:ed|ing)|collaps(?:ed|es|ing)|passed out|unconscious|unresponsive|hit by)\b`,
-    String.raw`\bdrag\w* (?:\w+ ){0,3}(?:legs?|paws?|feet|foot|end)\b`,
+    String.raw`\bdrag\w* (?:\w+ ){0,3}${LIMB}\b`,
     String.raw`\b(?:white|blue|pale|gr[ae]y) (?:gums|lips|tongue)\b|\b(?:gums|lips|tongue) (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)\b`,
-    String.raw`(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|breathe|use)\b`,
+    String.raw`(?:can't|cannot|can not|unable to|won't|not able to) (?:(?:stand|walk|get up|breathe)\b|use (?:\w+ ){0,2}(?:${LIMB}|litter)\b)`,
     String.raw`${NOT} breath\w*|\b(?:trouble|hard time|struggl\w*|difficulty|labou?red) (?:\w+ )?breath\w*|\bbreathing (?:\w+ )?(?:hard|fast|heav\w*|rapid\w*|badly)\b`,
   ].join('|'),
   'i',
 )
-// What sounds urgent to the lists and is ordinary where nobody asked for help: a food he is not given, and a
-// clock or a pace on his feeding. A meal that was missed is not on it.
-const NOT_GIVEN = /(?:\b(?:never|not)|n't) (?:eat|give|feed|be given|be fed)\b/gi
-const FEEDING = /\b(?:meals?|feed\w*|fed|foods?|diets?|portions?|switch\w*|bowls?)\b/i
-const MISSED = /\b(?:skip\w*|miss\w*|refus\w*|without|since|stopp\w*|vomit\w*|sick|weak|blood\w*|not|never|no)\b|n't\b/i
-const PACE = /\b(?:hours?|minutes?|soon\w*|fast|quickly|promptly)\b/gi
-// A visit he already had, by its date or with how long before or after it: "the emergency visit on Dec 1",
-// "2 hours after the vet visit".
-const AFTER_VISIT = new RegExp(String.raw`(?:\bwithin )?(?:\b\d+ (?:hours?|minutes?) )?\b(?:after|since|before|from|of|at) (?:(?:the|that|a|his|her|your|last) )*(?:emergency )?(?:vet |clinic )?visit\b|\b(?:${MONTH} )?emergency (?:vet |clinic )?visit (?:on|from|of) ${MONTH}|\b${MONTH} emergency (?:vet |clinic )?visit\b`, 'gi')
+// "He has not had a seizure since Dec 1": the sign itself denied. "He has not stopped retching" is no denial.
+const DENIED = /(?:\b(?:not|never|no|without)|n't) (?:(?:been|had|have|any|a|ever|more|longer|or) ){0,3}(?:chok\w*|retch\w*|seizures?|trembl\w*|collaps\w*|faint\w*|gasp\w*|bloated|strain\w*|pale|white|blue)(?: (?:or|and) (?:chok\w*|retch\w*|seizures?|trembl\w*|collaps\w*|faint\w*|gasp\w*))*/gi
 
-/** Whether words the owner will not read asked for help now, or state a sign that is. Said in place of nothing,
- *  so it leaves an ordinary sentence alone. */
+// WHAT IS LET OFF, and nothing else. Each is a closed shape of an ordinary sentence, never a word taken out of
+// one: a word taken out ("hours" beside "food") took a real call with it, twice (CUL-3623, the second pass).
+// Asked about the record: "Which seizure did you mean?", "Do you mean the emergency visit on Dec 1?"
+const ASKS_WHICH = /^(?:which (?:\w+ ){1,3}did you mean|(?:do|did) you mean (?:the|that|his|her) (?!.*\b(?:needs?|should|must|wants?|immediately|now|soon|within|is|are)\b)[^?]*)\?$/i
+// Asked about the pet: "Has he had a seizure?" It states no sign. With a call in it, it is heard.
+const ASKS_IF = /^(?:has|did|does|is|was) (?:he|she) [^,?]*\?$/i
+// About the app's own screens: "You can see the vet report right away in the History tab."
+const APP_TALK = /^(?:(?:i|you) can|i'll|let me|take a look|your (?:\w+ ){0,2}notes (?:is|are)) (?!.*\b(?:him|her|he|she|but|because|if|call|phone|ring|bring|rush|drive|clinic|er|emergency|urgent\w*|needs?|should|must)\b)[^,;:]*\b(?:reports?|records?|history|tab|screen|notes?|counts?|entries|log|them|open)\b/i
+const IS_DANGER = new RegExp(String.raw`\b(?:${DANGER})\b`, 'i')
+// A pace on feeding, in the few forms that are only that.
+const FEEDING_PACE = /\bhow (?:soon|fast|quickly|many hours) to (?:switch|feed|change|move|leave|wait)\b|\b\d+ hours between (?:his |her |the )?(?:meals|feedings)\b/gi
+const NOT_THAT_FOOD = /^(?:no, )?(?:do not|don't|never) (?:give|feed) (?:him|her|them|it) (?:milk|cheese|scraps|table scraps|leftovers|treats|(?:right |just )?(?:before|after) (?:a|his|her) (?:car ride|walk))\.?$/i
+// A visit he already had, by its date or with how long before or after it: "the emergency visit on Dec 1",
+// "2 hours after the vet visit". Only where nothing in the sentence is still to do.
+const AFTER_VISIT = new RegExp(
+  String.raw`(?:\bwithin )?(?:\b\d+ (?:hours?|minutes?) )?\b(?:after|since|before|from|of|at) (?:(?:the|that|a|his|her|your|last) )*(?:emergency )?(?:vet |clinic )?visit\b|\b(?:${MONTH} )?emergency (?:vet |clinic )?visit (?:on|from|of) ${MONTH}|\b${MONTH} emergency (?:vet |clinic )?visit\b`,
+  'gi',
+)
+const MORE_TO_DO = /\b(?:back|wants?|wanted|if|unless|again|worse|as soon|within)\b/i
+
+/** Whether words the owner will not read asked for help now, or state a sign that is. It hears all that the
+ *  lists do, and lets off only the ordinary sentences above. */
 export function nowInDropped(parts: readonly string[]): boolean {
   return parts.flatMap((p) => sentencesOf(plain(p))).some((s) => {
+    if (s.search(DONT_WAIT) >= 0) return true
+    if ((APP_TALK.test(s) && !HAS_SIGN_NOW.test(s) && !IS_DANGER.test(s)) || NOT_THAT_FOOD.test(s)) return false
     const asked = s.replace(NOT_CALLED_FOR, ' ').replace(NO_NEED, ' ')
-    if (TOLD_NOW.test(asked) || s.search(DONT_WAIT) >= 0) return true
-    // "Which seizure did you mean?" asks about the record.
-    if (s.endsWith('?')) return false
-    if (HAS_SIGN_NOW.test(s)) return true
-    const rest = asked.replace(NOT_GIVEN, ' ').replace(SEEN_THERE, ' ').replace(AFTER_VISIT, ' ')
-    return vetCallIn([FEEDING.test(rest) && !MISSED.test(rest) ? rest.replace(PACE, ' ') : rest]) === CALL_NOW
+    if (TOLD_NOW.test(asked)) return true
+    if (ASKS_WHICH.test(s)) return false
+    if (HAS_SIGN_NOW.test(s.replace(DENIED, ' ')) && !ASKS_IF.test(s)) return true
+    const past = asked.replace(SEEN_THERE, ' ').replace(AFTER_VISIT, ' ')
+    return vetCallIn([(STILL_TO_DO.test(past) || MORE_TO_DO.test(past) ? asked : past).replace(FEEDING_PACE, ' ')]) === CALL_NOW
   })
 }
 
@@ -411,10 +426,12 @@ export function callInRefused(parts: readonly string[], unread: boolean): string
   return nowInDropped(parts) ? CALL_NOW : unread ? refusedCall(parts) : vetCallIn(parts)
 }
 
-const asRead = (s: string): string => (s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(' ')
-/** Each sentence of `shown`, and what follows a label in it ("General guidance: …"). */
-const sentencesShown = (shown: readonly string[]): Set<string> =>
-  new Set(shown.flatMap((t) => sentencesOf(plain(t))).flatMap((s) => [s, s.slice(s.indexOf(': ') + 1)]).map(asRead))
+// A question is not the same words told.
+const asRead = (s: string): string => `${(s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(' ')}${/\?$/.test(s) ? '?' : ''}`
+/** The one label the app puts before the model's words (`finalizeAnswer`). Any other colon is the model's:
+ *  "If he vomits again: call your vet now." */
+const OUR_LABEL = /^General guidance, not from .{1,80}?'s record: /
+const sentencesShown = (shown: readonly string[]): Set<string> => new Set(shown.flatMap((t) => sentencesOf(plain(t).replace(OUR_LABEL, ''))).map(asRead))
 
 /** The sentences of `wrote` that `shown` does not say, whatever took them out. Whole sentences only: "If he
  *  vomits again, call your vet now." does not say "Call your vet now." */

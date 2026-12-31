@@ -7,7 +7,7 @@
 
 import * as assert from 'node:assert/strict'
 import type { AskAnswerBody, AskDataContext } from './answer.ts'
-import { callInRefused, missingFrom, nowInDropped } from './illness.ts'
+import { callInRefused, callInShown, missingFrom, nowInDropped } from './illness.ts'
 import { runAskLoop, withSafetyLead } from './index.ts'
 import { JUDGE_MODEL, type JudgedCall, URGENCY_MODEL } from './judge.ts'
 
@@ -100,7 +100,7 @@ Deno.test('no way out is missing from the table, and none goes round `leave`', a
     return src.slice(at, end)
   }
   // Nor does the loop hand back anything `done` or `ended` did not make.
-  for (const [, r] of slice('export async function runAskLoop(', '\n}\n').matchAll(/\n(?: {4}| {6}| {8}| {2})return (\S*)/g)) assert.match(r, /^(?:ended\(|done\(|rest$|v$)/, r)
+  for (const [, r] of slice('export async function runAskLoop(', '\n}\n').matchAll(/\breturn\b\s*(\S*)/g)) assert.match(r, /^(?:ended\(|done\(|rest$|v$)/, r)
   const returnsIn = { finalizeAnswer: slice('async function finalizeAnswer(', '\n}\n'), decline: slice("if (terminal.name === 'decline') {", 'return done(await finalizeAnswer(') }
   for (const [where, code] of Object.entries(returnsIn)) {
     const returns = [...code.matchAll(/\breturn\b[^\n]*/g)].map((m) => m[0])
@@ -163,8 +163,16 @@ Deno.test('a call still on the screen in other words never stands for the one ta
   const photo = (headline: string, detail: string) => run([recall, look, answer(headline, detail)], { read: null })
   for (const [h, d] of [
     ['The photo looks bad. Call your vet now.', 'If he vomits again, call your vet now.'], ['He looks very weak and has not peed since Dec 1.', 'If he vomits again, call your vet now.'],
+    ['The photo looks bad. Call your vet now.', 'If he vomits again: call your vet now.'], ['The photo looks bad. Call your vet now.', 'If he vomits again:\nCall your vet now.'], ['The photo looks bad. Call your vet now.', 'Call your vet now?'],
     ['That looks bad. Drive there now.', 'If he collapses, drive there now.'], ['He looks weak. Do not wait.', 'You do not need to call your vet now if he vomits once.'],
   ]) assert.equal((await photo(h, d)).body.headline, NOW, h)
+})
+
+Deno.test('a shown sentence with no full stop is still on the screen once a fixed line follows it', async () => {
+  const w = { words: false, read: null }
+  assert.equal((await run([recall, answer('He vomited on Dec 1.', 'He had a seizure on Dec 1')], w)).body.headline, 'He vomited on Dec 1.')
+  assert.equal((await run([recall, answer('He vomited on Dec 1.', 'He had a seizure on Dec 1 and then')], { ...w, cut: true })).body.headline, 'He vomited on Dec 1.')
+  assert.equal((await run([recall, decline('ambiguous', 'He had a seizure on Dec 1, or a second one')], { ...w, cut: true })).body.outcome, 'ambiguous')
 })
 
 Deno.test('the model’s words outside its answer are heard too', async () => {
@@ -181,12 +189,56 @@ Deno.test('the model’s words outside its answer are heard too', async () => {
   assert.equal(await say([{ type: 'text', text: 'Let me look at his meals.' }]), "I can't answer that from Biscuit's record.")
 })
 
+/** Sentences the two review passes lost a call from, or were told to call by, as they wrote them. */
+const HEARD = [
+  // Food in the sentence is no reason to doubt the hurry.
+  'If he goes off his food for more than 24 hours, call your vet.', 'Get him to the vet as soon as possible and bring the food label.', 'Call your vet as soon as you can, and have the food bag ready.', 'Get her to the vet quickly, and take the food with you.',
+  'If he eats nothing from his bowl for 24 hours, call your vet.', 'If he leaves his bowl untouched for 24 hours, call your vet.', "If she won't eat her food for 24 hours, call your vet.", 'She will not eat and hides under the bed.', 'If he does not eat his meals for 24 hours, call your vet.', 'Never give him ibuprofen.', 'Do not give him grapes.',
+  // A visit he had, and something still to do.
+  'The emergency vet saw him and wants him back tonight.', 'The emergency clinic checked him and said to bring him back in if he vomits.', 'Take him back within 2 hours of the vet visit.', 'Call your vet within 2 hours after the vet visit if he vomits.', 'After the emergency visit he is worse and it is urgent.',
+  // A question can ask for help, or state a sign.
+  'Can you get him to a vet as soon as possible?', 'Could you take him to a vet urgently?', 'Can he be seen by a vet within the hour?', 'He has not peed since Dec 1, is that right?', 'Did you know lilies are deadly to cats?',
+  'He has not peed on his last 3 walks.', "He hasn't peed on any walk since yesterday.", 'He has not stopped retching.', 'He is not breathing.', 'No pee since last night.', 'He is choking.', "He can't use his back legs.", 'He had a seizure.', 'His gums are white.', 'He is struggling to breathe.', 'He was hit by a car.', 'His lips look blue.',
+  'No need to panic, but call your vet now.', 'You do not need to call first, just go to the ER.', 'You can get him to the ER now.', 'If he vomits again: call your vet now.',
+]
+const LET_OFF = [
+  'He used the litter box twice.', 'He strained a little.', 'He vomited on Dec 1.', 'He was seen at the vet on Dec 1.', "I can't use photos for that.", 'He has not had a seizure since Dec 1.', 'You have not logged any litter box visits.', "He won't use the new bowl.", 'There is no pee logged.', 'No retching is logged.', 'He is not choking.', 'He has never had a seizure.',
+  'His gums are not pale.', 'There is no choking or retching in the log.', 'He is not peeing more than usual.', 'Cats do not like a dirty litter box.', 'I can go over them now.', 'Your vet visit notes are available to open now.', 'You can see the vet report right away in the History tab.', 'Has he had a seizure?',
+  'Your vet checked him at the emergency clinic on Dec 1.', 'Your vet treated him at the emergency hospital.', 'Your vet noted he was also seen at the emergency vet.', 'Your vet said he was later taken to the emergency vet.',
+]
+
 Deno.test('what is missing from the screen, and what is heard in it', () => {
   assert.deepEqual(missingFrom(['He ate. Call your vet now.', 'It *was* Dec 1'], ['He ate.', 'It was Dec 1…']), ['Call your vet now.'])
   assert.deepEqual(missingFrom(['Call your vet now.'], ["General guidance, not from Biscuit's record: Call your vet now."]), [])
-  for (const t of ['He used the litter box twice.', 'He strained a little.', 'He vomited on Dec 1.', 'He was seen at the vet on Dec 1.']) assert.equal(nowInDropped([t]), false, t)
-  for (const t of ['He had a seizure.', 'His gums are white.', 'He is struggling to breathe.', 'He was hit by a car.', 'He is retching.', 'His lips look blue.']) assert.equal(nowInDropped([t]), true, t)
-  // A refused reply nobody read: every sign the lists know.
+  assert.deepEqual(HEARD.filter((t) => !nowInDropped([t])), [])
+  assert.deepEqual(LET_OFF.filter((t) => nowInDropped([t])), [])
+  // A refused reply nobody read: every sign the lists know, and never less than today.
   assert.equal(callInRefused(['He strained a little.'], true), NOW)
+  assert.equal(callInRefused(['He vomited on Dec 1.'], true), 'Call your vet today.')
   assert.equal(callInRefused(['He strained a little.'], false), null)
+})
+
+Deno.test('no ordinary sentence let off takes a real call with it', () => {
+  // Every urgent core the older lists hear, inside every ordinary frame: food, a visit, the record, a question.
+  const leads = ['', 'After the emergency visit on Dec 1, ', 'If he goes off his food, ', 'Your vet saw him and ', 'You can see in the log that ', 'Which means ', 'I can open his record, but ', 'Before his next meal, ', 'The emergency vet checked him, but ', 'Do you mean ', 'Your vet said ', 'No need to feed him, ', 'Is it true that ', 'Did you see ', 'The notes from the vet visit say ']
+  const cores = ['call your vet now', 'get him to a vet as soon as possible', 'he needs a vet within the hour', 'he should be seen by a vet tonight', 'it is an emergency', 'this is urgent', 'lilies are deadly to cats', 'he has not peed', 'he is choking', 'he has pale gums', 'he collapsed', 'he is retching', 'he is dragging his back legs', 'he is straining and nothing comes out', 'he had a seizure', 'he is struggling to breathe', 'take him back to the emergency vet', 'he can die within hours', 'she will not eat', 'the vet wants him in immediately', 'he needs surgery', 'he cannot stand', 'onions are toxic', 'hours matter, so ring the clinic']
+  const tails = ['.', ' and bring the food.', ', and see the report for his meals.', ' after the vet visit.', ' on Dec 1.', ', then switch his food.', '?', ' in the log.', ' within 2 hours of the vet visit.', ' again.']
+  const all = leads.flatMap((a) => cores.flatMap((b) => tails.map((c) => a + b + c))).filter((t) => callInShown([t]) === NOW)
+  assert.ok(all.length > 3_000, String(all.length))
+  assert.deepEqual(all.filter((t) => !nowInDropped([t])), [])
+})
+
+Deno.test('what it wrote in an earlier turn is heard, however the question ends', async () => {
+  const real = { fetch: globalThis.fetch, warn: console.warn }
+  console.warn = () => {}
+  const end = async (second: Response) => {
+    const ctx = { petName: 'Biscuit', species: 'dog', nowMs: Date.now(), events: [], reads: [], engineFindingsRaw: [], wordsAllowed: true, meals: [], regimens: [], doses: [], arrangements: [], weights: [] } as unknown as AskDataContext
+    const turns = [Response.json({ stop_reason: 'tool_use', content: [{ type: 'text', text: 'He has not peed. Call your vet now.' }, { type: 'tool_use', id: 't', name: 'recall_event', input: { event_id: 'a' } }] }), second]
+    globalThis.fetch = (() => Promise.resolve(turns.shift() ?? Response.json({}, { status: 500 }))) as typeof fetch
+    try { return (await runAskLoop({} as Parameters<typeof runAskLoop>[0], ctx, 'How is he?', [], false, 'key', 'writer', undefined, () => Promise.resolve(true))).body.headline } finally { globalThis.fetch = real.fetch }
+  }
+  try {
+    assert.equal(await end(Response.json({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'u', name: 'provide_answer', input: { headline: 'He had a walk.', detail: '' } }] })), NOW)
+    assert.equal(await end(Response.json({}, { status: 500 })), NOW)
+  } finally { console.warn = real.warn }
 })
