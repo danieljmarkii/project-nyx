@@ -1446,10 +1446,10 @@ function unnamedTierOf(saved: Record<string, unknown>, tier: unknown, named: str
   return tier === 'standard' || tier === 'soft' || (INSIGHT_TYPES.has(named) && !hasWarningField(saved)) ? 'standard' : 'call_today'
 }
 
-/** Whether an entry under no lane's name is a warning all the same: its class says so, or, under a name nobody
- *  knows, a field only a warning has. The engine's own insights are left to `isInsight`. */
+/** Whether an entry under no lane's name is a warning all the same: its class says so, or a field only a warning
+ *  has. One named and classed as one of the engine's insights is left to `isInsight`. */
 const isUnnamedWarning = (saved: Record<string, unknown>, named: string): boolean =>
-  saved.priorityClass === 'safety' || (!INSIGHT_TYPES.has(named) && hasWarningField(saved))
+  saved.priorityClass === 'safety' || (!(INSIGHT_TYPES.has(named) && saved.priorityClass === 'insight') && hasWarningField(saved))
 
 /**
  * The read that computed a saved card. A carried card says its own date; a computed one takes its
@@ -1503,13 +1503,15 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     // So is any other kept beside it, which `withMemory` leaves behind.
     if (!hasWarningField(memory) && isPlainInsight({ ...saved, ...f }, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
-    // A carried weight or eating card past its days gives way to the softer one it stood in for.
+    // A carried weight or eating card past its days gives way to the softer one it stood in for. One nobody can
+    // name does at once, beside its own line: what it leaves cannot hold the softer one until then (CUL-3651).
+    if (!CARRYABLE.has(type)) lostWarning(originMs, unnamedTierOf(saved, f.tier, named))
     const own = f.ownCard as { finding?: unknown; from?: unknown } | null | undefined
-    if (!recent(originMs) && own && typeof own === 'object' && own.finding && typeof own.finding === 'object') {
+    if ((!recent(originMs) || !CARRYABLE.has(type)) && own && typeof own === 'object' && own.finding && typeof own.finding === 'object') {
       const { ownCard: _spent, ...softer } = own.finding as Record<string, unknown>
       return visit({ rank, finding: { ...softer, ...(CARRYABLE.has(type) ? { type } : {}), carriedFrom: own.from } }, i)
     }
-    if (!CARRYABLE.has(type)) return lostWarning(originMs, unnamedTierOf(saved, f.tier, named))
+    if (!CARRYABLE.has(type)) return
     const { finding: mended, lostSome: lostField } = mendCarried({ ...f, type })
     const lostSome = lostField || type !== readings[0].type || !CARRYABLE.has(named)
     if (!canRenderCarried(mended)) return lostWarning(originMs, unnamedTierOf(saved, mended.tier, named))

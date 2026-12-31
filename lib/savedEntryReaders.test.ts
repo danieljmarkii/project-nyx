@@ -151,7 +151,8 @@ describe('a damaged saved entry, read by all three', () => {
   it('CUL-3625: what the engine keeps beside a warning marks one to all three', () => {
     for (const memory of [{ ownCard: { finding: HEALTHY.weight } }, { photoReads: [] }, { earlierCall: null }]) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }];
-      expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([true, 1, true]);
+      // A warning kept there comes back as itself, beside the mark (CUL-3651).
+      expect([askSees(saved), rebuilt(saved).map((e) => e.finding.type), phoneSees(saved).unreadable]).toEqual([true, 'ownCard' in memory ? ['weight_loss', undefined] : [undefined], true]);
     }
     for (const memory of [null, 7, 'x', {}]) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }];

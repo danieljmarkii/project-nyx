@@ -100,6 +100,8 @@ const CASES: { name: string; findings: unknown; text: string | null; asks?: stri
   // With no class either, a warning's own field says it is one.
   { name: 'a photo with no name and no class', findings: saved({ incidentType: 'vomit', flags: ['blood'] }), text: BLOOD, alsoUnread: true },
   { name: 'several days with no name and no class', findings: saved({ symptomType: 'vomit', tier: 'today', count: 5 }), text: null, asks: 'call_today' },
+  { name: 'a photo under an insight name, its class lost', findings: saved({ ...without(flag, 'priorityClass'), type: 'reflection' }), text: BLOOD, alsoUnread: true },
+  { name: 'an insight with no class and nothing of a warning’s', findings: saved({ type: 'reflection', symptomType: 'vomit' }), text: null },
   // An eating card's stray field never softens a photo's call.
   ...[{ lastGoodMealIso: null }, { noGoodMeal24h: false }, { trigger: 'refused_normal_food', species: 'dog' }].map((over) => ({ name: `a photo's call now under a name nobody knows, with ${JSON.stringify(over)}`, findings: saved({ ...flag, ...over, type: 'zz', tier: 'call_now' }), text: line('a photo of vomiting showing possible blood', 'call your vet now'), alsoUnread: true as const })),
   // One whose own fields say what it is, is carried as that, and said to be unread.
@@ -190,6 +192,16 @@ Deno.test('CUL-3651: past its days, a weight card under a name nobody knows give
   for (const type of ['weight_loss', 'zz']) {
     const p = runOver([{ rank: 0, text: SAVED, finding: { ...weight, type, tier: 'firm', carriedFrom: '2026-12-16T00:00:00.000Z' }, memory: { ownCard: { finding: weight, from } } }], GEN)
     assertEquals(p.findings.map((e) => { const f = e.finding as unknown as Row; return [f.type, f.carriedFrom] }), [['weight_loss', from]])
+  }
+})
+
+Deno.test('CUL-3651: and the one it stood in for is still there when its days end, however many rebuilds come between', () => {
+  const [own, ran] = ['2026-12-28T09:00:00.000Z', '2026-12-18T09:00:00.000Z']
+  for (const type of ['weight_loss', 'zz', undefined, 'reflection']) {
+    let row = runOver([{ rank: 0, text: SAVED, finding: { ...weight, type, tier: 'firm', carriedFrom: ran }, memory: { ownCard: { finding: weight, from: own } } }], GEN)
+    if (type !== 'weight_loss') assertEquals(row.findings.map((e) => (e.finding as unknown as Row).tier), ['soft', 'firm'])
+    for (const d of [1, 2, 3]) row = runOver(row.findings, new Date(NOW_MS + (d - 1) * DAY).toISOString(), { nowMs: NOW_MS + d * DAY })
+    assertEquals(row.findings.map((e) => { const f = e.finding as unknown as Row; return [f.type, f.tier, f.carriedFrom] }), [['weight_loss', 'soft', own]], String(type))
   }
 })
 
