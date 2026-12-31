@@ -588,6 +588,62 @@ describe('part of the Signal could not be read (CUL-3610)', () => {
   });
 });
 
+describe('the phone’s own vomiting check could not run (CUL-3642)', () => {
+  const NYXS = "Couldn't check Nyx's vomiting pattern just now, so this isn't an all-clear.";
+  const SIGNALS = "Couldn't read everything in Nyx's Signal just now, so this isn't an all-clear.";
+  const FAILED = { text: null, answered: true, failed: true };
+  const serverGap = (symptomType: string) => cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType, recentGapsHours: [40, 20, 9] });
+  const at = (id: string) => screen.queryAllByTestId(id).map((n) => textOf(n as unknown as Drawn).trim());
+  const open = async () => {
+    const view = render(<WarningStrip petId={PET} />);
+    await settle();
+    return view;
+  };
+  beforeEach(() => { jest.spyOn(console, 'warn').mockImplementation(() => {}); });
+
+  // Every way Home's rule can go, with Home and Record drawn over the same reads.
+  it.each<[string, () => void, typeof mockGap, boolean]>([
+    ['nothing else to say', () => signal([]), FAILED, true],
+    ['a Signal never read', offline, FAILED, true],
+    ['a warning about vomiting that is not about its gaps', () => signal([cached(chronic)]), FAILED, true],
+    ['the server’s gap warning, about another sign', () => signal([serverGap('diarrhea')]), FAILED, true],
+    ['the server’s vomiting-gap warning in hand', () => signal([serverGap('vomit')]), FAILED, false],
+    ['the phone’s own warning in hand from an earlier read', () => signal([]), { text: 'Gaps.', answered: true, failed: true }, false],
+    ['the check answered: no warning', () => signal([]), { text: null, answered: true, failed: false }, false],
+    ['the check still out', () => signal([]), { text: null, answered: false, failed: false }, false],
+  ])('%s: Record says it exactly when Home does', async (_name, given, gap, says) => {
+    given();
+    mockGap = gap;
+    const home = render(<SignalZone />);
+    await settle();
+    expect(home.queryAllByText(NYXS)).toHaveLength(says ? 1 : 0);
+    home.unmount();
+    await open();
+    expect(at('record-gap-unread')).toEqual(says ? [NYXS] : []);
+  });
+
+  it('when both are due, both are said, under every warning and in Home’s order', async () => {
+    mockGap = FAILED;
+    signal([cached(chronic, 0), null]);
+    await open();
+    expect(at('record-gap-unread')).toEqual([NYXS]);
+    expect(at('record-signal-unread')).toEqual([SIGNALS]);
+    const drawn = JSON.stringify(screen.toJSON());
+    const [warning, gap, whole] = ['"record-warning"', 'record-gap-unread', 'record-signal-unread'].map((id) => drawn.lastIndexOf(id));
+    expect(warning).toBeGreaterThan(0);
+    expect(gap).toBeGreaterThan(warning);
+    expect(whole).toBeGreaterThan(gap);
+  });
+
+  it('it is text, not a door, and wraps at any size', async () => {
+    mockGap = FAILED;
+    signal([]);
+    await open();
+    expect(screen.getByText(NYXS).props.numberOfLines).toBeUndefined();
+    expect(screen.queryAllByRole('button')).toEqual([]);
+  });
+});
+
 // Both tabs stay mounted, each with its own copy of the hook, and only the open one reads.
 describe('two screens, one answer', () => {
   const HOME = 'signal-row';

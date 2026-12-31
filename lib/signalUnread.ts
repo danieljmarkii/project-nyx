@@ -4,3 +4,9 @@
 export function signalUnreadCopy(petName: string): string {
   return `Couldn't read everything in ${petName}'s Signal just now, so this isn't an all-clear.`;
 }
+
+// The same for the phone's own check for vomiting coming closer together (`useGapWarning`), when it
+// threw or did not answer in time (CUL-1943, CUL-3642): a check that never ran is not "no warning".
+export function gapReadFailedCopy(petName: string): string {
+  return `Couldn't check ${petName}'s vomiting pattern just now, so this isn't an all-clear.`;
+}

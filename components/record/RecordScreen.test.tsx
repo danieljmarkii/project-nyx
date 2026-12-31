@@ -163,6 +163,7 @@ import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historySc
 import { useAuthStore } from '../../store/authStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import * as signalWatching from '../../lib/signalWatching';
 import { useSyncStore } from '../../store/syncStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
@@ -1854,6 +1855,41 @@ describe('the largest text: the page scrolls as one', () => {
     } finally {
       mockSignal = null;
       act(() => cancelPendingSignalRegens());
+    }
+  });
+  // The check itself runs here (`useGapWarning`); only what it reads is given.
+  it('the phone’s vomiting check fails: the strip says so in every view, not of another pet, and it goes when the check runs (CUL-3642)', async () => {
+    mockScale = 1;
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const failing = new Set([NYX.id]);
+    const read = jest.spyOn(signalWatching, 'getGapWarningRead').mockImplementation(async (petId) => {
+      if (failing.has(petId)) throw new Error('database is locked');
+      return { text: null, nextChangeMs: null };
+    });
+    const lines = () => screen.queryAllByTestId('record-gap-unread').length;
+    try {
+      await open();
+      expect(lines()).toBe(1);
+      expect(text('record-gap-unread')).toBe(`Couldn't check ${NYX.name}'s vomiting pattern just now, so this isn't an all-clear.`);
+      expect(strip()).toBe('record-warning-box');
+      expect(inList('record-gap-unread')).toBe(false);
+      act(() => useHistoryScopeStore.getState().openSearch(NYX.id));
+      await settle();
+      expect(lines()).toBe(1);
+      const other: typeof NYX = { ...NYX, id: 'pet-other', name: 'Mochi' };
+      act(() => usePetStore.setState({ pets: [NYX, other], activePet: other }));
+      expect(lines()).toBe(0);
+      await settle();
+      expect(lines()).toBe(0);
+      act(() => usePetStore.setState({ activePet: NYX }));
+      await settle();
+      expect(lines()).toBe(1);
+      failing.clear();
+      act(() => useSyncStore.getState().bumpHydrationTick());
+      await settle();
+      expect(lines()).toBe(0);
+    } finally {
+      read.mockRestore();
     }
   });
   it('where the warnings would leave the entries no room, the page scrolls as one; one warning does not (CUL-3473)', async () => {
