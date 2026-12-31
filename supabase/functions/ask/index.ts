@@ -202,15 +202,20 @@ async function readSavedFindings(client: SupabaseClient, petId: string): Promise
 
 type Saved = AskDataContext['engineFindingsRaw']
 
-/** The longest a reply waits for one more look at the saved warnings, once it has any read of them. */
+/** The longest a reply waits for one more look at the saved warnings, once it has a read of them. */
 export const SECOND_READ_MS = 1_000
-/** With no read of them at all the look is the only one, so it gets longer, and still an end. */
+/** The longest it waits in all while it has none: for a first read still on its way, or for the only one. */
 export const ONLY_READ_MS = 4_000
 
 /** A read's answer, or null once `ms` is up. `readSavedFindings` never rejects. */
 async function inTime(read: Promise<Saved>, ms: number): Promise<Saved> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms) })
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn('ask: a read of the saved warnings took too long')
+      resolve(null)
+    }, ms)
+  })
   try {
     return await Promise.race([read, late])
   } finally {
@@ -218,15 +223,16 @@ async function inTime(read: Promise<Saved>, ms: number): Promise<Saved> {
   }
 }
 
-// CUL-3544: the same read again, just before a reply goes out, and both together. `first` may still be on
-// its way when something else failed, so it is waited for too, never dropped. A read that failed or is late
-// adds nothing, and then what the other gave stands.
+// CUL-3544: the same read again, just before a reply goes out, and both together. `first` has its answer by
+// then, unless something else failed while it was on its way: it is waited for to the longer limit, whatever
+// the second one says, since the second may no longer hold its warning. A read that failed or is late adds
+// nothing, and then what the other gave stands.
 async function readSavedAgain(client: SupabaseClient, petId: string, first: Promise<Saved>): Promise<Saved> {
+  const from = performance.now()
   const again = readSavedFindings(client, petId)
-  const both = async (ms: number) => bothReads(...(await Promise.all([inTime(first, ms), inTime(again, ms)])))
-  const saved = (await both(SECOND_READ_MS)) ?? (await both(ONLY_READ_MS))
-  if (saved === null) console.warn('ask: no read of the saved warnings came back')
-  return saved
+  const had = await inTime(first, ONLY_READ_MS)
+  const limit = had === null ? ONLY_READ_MS : SECOND_READ_MS
+  return bothReads(had, await inTime(again, Math.max(0, limit - (performance.now() - from))))
 }
 
 // The engine's live safety finding alone, for a decline that answers before any record read (consent

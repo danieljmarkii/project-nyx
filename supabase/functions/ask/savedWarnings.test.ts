@@ -416,9 +416,9 @@ Deno.test('CUL-3598 — no warning under another warning’s name asks for less 
 
 interface Run { sent: string[]; body: Row; rpcs: string[]; selects: string[] }
 type Said = { name: string; input: Row }
-const wait = (ms = 0) => new Promise<void>((done) => ms > 0 ? setTimeout(done, ms) : done())
+const wait = (ms = 0) => new Promise<void>((done) => { if (ms > 0) Deno.unrefTimer(setTimeout(done, ms)); else done() })
 /** What the second read of the saved row finds. Absent: the same row. */
-type Again = { findings: unknown; afterMs?: number } | 'fails' | 'never'
+type Again = { findings: unknown; afterMs?: number } | 'fails' | 'throws' | 'never'
 const ANSWER: Said = { name: 'provide_answer', input: { headline: `${NAME} had an entry logged.`, detail: 'PLANTED-MODEL-WORDS', followups: ['PLANTED-CHIP about it?'] } }
 
 /** The real handler over a stubbed network. The clock is START, moved on by `writesFor` hours once the
@@ -456,6 +456,7 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
     const nth = run.selects.filter((t) => t === 'ai_signals').length
     if (table === 'ai_signals' && nth > 1 && opts.again !== undefined) {
       if (opts.again === 'never') return await new Promise<Response>(() => {})
+      if (opts.again === 'throws') throw new TypeError('network')
       if (opts.again === 'fails') return Response.json({ message: 'unreachable' }, { status: 500 })
       await wait(opts.again.afterMs)
       return Response.json([{ findings: opts.again.findings }])
@@ -692,18 +693,23 @@ Deno.test('CUL-3544 — the replies the model did not write carry a new warning 
     assert.equal(run.body.safetyLead, NOW_WORDS)
   }
   // Something else failed: what was read before it is kept, whatever the next read does.
-  for (const next of ['fails', 'never', { findings: [] }] as Again[]) assert.equal((await ask({ findings: [NOW_CARD] }, { breaks: 'trial', again: next })).body.safetyLead, NOW_WORDS)
+  for (const next of ['fails', 'throws', 'never', { findings: [] }] as Again[]) assert.equal((await ask({ findings: [NOW_CARD] }, { breaks: 'trial', again: next })).body.safetyLead, NOW_WORDS)
   assert.equal((await ask({ findings: [] }, { breaks: 'trial', again })).body.safetyLead, NOW_WORDS)
 })
 
 Deno.test('CUL-3544 — a first read still on its way when another read fails is waited for, not dropped', noTimers, async () => {
-  for (const next of ['fails', 'never', { findings: [] }] as Again[]) {
+  // At 1.3 seconds it is later than the second read may be, and the second no longer has its warning.
+  for (const firstAfterMs of [60, SECOND_READ_MS + 300]) for (const next of ['fails', 'never', { findings: [] }, { findings: [SOFT] }] as Again[]) {
     const from = performance.now()
-    const run = await ask({ findings: [NOW_CARD] }, { breaks: 'events', firstAfterMs: 60, again: next })
+    const run = await ask({ findings: [NOW_CARD] }, { breaks: 'events', firstAfterMs, again: next })
     assert.equal(run.body.headline, buildDeflection('llm_unavailable', NAME).headline)
     assert.equal(run.body.safetyLead, NOW_WORDS, JSON.stringify(next))
     assert.ok(performance.now() - from < SECOND_READ_MS + 1_500)
   }
+  // Neither ever answers: the reply still goes out.
+  const from = performance.now()
+  assert.equal((await ask({ findings: [NOW_CARD] }, { breaks: 'events', firstAfterMs: 60_000, again: 'never' })).body.safetyLead, null)
+  assert.ok(performance.now() - from < ONLY_READ_MS + 1_500)
 })
 
 Deno.test('CUL-3544 — with no first read the second may take longer, and still has an end', noTimers, async () => {
@@ -711,7 +717,7 @@ Deno.test('CUL-3544 — with no first read the second may take longer, and still
   assert.equal(slow.body.safetyLead, NOW_WORDS)
   const from = performance.now()
   assert.equal((await ask({ findings: [], error: true }, { again: 'never' })).body.safetyLead, null)
-  assert.ok(performance.now() - from < SECOND_READ_MS + ONLY_READ_MS + 1_500)
+  assert.ok(performance.now() - from < ONLY_READ_MS + 1_500)
 })
 
 Deno.test('CUL-3544 — a call today the app worded before the second read is raised to a new warning that says now', noTimers, async () => {
