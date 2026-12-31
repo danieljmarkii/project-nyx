@@ -124,7 +124,8 @@ function vomitingLine(input: TrialCardInput): string | null {
   const days = `the trial's ${n} ${n === 1 ? 'day' : 'days'}`;
   const date = formatTrialDate(last, toLocalDayKey(new Date(input.nowMs)));
   // One episode has no "last"; it has a date.
+  const earlier = input.keptRise ? ' (read earlier)' : '';
   return k === 1
-    ? `Vomiting logged: 1 in ${days}, on ${date}`
-    : `Vomiting logged: ${k} in ${days}, the last on ${date}`;
+    ? `Vomiting logged: 1 in ${days}, on ${date}${earlier}`
+    : `Vomiting logged: ${k} in ${days}, the last on ${date}${earlier}`;
 }

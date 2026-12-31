@@ -75,6 +75,9 @@ function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readon
   if (!now.trialRowUnread) return false;
   if (!now.fromBefore && !next.rows.some((r) => r.source === 'intake' && r.isSafety && !r.fromBefore)) return false;
   const same = stays.filter((r) => r.source === 'trial' && r.trialId === now.trialId);
+  // A decline's row says no vomiting count, so a rise the new row holds would go with it (CUL-3637).
+  const counts = (r: WorthRaisingRow) => r.recheck?.questions.some((q) => q.key === 'symptoms') === true;
+  if (counts(now) && !same.some(counts)) return false;
   const said = new Set(same.flatMap(flagLines));
   return same.length > 0 && flagLines(now).every((l) => said.has(l));
 }

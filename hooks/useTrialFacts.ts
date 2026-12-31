@@ -36,8 +36,11 @@ export type TrialFactsState =
    *  by pet, and a pet's trial can change under it (replaced from the Pet tab, then back);
    *  a consumer that pairs these facts with another read's trial checks the id rather
    *  than trusting the key. Always set by this hook; absent only on a hand-built state
-   *  that carries no facts to mis-pair (Get ready's `NO_LEDGER_FACTS`). */
-  | { status: 'ready'; trialId?: string; facts: TrialFacts | null };
+   *  that carries no facts to mis-pair (Get ready's `NO_LEDGER_FACTS`).
+   *
+   *  `trialStatus` is that trial's own, so a trial held from an earlier read is not drawn past its
+   *  end (CUL-3636). */
+  | { status: 'ready'; trialId?: string; trialStatus?: string; facts: TrialFacts | null };
 
 /** The state, plus a way to ask again (CUL-1336): the trial screen's *Try again* over an
  *  unreadable read, and its re-read on coming back from a list edit. */
@@ -81,7 +84,7 @@ export function useTrialFacts(petId: string | null): TrialFactsRead {
           value:
             core === null
               ? { status: 'no_trial' }
-              : { status: 'ready', trialId: core.trial.id, facts: core.facts },
+              : { status: 'ready', trialId: core.trial.id, trialStatus: core.trial.status, facts: core.facts },
         });
       })
       .catch((e) => {

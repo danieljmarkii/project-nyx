@@ -1,4 +1,6 @@
+import { raises } from './signalEntry';
 import { visibleFindings } from './signalVisible';
+import { damagedTrialWent } from './trialNumbers';
 import { countedAnotherTrial, signalTrialWindowFor, type SignalTrialAnchor } from './signalTrialAnchor';
 import { signalTitle } from './signalTitle';
 import { isStoodDown, WARNING_URGENCY, warningKind, warningUrgency } from './signalCopy';
@@ -446,7 +448,9 @@ export function buildWorthRaising(input: WorthRaisingInput): RaisedRows {
     trial?.isSafety ? trial : null,
     input.nowMs,
   );
-  const rows = [...safety, ...optional.slice(0, WORTH_RAISING_CAP)];
+  // A rise is never one of the rows the cap cuts (CUL-3637). It takes no other row's place.
+  const rises = new Set(signal.filter((s) => isRise(s.finding)).map((s) => s.row));
+  const rows = [...safety, ...optional.filter((r, i) => i < WORTH_RAISING_CAP || rises.has(r))];
 
   // ONE VOMITING COMPARISON PER PAGE, ONLY WHEN THEY ARE ONE (adversarial passes, TS-8;
   // G6 / CUL-746). The recheck's *symptoms* answer is the Home strip's sentence, computed
@@ -549,6 +553,11 @@ function buildSignalRows(input: WorthRaisingInput): SignalEntry[] {
         finding: f.finding,
       },
     }));
+}
+
+/** A finding that says something went up. A trial pair whose saved direction was lost is judged by its counts. */
+function isRise(finding: SignalFinding): boolean {
+  return raises({ finding } as CachedFinding) || (finding.type === 'trial_response' && damagedTrialWent(finding) === 'rise');
 }
 
 /**

@@ -5,7 +5,7 @@ import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
-import { withEveryKnownTrialWarning, withKnownTrialWarnings } from './trialWarningMemory';
+import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings } from './trialWarningMemory';
 import { carryUnanswered, READ_EARLIER, soonerOverOtherCounts } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
@@ -14,7 +14,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
+import { cardSaysWarning, isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { lastAnsweredSignal, readSignalCache, signalThatCounts, type CachedFinding, type SignalCacheRow, type SignalInHand } from './signal';
 import { raises } from './signalEntry';
 import { withWarningsBeside } from './signalKept';
@@ -278,7 +278,14 @@ async function drawPage(
 ): Promise<{ page: WorthRaising; sentences: ReadonlyMap<string, string> }> {
   // CUL-3554: a refusal another screen already read stays on a page opened cold. Its row says it was
   // read earlier (below), as a carried one does.
-  const trialInput = trialRead && pet ? withKnownTrialWarnings(pet.id, trialRead) : trialRead;
+  const heldInput = trialRead && pet ? withKnownTrialWarnings(pet.id, trialRead) : trialRead;
+  // CUL-3636: the page's other read of the trial answered, and the held one was replaced or has ended, so its
+  // note and rise go. With no warning left there is no trial to draw, only the gap.
+  const replaced =
+    heldInput !== null && trialRowUnread(heldInput) && recheckRead !== 'unreadable' &&
+    (recheckRead?.trial.id !== heldInput.trial?.id || recheckRead?.trial.status !== heldInput.trial?.status);
+  const stillKnown = replaced && heldInput ? withoutHeldFindings(heldInput) : heldInput;
+  const trialInput = replaced && stillKnown && !cardSaysWarning(stillKnown) ? null : stillKnown;
 
   // TS-8: the screen's model over the SAME input this page already read, for the same pet.
   // An unloadable trial is the screen's own `unreadable` state, which the recheck renders
@@ -441,7 +448,7 @@ async function drawPage(
           ? {
               ...r, trialId, trialSafetyRead: !trialPartlyRead,
               ...(trialInput && trialRowUnread(trialInput) ? { trialRowUnread: true as const } : {}),
-              ...(earlier && r.isSafety ? marked(r) : {}),
+              ...((earlier && r.isSafety) || (trialInput && trialRowUnread(trialInput) && !r.isSafety) ? marked(r) : {}),
             }
           : r,
       )

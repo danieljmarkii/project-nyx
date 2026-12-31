@@ -9,6 +9,8 @@ const mockDb = {
   events: [] as Array<Record<string, unknown>>,
   /** Set: the second read of the trial row throws. */
   failSecondTrialRead: null as { n: number } | null,
+  /** Set: the first read of the trial row throws, and only that one. */
+  failFirstTrialRead: false,
   /** A table name whose reads throw. */
   fails: [] as string[],
 };
@@ -32,6 +34,10 @@ jest.mock('./db', () => ({
       mockAsk(sql);
       const nth = sql.includes('FROM diet_trials') ? mockDb.failSecondTrialRead : null;
       if (nth && ++nth.n === 2) throw new Error('database is locked');
+      if (sql.includes('FROM diet_trials') && mockDb.failFirstTrialRead) {
+        mockDb.failFirstTrialRead = false;
+        throw new Error('database is locked');
+      }
       return sql.includes('diet_trials') ? mockDb.trial : null; }),
     getAllAsync: jest.fn(async (sql: string) => {
       mockAsk(sql);
@@ -67,7 +73,7 @@ import { readSignalCache } from './signal';
 import { getIntakeDecline } from './analytics';
 import { clearTrialWarnings } from './trialWarningMemory';
 import { loadDietTrialFacts } from './dietTrialFacts';
-import { loadTrialProteinContext } from './trialContaminant';
+import { loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import type { WorthRaising } from './getReady';
 import { rundownToPlainText, type Rundown } from './rundown';
 
@@ -374,6 +380,8 @@ describe('the trial’s own row could not be read, and a warning is known', () =
     mockDb.feedings = Array.from({ length: 40 }, (_, i) => ({ ...mockDb.feedings[0], event_id: `m${i}`,
       occurred_at: new Date(2026, 5, 3 + i, 8).toISOString(), intake_rating: i < 26 ? 'refused' : 'all' }));
     mockAllowed.allowed_from = '2026-06-03';
+    // No vomits: eleven in this trial would be a rise, which does draw it (CUL-3637).
+    mockDb.events = mockEvents.filter((e) => e.event_type === 'meal');
     const held = await elsewhere();
     mockAllowed.allowed_from = '2026-07-03';
     expect(held.rangeRefusal).toBeTruthy();
@@ -484,5 +492,84 @@ describe('the shared rule (CUL-3554)', () => {
     expect(out.rows[0].text).toBe('Mochi has eaten less than usual today. Call your vet today.');
     // The next rebuild, failing too, says it once.
     expect(carryUnanswered(out, await build(), clock).rows).toHaveLength(1);
+  });
+});
+
+// CUL-3636, CUL-3637.
+describe('the trial’s own row could not be read: the food note and a rise in vomiting', () => {
+  const MARK = 'This is from the last time I could check.';
+  const NOTE = { title: 'The trial food lists chicken', body: 'Worth a note for your vet.' };
+  const RISE = "Vomiting: 7 in the trial's 10 days · 0 in the 49 days before, a longer stretch.";
+  const elsewhere = () => loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: NOW.getTime() });
+  const rise = (rating = 'all') => {
+    seed(rating);
+    mockDb.events = [
+      ...mockEvents.filter((e) => e.event_type === 'meal'),
+      ...Array.from({ length: 7 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, 4 + i, 9).toISOString() })),
+    ];
+    (readSignalCache as jest.Mock).mockResolvedValue({ findings: [], generatedAt: NOW.toISOString(), engineFlags: null });
+  };
+  const rowFails = () => { mockDb.fails = ['FROM diet_trials']; };
+  afterEach(() => { (trialDietNote as jest.Mock).mockReturnValue(null); });
+
+  it.each(['rebuilt', 'opened cold'])('%s: a calm trial’s rise is there, marked, and the gap is named', async (how) => {
+    rise();
+    const before = how === 'rebuilt' ? await build() : null;
+    if (before) expect(said(before)).toContain(RISE); else await elsewhere();
+    rowFails();
+    let out = carryUnanswered(before, await build(), clock);
+    for (let n = 0; n < 2; n += 1) {
+      expect(out.trialUnavailable).toBe(true);
+      expect(out.rows.map((r) => [r.source, r.sourceLabel, r.fromBefore])).toEqual([['trial', EARLIER, true]]);
+      expect(said(out)).toContain(`${RISE} ${MARK}`);
+      expect(rundownToPlainText(rundown, [], out)).toContain(`${RISE} ${MARK}`);
+      out = carryUnanswered(out, await build(), clock);
+    }
+  });
+
+  it('opened cold under a held refusal: the call and the 7 vomits', async () => {
+    rise('refused');
+    await elsewhere();
+    rowFails();
+    const out = await build();
+    expect(out.rows).toHaveLength(1);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).toContain('7 in the trial');
+    expect(said(out)).toContain(MARK);
+  });
+
+  it('a note another screen found is there, marked', async () => {
+    seed('all');
+    (trialDietNote as jest.Mock).mockReturnValue(NOTE);
+    await elsewhere();
+    rowFails();
+    const out = await build();
+    expect(out.rows.map((r) => [r.source, r.isSafety, r.sourceLabel])).toEqual([['trial', false, EARLIER]]);
+    expect(said(out)).toContain(`${NOTE.title}. ${NOTE.body} ${MARK}`);
+    expect(said(out)).not.toContain('Vomiting');
+    expect(out.trialUnavailable).toBe(true);
+  });
+
+  it.each([['replaced', { id: 't2' }], ['ended', { status: 'completed', ended_at: '2026-07-12' }], ['gone', null]])('the page’s other read of the trial says it was %s: nothing of the old one', async (_n, over) => {
+    rise();
+    (trialDietNote as jest.Mock).mockReturnValue(NOTE);
+    await elsewhere();
+    // The first read of the row fails; the second answers.
+    mockDb.failFirstTrialRead = true;
+    mockDb.trial = over ? { ...mockDb.trial, ...over } : null;
+    const out = await build();
+    expect(out).toMatchObject({ rows: [], trialUnavailable: true });
+  });
+
+  it('an earlier decline’s row does not take the rise off the page', async () => {
+    rise();
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    const before = await build();
+    expect(said(before)).not.toContain('Vomiting');
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).toContain(`${RISE} ${MARK}`);
   });
 });

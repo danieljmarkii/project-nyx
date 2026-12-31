@@ -400,6 +400,23 @@ describe('a safety finding leads, and is never capped away', () => {
     expect(rows).toHaveLength(WORTH_RAISING_CAP);
   });
 
+  // CUL-3637: a calm trial takes one of the four, so a rise ranked last was cut.
+  it.each([['trial_response', 'more_during_trial'], ['trial_response', undefined], ['gap_shortening', undefined]])(
+    'never cuts a rise (%s, %s), and still cuts everything else',
+    (type, comparisonDirection) => {
+      const benign = Array.from({ length: 5 }, (_, i) => finding({ text: `Benign ${i}.`, rank: i + 1 }));
+      const of = (direction: string | undefined) => finding({
+        text: 'RISE', rank: 9,
+        finding: { type, priorityClass: 'insight', comparisonDirection: direction, trialDayNumber: 10, pooledTrialCount: direction === 'fewer_during_trial' ? 1 : 7, pooledBaselineCount: direction === 'fewer_during_trial' ? 10 : 0 } as never,
+      });
+      const texts = buildWorthRaising(input({ findings: [...benign, of(comparisonDirection)] })).rows.map((r) => r.text);
+      expect(texts).toEqual(['Benign 0.', 'Benign 1.', 'Benign 2.', 'Benign 3.', 'RISE']);
+      if (type === 'trial_response') {
+        expect(buildWorthRaising(input({ findings: [...benign, of('fewer_during_trial')] })).rows).toHaveLength(WORTH_RAISING_CAP);
+      }
+    },
+  );
+
   it('keeps the trial above a crowd of benign Signal findings', () => {
     // The case this ordering exists for: a wedge owner at a RECHECK for the trial,
     // whose Signal happens to carry four benign findings. Signal-first would render

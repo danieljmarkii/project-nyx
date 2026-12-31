@@ -40,13 +40,14 @@ jest.mock('./trialContaminant', () => ({
 }));
 
 import { getIntakeDecline } from './analytics';
-import { isAnimalNotEating, notEatingFact, resolveTrialStrip, trialGapLine, type TrialCardInput } from './dietTrialCard';
+import { isAnimalNotEating, notEatingFact, resolveTrialStrip, trialGapLine, vomitLineMayReassure, type TrialCardInput } from './dietTrialCard';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
 import { notifySignedOut } from './signOutEpoch';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { buildTrialDoorRow } from './trialDoorRow';
 import { buildTrialScreenModel, type TrialScreenTrial } from './trialScreenModel';
+import { toLocalDayKey } from './utils';
 import { beginTrialRead, clearTrialWarnings, knownOverUnreadTrial, overShownTrial, rememberNoTrial, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
 
 const NOW = new Date(2026, 6, 12, 20).getTime();
@@ -544,8 +545,9 @@ describe('the trial’s own row could not be read', () => {
     const after = await cold(undefined, input);
     expect(after.screen.safety?.join(' ')).toContain(CALL);
     expect(after.screen.gap).toContain(EARLIER);
-    expect(after.screen.vomiting).toBe(calm.screen.vomiting);
-    expect(after.strip?.trialResponseLine).toBe(calm.strip?.trialResponseLine);
+    const EARLIER_RISE = `${calm.screen.vomiting} This is from the last time I could check.`;
+    expect(after.screen.vomiting).toBe(EARLIER_RISE);
+    expect(after.strip?.trialResponseLine).toBe(EARLIER_RISE);
   });
 
   it('a clean record and a fall in vomiting say nothing calm once the warning is laid over them', async () => {
@@ -603,5 +605,150 @@ describe('the trial’s own row could not be read', () => {
     await draw();
     fail('FROM diet_trials')();
     await expect(loadDietTrialFacts({ pet, nowMs: NOW, rethrowUnreadable: true })).rejects.toThrow('database is locked');
+  });
+});
+
+// CUL-3636, CUL-3637: what else was found about a trial stays when its row fails: the trial food's own
+// note and a rise in vomiting. Never a fall, a ratio or a count that went down.
+describe('the trial’s own row could not be read: the food note and a rise in vomiting', () => {
+  const pet = { id: 'pet-1', name: 'Mochi', species: 'cat' as const, sex: 'female' as const };
+  const MARK = 'This is from the last time I could check.';
+  const NOTE = { title: 'The trial food lists chicken', body: 'Worth a note for your vet.' };
+  const RISE = "Vomiting: 10 in the trial's 10 days · 4 in the 49 days before, a longer stretch.";
+  const read = (id = pet.id) =>
+    loadDietTrialFacts({ pet: { ...pet, id }, signalsV2: true, nowMs: NOW, rethrowUnreadable: true, knownWhenUnreadable: true });
+  const rowFails = () => { mockDb.fails = ['FROM diet_trials']; };
+  const model = (input: TrialCardInput, facts: object = { status: 'unreadable' }) =>
+    buildTrialScreenModel({
+      petId: pet.id, pet, petsLoaded: true, petName: pet.name,
+      trial: { status: 'loaded', input, inputIsForPet: true },
+      facts: facts as never, allowedSet: UNKNOWN_ALLOWED_SET, appointment: null,
+    });
+  const cold = async (facts?: object, shown: TrialCardInput | null = null) => {
+    const input = withKnownTrialWarnings(pet.id, overShownTrial(shown, await read()));
+    return { input, screen: model(input, facts) as TrialScreenTrial, strip: resolveTrialStrip(input), row: buildTrialDoorRow(input) };
+  };
+  const noted = () => { seed('all'); (trialDietNote as jest.Mock).mockReturnValue(NOTE); };
+  const rising = () => { seed('all'); mockDb.events = vomits(10, 4); };
+
+  it('a note known: it is there, marked, under the line that says the trial could not be read', async () => {
+    noted();
+    expect((await draw()).screen.standingNote).toEqual(NOTE);
+    rowFails();
+    for (let n = 0; n < 2; n += 1) {
+      const { screen, row } = await cold();
+      expect(screen.standingNote).toEqual({ title: NOTE.title, body: `${NOTE.body} ${MARK}` });
+      expect(screen.gap).toContain('I couldn’t pull Mochi’s trial just now.');
+      expect(screen).toMatchObject({ retry: true, notEating: null, vomiting: null, ledger: null });
+      expect(row?.subline).toContain('couldn’t read all of the trial');
+    }
+  });
+
+  it('a rise known: it is said, marked, on the trial’s screen and Home, twice over', async () => {
+    rising();
+    expect((await draw()).screen.vomiting).toBe(RISE);
+    rowFails();
+    for (let n = 0; n < 2; n += 1) {
+      const { screen, strip } = await cold();
+      expect(screen.vomiting).toBe(`${RISE} ${MARK}`);
+      expect(strip?.trialResponseLine).toBe(`${RISE} ${MARK}`);
+    }
+  });
+
+  it('a rise known, and only the vomiting counts fail: it is said, marked', async () => {
+    rising();
+    await draw();
+    fail(COUNTS)();
+    const { screen } = await draw();
+    expect(screen.vomiting).toBe(`${RISE} ${MARK}`);
+    expect(screen.gap).toContain('I couldn’t read the vomiting for Mochi’s trial just now.');
+  });
+
+  it('9 in 10 days against 10 in the 49 before is a rise a day: its 9 stays, never the comparison', async () => {
+    seed('all');
+    mockDb.events = vomits(9);
+    await draw();
+    rowFails();
+    for (let n = 0; n < 2; n += 1) {
+      const { input, screen } = await cold();
+      expect(screen.vomiting).toBe(`Vomiting: 9 in the trial's 10 days. ${MARK}`);
+      expect(vomitLineMayReassure(input.trialResponse)).toBe(false);
+    }
+  });
+
+  it('under a held refusal: the call, and the vomits beside it, both from earlier', async () => {
+    seed('refused');
+    mockDb.events = vomits(7, 0);
+    await draw();
+    rowFails();
+    const { screen } = await cold();
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen.vomiting).toBe(`Vomiting: 7 in the trial's 10 days · 0 in the 49 days before, a longer stretch. ${MARK}`);
+    expect(screen.forTheCall?.vomiting).toContain('(read earlier)');
+  });
+
+  it.each([1, 10, 56, 70])('day %s: the trial it is drawn on says nothing calm, and asks for no decision', async (day) => {
+    noted();
+    mockDb.trial = { ...mockDb.trial, started_at: toLocalDayKey(new Date(2026, 6, 13 - day, 12)) };
+    mockDb.allowed = [{ ...RABBIT, allowed_from: '2026-01-01' }];
+    await draw();
+    rowFails();
+    const { screen, input } = await cold();
+    expect(screen.kind).toBe('trial');
+    expect(screen).toMatchObject({ facts: [], decision: null, headline: null, actions: [] });
+    expect(JSON.stringify([screen, resolveTrialStrip(input)])).not.toMatch(/to go|No meals logged|window you set is done|Still running|Meals logged/);
+  });
+
+  it.each([
+    ['another pet', async () => undefined, 'pet-2'],
+    ['a trial that has ended', async () => { mockDb.trial = { ...mockDb.trial, status: 'completed', ended_at: '2026-07-12' }; await read(); }, 'pet-1'],
+    ['a trial that has been replaced', async () => {
+      seed('all', { id: 't2' }); (trialDietNote as jest.Mock).mockReturnValue(null); await read();
+    }, 'pet-1'],
+    ['a later read with neither', async () => { seed('all'); (trialDietNote as jest.Mock).mockReturnValue(null); await read(); }, 'pet-1'],
+    ['a later read that found no trial', async () => { mockDb.trial = null; await read(); }, 'pet-1'],
+    ['a sign-out', async () => { notifySignedOut(); clearTrialWarnings(); }, 'pet-1'],
+  ])('never for %s', async (_n, later, id) => {
+    noted();
+    mockDb.events = vomits(10, 4);
+    await read();
+    await later();
+    rowFails();
+    await expect(read(id)).rejects.toThrow('database is locked');
+  });
+
+  it('the ledger’s own read saying the trial was replaced, has ended or is gone: not drawn, and it still says it could not read', async () => {
+    noted();
+    await draw();
+    rowFails();
+    const { input } = await cold();
+    for (const facts of [
+      { status: 'ready', trialId: 't2', facts: null }, { status: 'no_trial' },
+      { status: 'ready', trialId: 't1', trialStatus: 'completed', facts: null },
+    ]) {
+      expect(model(input, facts).kind).toBe('unreadable');
+    }
+    // A refusal known too keeps its place, without the old trial's note.
+    seed('refused');
+    await draw();
+    rowFails();
+    const { screen } = await cold({ status: 'ready', trialId: 't2', facts: null });
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen.standingNote).toBeNull();
+  });
+
+  it('a read that does not count vomiting, as the widget’s, does not lose the rise', async () => {
+    rising();
+    await draw();
+    await loadDietTrialFacts({ pet, nowMs: NOW, rethrowUnreadable: true });
+    rowFails();
+    expect((await cold()).screen.vomiting).toBe(`${RISE} ${MARK}`);
+  });
+
+  it('a calm trial alone still brings nothing back', async () => {
+    seed('all');
+    await draw();
+    rowFails();
+    await expect(read()).rejects.toThrow('database is locked');
   });
 });

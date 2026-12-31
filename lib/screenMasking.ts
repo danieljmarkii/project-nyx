@@ -8,7 +8,7 @@ import {
   type MaskSign,
   type MaskSpan,
 } from './maskingSpans';
-import { trialResponseLineCompares, trialResponseSoFarLine } from './dietTrialCard';
+import { FROM_LAST_CHECK, trialResponseLineCompares, trialResponseSoFarLine } from './dietTrialCard';
 import type { TrialResponseCounts } from './trialResponseCounts';
 import { readVisitDaysBefore } from './visitWindow';
 import type { CachedFinding, TrialResponseFinding } from './signal';
@@ -325,7 +325,11 @@ export function maskedTrialSentence(
     const baseRate = counts.baselineCount / Math.max(1, counts.baselineWindowDays);
     if (trialRate < baseRate) return null;
   }
-  if (baseTouched && counts.baselineCount === 0) return trialResponseSoFarLine(counts);
+  if (baseTouched && counts.baselineCount === 0) {
+    const soFar = trialResponseSoFarLine(counts);
+    // A rise held from an earlier read still says so (CUL-3637).
+    return soFar && line.endsWith(FROM_LAST_CHECK) ? `${soFar} ${FROM_LAST_CHECK}` : soFar;
+  }
   return line;
 }
 

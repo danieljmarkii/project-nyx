@@ -168,3 +168,28 @@ describe('trial foods — whose trial (CUL-1297)', () => {
     expect(view.queryByTestId('whorl-spinner')).toBeNull();
   });
 });
+
+describe('trial foods — a note held from an earlier read (CUL-3636)', () => {
+  const NOTE = { title: 'The trial food lists chicken', body: 'Worth a note for your vet.' };
+  const held = (over: object = {}) => mockUseDietTrial.mockReturnValue({
+    input: { trial: { id: 't-1', status: 'active' }, standingNote: NOTE, keptNote: true, unreadParts: ['trial'], ...over },
+    status: 'loaded', isLoading: false, reload: jest.fn(), inputIsForPet: true,
+  } as never);
+  const BODY = `${NOTE.body} This is from the last time I could check.`;
+  afterEach(() => { mockUseDietTrial.mockReset(); });
+
+  it.each([['the list could not be read', { status: 'unreadable' } as TrialAllowedSet], ['the list was read', READY]])('%s: the note is there, marked', (_n, set) => {
+    mockSet = set;
+    held();
+    const { getByText, queryByTestId } = render(<TrialFoodsScreen />);
+    expect(getByText(NOTE.title)).toBeTruthy();
+    expect(getByText(BODY)).toBeTruthy();
+    expect(queryByTestId('trial-foods-unreadable') !== null).toBe(set.status === 'unreadable');
+  });
+
+  it.each([['another trial', { id: 't-2' }], ['a trial that has ended', { endedAt: '2026-09-20' }]])('the list is %s: the old note is not under it', (_n, over) => {
+    mockSet = { ...READY, trial: { ...(READY as { trial: object }).trial, ...over } } as TrialAllowedSet;
+    held();
+    expect(render(<TrialFoodsScreen />).queryByText(NOTE.title)).toBeNull();
+  });
+});

@@ -36,6 +36,7 @@ import {
   resolveTrialCard,
   resolveTrialStrip,
   trialEndDayIndex,
+  cardSaysWarning,
   trialGapLine,
   trialRowUnread,
   trialResponseLineCompares,
@@ -47,6 +48,7 @@ import {
   type TrialCardModel,
   type TrialCardState,
 } from './dietTrialCard';
+import { withoutHeldFindings } from './trialWarningMemory';
 import type { TrialVetAsk } from './dietTrialCompletion';
 import { buildForTheCall, type ForTheCall } from './trialForTheCall';
 import { buildTrialLedger, type TrialLedger } from './trialLedger';
@@ -224,8 +226,18 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
   if (trial.status === 'unreadable') return { kind: 'unreadable', petName: args.petName };
   if (trial.status !== 'loaded' || !trial.inputIsForPet || !trial.input) return { kind: 'loading' };
 
-  const input = trial.input;
+  if (!trial.input.trial) return { kind: 'no_trial', petName: args.petName };
+  // CUL-3636: the ledger's own read of the trial answered, and this one was replaced or has ended. What
+  // was found about it goes; a not-eating warning is the pet's and keeps its place.
+  const replaced =
+    trialRowUnread(trial.input) &&
+    (args.facts.status === 'no_trial' ||
+      (args.facts.status === 'ready' &&
+        ((args.facts.trialId !== undefined && args.facts.trialId !== trial.input.trial.id) ||
+          (args.facts.trialStatus !== undefined && args.facts.trialStatus !== trial.input.trial.status))));
+  const input = replaced ? withoutHeldFindings(trial.input) : trial.input;
   if (!input.trial) return { kind: 'no_trial', petName: args.petName };
+  if (replaced && !cardSaysWarning(input)) return { kind: 'unreadable', petName: args.petName };
 
   // A trial known only from earlier (CUL-3574) can have been replaced since, and the ledger's own
   // read can answer for the new one. Its warning is not held back for that: the ledger is unread.
@@ -410,7 +422,7 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
     safetyAsk: loudestAsk(card.lines),
     forTheCall,
     headline: card.dayLineRole === 'headline' ? card.dayLine : null,
-    decision: decisionState ? { notes: decisionNotes, actions: card.actions } : null,
+    decision: decisionState && card.actions.length > 0 ? { notes: decisionNotes, actions: card.actions } : null,
     allowedFoods,
     ledger,
     ledgerUnreadable,
