@@ -197,13 +197,26 @@ Deno.test('CUL-3651: past its days, a weight card under a name nobody knows give
 
 Deno.test('CUL-3651: and the one it stood in for is still there when its days end, however many rebuilds come between', () => {
   const [own, ran] = ['2026-12-28T09:00:00.000Z', '2026-12-18T09:00:00.000Z']
-  for (const type of ['weight_loss', 'zz', undefined, 'reflection', 'symptom_chronicity', 'symptom_worsening', 'symptom_burden', 'incident_red_flag']) {
+  for (const type of ['weight_loss', 'zz', undefined, 'reflection', 'symptom_chronicity', 'symptom_worsening', 'symptom_burden', 'incident_red_flag', 'intake_decline']) {
     let row = runOver([{ rank: 0, text: SAVED, finding: { ...weight, type, tier: 'firm', carriedFrom: ran }, memory: { ownCard: { finding: weight, from: own } } }], GEN)
     // Until then the louder one is the only one said: Ask leads with a named card over a line that asks for more.
     assertEquals([row.findings.length, row.findings[0].text.includes('raising')], [1, false])
     for (const d of [1, 2, 3]) row = runOver(row.findings, new Date(NOW_MS + (d - 1) * DAY).toISOString(), { nowMs: NOW_MS + d * DAY })
     assertEquals(row.findings.map((e) => { const f = e.finding as unknown as Row; return [f.type, f.tier, f.carriedFrom] }), [['weight_loss', 'soft', own]], String(type))
   }
+})
+
+Deno.test('CUL-3651: a warning that holds another keeps its own line, whatever its tier, and never takes a plain one with it', () => {
+  const [ran, later, own] = ['2026-12-18T09:00:00.000Z', '2026-12-27T09:00:00.000Z', '2026-12-28T09:00:00.000Z']
+  const holds = (tier: unknown) => ({ rank: 0, text: SAVED, finding: { ...weight, type: 'zz', tier, carriedFrom: ran }, memory: { ownCard: { finding: weight, from: own } } })
+  const tiers = (row: { findings: unknown[] }) => (row.findings as { finding: Row }[]).map((e) => [e.finding.type, e.finding.tier, e.finding.carriedFrom])
+  let row = runOver([holds('firm'), { rank: 1, text: SAVED, finding: { ...chronic, type: 'zz', carriedFrom: later } }])
+  assertEquals(tiers(row), [[undefined, 'firm', ran], [undefined, 'firm', later]])
+  for (const d of [1, 2, 3]) row = runOver(row.findings, new Date(NOW_MS + (d - 1) * DAY).toISOString(), { nowMs: NOW_MS + d * DAY })
+  assertEquals(tiers(row), [['weight_loss', 'soft', own], [undefined, 'firm', later]])
+  // With nothing else to say it was one, what it holds does.
+  const calm = { ...holds(undefined), finding: { type: 'timing_story', priorityClass: 'insight', carriedFrom: ran } }
+  assertEquals(tiers(runOver([calm])), [[undefined, 'call_today', ran]])
 })
 
 Deno.test('CUL-3651: nothing the owner can write on a lost warning is sent on', () => {
