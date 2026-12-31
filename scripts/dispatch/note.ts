@@ -141,7 +141,7 @@ const IDLE_HEAD = '**Nobody has started:**';
 export function namedIn(comments: { body: string }[]): string[] {
   const out = comments.filter((c) => c.body.trimStart().startsWith(NOTE_HEAD)).flatMap(({ body }) => {
     const at = body.indexOf(IDLE_HEAD);
-    const lines = at < 0 ? [] : /^.*\n(?:\s*[-*+] .*(?:\n|$)|\s*\n)*/.exec(body.slice(at))?.[0].split('\n').slice(1) ?? [];
+    const lines = at < 0 ? [] : /^.*\n(?:\s*[-*+] .*(?:\n|$))*/.exec(body.slice(at))?.[0].split('\n').slice(1) ?? [];
     return lines.flatMap((l) => { const ids = l.match(/\bCUL-\d+\b/g) ?? []; return /^\W*and \d+ more/.test(l) ? ids : ids.slice(0, 1); });
   });
   return [...new Set(out)];
