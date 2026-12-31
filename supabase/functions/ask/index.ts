@@ -126,7 +126,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { CALL_NOW, callInDropped, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, refusedCall, splitReply, vetCallIn } from './illness.ts'
+import { CALL_NOW, callInRefused, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, nowInDropped, refusedCall, saysCallNow, splitReply, vetCallIn } from './illness.ts'
 import { judgeReply, readsAsNow, type JudgedCall, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
@@ -323,24 +323,25 @@ async function callOwed(
   ctx: AskDataContext,
   isNow: () => Promise<boolean>,
 ): Promise<string | null> {
-  const call = noSofterThanSaved(louderCall(readerOnly ? refusedCall(parts) : callInDropped(parts, read === null), read?.call ?? 'none'), opened, ctx)
+  const call = noSofterThanSaved(louderCall(readerOnly ? refusedCall(parts) : callInRefused(parts, read === null), read?.call ?? 'none'), opened, ctx)
   return readerOnly && call !== CALL_NOW && (await isNow()) ? CALL_NOW : call
 }
 
 /** A reply with a call over it, or a photo's warning that is as loud. */
 function withCall(reply: AskAnswerBody, call: string | null, opened: readonly Captured[], ctx: AskDataContext, danger: readonly string[] = []): AskAnswerBody {
   const said = call === null ? [...danger] : [loudestCall(call, photoLineFor(opened, ctx, true).warnings[0]), ...danger]
-  if (said.length === 0) return reply
+  if (said.length === 0 || said[0] === reply.headline) return reply
   const headline = reply.detail && reply.headline && !/[.?:…]$/.test(reply.headline) ? `${reply.headline}.` : reply.headline
   return { ...reply, headline: said[0], detail: [...said.slice(1), headline, reply.detail].filter(Boolean).join(' ') }
 }
 
-/** Everything the model wrote for the owner to read in the turn that ended the question, whichever field it put
- *  it in. Its suggested questions are things to ask Ask, never advice, and the second reader hears them. */
+/** Everything the model wrote in the turn that ended the question, whichever field or block it put it in. Its
+ *  suggested questions are things to ask Ask, never advice. */
 const NOT_PROSE: ReadonlySet<string> = new Set(['feature_tool', 'visit_line_ids', 'followups'])
+const stringsIn = (v: unknown): string[] =>
+  typeof v === 'string' ? [v] : v !== null && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => (NOT_PROSE.has(k) ? [] : stringsIn(x))) : []
 const wroteIn = (blocks: readonly ClaudeContentBlock[]): string[] =>
-  blocks.filter((b) => b.name === 'provide_answer' || b.name === 'decline')
-    .flatMap((b) => Object.entries(b.input ?? {}).flatMap(([k, v]) => (typeof v === 'string' && !NOT_PROSE.has(k) ? [v] : [])))
+  blocks.flatMap((b) => (b?.type === 'text' ? stringsIn(b.text) : b?.name === 'provide_answer' || b?.name === 'decline' ? stringsIn(b.input) : []))
 
 /** What an exit knows about the reply it is sending. */
 interface Leaving {
@@ -350,7 +351,7 @@ interface Leaving {
   /** Refused: the call owed. Shown: the call owed if the reply is taken down later. */
   call: string | null
   danger?: readonly string[]
-  /** What the second reader heard, where the words it heard it in are not on the screen. */
+  /** What the second reader heard, where it read words that are not on the screen. */
   heard?: JudgedCall
   /** Beside a vet visit the model's words are dropped whole, by ruling (CUL-3032). */
   besideVisit?: boolean
@@ -358,19 +359,20 @@ interface Leaving {
 
 /** THE ONE WAY OUT (CUL-3623). It listens for a call in every sentence the model wrote that `reply` does not
  *  show, whatever took it out, and says it in the app's words. So a screen, a trim or a replacement added
- *  above has nothing to remember, and `Finished` can be made nowhere else. leave.test.ts walks every exit.
+ *  before it has nothing to remember, and `Finished` can be made nowhere else. leave.test.ts walks every exit.
+ *  `call` carries what all of its words asked for, for the one swap that comes later (`withSafetyLead`).
  *
  *  Where the words were not refused only a call now is kept: "ask your vet about portions" is no call today. */
 function leave(reply: AskAnswerBody, out: Leaving, opened: readonly Captured[], ctx: AskDataContext): Finished {
-  const finish = (body: AskAnswerBody): Finished => ({ body, refused: out.refused, call: out.call } as Finished)
-  if (out.besideVisit) return finish(reply)
+  const finish = (body: AskAnswerBody, call: string | null): Finished => ({ body, refused: out.refused, call } as Finished)
+  if (out.besideVisit) return finish(reply, out.call)
   const shown = [reply.headline, reply.detail]
   const lost = missingFrom(out.wrote, shown)
-  const isNow = callInDropped(lost) === CALL_NOW || out.heard === 'now'
-  const call = isNow ? CALL_NOW : out.refused ? noSofterThanSaved(louderCall(out.call, vetCallIn(lost) === null ? 'none' : 'today'), opened, ctx) : null
-  // Said once: not over a reply that still shows those words.
-  const already = !out.refused && vetCallIn(shown) === CALL_NOW && shown.join(' ').toLowerCase().includes(CALL_NOW.slice(0, -1).toLowerCase())
-  return finish(withCall(reply, already ? null : call, opened, ctx, out.danger))
+  const isNow = out.heard === 'now' || nowInDropped(lost)
+  const later = isNow || nowInDropped(out.wrote) ? CALL_NOW : out.call
+  if (out.refused) return finish(withCall(reply, noSofterThanSaved(louderCall(later, vetCallIn(lost) === null ? 'none' : 'today'), opened, ctx), opened, ctx, out.danger), later)
+  // Said once: not over a reply that already tells them to.
+  return finish(withCall(reply, isNow && !saysCallNow(shown) ? CALL_NOW : null, opened, ctx), later)
 }
 
 // Run the bounded planning loop. Returns a fully-formed answer body (an answer, a relayed-
@@ -441,7 +443,7 @@ export async function runAskLoop(
   // The question ended without the model's words: every warning already read still goes out.
   const inOurWords = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): AskAnswerBody =>
     withWarningsInHand(buildDeflection(reason, petName), [...captured, ...unheard], ctx, !wordsAllowed)
-  const ended = (reason: Parameters<typeof inOurWords>[0]): LoopResult => done(leave(inOurWords(reason), { wrote: [], refused: false, call: null }, [...captured, ...unheard], ctx))
+  const ended = (reason: Parameters<typeof inOurWords>[0], wrote: readonly string[] = []): LoopResult => done(leave(inOurWords(reason), { wrote, refused: false, call: null }, [...captured, ...unheard], ctx))
   // CUL-3558: the second reader. A no that landed while the answer was written stops it like any other
   // request; the lists then decide alone, as they do whenever it gives no verdict.
   const judge = async (input: JudgeInput): Promise<JudgeVerdict | null> =>
@@ -497,7 +499,7 @@ export async function runAskLoop(
     const blocks = (data.content ?? []).filter((b) => b?.type === 'tool_use')
     if (blocks.length === 0) {
       // The model returned no tool call (shouldn't happen with tool_choice=any) → unsupported.
-      return ended('unsupported')
+      return ended('unsupported', wroteIn(data.content))
     }
 
     // Terminal tools win: if the model asked to answer or decline, handle that now.
@@ -550,11 +552,11 @@ export async function runAskLoop(
         const said = inItsWords ? { ...asks, detail: `${asks.detail} ${WORDS_UNREAD_LINE}` } : asks
         // A decline is the app's fixed words, so every warning in hand is said beside it (CUL-2209).
         return done(leave(withWarningsInHand(said, opened, ctx, !wordsAllowed && !inItsWords), {
-          wrote: wroteIn(blocks), refused, call, heard: asksIt ? 'none' : read?.call,
+          wrote: wroteIn(data.content ?? []), refused, call, heard: asksIt ? undefined : read?.call,
         }, opened, ctx), itsQuestion)
       }
       // provide_answer — validate → maybe template fallback.
-      return done(await finalizeAnswer(terminal, wroteIn(blocks), captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, { judge, isNow }))
+      return done(await finalizeAnswer(terminal, wroteIn(data.content ?? []), captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard, cutOff, { judge, isNow }))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -862,7 +864,7 @@ async function finalizeAnswer(
   }, {
     wrote: written, refused: false, call: louderCall(callInShown(wrote), read?.call ?? 'none'),
     // Its call is on the whole reply, so it counts where a screen took a sentence out.
-    heard: takenOut.length > 0 ? read?.call : 'none',
+    heard: takenOut.length > 0 ? read?.call : undefined,
   }, opened, ctx)
 }
 

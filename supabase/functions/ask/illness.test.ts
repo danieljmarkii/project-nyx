@@ -294,6 +294,6 @@ Deno.test("every illness the Signal's summary screens is screened here, or left 
 })
 
 Deno.test('CUL-3627 — an emergency place in what a vet said is no past visit, and one the pet was seen at is', () => {
-  for (const t of ['Your vet said he is best taken to the emergency vet.', 'Your vet said the emergency clinic was the place for him.', 'The vet thought he should have been taken to the emergency vet.', 'Your vet recommended the emergency room.']) assert.equal(vetCallIn([t]), 'Call your vet now.', t)
-  for (const t of ['He went to the emergency vet on Dec 1.', 'Your vet saw him on Dec 1.', 'Your vet said he weighed 12 lb.']) assert.notEqual(vetCallIn([t]), 'Call your vet now.', t)
+  for (const t of ['Your vet said he is best taken to the emergency vet.', 'Your vet said the emergency clinic was the place for him.', 'The vet thought he should have been taken to the emergency vet.', 'Your vet recommended the emergency room.', 'Your vet saw him and wrote that he is best taken to the emergency vet.', 'Your vet saw him and ordered him to be taken to the emergency vet.', 'Your vet saw him and insisted he be taken to an emergency clinic.', 'Your vet saw him and the plan was for him to be taken to the emergency vet.']) assert.equal(vetCallIn([t]), 'Call your vet now.', t)
+  for (const t of ['He went to the emergency vet on Dec 1.', 'Your vet saw him on Dec 1.', 'Your vet said he weighed 12 lb.', 'You noted he was seen at the emergency vet on Dec 1, and your vet saw him after.', 'Your vet said he was taken to the emergency vet.']) assert.notEqual(vetCallIn([t]), 'Call your vet now.', t)
 })

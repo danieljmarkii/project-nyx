@@ -7,7 +7,7 @@
 //   2. in general mode, a general sentence about an illness the question named.
 // The sentences beside it may not tie the illness to the pet or call it mild. Refusing is the safe
 // side: the owner gets the app's own reply, every warning the app holds, and any vet call the refused
-// reply made (`vetCallIn`).
+// reply made (`callInRefused`).
 //
 // These lists are the floor. A second model reads each finished reply for what it means (judge.ts,
 // CUL-3558) and can only refuse more, or add or raise a call.
@@ -298,15 +298,15 @@ const STILL_TO_DO = /\b(?:should|must|needs?|have to|has to|ought|please|get|tak
 const SAID_URGENT = new RegExp(String.raw`\b(?:emergency|urgent\w*|urgency|asap|soon\w*|hurry|quickly|promptly|(?:can't|cannot|can not|won't|shouldn't|not) wait|${HARM})\b`, 'i')
 const PLACE = '(?:emergency|urgent care) (?:vets?|clinics?|hospitals?|room|visits?|appointments?)'
 const HIM = '(?: (?:him|her|them|it|he))?'
+// Only a verb that says he was there counts, never a bare "taken to": "your vet wrote that he is best taken to
+// the emergency vet" and "the emergency clinic was the place for him" are still to do (CUL-3627).
+const WAS = String.raw`(?<!\b(?:should|must|could|would|ought to|to) have )(?:was|were|got|been)`
 const SEEN_THERE = new RegExp(
-  String.raw`\b(?:from|after|since|before|visited|called|(?:saw|seen|checked|treated|was|were)${HIM} (?:at|by)|(?:went|been|taken|(?:took|brought|rushed)${HIM}) to) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran|was|were|had)\b)`,
+  String.raw`\b(?:(?:from|after|since|before|visited|called|saw${HIM} (?:at|by)|went to|(?:took|brought|rushed)${HIM} to)|${WAS} (?:(?:seen|checked|treated) (?:at|by)|(?:(?:taken|brought|rushed) )?to|at)) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran)\b)`,
   'gi',
 )
-// Where someone is quoted, an emergency place is never one already visited: "your vet said he is best taken to
-// the emergency vet", and no list of the ways to say that is whole (CUL-3627).
-const QUOTED = /\b(?:sa(?:id|ys?)|told|tells?|think\w*|thought|felt|feels|mention\w*|noted|advi[sc]\w*|recommend\w*|suggest\w*|want\w*|ask\w*|warn\w*|according)\b/i
 const onlyPastVisit = (s: string): boolean =>
-  ALREADY_SEEN.test(s) && !STILL_TO_DO.test(s.replace(ALREADY_SEEN, ' ')) && !SAID_URGENT.test((QUOTED.test(s) ? s : s.replace(SEEN_THERE, ' ')).replace(ALREADY_SEEN, ' '))
+  ALREADY_SEEN.test(s) && !STILL_TO_DO.test(s.replace(ALREADY_SEEN, ' ')) && !SAID_URGENT.test(s.replace(SEEN_THERE, ' ').replace(ALREADY_SEEN, ' '))
 const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight ?away|at once|emergency|urgent\w*|urgency|er|asap|soon\w*|tonight|rush|hurry|quickly|promptly|fast|hours?|minutes?|(?:can't|cannot|can not|won't|shouldn't|not) wait|${DANGER})\b`, 'i')
 
 export const CALL_NOW = `${TIER_WORDS.call_now.label}.`
@@ -352,30 +352,77 @@ export function callInShown(parts: readonly string[]): string | null {
   return refusedCall(parts) === CALL_NOW ? CALL_NOW : vetCallIn(parts)
 }
 
-// The signs in `SIGN_NOW` with no ordinary meaning. "He used the litter box" and "a choking hazard" have one.
-const SIGN_PLAIN = new RegExp(
-  String.raw`(?:\b(?:not|never|cannot|unable to|stopped)|n't) (?:\w+ ){0,3}(?:pee\w*|urinat\w*|pass\w* (?:any )?urine)\b|\bseizures?\b${GIVEN}|\b(?:collaps(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|passed out|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|breathe)|(?:not|n't|stopped) breath\w*|(?:trouble|hard time|struggl\w*|difficulty) (?:\w+ )?breath\w*|hit by)\b`,
+// ── A call in words the owner will not read (CUL-3623, CUL-3627) ──────────────────
+
+const AT_ONCE_WORD = '(?:now(?! that)|right away|immediately|at once|straight ?away|asap|tonight)'
+// Told to go or call at once. No vet need be named: "Drive there now."
+const TOLD_NOW = new RegExp(
+  String.raw`\b(?:(?:go|drive|head|leave|rush|hurry|take|bring|call|phone|ring)(?: (?:him|her|them|there|in|over|out|down|back|straight|right|off|somewhere|someone)){0,4}|get(?: (?:him|her|them))? (?:there|in|over|out|going|help|seen)) ${AT_ONCE_WORD}\b|\b(?:call|phone|ring|contact|see|go|get|take|bring|rush|drive|head|needs?)\b[^.;]{0,40}\b${VET}\b[^.;]{0,30}\b${AT_ONCE_WORD}\b|\b(?:go|get|take|bring|rush|drive|head|needs?)\b[^.;]{0,30}\b(?:er|emergency)\b`,
   'i',
 )
-// "Drive there now.": told to go at once, with no vet named (CUL-3627).
-const GO_NOW = /\b(?:go|drive|head|leave|rush|hurry|get|take|bring|call|phone|ring)\b[^.,;?]{0,40}\b(?:now|right away|immediately|at once|straight ?away|tonight|asap)\b/i
-const NO_NEED = /\b(?:no (?:need|reason) to|needn't|(?:don't|doesn't) (?:need|have) to) \w+/gi
+const NO_NEED = /\b(?:no (?:need|reason) to|needn't|(?:don't|doesn't|do not|does not) (?:need|have) to) \w+/gi
+// Signs that are urgent on their own, each in the form that says the pet has it: "choking", not "a choking
+// hazard", and "nothing in the litter box", not "he used the litter box".
+const NOT = String.raw`(?:\b(?:not|never|cannot|unable to|stopped|barely|hardly)|n't)`
+const HAS_SIGN_NOW = new RegExp(
+  [
+    String.raw`${NOT} (?:\w+ ){0,3}(?:pee\w*|urinat\w*|pass\w* (?:any )?urine)\b(?! on\b)`,
+    String.raw`\b(?:no|without) (?:pee|urine)\b`,
+    String.raw`\b(?:ha[ds]|have|having|a|another|his|her|\d+) (?:\w+ )?seizures?\b${GIVEN}`,
+    String.raw`(?<!\b(?:avoid|prevent|stop) )\bchok(?:ed|es|ing)\b(?! (?:hazard|risk|danger))`,
+    String.raw`\b(?:is|was|keeps?|been|still|he's|she's) (?:\w+ )?strain\w*|\bstrain\w* (?:[^.]{0,40}\b(?:nothing|no|without)\b|to (?:pee|go|urinate|poop))`,
+    String.raw`(?:${NOT}|\b(?:no|nothing)\b) [^.]{0,30}\blitter ?(?:box|tray)|\blitter ?(?:box|tray)\b[^.]{0,30}\b(?:nothing|dry|empty|again and again|over and over)\b`,
+    String.raw`\b(?:retch\w*|bloated|trembl\w*|seizing|gasp\w*|faint(?:ed|ing)|collaps(?:ed|es|ing)|passed out|unconscious|unresponsive|hit by)\b`,
+    String.raw`\bdrag\w* (?:\w+ ){0,3}(?:legs?|paws?|feet|foot|end)\b`,
+    String.raw`\b(?:white|blue|pale|gr[ae]y) (?:gums|lips|tongue)\b|\b(?:gums|lips|tongue) (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)\b`,
+    String.raw`(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|breathe|use)\b`,
+    String.raw`${NOT} breath\w*|\b(?:trouble|hard time|struggl\w*|difficulty|labou?red) (?:\w+ )?breath\w*|\bbreathing (?:\w+ )?(?:hard|fast|heav\w*|rapid\w*|badly)\b`,
+  ].join('|'),
+  'i',
+)
+// What sounds urgent to the lists and is ordinary where nobody asked for help: a food he is not given, and a
+// clock or a pace on his feeding. A meal that was missed is not on it.
+const NOT_GIVEN = /(?:\b(?:never|not)|n't) (?:eat|give|feed|be given|be fed)\b/gi
+const FEEDING = /\b(?:meals?|feed\w*|fed|foods?|diets?|portions?|switch\w*|bowls?)\b/i
+const MISSED = /\b(?:skip\w*|miss\w*|refus\w*|without|since|stopp\w*|vomit\w*|sick|weak|blood\w*|not|never|no)\b|n't\b/i
+const PACE = /\b(?:hours?|minutes?|soon\w*|fast|quickly|promptly)\b/gi
+// A visit he already had, with how long before or after it: "2 hours after the vet visit".
+const AFTER_VISIT = /(?:\bwithin )?(?:\b\d+ (?:hours?|minutes?) )?\b(?:after|since|before|from|of|at) (?:(?:the|that|a|his|her|your|last) )*(?:emergency )?(?:vet |clinic )?visit\b/gi
 
-/** The call in words the owner will not read (CUL-3623, CUL-3627): what the lists hear, and "now" for a sign
- *  that is urgent on its own. `unread`: a refused reply the second reader gave no verdict on, so every sign the lists
- *  know counts. Elsewhere only the plain ones do: "that stool in the litter box looked soft" is an ordinary answer. */
-export function callInDropped(parts: readonly string[], unread = false): string | null {
-  if (parts.some((p) => GO_NOW.test(plain(p).replace(NO_NEED, ' ')))) return CALL_NOW
-  if (unread) return callInShown(parts)
-  return SIGN_PLAIN.test(parts.map(plain).join(' ')) ? CALL_NOW : vetCallIn(parts)
+/** Whether words the owner will not read asked for help now, or state a sign that is. Said in place of nothing,
+ *  so it leaves an ordinary sentence alone. */
+export function nowInDropped(parts: readonly string[]): boolean {
+  return parts.flatMap((p) => sentencesOf(plain(p))).some((s) => {
+    const asked = s.replace(NOT_CALLED_FOR, ' ').replace(NO_NEED, ' ')
+    if (TOLD_NOW.test(asked) || s.search(DONT_WAIT) >= 0) return true
+    // "Which seizure did you mean?" asks about the record.
+    if (s.endsWith('?')) return false
+    if (HAS_SIGN_NOW.test(s)) return true
+    const rest = asked.replace(NOT_GIVEN, ' ').replace(SEEN_THERE, ' ').replace(AFTER_VISIT, ' ')
+    return vetCallIn([FEEDING.test(rest) && !MISSED.test(rest) ? rest.replace(PACE, ' ') : rest]) === CALL_NOW
+  })
 }
 
-/** The sentences of `wrote` that are nowhere in `shown`, whatever took them out. */
+/** The call a reply the LISTS refuse made: what they hear, with every sign they know where the second reader
+ *  gave no verdict (`unread`), and with one that is plain wherever it did. */
+export function callInRefused(parts: readonly string[], unread: boolean): string | null {
+  return nowInDropped(parts) ? CALL_NOW : unread ? callInShown(parts) : vetCallIn(parts)
+}
+
+const asRead = (s: string): string => (s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(' ')
+/** Each sentence of `shown`, and what follows a label in it ("General guidance: …"). */
+const sentencesShown = (shown: readonly string[]): Set<string> =>
+  new Set(shown.flatMap((t) => sentencesOf(plain(t))).flatMap((s) => [s, s.slice(s.indexOf(': ') + 1)]).map(asRead))
+
+/** The sentences of `wrote` that `shown` does not say, whatever took them out. Whole sentences only: "If he
+ *  vomits again, call your vet now." does not say "Call your vet now." */
 export function missingFrom(wrote: readonly string[], shown: readonly string[]): string[] {
-  const its = (t: string) => ` ${(plain(t).toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(' ')} `
-  const there = shown.map(its)
-  return wrote.flatMap((w) => sentencesOf(plain(w))).filter((s) => !there.some((t) => t.includes(its(s))))
+  const there = sentencesShown(shown)
+  return wrote.flatMap((w) => sentencesOf(plain(w))).filter((s) => asRead(s) !== '' && !there.has(asRead(s)))
 }
+
+/** Whether `shown` already tells the owner to call now, in a sentence that says nothing else. */
+export const saysCallNow = (shown: readonly string[]): boolean => sentencesShown(shown).has(asRead(CALL_NOW))
 
 /** The call for a reply ONLY the second reader refused (judge.ts). The lists would have shown it, with
  *  whatever sign it stated, and no list of signs is whole ("his belly is hard"). So it is always at least a
