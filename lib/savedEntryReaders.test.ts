@@ -284,6 +284,11 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3651: a photo’s kind and flags on a card with a real name never rename it', () => {
+    const { warnings } = phoneSees([{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.chronicity, incidentType: 'vomit', flags: ['blood'] } }]);
+    expect(warnings.map((w) => w.finding.type)).toEqual(['symptom_chronicity']);
+  });
+
   it('CUL-3651: Ask leads with a card it can name over a general line that asks for the same', () => {
     const [entry] = rebuilt([{ rank: 0, text: 'Saved words.', finding: { type: 'zzz', priorityClass: 'safety', symptomType: 'vomit', tier: 'today' } }]);
     const refused = 'Rex has refused every meal you rated: call your vet today.';
