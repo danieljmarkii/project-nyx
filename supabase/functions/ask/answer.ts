@@ -1735,7 +1735,19 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
   // of the cards the engine writes only a red flag says now, and it is the first kind already.
   const today = (f: SafetyCardAt) => (f.owes === CALL_NOW ? 0 : 1)
-  return cards.sort((a, b) => a.urgency - b.urgency || today(a) - today(b) || compareAsks(a, b, (f) => f.urgency) || Number(b.sure) - Number(a.sure) || Number(a.renamed) - Number(b.renamed))
+  return bookingFirst(cards.sort((a, b) => a.urgency - b.urgency || today(a) - today(b) || compareAsks(a, b, (f) => f.urgency) || Number(b.sure) - Number(a.sure) || Number(a.renamed) - Number(b.renamed)))
+}
+
+/** The sorted cards, with the unnamed ones that ask to book a visit put ahead of the first that asks for less
+ *  (CUL-3664). Short of a call the sort goes by kind, which puts a card with no kind last, whatever it asks.
+ *  Cards the engine names keep their order, which is its own. */
+function bookingFirst(cards: SafetyCardAt[]): SafetyCardAt[] {
+  const asks = (f: SafetyCardAt) => f.urgency === WARNING_URGENCY.asks
+  const books = (f: SafetyCardAt) => /\bbooking a vet visit\b/i.test(f.text)
+  const moved = cards.filter((f) => asks(f) && !f.renamed && warningKind(f) === UNKNOWN_KIND && books(f))
+  const rest = cards.filter((f) => !moved.includes(f))
+  const at = rest.findIndex((f) => asks(f) && !books(f))
+  return moved.length === 0 || at === -1 ? cards : [...rest.slice(0, at), ...moved, ...rest.slice(at)]
 }
 
 const withGenericLine = (text: string, petName: string): string => `${text.trim()} ${GENERIC_SAFETY_LEAD.replace('{pet}', petName)}`

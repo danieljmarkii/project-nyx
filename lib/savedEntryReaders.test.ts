@@ -130,13 +130,15 @@ describe('a damaged saved entry, read by all three', () => {
     ];
     for (const [finding, text] of kept) {
       const saved = [{ rank: 0, text, finding }];
+      // A whole photo is said as itself too (CUL-3664).
+      const whole = 'mostRecentFlaggedIso' in finding && 'flags' in finding ? 'incident_red_flag' : null;
       expect(askSees(saved)).toBe(true);
       const phone = phoneSees(saved);
       expect(phone.unreadable).toBe(true);
       // The rebuild hands on that it was lost, and none of its words.
       const written = rebuilt(saved);
-      expect(written).toHaveLength(1);
-      expect(written[0]).toMatchObject({ text: '', finding: { priorityClass: 'safety' } });
+      expect(written.map((e) => e.finding.type)).toEqual(whole === null ? [undefined] : [whole, undefined]);
+      expect(written[written.length - 1]).toMatchObject({ text: '', finding: { priorityClass: 'safety' } });
       expect(phoneSees(written).unreadable).toBe(true);
     }
   });
@@ -287,7 +289,7 @@ describe('a damaged saved entry, read by all three', () => {
     for (const type of ['zzz', undefined, 'reflection', 'symptom_chronicity', 'incident_red_flag']) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.weight, type, tier: 'firm', carriedFrom: ago(72) }, memory: { ownCard: { finding: HEALTHY.weight, from: ago(24) } } }];
       const raw = rebuilt(saved).map((e) => ({ type: e.finding.type, priorityClass: 'safety', payload: { ...(e.finding as unknown as Row), text: e.text } }));
-      expect([type, leadingSafetyText(raw, 'Rex', NOW)]).toEqual([type, expect.stringMatching(/booking a vet visit|call your vet today/)]);
+      expect([type, leadingSafetyText(raw, 'Rex', NOW)]).toEqual([type, expect.stringMatching(/booking a vet visit|call your vet (?:today|now)/)]);
     }
   });
 
@@ -341,6 +343,59 @@ describe('a damaged saved entry, read by all three', () => {
       const saved = [{ rank: 0, text, finding }];
       expect([text, askSees(saved), rebuilt(saved), phoneSees(saved)]).toMatchObject([text, false, [], { unreadable: false, warnings: [] }]);
       expect(readEntries(saved, NOW).findings).toEqual(saved);
+    }
+  });
+
+  // CUL-3664: what Ask says of a list, and what it says of the row a rebuild leaves in its place.
+  const askSays = (findings: Row[]) => leadingSafetyText(findings.map((e) => ({ type: (e.finding as Row).type, priorityClass: (e.finding as Row).priorityClass, payload: { ...(e.finding as Row), text: e.text } })), 'Rex', NOW) ?? '';
+  const one = (finding: Row, text = 'Saved words.'): Row[] => [{ rank: 0, text, finding }];
+  const rebuiltRows = (findings: Row[]) => rebuilt(findings) as unknown as Row[];
+  const homeRows = (findings: unknown) => phoneSees(findings).warnings.map((w) => [w.finding.type, signalHomeLine(w.finding, null, NOW)?.ask]);
+
+  it('CUL-3664: a photo whose tier cannot be read keeps the "now" Ask was saying, and Home says what it said', () => {
+    const now = 'The read of Rex’s stool on December 30 says to call your vet now.';
+    const [today, silent] = ['Worth a look — call your vet today.', 'Saved words.'];
+    for (const [tier, text, calls] of [['zz', silent, 'now'], [7, silent, 'now'], ['zz', now, 'now'], [undefined, now, 'now'], [null, now, 'now'], ['call_today', now, 'now'], ['zz', today, 'today'], [undefined, silent, 'today'], [null, silent, 'today'], ['call_today', silent, 'today']] as const) {
+      const saved = one({ ...HEALTHY.photoNow, tier }, text);
+      const written = rebuiltRows(saved);
+      expect([tier, text, askSays(saved).toLowerCase(), askSays(written)]).toEqual([tier, text, expect.stringContaining(`call your vet ${calls}`), expect.stringContaining(`call your vet ${calls}`)]);
+      expect(homeRows(written)).toEqual(homeRows(saved));
+      expect(rebuiltRows(written).map((e) => e.text)).toEqual(written.map((e) => e.text));
+    }
+  });
+
+  it('CUL-3664: a whole photo or eating card under a calm name, classed an insight, comes back as itself, and says so on Home', () => {
+    for (const type of INSIGHT_TYPES) for (const [name, over] of [['photo', {}], ['photoNow', {}], ['intake', { species: 'cat', lastGoodMealIso: ago(30) }]] as const) {
+      const saved = one({ ...HEALTHY[name], ...over, type, priorityClass: 'insight' });
+      const written = rebuiltRows(saved);
+      const call = name === 'photoNow' ? 'call your vet now' : 'call your vet today';
+      expect([type, name, askSays(saved).toLowerCase(), askSays(written)]).toEqual([type, name, expect.stringContaining(call), expect.stringContaining(call)]);
+      expect([homeRows(written), phoneSees(written).unreadable]).toEqual([[[HEALTHY[name].type, call]], true]);
+    }
+  });
+
+  it('CUL-3664: a stray warning field or two on a calm card never makes a rebuild name a warning', () => {
+    const stray: Row = { ...HEALTHY.photo, ...HEALTHY.intake };
+    const keys = Object.keys(stray).filter((k) => WARNING_ONLY_FIELDS.has(k));
+    expect(keys.length).toBeGreaterThan(8);
+    for (const a of keys) for (const b of keys) {
+      const written = rebuiltRows(one({ ...HEALTHY.reflection, [a]: stray[a], [b]: stray[b] }));
+      expect([a, b, written.map((e) => e.text)]).toEqual([a, b, ['']]);
+    }
+  });
+
+  it('CUL-3664: another warning named an eating card keeps its call and its place, and is never said to be eating less', () => {
+    const cards: [string, Row][] = [['weight', { highBefore: { kg: 4.4 } }], ['weight', { tier: 'firm' }], ['chronicity', {}], ['burden', {}], ['worsening', {}], ['photo', {}], ['callOnly', {}]];
+    for (const [name, over] of cards) {
+      const saved = one({ ...HEALTHY[name], ...over, type: 'intake_decline' });
+      const written = rebuiltRows(saved);
+      expect([name, askSays(saved).toLowerCase(), written.map((e) => e.text)]).toEqual([name, expect.stringContaining('call your vet today'), [expect.stringContaining('showed a pattern — call your vet today. Part of')]]);
+      expect(homeRows(written)).toEqual(homeRows(saved));
+      expect(rebuiltRows(written).map((e) => e.text)).toEqual(written.map((e) => e.text));
+    }
+    // An eating card with a stray field of another's is still one.
+    for (const over of [{ tier: 'firm' }, { symptomType: 'vomit' }, { highBefore: null }, { incidentType: null }]) for (const lost of [{}, { trigger: undefined }]) {
+      expect(rebuiltRows(one({ ...HEALTHY.intake, species: 'cat', ...over, ...lost }))[0].text).toContain('eating less than usual');
     }
   });
 

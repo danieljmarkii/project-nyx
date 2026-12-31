@@ -90,7 +90,8 @@ import { stampAskSince } from './askSince.ts'
 import { lastSeen, memoryApart, photoCardFrom, photoMemoryOf, withMemory, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
 import { hasWarningField, INSIGHT_TYPES, isInsight, keptReadings } from '../../../lib/savedInsight.ts'
-import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { urgencyOf, WARNING_URGENCY } from '../../../lib/warningClock.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
 import { isTieredRow, tierDisplayOf } from '../../../lib/incidentTierWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
@@ -103,6 +104,7 @@ import {
   canRenderCarried,
   curateFindings,
   incidentRedFlagAsk,
+  INTAKE_TRIGGERS,
   intakeMeetsCatFloor,
   mendCarried,
   templateCarried,
@@ -1393,8 +1395,9 @@ const CARRYABLE = new Set(['symptom_chronicity', 'symptom_worsening', 'symptom_b
  */
 export const CARRY_MAX_DAYS = 14
 
-/** `photos`: what a red flag card was built from (photoMemory.ts). */
-type PriorSafetyEntry = { rank: number; finding: Finding; carriedFromIso: string; photos?: PhotoMemory }
+/** `photos`: what a red flag card was built from (photoMemory.ts). `wrongName`: an eating card's name on
+ *  another warning, so its sentence never says eating (`isNotEating`). */
+type PriorSafetyEntry = { rank: number; finding: Finding; carriedFromIso: string; photos?: PhotoMemory; wrongName?: true }
 
 /**
  * Whether an entry saved as one of the engine's insights is that insight, by the rule all three readers
@@ -1453,6 +1456,39 @@ function unnamedTierOf(saved: Record<string, unknown>, tier: unknown, named: str
 const isUnnamedWarning = (saved: Record<string, unknown>, named: string): boolean =>
   saved.priorityClass === 'safety' || (!(INSIGHT_TYPES.has(named) && saved.priorityClass === 'insight') && hasWarningField(saved))
 
+/** What only an eating card has among the warnings, and what only the others have. */
+const EATING_FIELDS = ['species', 'baselineScore', 'recentScore', 'daysBelowBaseline', 'refusedFoodLabel', 'ratedMealsConsidered', 'lastFullMealIso', 'refusedThenVomited', 'sustainedRefusal', 'allRefused', 'lastGoodMealIso', 'noGoodMeal24h']
+const NOT_EATING_FIELDS = ['symptomType', 'highBefore', 'basis', 'tier', 'incidentType', 'mostRecentFlaggedIso']
+const isIntakeTrigger = (trigger: unknown): boolean => typeof trigger === 'string' && Object.hasOwn(INTAKE_TRIGGERS, trigger)
+
+/** Whether a card named an eating one is another warning's: nothing of an eating card's is on it (CUL-3664).
+ *  It keeps that name, whose lost trigger asks for a call today, since its own may ask for less. */
+const isNotEating = (f: Record<string, unknown>): boolean =>
+  !isIntakeTrigger(f.trigger) && !EATING_FIELDS.some((k) => k in f) && NOT_EATING_FIELDS.some((k) => k in f)
+
+/** Whether an entry under a calm name, classed one too, is a whole photo or eating card that calls (CUL-3664): the
+ *  fields the engine always writes on one are all there and can be read. A stray field or two on a calm card is not.
+ *  An eating card that does not call stays unread: named, it would lead in Ask over a card that asks for more. */
+function isWholeCall(f: Record<string, unknown>, nowMs: number): boolean {
+  if (isIntakeTrigger(f.trigger)) return urgencyOf({ ...f, type: 'intake_decline' }, false, nowMs) === WARNING_URGENCY.call && typeof f.species === 'string' && typeof f.daysBelowBaseline === 'number' && typeof f.ratedMealsConsidered === 'number'
+  return (f.incidentType === 'vomit' || f.incidentType === 'stool') && Array.isArray(f.flags) && Number.isFinite(storedInstant(f.mostRecentFlaggedIso)) && typeof f.flaggedIncidentCount === 'number'
+}
+
+/**
+ * A call the saved card made to Ask (`safetyCardsAt`) that the card carried as `type` cannot make, or null
+ * (CUL-3664). A tier that is a call is one on any lane; words that say "now" are one over any tier; and a photo's
+ * tier that is there and cannot be read may have said "now", unless its words name a call. The card itself is
+ * never raised: a photo with no tier to read stays a call today (PM ruling A, CUL-3537). The words are only looked at.
+ */
+function callLeftOut(type: string, tier: unknown, text: unknown): UnnamedTier | null {
+  const said = typeof text === 'string' ? text.toLowerCase() : ''
+  const photo = type === 'incident_red_flag'
+  if (photo && tier === 'call_now') return null
+  if (tier === 'call_now' || said.includes(UNNAMED_ASKS.call_now)) return 'call_now'
+  if (tier === 'call_today' || tier === 'today') return photo || type === 'symptom_burden' ? null : 'call_today'
+  return photo && tier != null && ![FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].some((ask) => said.includes(ask.toLowerCase())) ? 'call_now' : null
+}
+
 /**
  * The read that computed a saved card. A carried card says its own date; a computed one takes its
  * row's. The engine only writes a `carriedFrom` inside the CARRY_MAX_DAYS before its row, so any other
@@ -1508,8 +1544,9 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     const whole = withMemory(saved, memory)
     const named = typeof whole.type === 'string' ? whole.type : ''
     // A warning under another's name is carried as what it is (CUL-3598), or as the one of the two that can
-    // be said. So is a warning under a name no lane has, where its own fields say what it is (CUL-3651).
-    const readings = CARRYABLE.has(named) || isUnnamedWarning(saved, named) ? keptReadings(named, whole, text, nowMs) : [{ type: named, fields: whole }]
+    // be said. So is a warning under a name no lane has, where its own fields say what it is (CUL-3651), and a
+    // whole one that calls under a calm name and class (CUL-3664).
+    const readings = CARRYABLE.has(named) || isUnnamedWarning(saved, named) || isWholeCall(saved, nowMs) ? keptReadings(named, whole, text, nowMs) : [{ type: named, fields: whole }]
     const { type, fields: f } = readings.find((r) => canRenderCarried(mendCarried({ ...r.fields, type: r.type }).finding)) ?? readings[0]
     // Asked of the card as saved too: a memory field on the card itself is taken off `f`, and it is a warning's.
     // So is any other kept beside it, which `withMemory` leaves behind.
@@ -1526,9 +1563,14 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     if (!CARRYABLE.has(type)) return lostWarning(originMs, unnamedTierOf(saved, f.tier, named), held)
     const { finding: mended, lostSome: lostField } = mendCarried({ ...f, type })
     const lostSome = lostField || type !== readings[0].type || !CARRYABLE.has(named)
-    if (!canRenderCarried(mended)) return lostWarning(originMs, unnamedTierOf(saved, mended.tier, named), held)
+    const leftOut = callLeftOut(type, f.tier, text)
+    if (!canRenderCarried(mended)) return lostWarning(originMs, leftOut ?? unnamedTierOf(saved, mended.tier, named), held)
+    const wrongName = type === 'intake_decline' && isNotEating(f)
+    // The general line makes that call beside the card, for Ask; Home has the unread mark. A card under the wrong
+    // name already asks for today in that line.
+    if (leftOut !== null && !(wrongName && leftOut === 'call_today')) lostWarning(originMs, leftOut, null)
     // An eating card has no tier, so one on it under no lane's name may be another warning's: its ask is kept too.
-    if (!CARRYABLE.has(named) && type === 'intake_decline' && f.tier != null) lostWarning(originMs, unnamedTierOf(saved, f.tier, named), null)
+    else if (!CARRYABLE.has(named) && type === 'intake_decline' && f.tier != null) lostWarning(originMs, unnamedTierOf(saved, f.tier, named), null)
     else if (lostSome) lost(originMs)
     if (!recent(originMs)) return
     const card = mended as unknown as PhotoCard & { ownCard?: object }
@@ -1543,6 +1585,7 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
       finding: card as unknown as Finding,
       carriedFromIso: isoOf(originMs),
       ...(photos === undefined ? {} : { photos }),
+      ...(wrongName ? { wrongName } : {}),
     })
   }
   if (!Array.isArray(raw)) lost(originOf(undefined, generatedMs, nowMs))
@@ -1569,11 +1612,16 @@ function unreadEntry(lostFromIso: string, rank: number): CachedEntry {
  * unread; Ask says the words. The tier goes on it for the next incomplete read, which says it all again.
  */
 function unnamedEntry({ tier, fromIso, ownCard }: UnnamedWarning, petName: string, rank: number): CachedEntry {
+  const text = generalLine(tier, petName, fromIso)
+  return { rank, text, finding: { priorityClass: 'safety', tier, carriedFrom: fromIso, ...(ownCard ? { ownCard } : {}) } } as unknown as CachedEntry
+}
+
+/** The carried card's sentence for a lane it does not know, with the ask of `tier`. */
+function generalLine(tier: UnnamedTier, petName: string, fromIso: string): string {
   const said = templateCarried({} as Finding, petName, fromIso)
   // The last one: a pet's name comes before it, and can be anything.
   const at = said.lastIndexOf(UNNAMED_ASKS.standard)
-  const text = said.slice(0, at) + UNNAMED_ASKS[tier] + said.slice(at + UNNAMED_ASKS.standard.length)
-  return { rank, text, finding: { priorityClass: 'safety', tier, carriedFrom: fromIso, ...(ownCard ? { ownCard } : {}) } } as unknown as CachedEntry
+  return said.slice(0, at) + UNNAMED_ASKS[tier] + said.slice(at + UNNAMED_ASKS.standard.length)
 }
 
 /**
@@ -1667,7 +1715,7 @@ function carryPriorSafety(prior: readonly PriorSafetyEntry[], current: readonly 
       // or a phantom, would sit beside the ask for up to CARRY_MAX_DAYS. A fresh read restores it.
       const { careState: _dropped, careCarry: _carry, bookedVisit: _booked, ...rest } = p.finding as Finding & { careState?: unknown; careCarry?: unknown; bookedVisit?: unknown }
       const finding = { ...rest, carriedFrom: p.carriedFromIso } as Finding
-      return { rank: i, text: templateCarried(finding, petName, p.carriedFromIso), finding }
+      return { rank: i, text: p.wrongName ? generalLine('call_today', petName, p.carriedFromIso) : templateCarried(finding, petName, p.carriedFromIso), finding }
     })
 }
 
