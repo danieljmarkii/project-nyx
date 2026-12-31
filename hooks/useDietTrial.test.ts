@@ -285,6 +285,40 @@ describe('useDietTrial', () => {
     });
   });
 
+  // CUL-3574: the trial's own row failed. The rule is `lib/trialUnread.test.ts`.
+  describe('a warning known over a trial that could not be read', () => {
+    const refusal = { refusedFeedings: 9, ratedFeedings: 9, days: 9, population: 'trial_diet' };
+    const base = { trial: { id: 't1' }, petName: 'Pixel', nowMs: 0 };
+    const known = { ...base, unreadParts: ['trial'] };
+    beforeEach(() => {
+      rememberTrialWarnings('pet-1', { ...base, trialDietRefusal: refusal } as never, beginTrialRead());
+      mockedLoad.mockReset();
+    });
+    afterEach(() => clearTrialWarnings());
+
+    it('opened cold, it is drawn', async () => {
+      mockedLoad.mockResolvedValue(known);
+      const { result } = renderHook(() => useDietTrial('pet-1'));
+      await waitFor(() => expect(result.current.input).toMatchObject({ trialDietRefusal: refusal, keptWarnings: ['refusal'], unreadParts: ['trial'] }));
+      expect(result.current.status).toBe('loaded');
+      expect(mockedLoad).toHaveBeenCalledWith(expect.objectContaining({ knownWhenUnreadable: true }));
+    });
+
+    it.each([
+      ['a screen already saying it keeps all it shows', { ...base, trialDietRefusal: refusal }, false],
+      ['a calm screen takes the warning', base, true],
+    ])('%s', async (_n, first, takes) => {
+      mockedLoad.mockResolvedValueOnce(first).mockResolvedValueOnce(known);
+      const { result } = renderHook(() => useDietTrial('pet-1'));
+      await waitFor(() => expect(result.current.input).toBe(first));
+      act(() => result.current.reload());
+      await waitFor(() => expect(mockedLoad).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      if (takes) expect(result.current.input).toMatchObject({ keptWarnings: ['refusal'] });
+      else expect(result.current.input).toBe(first);
+    });
+  });
+
   // CUL-3554: the wiring; the rule is `lib/trialUnread.test.ts`.
   it('a re-read that failed in part keeps the refusal it was showing', async () => {
     const refusal = { refusedFeedings: 9, ratedFeedings: 9, days: 9, population: 'trial_diet' };

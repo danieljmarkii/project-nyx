@@ -37,6 +37,7 @@ import {
   resolveTrialStrip,
   trialEndDayIndex,
   trialGapLine,
+  trialRowUnread,
   trialResponseLineCompares,
   viewAllowedFoodsAction,
   vomitLineMayReassure,
@@ -76,9 +77,7 @@ export function toPetTab(petName: string): string {
 }
 export const TO_HOME = 'Go Home';
 
-export function unreadableLine(petName: string): string {
-  return `I couldn’t pull ${petName}’s trial just now.`;
-}
+export { unreadableLine } from './dietTrialCard';
 
 /** §3.5 / S9 (CUL-1336) — the ledger's read failed while the trial's did not. Said where the
  *  ledger would be, beside *Try again*, so the facts below it are not mistaken for all there is. */
@@ -121,6 +120,8 @@ export interface TrialScreenTrial {
   safety: string[] | null;
   /** What could not be read (`trialGapLine`, CUL-3554), drawn above the record on every face. */
   gap: string | null;
+  /** The trial's own row is among it (CUL-3574), so *Try again* sits under the line. */
+  retry: boolean;
   /** What those lines ask at their loudest (`loudestAsk`), null with none. Get ready places its
    *  trial row by it (CUL-3515). Never drawn. */
   safetyAsk: TrialVetAsk | null;
@@ -398,6 +399,7 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
     subline: sublineFor(input, card.foodLabel, card.dayLine, state),
     safety: safety ? safetyLines : null,
     gap: trialGapLine(input),
+    retry: trialRowUnread(input),
     safetyAsk: loudestAsk(card.lines),
     forTheCall,
     headline: card.dayLineRole === 'headline' ? card.dayLine : null,

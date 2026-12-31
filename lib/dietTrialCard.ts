@@ -341,9 +341,11 @@ export function mayImplyRecordClean(
  * A part of the trial's record the phone could not read (CUL-3554). `food_list_missing` is the
  * read that answered with no trial food on it: a trial is always started with one, so the list
  * has not arrived. A list that HAS a trial food no feeding matches is a different fact, fully
- * read, and never listed here: it can last the whole trial.
+ * read, and never listed here: it can last the whole trial. `trial` is the trial's own row, and
+ * everything with it: the trial on the input is the last one this phone read (CUL-3574).
  */
 export type TrialUnreadPart =
+  | 'trial'
   | 'meals' | 'food_list' | 'food_list_missing' | 'medicines' | 'bowls' | 'record'
   | 'vomiting' | 'ingredients';
 
@@ -1022,6 +1024,16 @@ export function trialReadGap(input: TrialCardInput): boolean {
   return input.intakeDeclineUnknown === true || (input.unreadParts ?? []).length > 0;
 }
 
+/** Whether the trial's own row could not be read, so the trial here is the last one known (CUL-3574). */
+export function trialRowUnread(input: TrialCardInput): boolean {
+  return (input.unreadParts ?? []).includes('trial');
+}
+
+/** The trial's own screen with no trial to draw, and the gap line over one known from earlier. */
+export function unreadableLine(petName: string): string {
+  return `I couldn’t pull ${petName}’s trial just now.`;
+}
+
 const UNREAD_WORDS: ReadonlyArray<[TrialUnreadPart, string]> = [
   ['record', 'the record'], ['meals', 'the meals'], ['food_list', 'the food list'],
   ['medicines', 'the medicines'], ['bowls', 'the bowls'], ['vomiting', 'the vomiting'],
@@ -1041,6 +1053,7 @@ export function trialGapLine(input: TrialCardInput): string | null {
   const parts = input.unreadParts ?? [];
   const lines: string[] = [];
   if (input.intakeDeclineUnknown) lines.push(`I couldn’t check how ${petName} has been eating just now.`);
+  if (trialRowUnread(input)) lines.push(unreadableLine(petName));
   const words = UNREAD_WORDS.filter(([p]) => parts.includes(p)).map(([, w]) => w);
   if (words.length > 0) {
     const list = words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}`;
@@ -1135,7 +1148,7 @@ export function keepTrialWarnings<T extends TrialCardInput>(
     if (isAnimalNotEating(next) && !next.keptWarnings) out.notEatingToday = true;
   }
   // Over the pause note too, which the loader fills in without having read the ingredients.
-  if (sameTrial && next.unreadParts?.includes('ingredients') && earlier.standingNote) out.standingNote = earlier.standingNote;
+  if (sameTrial && (next.unreadParts?.includes('ingredients') || trialRowUnread(next)) && earlier.standingNote) out.standingNote = earlier.standingNote;
   return out;
 }
 

@@ -1518,6 +1518,7 @@ function screenTrial(over: Partial<TrialScreenTrial> = {}): TrialScreenTrial {
     subline: 'Royal Canin Rabbit · since Jul 3 · ends Aug 27',
     safety: null,
     gap: null,
+    retry: false,
     safetyAsk: null,
     forTheCall: null,
     headline: null,

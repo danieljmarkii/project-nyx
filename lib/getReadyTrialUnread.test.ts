@@ -296,6 +296,78 @@ describe('a read that answered is the record', () => {
   });
 });
 
+// CUL-3574: the page opened cold, after another screen found the warning.
+describe('the trial’s own row could not be read, and a warning is known', () => {
+  const elsewhere = () => loadDietTrialFacts({ pet: { id: 'pet-1', name: 'Mochi', species: 'cat' }, signalsV2: true, nowMs: NOW.getTime() });
+  const watch = () => (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+  const checkFails = () => (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+
+  it.each([['the eating check failing too', true], ['the eating check answering', false]])('a refusal, %s: its call is there, marked, and the gaps stay named', async (_n, failing) => {
+    seed('refused');
+    await elsewhere();
+    mockDb.fails = ['FROM diet_trials'];
+    if (failing) checkFails();
+    const out = await build();
+    expect(out.rows.map((r) => [r.source, r.isSafety, r.sourceLabel, r.fromBefore])).toEqual([['trial', true, EARLIER, true]]);
+    expect(said(out)).toContain(CALL);
+    expect(out).toMatchObject({ trialUnavailable: true, intakeUnavailable: failing });
+    // Nothing counted before comes back as today's, and no fall is raised.
+    expect(said(out)).not.toContain('Vomiting');
+    expect(rundownToPlainText(rundown, [], out)).toContain('marked “read earlier” may be out of date');
+    // Rebuilt, failing again: said once.
+    expect(carryUnanswered(out, await build(), clock).rows).toHaveLength(1);
+  });
+
+  it('a decline held from before is said while the check fails, and goes when it answers', async () => {
+    seed('all');
+    watch();
+    await elsewhere();
+    mockDb.fails = ['FROM diet_trials'];
+    checkFails();
+    const out = await build();
+    expect(out.rows.map((r) => [r.source, r.isSafety, r.sourceLabel])).toEqual([['trial', true, EARLIER]]);
+    expect(out).toMatchObject({ trialUnavailable: true, intakeUnavailable: true });
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    expect(await build()).toMatchObject({ rows: [], trialUnavailable: true, intakeUnavailable: false });
+  });
+
+  it('a decline held on a trial that has ended: the page says it itself, marked, and both gaps stay', async () => {
+    seed('all');
+    mockDb.trial = { ...mockDb.trial, status: 'completed', ended_at: '2026-07-12' };
+    watch();
+    await elsewhere();
+    mockDb.fails = ['FROM diet_trials'];
+    checkFails();
+    const out = await build();
+    expect(out.rows.map((r) => [r.source, r.isSafety, r.fromBefore])).toEqual([['intake', true, true]]);
+    expect(out.rows[0].text).toContain('Call your vet today.');
+    expect(out).toMatchObject({ trialUnavailable: true, intakeUnavailable: true });
+  });
+
+  it('a rebuild keeps the fuller row it was showing, with its vomiting answer, over the warning alone', async () => {
+    seed('refused');
+    const before = await build();
+    mockDb.fails = ['FROM diet_trials'];
+    const next = await build();
+    expect(next.rows[0].recheck!.questions.map((q) => q.key)).not.toContain('symptoms');
+    const out = carryUnanswered(before, next, clock);
+    expect(out.rows).toHaveLength(1);
+    expect(out.rows[0].recheck!.questions.map((q) => q.key)).toContain('symptoms');
+    // A decline read today is not what that row said: both are there.
+    watch();
+    const both = carryUnanswered(before, await build(), clock);
+    expect(both.rows.filter((r) => r.source === 'trial')).toHaveLength(2);
+  });
+
+  it('a calm trial read before is never drawn from memory', async () => {
+    seed('all');
+    await elsewhere();
+    mockDb.fails = ['FROM diet_trials'];
+    checkFails();
+    expect(await build()).toMatchObject({ rows: [], trialUnavailable: true, intakeUnavailable: true });
+  });
+});
+
 describe('the shared rule (CUL-3554)', () => {
   it('the eating check failed: 9 vomits in 10 days against 10 in the 49 before keep their count', async () => {
     seed('all');

@@ -132,6 +132,9 @@ export interface WorthRaisingRow {
    * none has none, and an earlier one is not kept beside it. Set with `trialId`. Never drawn.
    */
   trialSafetyRead?: boolean;
+  /** CUL-3574: the trial's own row was not read, so this row holds its warning and no other answer.
+   *  A fuller earlier row is kept over it (`lib/worthRaisingCarry.ts`). Never drawn. */
+  trialRowUnread?: true;
 }
 
 export interface WorthRaising {

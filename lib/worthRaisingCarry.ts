@@ -60,9 +60,19 @@ function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
   const now = next.rows.find((r) => r.source === 'trial');
   if (!now) return true;
   if (now.trialId !== row.trialId || now.trialSafetyRead === true) return false;
+  // The new row is the held warning alone: an earlier one read whole also says what the vomiting did
+  // and what else was eaten (CUL-3574).
+  if (now.trialRowUnread && !row.trialRowUnread) return true;
   const lines = flagLines(row);
   const said = new Set(flagLines(now));
   return !(lines.length > 0 && lines.every((l) => said.has(l)));
+}
+
+/** Whether a new trial row that is a held warning alone is already said by an earlier row that stays. */
+function heldAlreadySaid(now: WorthRaisingRow, stays: readonly WorthRaisingRow[]): boolean {
+  if (!now.trialRowUnread || !now.fromBefore) return false;
+  const said = new Set(stays.filter((r) => r.source === 'trial' && r.trialId === now.trialId).flatMap(flagLines));
+  return flagLines(now).every((l) => said.has(l));
 }
 
 /** The meds and weight answers are quoted from the rundown, which answered this time: an earlier
@@ -229,6 +239,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const stays = kept.filter((r) => r.source !== 'signal' || signal.every((n) => saidOf(r, n, clock).before));
   const over = new Set(signal.filter((n) => n.fromBefore && stays.some((r) => r.source === 'signal' && !saidOf(r, n, clock).now)));
   if (stays.length === 0) return next;
+  for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, stays)) over.add(r);
   const carriedRows = stays.map((r) => withoutRundownAnswers(carried(r, clock)));
   return {
     ...next,

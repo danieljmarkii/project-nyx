@@ -72,7 +72,7 @@ import {
   TRIAL_RESPONSE_COUNTS_DEFAULTS,
   type TrialResponseCounts,
 } from './trialResponseCounts';
-import { beginTrialRead, rememberTrialWarnings } from './trialWarningMemory';
+import { beginTrialRead, knownOverUnreadTrial, rememberNoTrial, rememberTrialWarnings } from './trialWarningMemory';
 import { antigenPausedNote, loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { offendingFoodLabel } from './trialExposuresScreen';
 import { trialTargetProtein } from './trialProtein';
@@ -440,6 +440,15 @@ export async function loadTrialPredicateFacts(
   };
 }
 
+/** The eating check's answer on the card's input: null is a check that did not answer. */
+function declineFields(decline: IntakeDeclineFact[] | null) {
+  return {
+    intakeDeclineHeadline: decline?.[0]?.headline ?? null,
+    intakeDeclineFacts: decline ?? [],
+    intakeDeclineUnknown: decline === null,
+  };
+}
+
 /** Reads the pet's active trial and everything the card needs to describe it.
  *
  *  FAILURE GRANULARITY, precisely — the old "every read is best-effort, a failure
@@ -468,6 +477,10 @@ export async function loadDietTrialFacts(args: {
    *  it (as do the widget and the Signal screen) and maps the rejection to its `unreadable` status, and Get ready passes it and names
    *  the gap (CUL-3545). */
   rethrowUnreadable?: boolean;
+  /** CUL-3574 — with `rethrowUnreadable`: when the trial row fails and this phone already knows a
+   *  not-eating warning, resolve to the last trial known with every part unread, for the caller to
+   *  lay `withKnownTrialWarnings` over. Rejects as before when none is known. */
+  knownWhenUnreadable?: boolean;
 }): Promise<TrialCardInput> {
   const { pet } = args;
   const began = beginTrialRead();
@@ -488,10 +501,20 @@ export async function loadDietTrialFacts(args: {
   try {
     core = await loadTrialPredicateFacts(pet, nowMs);
   } catch (e) {
-    if (args.rethrowUnreadable) throw e;
+    if (!args.rethrowUnreadable) return base;
+    // The eating check does not need the trial's row, so it is still asked: an answer today
+    // replaces a decline held from before.
+    const decline = args.knownWhenUnreadable ? await readIntakeDecline(pet, nowMs) : null;
+    const known = args.knownWhenUnreadable
+      ? knownOverUnreadTrial(pet.id, { ...base, ...declineFields(decline) })
+      : null;
+    if (known) return known;
+    throw e;
+  }
+  if (!core) {
+    rememberNoTrial(pet.id, began);
     return base;
   }
-  if (!core) return base;
   const { trial, facts } = core;
 
   // THE TWO INDEPENDENT LANES RUN AFTER THE TRIAL IS KNOWN TO EXIST, not beside
@@ -636,9 +659,7 @@ export async function loadDietTrialFacts(args: {
     // two can never describe different declines (CUL-950).
     // A check that did not answer carries no decline AND says so (CUL-1972): the card's
     // own `intake_unknown` reason, never an empty list read as "eating fine".
-    intakeDeclineHeadline: decline?.[0]?.headline ?? null,
-    intakeDeclineFacts: decline ?? [],
-    intakeDeclineUnknown: decline === null,
+    ...declineFields(decline),
     // The history, for the terminal cards — see the field's docstring.
     rangeRefusal: facts?.rangeRefusal ?? null,
     // R1 — the now-fact and the two inputs the live register's stand-down reads.
