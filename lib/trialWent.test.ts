@@ -66,6 +66,9 @@ describe('a direction that was lost', () => {
     ['a rise whatever days were logged', { pooledTrialCount: 20, pooledBaselineCount: 2, trialLoggedDays: null, baselineLoggedDays: null }, 'rise'],
     ['logged on more days than there were', { pooledTrialCount: 5, pooledBaselineCount: 10, trialLoggedDays: 400 }, 'unknown'],
     ['the length of the weeks before lost too', { ...FALL, baselineWindowDays: null, trialLoggedDays: null, baselineLoggedDays: null }, 'fall'],
+    // The engine writes no fall over two windows logged unlike each other.
+    ['nobody could tell, but the two windows were logged unlike each other', { ...CANT_TELL, densityComparable: false }, 'rise'],
+    ['the same over a proven fall', { ...FALL, densityComparable: false }, 'fall'],
     ['its day lost too', { ...FALL, trialDayNumber: null }, 'unknown'],
   ])('%s', (_name, over, went) => {
     expect(trialWent(lost(over))).toBe(went);
@@ -103,11 +106,20 @@ describe('what each reader does with it', () => {
     expect([ROSE, FELL, UNSURE].map((f) => visibleFindings([entry(f)], false, NOW, REPLACED).length)).toEqual([1, 0, 0]);
   });
 
-  it('only a known fall is calm: the rest are carried between two saved Signals, and kept beside a warning', () => {
-    expect([ROSE, FELL, UNSURE].map((f) => holdsWarning(row([entry(f)])))).toEqual([true, false, true]);
+  it('only a known rise is a warning to carry between two saved Signals, and only a known fall is calm beside one', () => {
+    expect([ROSE, FELL, UNSURE].map((f) => holdsWarning(row([entry(f)])))).toEqual([true, false, false]);
     const carried = [ROSE, FELL, UNSURE].map((f) => withWarningsBeside(row([entry(itch)]), row([entry(f)]), true, NOW).findings.length);
-    expect(carried).toEqual([2, 1, 2]);
+    expect(carried).toEqual([2, 1, 1]);
     const kept = [ROSE, FELL, UNSURE].map((f) => withWarningsBeside(row([entry(f)]), row([entry(itch)]), true, NOW).findings.length);
     expect(kept).toEqual([2, 1, 2]);
+  });
+
+  // The adversarial pass: called a warning, one that may be a fall stood in for a rise that was read whole.
+  it('one nobody can tell never takes the place of a known rise, whichever build is later', () => {
+    const rose = trial();
+    for (const [mine, theirs] of [[UNSURE, rose], [rose, UNSURE]]) for (const rowIsLater of [true, false]) for (const hours of [1, 5]) {
+      const other = row([entry(theirs)], { generatedAt: new Date(NOW - hours * 3_600_000).toISOString() });
+      expect(withWarningsBeside(row([entry(itch), entry(mine, 1)]), other, rowIsLater, NOW).findings.map((f) => f.finding)).toEqual([itch, rose]);
+    }
   });
 });

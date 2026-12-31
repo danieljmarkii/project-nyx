@@ -46,7 +46,7 @@ export function damagedTrialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'un
 /**
  * Which way a trial card went, the one answer for every reader (CUL-3618). A saved direction that can be read
  * is the answer. Where it was lost, the card's numbers answer when they prove it, and `unknown` is never good
- * news: the card is withheld where a fall is, keeps its count, and is not calm.
+ * news: the card is withheld where a fall is, keeps its count, and is not calm. Nor is it a proven warning.
  */
 export function trialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' {
   if (savedAsRise(f)) return 'rise';
@@ -58,7 +58,9 @@ export function trialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' 
   // The stretch before a trial is one length unless the card says another (as Get ready's `isRise` reads it).
   const before = loggedRange(f.baselineLoggedDays, baselineDays ?? TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays);
   if (trial / during.most > baseline / before.least) return 'rise';
-  return trial / during.least < baseline / before.most ? 'fall' : 'unknown';
+  if (trial / during.least < baseline / before.most) return 'fall';
+  // The engine never writes a fall over two windows logged unlike each other.
+  return f.densityComparable === false ? 'rise' : 'unknown';
 }
 
 /**

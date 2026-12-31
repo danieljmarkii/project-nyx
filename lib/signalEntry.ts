@@ -23,11 +23,12 @@ const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['
   weight_loss: true,
 };
 
-/** A finding that raises something: a warning, or one of the two rises ranked with the insights. A trial
- *  card whose direction was lost may be a rise, so only a known fall is not one (CUL-3618). */
+/** A finding that raises something: a warning, or one of the two rises ranked with the insights. One that
+ *  raises can take another warning's place, so a trial card nobody can tell the direction of is not one: it
+ *  may be a fall. Nor is it calm (`reassures`, `lib/signalKept.ts`; CUL-3618). */
 export function raises(cached: CachedFinding): boolean {
   const f = cached?.finding;
-  if (f?.type === 'trial_response') return trialWent(f) !== 'fall';
+  if (f?.type === 'trial_response') return trialWent(f) === 'rise';
   // The engine emits `gap_shortening` and this build's types do not list it (`lib/signalTitle.ts`).
   const type: string | undefined = f?.type;
   return f?.priorityClass === 'safety' || type === 'gap_shortening';
