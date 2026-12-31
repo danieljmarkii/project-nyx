@@ -11,13 +11,19 @@
 // The screen is focused throughout, and expo-router's useFocusEffect re-runs a focused
 // screen's effect whenever its callback changes, which is what the record re-read below
 // rides on. Modelled here as an effect keyed on the callback.
+// Its `focus` listeners run in the order they subscribed, and a changed callback goes to the back of the line.
 let mockFocused = true;
+const mockFocusListeners = new Set<() => void>();
 jest.mock('expo-router', () => ({
   router: { push: jest.fn(), back: jest.fn() },
   useFocusEffect: (cb: () => void | (() => void)) => {
     const { useEffect } = require('react');
-    const focused = mockFocused;
-    useEffect(() => (focused ? cb() : undefined), [cb, focused]);
+    useEffect(() => {
+      if (mockFocused) cb();
+      const listener = () => { cb(); };
+      mockFocusListeners.add(listener);
+      return () => { mockFocusListeners.delete(listener); };
+    }, [cb]);
   },
 }));
 jest.mock('react-native-safe-area-context', () => {
@@ -433,6 +439,10 @@ describe('Ask says a warning aloud when it lands', () => {
   let plain: jest.SpyInstance;
   let queued: jest.SpyInstance;
   const land = (lead: string | null) => act(() => useAskStore.getState().resolveAnswer(replied(lead)));
+  const comeBack = () => {
+    mockFocused = true;
+    act(() => [...mockFocusListeners].forEach((l) => l()));
+  };
   const said = () => [...plain.mock.calls, ...queued.mock.calls].map(([m]) => m);
 
   beforeEach(() => {
@@ -492,12 +502,11 @@ describe('Ask says a warning aloud when it lands', () => {
   it('waits while Ask is behind another screen, then says both that landed', () => {
     mockFocused = false;
     useAskStore.setState({ petId: 'p1' });
-    const view = render(<AskScreen />);
+    render(<AskScreen />);
     land(VET_TODAY);
     land(OTHER);
     expect(said()).toEqual([]);
-    mockFocused = true;
-    view.rerender(<AskScreen />);
+    comeBack();
     expect(said()).toEqual([`${VET_TODAY} ${OTHER}`]);
   });
 
@@ -522,5 +531,17 @@ describe('Ask says a warning aloud when it lands', () => {
     render(<AskScreen />);
     expect(said()).toEqual([]);
     expect(screen.queryByText(VET_TODAY)).toBeNull();
+  });
+
+  it('nor when the switch was made while Ask was behind another screen', () => {
+    render(<AskScreen />);
+    mockFocused = false;
+    land(VET_TODAY);
+    act(() => usePetStore.setState({ activePet: { id: 'p2', name: 'Biscuit' } as never }));
+    comeBack();
+    expect(said()).toEqual([]);
+    expect(screen.queryByText(VET_TODAY)).toBeNull();
+    land(OTHER);
+    expect(said()).toEqual([OTHER]);
   });
 });

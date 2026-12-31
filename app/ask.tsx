@@ -139,18 +139,19 @@ export default function AskScreen() {
 
   // A warning is spoken once when its reply lands (CUL-3683), on the one path a call-level line uses, so
   // later speech queues behind it. Only while Ask is in front: until then it stays unsaid. Read from the
-  // store, not the render: the focus effect above may have just ended the conversation it belonged to.
+  // store, not the render, and only for the pet on the screen: after a switch made elsewhere this can run
+  // before the focus effect above ends the last pet's conversation.
   const appActive = useAppActive();
   const unsaid = useAskStore((s) => s.unsaid);
   useFocusEffect(
     useCallback(() => {
-      const { unsaid: waiting, markSaid } = useAskStore.getState();
-      if (!appActive || waiting.length === 0) return;
+      const { petId: about, unsaid: waiting, markSaid } = useAskStore.getState();
+      if (!appActive || about !== petId || waiting.length === 0) return;
       const said = waiting.join(' ');
       announceCallVerdict(said, `ask:${said}`);
       markSaid();
       // eslint-disable-next-line react-hooks/exhaustive-deps -- `unsaid` is the trigger; its value is read fresh
-    }, [appActive, unsaid]),
+    }, [appActive, petId, unsaid]),
   );
 
   // (Re)load the data-aware suggested chips from local SQLite: on focus, and again when
