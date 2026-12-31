@@ -185,7 +185,7 @@ export function inPopulation(c: Candidate): boolean {
 // `**Direction** neither`). `Directions` and `Direction of travel` are prose, never a tag.
 const DIRECTION = /\bDirection\b[*_`\s]*[:|][*_`|\s]*([^\n|]*)/gi;
 const DIRECTION_LOOSE = /\bDirection\b[*_`\s]*(?:[—–=-]+[*_`\s]*)?(QUIET|LOUD|neither)\b/gi;
-const hasDirectionLine = (d: string) =>
+export const hasDirectionLine = (d: string) =>
   new RegExp(DIRECTION.source, 'i').test(d) || new RegExp(DIRECTION_LOOSE.source, 'i').test(d);
 
 // A class goes by its worst instance, and the burden is on LOUD: once any Direction tag is

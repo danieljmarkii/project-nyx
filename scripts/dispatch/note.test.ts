@@ -6,7 +6,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { deviceFrom, failedLine, lastNote, mergesFrom, phoneLine, PHONE_MAX, plain, postedToday, renderNote, type Ask, type NoteFacts } from './note.ts';
+import { LINKS, RECORD } from './fixtures/finds-replay.ts';
+import { deviceFrom, failedLine, lastNote, mergesFrom, namedIn, paceLine, phoneLine, PHONE_MAX, plain, postedToday, renderNote, type Ask, type Find, type NoteFacts } from './note.ts';
 
 const NOW = '2026-12-29T13:45:30Z'; // Tue 07:45 in Chicago
 const LAST = '2026-12-28T13:45:20Z';
@@ -14,6 +15,9 @@ const last = (at: string) => ({ at, merged: at, asked: at });
 
 const ask = (n: number, over: Partial<Ask> = {}): Ask => ({ id: `CUL-${n}`, title: `Question ${n}`, createdAt: '2026-11-01T00:00:00Z', priority: 3, labels: ['Waiting on PM'], ...over });
 const merge = (pr: number, at: string, app = false) => ({ pr, title: `Change ${pr}`, at, app });
+const DAY = 24 * 3600_000;
+const ago = (hours: number) => new Date(Date.parse(NOW) - hours * 3600_000).toISOString();
+const stuck = (n: number, over: Partial<Find> = {}): Find => ({ id: `CUL-${n}`, title: `Find ${n}`, description: 'Direction: neither', labels: [], createdAt: ago(30), since: over.createdAt ?? ago(30), stateType: 'unstarted', ...over });
 const facts = (over: Partial<NoteFacts> = {}): NoteFacts => ({
   now: NOW,
   last: last(LAST),
@@ -22,6 +26,8 @@ const facts = (over: Partial<NoteFacts> = {}): NoteFacts => ({
   asks: [ask(1), ask(2, { createdAt: '2026-12-28T15:00:00Z' })],
   ready: [{ pr: 20, title: 'Held', movedAt: '2026-12-28T12:00:00Z' }],
   device: { build: { name: 'TestFlight 62', day: '2026-11-19' }, checks: 35 },
+  finds: [],
+  named: [],
   ...over,
 });
 
@@ -39,6 +45,8 @@ describe('the note', () => {
       '- [CUL-1](https://linear.app/projectnyx/issue/CUL-1) Question 1',
       '- Ready, not merged: [#20](https://github.com/o/r/pull/20) Held',
       '',
+      '**Finds, last 7 days:** 0 filed, 0 fixed',
+      '',
       '**Not in a phone build:** 2 app changes since TestFlight 62 (code to 2026-11-19)',
       '- 35 phone checks not ticked on [CUL-2895](https://linear.app/projectnyx/issue/CUL-2895)',
       '',
@@ -49,7 +57,7 @@ describe('the note', () => {
 
   it('arrives on a day nothing happened, and says so', () => {
     const f = facts({ merges: [], asks: [], ready: [] });
-    expect(renderNote(f)).toContain('CT:** nothing\n\n**Needs you:** no items\n\n**Not in a phone build:** 0 app changes');
+    expect(renderNote(f)).toContain('CT:** nothing\n\n**Needs you:** no items\n\n**Finds, last 7 days:** 0 filed, 0 fixed\n\n**Not in a phone build:** 0 app changes');
     expect(phoneLine(f)).toBe('Merged: nothing. Needs you: nothing. Not in a phone build: 0 app changes.');
   });
 
@@ -103,12 +111,103 @@ describe('the note', () => {
 
   it('the phone line fits a notice and carries no title', () => {
     const asks = Array.from({ length: 9999 }, (_, i) => ask(i, { title: 'SECRET', createdAt: NOW }));
+    const finds = Array.from({ length: 9999 }, (_, i) => stuck(i, { title: 'SECRET' }));
     const ready = Array.from({ length: 9999 }, (_, i) => ({ pr: i, title: 'SECRET', movedAt: NOW }));
-    const line = phoneLine(facts({ asks, ready, merges: Array.from({ length: 9999 }, (_, i) => ({ ...merge(i, NOW, true), title: 'SECRET' })) }));
+    const line = phoneLine(facts({ asks, ready, finds, merges: Array.from({ length: 9999 }, (_, i) => ({ ...merge(i, NOW, true), title: 'SECRET' })) }));
     expect(line.length).toBeLessThanOrEqual(PHONE_MAX);
     expect(line).not.toContain('SECRET');
     expect(failedLine(`a\n${'b'.repeat(400)}`)).toHaveLength(PHONE_MAX);
     expect(failedLine('a\nb')).toBe('The daily note failed: a b');
+  });
+});
+
+describe('finds are judged by speed (CUL-3704)', () => {
+  const names = (f: NoteFacts) => namedIn([{ body: renderNote(f) }]);
+
+  it('names one nobody has started a day after it was filed, with what to do, and never again', () => {
+    const finds = [stuck(1), stuck(2, { createdAt: ago(24) }), stuck(3, { createdAt: ago(23.9) }), stuck(4, { description: 'Direction: QUIET' })];
+    const text = renderNote(facts({ finds }));
+    expect(text).toContain([
+      '**Nobody has started:** 3 finds, a day or more after filing. Each is named once',
+      '- [CUL-4](https://linear.app/projectnyx/issue/CUL-4) Find 4: start it',
+      '- [CUL-1](https://linear.app/projectnyx/issue/CUL-1) Find 1: start it or park it',
+      '- [CUL-2](https://linear.app/projectnyx/issue/CUL-2) Find 2: start it or park it',
+    ].join('\n'));
+    expect(phoneLine(facts({ finds }))).toContain('Not started: 3 finds.');
+    const named = namedIn([{ body: 'Thanks' }, { body: text }]);
+    expect(renderNote(facts({ finds, named }))).not.toContain('Nobody has started');
+    expect(names(facts({ finds, named, now: '2026-12-30T13:45:00Z' }))).toEqual(['CUL-3']);
+  });
+
+  it('parked, waiting on the PM, at work or done is not stuck, and nor is work that is no find', () => {
+    const finds = [
+      stuck(1, { stateType: 'backlog' }), stuck(2, { stateType: 'canceled' }), stuck(3, { labels: ['Waiting on PM', 'Live harm'] }), stuck(4, { labels: ['Fix pack'] }),
+      stuck(5, { stateType: 'started' }), stuck(6, { stateType: 'completed', completedAt: ago(1) }), stuck(7, { description: 'PR-08, asked for' }),
+      stuck(8, { createdAt: ago(300), since: ago(5) }), // parked for days, pulled in this morning
+    ];
+    expect(names(facts({ finds }))).toEqual([]);
+    const known = [stuck(11, { description: '', labels: ['Live harm'] }), stuck(12, { description: '', milestone: 'Found along the way' }), stuck(13, { description: '', milestone: 'Before we ship' })];
+    expect(names(facts({ finds: known }))).toEqual(['CUL-11', 'CUL-12', 'CUL-13']);
+  });
+
+  it('harm is never offered as something to park', () => {
+    for (const over of [{ labels: ['Gate: clinical'] }, { labels: ['Live harm'] }, { description: 'Direction: QUIET' }, { description: '', milestone: 'Found along the way' }]) expect(renderNote(facts({ finds: [stuck(1, over)] }))).toMatch(/Find 1: start it$/m);
+    expect(renderNote(facts({ finds: [stuck(1, { description: 'Direction: LOUD' })] }))).toMatch(/start it or park it$/m);
+  });
+
+  it('past five the rest are named by number, and a title that names another issue does not name it', () => {
+    const finds = [stuck(1, { title: 'Like CUL-77' }), ...[2, 3, 4, 5, 6, 7].map((n) => stuck(n))];
+    expect(renderNote(facts({ finds }))).toContain('- and 2 more: [CUL-6](https://linear.app/projectnyx/issue/CUL-6), [CUL-7](https://linear.app/projectnyx/issue/CUL-7)');
+    expect(names(facts({ finds }))).toEqual([1, 2, 3, 4, 5, 6, 7].map((n) => `CUL-${n}`));
+  });
+
+  it('one that has waited past the week is in the count, not named', () => {
+    const f = facts({ finds: [stuck(1, { createdAt: ago(169) }), stuck(2, { createdAt: ago(167) })] });
+    expect(names(f)).toEqual(['CUL-2']);
+    expect(paceLine(f)).toBe('**Finds, last 7 days:** 1 filed, 0 fixed, 0% within a day (of the 1 at least a day old). 1 older not started');
+  });
+
+  it('a morning nobody could read them names none, says so, and loses none', () => {
+    const gone = facts({ finds: { unread: 'no answer' } });
+    expect(renderNote(gone)).toContain('**Finds:** not read (no answer)');
+    expect(phoneLine(gone)).toContain('Finds: not read.');
+    expect(names(gone)).toEqual([]);
+  });
+
+  // Links and Record, a note each morning as the state stood then.
+  const at = (s: string) => `2026-${s.slice(1)}:00Z`;
+  const TYPE: Record<string, string> = { T: 'unstarted', B: 'backlog', S: 'started', D: 'completed', C: 'canceled' };
+  const TAG: Record<string, string> = { Q: 'QUIET', L: 'LOUD', N: 'neither' };
+  const then = (lines: string[], now: string): Find[] => lines.map((l) => l.split('|')).flatMap(([n, dir, milestone, , spans]) => {
+    const past = spans.split(' ').filter((s) => Date.parse(at(s)) <= Date.parse(now));
+    const last = past.at(-1);
+    return last ? [{ id: `CUL-${n}`, title: `Find ${n}`, description: `Direction: ${TAG[dir]}`, labels: [], milestone, createdAt: at(past[0]), completedAt: last[0] === 'D' ? at(last) : null, stateType: TYPE[last[0]], since: at(last) }] : [];
+  });
+  function mornings(lines: string[], from: string, days: number) {
+    const bodies: { body: string }[] = [];
+    const said: string[] = [];
+    const due = new Set<string>();
+    for (let d = 0; d < days; d += 1) {
+      const now = new Date(Date.parse(from) + d * DAY).toISOString();
+      const finds = then(lines, now);
+      for (const x of finds) if (x.stateType === 'unstarted' && Date.parse(now) - Date.parse(x.since) >= DAY) due.add(x.id);
+      const body = renderNote(facts({ now, finds, named: namedIn(bodies) }));
+      said.push(...namedIn([{ body }]));
+      bodies.push({ body });
+    }
+    return { said, due: [...due], last: bodies.at(-1)!.body };
+  }
+
+  it.each([['Links', LINKS, '2026-12-16T13:47:00Z', 16], ['Record', RECORD, '2026-12-29T13:47:00Z', 3]] as const)('%s, replayed: each find idle for a day is named in one note, and in one only', (_, lines, from, days) => {
+    const { said, due } = mornings([...lines], from, days);
+    expect(due.length).toBeGreaterThan(0);
+    expect(said.length).toBe(new Set(said).size);
+    expect(said.sort()).toEqual(due.sort());
+  });
+
+  it('the pace of each is the one the readout measured', () => {
+    // On January 2 every one of Record's has had its day. The readout counted 76% of 149.
+    expect(paceLine(facts({ now: '2027-01-02T13:47:00Z', finds: then(RECORD, '2027-01-02T13:47:00Z') }))).toMatch(/^\*\*Finds, last 7 days:\*\* 149 filed, 116 fixed, 76% within a day \(of the 149 /);
   });
 });
 
@@ -159,7 +258,7 @@ describe('the command a scheduled session runs', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   // `curl` answers as Linear and keeps what was posted, so a second run reads the first one's note.
-  function bin(over: { git?: string; gh?: string; curl?: string; before?: string } = {}) {
+  function bin(over: { git?: string; gh?: string; curl?: string; before?: string; finds?: string } = {}) {
     const script = (name: string, body: string) => fs.writeFileSync(path.join(dir, name), `#!/usr/bin/env node\nconst fs = require('fs'); const args = process.argv.slice(2).join(' '); const kept = ${JSON.stringify(path.join(dir, 'posted'))};\n${body}\n`, { mode: 0o755 });
     script('git', over.git ?? `
       if (args.includes('is-shallow')) console.log('false');
@@ -175,6 +274,7 @@ describe('the command a scheduled session runs', () => {
       const say = (data) => console.log(JSON.stringify({ data }));
       ${over.before ?? ''}
       if (query.includes('commentCreate')) { fs.writeFileSync(kept, JSON.stringify(variables).match(/\\*\\*Daily note.*?"/)[0].replace(/\\\\n/g, '\\n')); say({ commentCreate: { success: true, comment: { id: 'c', url: 'u' } } }); }
+      else if (query.includes('stateHistory')) say({ issues: { nodes: ${over.finds ?? '[]'}, pageInfo: { hasNextPage: false } } });
       else if (query.includes('issues(')) say({ issues: { nodes: [], pageInfo: { hasNextPage: false } } });
       else say({ issue: { id: 'i', identifier: 'CUL-1', url: 'u', description: 'Newest phone build: TestFlight 1, code to 2026-01-01', comments: { nodes } } });`);
   }
@@ -194,6 +294,15 @@ describe('the command a scheduled session runs', () => {
     expect(run('--post')).toMatchObject({ status: 0, last: 'Phone: none' });
   });
 
+  it('reads when each find went into its state, and what its own last note named', () => {
+    bin({ finds: `[1, 2].map((n) => ({ identifier: 'CUL-' + n, title: 'F', description: 'Direction: neither', createdAt: new Date(Date.now() - 9e7).toISOString(), completedAt: null, state: { type: 'unstarted' }, labels: { nodes: [] }, projectMilestone: null, stateHistory: { nodes: [{ startedAt: new Date(Date.now() - (n === 1 ? 9e7 : 6e4)).toISOString() }] } }))` });
+    const first = run();
+    expect(first.text).toContain('**Nobody has started:** 1 find, ');
+    expect(first.last).toContain('Not started: 1 find.');
+    fs.writeFileSync(path.join(dir, 'posted'), first.text);
+    expect(run().text).not.toContain('Nobody has started');
+  });
+
   it('still posts when GitHub refuses it, and says which part is missing', () => {
     bin({ gh: "console.error('HTTP 403'); process.exit(1);" });
     const r = run('--post');
@@ -208,7 +317,7 @@ describe('the command a scheduled session runs', () => {
   });
 
   it('reads every page of the questions, and leaves out what waits for its project', () => {
-    bin({ before: `if (query.includes('issues(')) {
+    bin({ before: `if (query.includes('issues(') && !query.includes('stateHistory')) {
         const q = (n, type) => ({ identifier: 'CUL-' + n, title: 'Q', createdAt: '2026-01-01T00:00:00Z', priority: 1, labels: { nodes: [] }, project: { status: { type } } });
         return say({ issues: variables.after ? { nodes: [q(3, 'started')], pageInfo: { hasNextPage: false } } : { nodes: [q(1, 'started'), q(2, 'planned')], pageInfo: { hasNextPage: true, endCursor: 'x' } } });
       }` });
