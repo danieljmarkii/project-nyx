@@ -43,7 +43,7 @@ jest.mock('../lib/ask', () => ({
 }));
 
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { ScrollView } from 'react-native';
+import { ScrollView, Text } from 'react-native';
 import { router } from 'expo-router';
 import AskScreen from './ask';
 import { askQuestion, loadAskSuggestions } from '../lib/ask';
@@ -258,7 +258,7 @@ describe('Ask at its limit: what still opens', () => {
   const chips = () => ['Patterns', 'History', 'Record'].filter((label) => screen.queryByText(label) !== null);
   const atLimit = (recordOn: boolean) => {
     mockRecordOn = recordOn;
-    useAskStore.setState({ petId: 'p1', capped: { cap_reached: true, grain: 'message', cap: 'daily', resets_at: '2027-01-01T00:00:00Z' } });
+    useAskStore.setState({ petId: 'p1', capped: { cap_reached: true, grain: 'message', cap: 'daily', resets_at: '2027-01-01T00:00:00Z', safetyLead: null } });
     render(<AskScreen />);
   };
   afterEach(() => { mockRecordOn = false; });
@@ -279,5 +279,101 @@ describe('Ask at its limit: what still opens', () => {
     fireEvent.press(screen.getByText('History'));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: '/(tabs)/history', params: { date: 'today', ts: expect.any(String) } });
     expect(router.push).toHaveBeenCalledTimes(2);
+  });
+});
+
+// CUL-3672: the limit note never stands alone while a warning is up.
+describe('Ask at its limit: the saved warning', () => {
+  const WARNING = 'The read of Nyx\u2019s stool says to call your vet now.';
+  const limit = (safetyLead: string | null, grain: 'conversation' | 'message' = 'message') =>
+    ({ cap_reached: true as const, grain, cap: grain === 'message' ? 'daily' as const : 'monthly' as const, resets_at: '2027-01-01T00:00:00Z', safetyLead });
+  const words = () => screen.UNSAFE_getAllByType(Text).map((t) => [t.props.children].flat().join(''));
+
+  it.each([['message'], ['conversation']] as const)('is drawn above the %s note, as it was saved', (grain) => {
+    useAskStore.setState({ petId: 'p1', capped: limit(WARNING, grain), lastQuestion: 'What does Nyx eat?' });
+    render(<AskScreen />);
+    const said = words();
+    const note = said.findIndex((w) => /^That's/.test(w));
+    expect(said.indexOf(WARNING)).toBeGreaterThan(-1);
+    expect(note).toBeGreaterThan(said.indexOf(WARNING));
+    // No Premium line, and no line about what is free, beside a warning.
+    expect(said.join(' ')).not.toMatch(/Premium|free, always/);
+  });
+
+  // An old suggestion still sends at the limit. Whatever comes back, or while it is out, the warning stays.
+  it.each([
+    ['still out', () => {}],
+    ['a limit reply whose read failed', () => useAskStore.getState().resolveCapped(limit(null, 'conversation'))],
+    ['no network', () => useAskStore.getState().resolveAnswer({ outcome: 'llm_unavailable', headline: 'Not now.', detail: '', substantive: false, component: null, provenance: null, safetyLead: null, readLine: null, followups: [], conversationCredited: false, generalMode: false })],
+  ])('stays on screen, once, when the next question is %s', (_name, next) => {
+    render(<AskScreen />);
+    act(() => useAskStore.getState().pushQuestion('What does Nyx eat?'));
+    act(() => useAskStore.getState().resolveCapped(limit(WARNING)));
+    expect(screen.getAllByText(WARNING)).toHaveLength(1);
+    act(() => useAskStore.getState().pushQuestion('And how often?'));
+    act(next);
+    expect(screen.getAllByText(WARNING)).toHaveLength(1);
+    expect(words().join(' ')).not.toMatch(/Premium|free, always/);
+    expect(useAskStore.getState().askTurns().some((t) => t.content.includes(WARNING))).toBe(false);
+    act(() => useAskStore.getState().startNew());
+    expect(screen.queryByText(WARNING)).toBeNull();
+  });
+
+  // Left for the background and back with a question out, a second can be asked before the first is answered.
+  // Leaving again takes both questions off the screen, and both replies still land.
+  const OTHER = 'Nyx has had loose stool on 5 of the last 7 days.';
+  const reply = { outcome: 'answer' as const, headline: 'Chicken.', detail: '', substantive: true, component: null, provenance: null, safetyLead: null, readLine: null, followups: [], conversationCredited: true, generalMode: false };
+  const capped = (lead: string | null) => () => useAskStore.getState().resolveCapped(limit(lead));
+  const answered = () => useAskStore.getState().resolveAnswer(reply);
+  describe.each([[1], [2]])('two questions out, after %i trips to the background', (trips) => {
+    it.each([
+      ['a limit, then one with none', [capped(WARNING), capped(null)], [WARNING]],
+      ['a limit, then one with another', [capped(WARNING), capped(OTHER)], [WARNING, OTHER]],
+      ['a limit, then an answer', [capped(WARNING), answered], [WARNING]],
+      ['an answer, then a limit', [answered, capped(WARNING)], [WARNING]],
+    ])('%s: every warning stays, once, through the next question', (_name, land, kept) => {
+      render(<AskScreen />);
+      act(() => useAskStore.getState().pushQuestion('What does Nyx eat?'));
+      act(() => useAskStore.getState().endOnBackground());
+      act(() => useAskStore.getState().pushQuestion('And how often?'));
+      if (trips === 2) act(() => useAskStore.getState().endOnBackground());
+      land.forEach((l) => act(l));
+      for (const w of kept) expect(screen.getAllByText(w)).toHaveLength(1);
+      act(() => useAskStore.getState().pushQuestion('How much?'));
+      for (const w of kept) expect(screen.getAllByText(w)).toHaveLength(1);
+      expect(JSON.stringify(useAskStore.getState().askTurns())).not.toContain('loose stool');
+    });
+  });
+
+  it('with none, the note is as it was', () => {
+    useAskStore.setState({ petId: 'p1', capped: limit(null, 'conversation'), lastQuestion: 'What does Nyx eat?' });
+    render(<AskScreen />);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(words().join(' ')).toMatch(/Premium lifts the limit/);
+  });
+
+  it('meets the warning at its top, and a note without one at the end', () => {
+    jest.useFakeTimers();
+    try {
+      mockedSuggestions.mockImplementation(() => ({ total: 1, chips: [], hasLooks: false }));
+      for (const [lead, tops, ends] of [[WARNING, 1, 1], [null, 0, 2]] as const) {
+        act(() => useAskStore.getState().startNew());
+        const view = render(<AskScreen />);
+        const instance = screen.UNSAFE_getByType(ScrollView).instance ?? {};
+        const scrollTo = jest.fn();
+        const scrollToEnd = jest.fn();
+        Object.assign(instance, { scrollTo, scrollToEnd });
+        act(() => useAskStore.getState().pushQuestion('How is Nyx?'));
+        act(() => { jest.advanceTimersByTime(100); });
+        act(() => useAskStore.getState().resolveCapped(limit(lead)));
+        if (lead) fireEvent(screen.getByText(lead), 'layout', { nativeEvent: { layout: { x: 0, y: 180, width: 300, height: 900 } } });
+        act(() => { jest.advanceTimersByTime(100); });
+        expect(scrollTo).toHaveBeenCalledTimes(tops);
+        expect(scrollToEnd).toHaveBeenCalledTimes(ends);
+        view.unmount();
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

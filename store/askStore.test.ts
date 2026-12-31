@@ -91,7 +91,7 @@ describe('question → answer flow', () => {
     const s = useAskStore.getState();
     s.focusPet('petA');
     s.pushQuestion('is she still vomiting?');
-    const cap: AskCapReached = { cap_reached: true, grain: 'conversation', cap: 'monthly', resets_at: '2026-08-01T00:00:00.000Z' };
+    const cap: AskCapReached = { cap_reached: true, grain: 'conversation', cap: 'monthly', resets_at: '2026-08-01T00:00:00.000Z', safetyLead: null };
     useAskStore.getState().resolveCapped(cap);
     expect(useAskStore.getState().thinking).toBe(false);
     expect(useAskStore.getState().capped).toEqual(cap);
@@ -101,7 +101,7 @@ describe('question → answer flow', () => {
   it('a successful answer clears a prior capped state', () => {
     const s = useAskStore.getState();
     s.focusPet('petA');
-    useAskStore.getState().resolveCapped({ cap_reached: true, grain: 'message', cap: 'daily', resets_at: 'x' });
+    useAskStore.getState().resolveCapped({ cap_reached: true, grain: 'message', cap: 'daily', resets_at: 'x', safetyLead: null });
     s.pushQuestion('q');
     s.resolveAnswer(answer());
     expect(useAskStore.getState().capped).toBeNull();

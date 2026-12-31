@@ -49,6 +49,15 @@ interface Props {
   onLayout?: (e: LayoutChangeEvent) => void;
 }
 
+/** The relayed warning, verbatim, on its own surface. Drawn above an answer and above Ask's limit note. */
+export function AskSafetyLead({ text }: { text: string }) {
+  return (
+    <View style={styles.safetyCard} accessibilityRole="alert">
+      <Text style={styles.safetyText}>{text}</Text>
+    </View>
+  );
+}
+
 const NO_OPEN = () => undefined;
 
 export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQuote = NO_OPEN, onOpenVisitSummary = NO_OPEN, onOpenVisitPage = NO_OPEN, onLayout }: Props) {
@@ -65,11 +74,7 @@ export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQ
           is the engine's own validated string, and any eyebrow above a safety finding is
           safety-adjacent copy that gates on clinical-guardrails + Dr. Chen (§4, A7) — so
           the card leads with the finding itself, not a build-time label. */}
-      {body.safetyLead ? (
-        <View style={styles.safetyCard} accessibilityRole="alert">
-          <Text style={styles.safetyText}>{body.safetyLead}</Text>
-        </View>
-      ) : null}
+      {body.safetyLead ? <AskSafetyLead text={body.safetyLead} /> : null}
 
       {/* 2. The answer card. */}
       <View style={styles.card}>

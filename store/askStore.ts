@@ -27,7 +27,11 @@ import type { AskAnswerBody, AskCapReached, AskTurn } from '../lib/ask';
 // full typed answer body (or a client-built offline deflection), which the card renders.
 export type AskMessage =
   | { id: string; role: 'user'; text: string; mayQuoteNotes?: boolean }
-  | { id: string; role: 'assistant'; body: AskAnswerBody };
+  | { id: string; role: 'assistant'; body: AskAnswerBody }
+  // The warning a limit reply carried (CUL-3672). `capped` is replaced by the next reply, and a warning once
+  // shown stays as an answer's does. Tied to no question: one may be gone, or be another reply's (the app went
+  // to the background and came back with replies still out).
+  | { id: string; role: 'warning'; text: string };
 
 // Idle end-trigger (S7 provisional lean: ~30-min idle OR app background). Checked on
 // focus rather than on a background timer — a stale conversation resets the next time
@@ -123,7 +127,13 @@ export const useAskStore = create<AskState>((set, get) => ({
   // The optimistic user bubble stays (they DID ask); the cap band renders beneath it
   // and the input degrades to navigation. Honest: "you asked this, and here's why
   // there's no answer right now", never a silent drop.
-  resolveCapped: (cap) => set({ thinking: false, capped: cap, lastActivityMs: Date.now() }),
+  resolveCapped: (cap) =>
+    set((s) => {
+      const lead = cap.safetyLead;
+      const kept = !lead || s.messages.some((m) => m.role === 'warning' && m.text === lead);
+      const messages = kept ? s.messages : [...s.messages, { id: uuid(), role: 'warning' as const, text: lead }];
+      return { messages, thinking: false, capped: cap, lastActivityMs: Date.now() };
+    }),
 
   resolveDisabled: () => set({ thinking: false, disabled: true, lastActivityMs: Date.now() }),
 
@@ -133,7 +143,7 @@ export const useAskStore = create<AskState>((set, get) => ({
     for (const m of msgs) {
       if (m.role === 'user') {
         turns.push({ role: 'user', content: m.text, ...(m.mayQuoteNotes ? { mayQuoteNotes: true } : {}) });
-      } else {
+      } else if (m.role === 'assistant') {
         // The assistant turn's content is what the model "said" (headline + detail), and
         // `substantive` carries the D9 credit state so the server never double-charges.
         const content = `${m.body.headline} ${m.body.detail}`.trim();
