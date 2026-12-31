@@ -1003,8 +1003,10 @@ describe('when it is read, and when it goes', () => {
       no(await none('consent_needed')());
       await settle();
       expect(words()).toEqual([false, false]);
+      const asked = calls().length;
       late(yes);
       await settle();
+      expect(calls().slice(asked)).toEqual(['read']);
       expect([useRecordSummaryStore.getState().slot, ...words()]).toEqual([null, false, false]);
       // A yes that stands is still heard.
       mockRead = served();
