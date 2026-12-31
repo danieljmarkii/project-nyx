@@ -144,7 +144,15 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
-  it('under a name whose own sentence speaks of a vet, words alone tell nothing: still open', () => {
+  it('what the engine keeps beside a warning marks one on Home and in a rebuild (Ask is not handed it yet)', () => {
+    for (const memory of [{ ownCard: { finding: HEALTHY.weight } }, { photoReads: [] }, { earlierCall: null }]) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }];
+      expect([rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([1, true]);
+    }
+    for (const memory of [null, 7, 'x', {}]) expect(phoneSees([{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }]).unreadable).toBe(false);
+  });
+
+  it('under a name whose own sentence speaks of a vet, words like those do not tell it: still open', () => {
     const saved = [{ rank: 0, text: 'Worth a word with your vet.', finding: { type: 'timing_story', priorityClass: 'insight' } }];
     expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([false, 0, false]);
   });

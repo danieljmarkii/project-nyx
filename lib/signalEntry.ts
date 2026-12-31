@@ -82,7 +82,7 @@ const hasPlace = (raw: unknown): boolean => Number.isFinite((raw as { rank?: unk
 
 /** Reading a reading changes nothing, and an entry with nothing wrong comes back as itself. */
 export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRead {
-  const stored = raw as { rank?: unknown; text?: unknown; finding?: { type?: unknown; priorityClass?: unknown } | null } | null | undefined;
+  const stored = raw as { rank?: unknown; text?: unknown; memory?: unknown; finding?: { type?: unknown; priorityClass?: unknown } | null } | null | undefined;
   const type = stored?.finding?.type;
   if (!stored?.finding || typeof type !== 'string') return LOST;
 
@@ -94,8 +94,9 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   // request to weigh again, which may be a loss (CUL-3463).
   const classless = !known && priorityClass === 'insight';
   // A warning saved under one of the engine's calm names (CUL-3597) is kept by the same rule. A name this
-  // build does not know is left alone: a later server may have added an insight.
-  const misnamed = given === 'insight' && INSIGHT_TYPES.has(type) && !isInsight(type, stored.finding, stored.text);
+  // build does not know is left alone: a later server may have added an insight. What the engine keeps
+  // beside a card (`memory`) it keeps for a warning alone, so it counts as the card's own.
+  const misnamed = given === 'insight' && INSIGHT_TYPES.has(type) && !isInsight(type, { ...(stored.memory as object), ...stored.finding }, stored.text);
   if ((classless || misnamed) && classed.type !== 'weight_recheck' && !raises({ finding: classed } as CachedFinding)) return LOST;
   if (countsUnreadable(classed)) return LOST;
   // Stored as calm, it is a warning here and calm to anything on the server that reads the class: the

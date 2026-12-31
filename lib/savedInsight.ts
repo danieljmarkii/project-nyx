@@ -50,7 +50,7 @@ const CALL_WORDS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.inli
 const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i;
 
 /** The insights whose own sentence never speaks of the owner's vet, so one that does was a warning's. The
- *  others do speak of one ("worth mentioning to your vet"), so under their names words alone tell nothing.
+ *  others may speak of one ("worth mentioning to your vet"), so under their names such words do not tell it.
  *  Held to the engine's templates by savedInsight.test.ts. A weigh-in "at the vet" and a pet named Vet are neither. */
 export const VETLESS_INSIGHTS: ReadonlySet<string> = new Set(['reflection', 'weight_recheck', 'gap_shortening']);
 const VET_WORDS_RE = /\byour vet\b|\bvet visit\b/i;
