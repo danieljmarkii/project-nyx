@@ -160,16 +160,19 @@ export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | n
 
 /**
  * What a warning saved under an eating card's name is about, in the title its own card has, or null when nothing
- * left on it says. A sign is named alone: which of its three cards it was cannot be told, so no count is claimed.
+ * left on it says, or what is left says two things. A sign is named alone: which of its three cards it was cannot be told, so no count is claimed.
  */
 function claimBehindEating(finding: SignalFinding): string | null {
   const f = finding as unknown as Record<string, unknown>;
-  if ('highBefore' in f || 'basis' in f) return claimOf({ ...f, type: 'weight_loss' } as unknown as SignalFinding, null);
   // A sign this build has no word for comes back from `symptomWord` as it was saved.
   const sign = typeof f.symptomType === 'string' ? f.symptomType : '';
   const word: unknown = symptomWord(sign as Parameters<typeof symptomWord>[0]);
-  if (typeof word === 'string' && word !== sign.replace(/_/g, ' ')) return capitalize(word);
-  if (f.incidentType !== 'vomit' && f.incidentType !== 'stool') return null;
+  const isSign = typeof word === 'string' && word !== sign.replace(/_/g, ' ');
+  const isPhoto = f.incidentType === 'vomit' || f.incidentType === 'stool';
+  const isWeight = 'highBefore' in f || 'basis' in f;
+  if ([isSign, isPhoto, isWeight].filter(Boolean).length !== 1) return null;
+  if (isSign) return capitalize(word);
+  if (isWeight) return claimOf({ ...f, type: 'weight_loss' } as unknown as SignalFinding, null);
   const flags = Array.isArray(f.flags) ? f.flags.filter((k) => k === 'blood' || k === 'foreign_material') : [];
   return claimOf({ ...f, flags, type: 'incident_red_flag' } as unknown as SignalFinding, null);
 }

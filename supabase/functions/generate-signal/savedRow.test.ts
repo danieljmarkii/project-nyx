@@ -273,14 +273,18 @@ Deno.test('CUL-3675: an eating card whose own words called is not given up for t
   const meal = (hours: number, intake_rating: string) => ({ id: `m-${hours}`, occurred_at: at(hours), meals: { intake_rating, food_item_id: 'f', food_items: { id: 'f', format: 'wet_canned', brand: 'Acme', product_name: 'Salmon', primary_protein: 'salmon', food_type: 'meal' } } })
   const cat = rows({ pet: { name: 'Rex', species: 'cat' } as SignalRows['pet'], meals: [220, 190, 160, 130, 100, 70, 44, 20, 9, 7, 5, 3].map((h) => meal(h, 'all')).concat([meal(1, 'refused')]) as unknown as SignalRows['meals'] })
   const own = (over: Row = {}): Row => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', daysBelowBaseline: 1, refusedFoodLabel: null, ratedMealsConsidered: 4, allRefused: true, lastGoodMealIso: at(40), noGoodMeal24h: false, ...over })
-  const cards = (finding: Row, text: string) => runOver([{ rank: 0, text, finding }], GEN, { rows: cat }).findings
+  const cards = (finding: Row, text: unknown) => runOver([{ rank: 0, text, finding }], GEN, { rows: cat }).findings
   const soft = cards(own({ lastGoodMealIso: at(20) }), SAVED)
   assertEquals(soft.map((e) => [(e.finding as unknown as Row).trigger, e.text.includes('call your vet')]), [['refused_normal_food', false]])
   // The clock alone does not hold it; the card's own words do, and this run's card waits under it.
-  assertEquals(cards(own(), SAVED), soft)
+  assertEquals(cards(own({ allRefused: undefined }), SAVED), soft)
   const held = cards(own(), 'Rex refused every meal you rated today — call your vet today.')
-  assertEquals(held.map((e) => e.text), [line('turning down a food they usually eat', 'call your vet today')])
-  assertEquals([(held[0].finding as unknown as Row).noGoodMeal24h, 'memory' in held[0]], [true, true])
+  assertEquals(held.map((e) => e.text), [line('refusing every meal you rated', 'call your vet today')])
+  // It states no 24 hours: this run read a good meal in them.
+  assertEquals([(held[0].finding as unknown as Row).noGoodMeal24h, (held[0].finding as unknown as Row).trigger, 'memory' in held[0]], [false, undefined, true])
+  // It holds on the next partial read too, and so does one that lost its words as well.
+  assertEquals(runOver(held, NOW_ISO, { rows: cat, nowMs: NOW_MS + 60_000 }).findings.some((e) => e.text === held[0].text), true)
+  assertEquals(cards(own(), null).map((e) => e.text), held.map((e) => e.text))
   // Where the clock does not call yet, the words are kept in the general line beside this run's card.
   assertEquals(cards(own({ lastGoodMealIso: at(20) }), 'Call your vet today.').map((e) => e.text), [soft[0].text, general('call_today').text])
 })
@@ -303,11 +307,21 @@ Deno.test('CUL-3675: a calm-named warning with one more core field lost leaves i
 })
 
 Deno.test('CUL-3675: an eating card under a name that calls is said as one that calls', () => {
+  // A cat's keeps its subject: its hours are taken as unread, so Home and Ask read the call off the clock.
   for (const trigger of ['consecutive_low', 'refused_normal_food', 'refused_then_vomited']) for (const species of ['dog', 'cat']) for (const type of ['incident_red_flag', 'symptom_burden']) {
     const f = { ...intake, type, trigger, species, daysBelowBaseline: 2, lastGoodMealIso: NOW_ISO, noGoodMeal24h: false }
     const first = runOver(saved(f))
-    assertEquals(first.findings.map((e) => e.text), [NOT_EATING, ''])
+    assertEquals(first.findings.map((e) => e.text), [species === 'dog' ? NOT_EATING : line(trigger === 'consecutive_low' ? 'eating less than usual' : trigger === 'refused_normal_food' ? 'turning down a food they usually eat' : 'vomiting soon after turning down a meal', 'worth a word with your vet'), ''])
     assertEquals(runOver(first.findings).findings.map((e) => e.text), first.findings.map((e) => e.text))
+  }
+  // It is still about what its own facts say, on every later partial read too.
+  const facts = { episodeCount: 2, dayCount: 2, windowMinutes: 30, firstLocalDay: '2026-12-20' }
+  for (const [over, what] of [[{ trigger: 'refused_then_vomited', refusedThenVomited: facts }, 'vomiting soon after turning down a meal'], [{ refusedFoodLabel: 'Salmon' }, 'turning down a food they usually eat']] as const) {
+    let row: unknown = saved({ ...intake, type: 'incident_red_flag', ...over })
+    for (let i = 0; i < 3; i++) {
+      row = runOver(row).findings
+      assertStrictEquals((row as { text: string }[])[0].text, line(what, 'call your vet today'))
+    }
   }
   // A tier that cannot be read may have been "now", as Ask says of that name.
   assertStrictEquals(runOver(saved({ ...intake, type: 'incident_red_flag', tier: 'zz' })).findings.at(-1)!.text, general('call_now').text)

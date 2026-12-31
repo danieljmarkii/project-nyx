@@ -944,7 +944,7 @@ export function runSignalPipeline(
     }
     const kept = holdPriorAsk({ ...strippedFindings[i], countIsFloor: true } as Finding, priorSafety, reached, nowMs)
     if (!('carry' in kept)) return [{ rank: r.rank, finding: kept.finding }]
-    carriedInstead.set(safetyKey(kept.carry.finding), kept.carry)
+    carriedInstead.set(safetyKey(strippedFindings[i]), kept.carry)
     return []
   })
   // A held tier can turn a card's ask back into a call today, so the band is put in order again.
@@ -1635,8 +1635,26 @@ function unnamedEntry({ tier, fromIso, ownCard }: UnnamedWarning, petName: strin
 }
 
 /** The carried card's sentence for a lane it does not know, with the ask of `tier`. */
-function generalLine(tier: UnnamedTier, petName: string, fromIso: string): string {
-  const said = templateCarried({} as Finding, petName, fromIso)
+const generalLine = (tier: UnnamedTier, petName: string, fromIso: string): string =>
+  askingFor(tier, templateCarried({} as Finding, petName, fromIso))
+
+/**
+ * A carried card's sentence. An eating card whose trigger is lost asks for today (CUL-3538), and is still said to be
+ * about what its own facts say (CUL-3675): vomiting after a refusal, or a food turned down, never just "eating less".
+ */
+function carriedLine(finding: Finding, petName: string, fromIso: string): string {
+  const said = templateCarried(finding, petName, fromIso)
+  if (finding.type !== 'intake_decline' || isIntakeTrigger(finding.trigger) || (finding.allRefused as unknown) === true) return said
+  const { refusedThenVomited: vomited, refusedFoodLabel: food } = finding as { refusedThenVomited?: unknown; refusedFoodLabel?: unknown }
+  const trigger = typeof vomited === 'object' && vomited !== null ? 'refused_then_vomited' : typeof food === 'string' && food.trim() !== '' ? 'refused_normal_food' : null
+  if (trigger === null) return said
+  const known = { ...finding, trigger } as Finding
+  const about = templateCarried(known, petName, fromIso)
+  return intakeMeetsCatFloor(known as Parameters<typeof intakeMeetsCatFloor>[0]) ? about : askingFor('call_today', about)
+}
+
+/** A carried sentence that asks for a word with the vet, asking for `tier` instead. */
+function askingFor(tier: UnnamedTier, said: string): string {
   // The last one: a pet's name comes before it, and can be anything.
   const at = said.lastIndexOf(UNNAMED_ASKS.standard)
   return said.slice(0, at) + UNNAMED_ASKS[tier] + said.slice(at + UNNAMED_ASKS.standard.length)
@@ -1671,13 +1689,20 @@ interface Reached {
  * A call the hours alone raised since then is not held: this run's card can only sit under the floor
  * by a meal eaten well that it read, which is the owner's own answer. Unless the free-fed bowls did
  * not all load, when such a meal may be a bowl nobody watched, and the call stands. Or unless the card's
- * own words made the call (CUL-3675): then the read that wrote it did, and the field that says why is lost.
+ * own words made the call, or it was all refused, which only a card with another trigger says (CUL-3675): then
+ * the read that wrote it made the call, and the field that says why is lost.
  */
 function asksForLess(f: Finding, p: PriorSafetyEntry, bowlsWhole: boolean, nowMs: number): boolean {
   const prior = p.finding
   if (f.type === 'weight_loss' && prior.type === 'weight_loss') return TIER_RANK[prior.tier] > TIER_RANK[f.tier]
   if (f.type !== 'intake_decline' || prior.type !== 'intake_decline') return false
-  return intakeFloorAt(prior, bowlsWhole && !p.saidCall ? Date.parse(p.carriedFromIso) : nowMs) && !intakeFloorAt(f, nowMs)
+  return intakeFloorAt(prior, bowlsWhole && !lostItsReason(p) ? Date.parse(p.carriedFromIso) : nowMs) && !intakeFloorAt(f, nowMs)
+}
+
+/** Whether an eating card called when it was saved and no longer says why: at its own date nothing on it calls. */
+function lostItsReason(p: PriorSafetyEntry): boolean {
+  const { allRefused } = p.finding as { allRefused?: unknown }
+  return (p.saidCall === true || allRefused === true) && !intakeFloorAt(p.finding, Date.parse(p.carriedFromIso))
 }
 
 /**
@@ -1692,9 +1717,13 @@ function holdPriorAsk(f: Finding, prior: readonly PriorSafetyEntry[], reached: R
   if (louder === undefined) return { finding: holdPriorTier(f, prior) }
   // The carried sentence has no clock, so a call only the phone's reading raised is written on the card.
   const byClock = louder.finding.type === 'intake_decline' && !intakeMeetsCatFloor(louder.finding)
+  // One that lost its reason gives none (CUL-3675): this run may have read a good meal since its last one. With its
+  // trigger taken as unread it asks for today, in the words of an eating card.
+  const { trigger: _odd, lastGoodMealIso: _old, ...called } = louder.finding as unknown as Record<string, unknown>
+  const held = louder.finding.type === 'intake_decline' && lostItsReason(louder) ? called : { ...louder.finding, ...(byClock ? { noGoodMeal24h: true } : {}) }
   // This run's own card goes with it: when the earlier one's days end, that card is the warning left.
   // It is dated by its row, as a photo card's own reads are (photoMemory.ts).
-  return { carry: { ...louder, finding: { ...louder.finding, ...(byClock ? { noGoodMeal24h: true } : {}), ownCard: { finding: f } } as unknown as Finding } }
+  return { carry: { ...louder, finding: { ...held, ownCard: { finding: f } } as unknown as Finding } }
 }
 
 /** A floored card never shows a lower tier than the prior card for the same lane and symptom. */
@@ -1734,7 +1763,7 @@ function carryPriorSafety(prior: readonly PriorSafetyEntry[], current: readonly 
       // or a phantom, would sit beside the ask for up to CARRY_MAX_DAYS. A fresh read restores it.
       const { careState: _dropped, careCarry: _carry, bookedVisit: _booked, ...rest } = p.finding as Finding & { careState?: unknown; careCarry?: unknown; bookedVisit?: unknown }
       const finding = { ...rest, carriedFrom: p.carriedFromIso } as Finding
-      return { rank: i, text: p.wrongName ? generalLine('call_today', petName, p.carriedFromIso) : templateCarried(finding, petName, p.carriedFromIso), finding }
+      return { rank: i, text: p.wrongName ? generalLine('call_today', petName, p.carriedFromIso) : carriedLine(finding, petName, p.carriedFromIso), finding }
     })
 }
 

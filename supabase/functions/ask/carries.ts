@@ -35,8 +35,9 @@ const PLAIN: ReadonlySet<string> = new Set((
 const COUNT_OR_TIME: ReadonlySet<string> = new Set('once twice time times two three four five six seven eight nine ten am pm'.split(' '))
 const HAPPENED: readonly string[] = ['vomited', 'had', 'was', 'were']
 const EVENT = /\b(?:vomit\w*|stools?|diarrhea|episodes?)\b/
-// One of them, or a word that points at one: with several entries looked up, which one can't be told.
-const ONE_OF_THEM = /\b(?:vomit|stool|diarrhea|episode|entry|read|one|it|it's|its|this)\b/
+// One or some of them, or a word that points at one: with several entries looked up, which can't be told. Nor can it
+// from a time or a stretch of days (CUL-3675).
+const ONE_OF_THEM = new RegExp(`\\b(?:vomits?|stools?|diarrhea|episodes?|entry|entries|reads?|photos?|one|it|it's|its|this|them|they|am|pm)\\b|\\b\\d{1,2}:\\d{2}\\b|¤`)
 const isCountOrTime = (word: string): boolean => COUNT_OR_TIME.has(word) || /^[1-9]\d*$/.test(word) || /^\d{1,2}:\d{2}$/.test(word)
 const tokens = (s: string): string[] => s.split(/\s+/).map((w) => w.replace(/^[(,:;]+|[),.:;!]+$/g, '')).filter(Boolean)
 const PERIOD = '¤'

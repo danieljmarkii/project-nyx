@@ -1656,7 +1656,7 @@ function speaks(cards: SafetyCardAt[], petName: string): { line: string; quiet: 
   const speakers = lostWords ? asking.filter((f) => f.quiet !== 'whole') : asking
   const worded = (speakers.some((f) => f.sure) ? speakers.filter((f) => f.sure) : speakers).find((f) => f.text !== '')
   // Nor do words that ask for less than a visit speak alone for one that asked for it and lost its own (CUL-3675).
-  const lostVisit = worded !== undefined && !worded.books && asking.some((f) => f.text === '' && f.books)
+  const lostVisit = worded !== undefined && !worded.books && !worded.stale && asking.some((f) => f.lostVisit)
   const said = worded && ((lostWords && worded.quiet !== null) || lostVisit) ? { ...worded, text: withGenericLine(worded.text, petName) } : worded
   return { line: sentenceOf(said ?? { text: '', said: false }, owes, petName), quiet: worded?.quiet ?? null }
 }
@@ -1681,6 +1681,8 @@ interface SafetyCardAt extends WarningFields {
   quiet: 'whole' | 'part' | null
   /** Whether it asks to book a visit: in its words, or, for one with no name and no words, by its tier. */
   books: boolean
+  /** Whether its tier asks for a visit and its words, which a warning with no name may have lost, do not. */
+  lostVisit: boolean
   /** Known for a warning only by what was left on it, under an insight's name: it goes after its equals. */
   renamed: boolean
 }
@@ -1750,14 +1752,15 @@ function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, pet
     const part = QUIET_STATES.includes(care.careState?.state) || QUIET_WORDS_RE.test(text)
     const quiet = saysCall || stale ? null : QUIET_SENTENCE_RE.test(text) ? 'whole' : part ? 'part' : null
     const renamed = calmName && !tierCalls && !savedCalls
-    const books = BOOKS_RE.test(text) || (!known && !marker && text === '' && (payload.tier === 'firm' || payload.tier === 'soon'))
+    const lostVisit = !known && !renamed && !marker && quiet === null && !BOOKS_RE.test(text) && (payload.tier === 'firm' || payload.tier === 'soon')
+    const books = BOOKS_RE.test(text) || (lostVisit && text === '')
     // Kept from under an insight's name with a quiet sentence whole, it asks for nothing, so nothing that asks waits behind it.
     const urgency = calls ? WARNING_URGENCY.call : urgencyOf(finding, watched || (renamed && quiet === 'whole'), nowMs)
     // A read's tier that is there and cannot be read may have said now, unless the card's words say today.
     const lostTier = type === 'incident_red_flag' && payload.tier != null && !tierCalls && !saysCall
     const callsNow = payload.tier === 'call_now' || says(CALL_ASKS[0]) || lostTier
     const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
-    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, stale, quiet, books, renamed }]
+    return [{ ...finding, raw: f, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall, sure, stale, quiet, books, lostVisit, renamed }]
   })
   // The sort is stable: a tie keeps the engine's order. A call now is ahead of a call today of any kind;
   // of the cards the engine writes only a red flag says now, and it is the first kind already.

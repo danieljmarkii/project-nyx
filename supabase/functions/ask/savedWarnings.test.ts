@@ -894,6 +894,10 @@ Deno.test('CUL-3675 — a warning nobody can name that asked for a visit and los
     assert.equal(lead(lost, FIRM), FIRM.text)
     assert.equal(lead(lost, LIGHTER, TODAY), TODAY.text)
   }
+  // Nor do words left on it that ask for nothing, first or last.
+  const bare = card(`${NAME} has vomited most weeks since August.`, { type: 'zz', priorityClass: 'safety', symptomType: 'vomit', tier: 'firm' })
+  assert.equal(lead(LIGHTER, bare), `${LIGHTER.text} ${GENERIC}`)
+  assert.equal(lead(bare, FIRM), FIRM.text)
   // One that asked for a word, and one the engine can name, change nothing.
   for (const same of [card('', { priorityClass: 'safety', symptomType: 'vomit', tier: 'standard' }), safety('symptom_chronicity', '', { symptomType: 'vomit', tier: 'firm' })]) assert.equal(lead(LIGHTER, same), LIGHTER.text)
   // A stand-down that lost its name and class is not one that asked for a visit.

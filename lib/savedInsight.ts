@@ -143,9 +143,9 @@ function callOf(type: string, fields: WarningFields, nowMs: number): number {
 }
 
 /** An eating card that must keep a call its own fields do not make (CUL-3675): with its trigger taken as unread it
- *  asks for today, as one that lost it does. A call that needs the clock is not enough: a kept sentence has none. */
+ *  asks for today, as one that lost it does. */
 const stillCalling = <T extends object>(fields: T, nowMs: number): T =>
-  callOf('intake_decline', { ...fields, lastGoodMealIso: new Date(nowMs).toISOString() }, nowMs) > 0 ? fields : { ...fields, trigger: undefined };
+  callOf('intake_decline', fields, nowMs) > 0 ? fields : { ...fields, trigger: undefined };
 
 /** `savedKind`, with the fields to read it by. An eating card with a photo's marks on it asked for a call as the
  *  photo, so it still does as itself. */

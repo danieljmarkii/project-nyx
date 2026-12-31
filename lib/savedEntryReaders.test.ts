@@ -416,7 +416,7 @@ describe('a damaged saved entry, read by all three', () => {
       ['weight', readings, 'Weighed 8.2 lb on Dec 26, 2026, down from 9.7 lb on Sep 30, 2026'], ['weight', { highBefore: null }, 'A drop in weight between two weigh-ins'],
       ['chronicity', {}, 'Vomiting'], ['burden', {}, 'Vomiting'], ['worsening', {}, 'Itching'], ['photo', {}, 'Possible blood in a vomit photo'],
       // Nothing left says what it was about.
-      ['weight', { tier: 'firm' }, 'Something in recent meals'], ['chronicity', { symptomType: 'zz' }, 'Something in recent meals'],
+      ['weight', { tier: 'firm' }, 'Something in recent meals'], ['burden', { basis: 'x' }, 'Something in recent meals'], ['chronicity', { symptomType: 'zz' }, 'Something in recent meals'],
     ];
     for (const [name, over, said] of cards) {
       const saved = one({ ...HEALTHY[name], ...over, type: 'intake_decline' });
@@ -429,7 +429,7 @@ describe('a damaged saved entry, read by all three', () => {
     for (const type of ['zz', undefined]) for (const flags of [null, [], 'zz']) for (const over of [{}, { species: 'cat' }, { species: 'cat', lastGoodMealIso: ago(30) }, { trigger: undefined }]) {
       const saved = one({ ...HEALTHY.intake, ...over, type, incidentType: 'vomit', flags });
       const written = rebuiltRows(saved);
-      expect(written.map((e) => e.text)).toEqual([expect.stringContaining('eating less than usual — call your vet today'), '']);
+      expect(written.map((e) => e.text)).toEqual([expect.stringContaining('eating less than usual'), '']);
       expect([askSays(saved), askSays(written)]).toEqual([expect.stringMatching(/call your vet today/i), expect.stringContaining('call your vet today')]);
       expect(homeRows(written)).toEqual([['intake_decline', 'call your vet today']]);
     }

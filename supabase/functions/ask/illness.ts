@@ -329,9 +329,10 @@ export function loudestCall(call: string, saved: { call: string | null; lead: st
 /** The call in words the owner reads that may hold the headline over a saved warning (CUL-3495), or null. Order
  *  only: nothing leaves the screen. So the second reader's word stands, "none" too, because the lists start loud
  *  and hear "now" in "there is no emergency". With no verdict the lists decide, so a softer line never goes over a
- *  call. "Call your vet now." told straight out always holds. */
+ *  call. "Call your vet now." told straight out always holds, and so does any "now" the lists hear where the reader
+ *  heard a call too but a softer one, so "call your vet today" never sits above "Drive there now." (CUL-3675). */
 export function callHeld(parts: readonly string[], judged: 'none' | 'today' | 'now' | null): string | null {
-  if (judged !== null) return saysCallNow(parts) ? CALL_NOW : louderCall(null, judged)
+  if (judged !== null) return saysCallNow(parts) || (judged === 'today' && nowInDropped(parts)) ? CALL_NOW : louderCall(null, judged)
   return nowInDropped(parts) ? CALL_NOW : callInShown(parts)
 }
 
