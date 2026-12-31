@@ -859,7 +859,8 @@ describe('the recheck’s sheet on How did it go?', () => {
   });
 
   it('Undo puts the date back on the row', async () => {
-    jest.useFakeTimers();
+    // A bare call would drop the pinned year (CUL-3666).
+    jest.useFakeTimers({ now: Date.now() });
     try {
       await openSheet();
       await act(async () => {
@@ -881,7 +882,8 @@ describe('the recheck’s sheet on How did it go?', () => {
   });
 
   it('leaving the screen takes the Undo with it, so it cannot fire over a page that would not show it', async () => {
-    jest.useFakeTimers();
+    // A bare call would drop the pinned year (CUL-3666).
+    jest.useFakeTimers({ now: Date.now() });
     try {
       mockVisit = savedCall({ next_visit_at: '2026-10-28' });
       const view = render(<AfterVisitScreen />);
@@ -917,7 +919,8 @@ describe('the recheck’s sheet on How did it go?', () => {
   });
 
   it('after an Undo over a booked recheck, the screen re-reads the one booked predicate', async () => {
-    jest.useFakeTimers();
+    // A bare call would drop the pinned year (CUL-3666).
+    jest.useFakeTimers({ now: Date.now() });
     try {
       mockRecheckBooking = { id: 'appt-2', scheduledAt: '2026-10-29T13:30:00.000Z', when: 'Thu, Oct 29 · 9:30 am', where: 'Completely Cat Clinic' };
       await openSheet();
