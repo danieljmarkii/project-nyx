@@ -253,6 +253,13 @@ describe('the phone’s copy', () => {
       expect((useRecordReadingStore.getState().row as { granted: boolean }).granted).toBe(true);
     });
 
+    it('a no to AI reading takes back only a yes to the record given by the same account', async () => {
+      useRecordReadingStore.setState({ userId: 'other' });
+      mockBoundary = says(false);
+      await loadAiConsent('u');
+      expect(turns()).toBe(1);
+    });
+
     it('signed out, or signed in as someone else, nobody else’s conversation ends', async () => {
       useAuthStore.setState({ user: null } as never);
       mockRead = says(false);
