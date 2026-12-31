@@ -1829,6 +1829,17 @@ export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined,
   return [...relayed, ...(raw ?? []).filter((f) => !read.has(f))]
 }
 
+/** Every saved warning at `nowMs`, for what stands in for words of the model's that are not shown (CUL-3595):
+ *  they may have repeated any of them, so the line that leads is not enough. The lead first, then the rest in
+ *  the words and order the model was handed. `callsNow` is whether any of them says to call now. */
+export function everySavedWarning(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): { text: string | null; callsNow: boolean } {
+  const lead = leadingSafetyText(raw, petName, nowMs)
+  if (lead === null) return { text: null, callsNow: false }
+  const warnings = findingsAt(raw, petName, nowMs).filter((f) => f.priorityClass === 'safety').map((f) => f.payload as { text: string; tier?: unknown })
+  const rest = [...new Set(warnings.map((w) => w.text))].filter((t) => !lead.includes(t))
+  return { text: [lead, ...rest].join('\n\n'), callsNow: warnings.some((w) => w.tier === 'call_now') }
+}
+
 /** What the model is told a warning is when its own name cannot be read. */
 const UNNAMED_WARNING = 'safety_flag'
 

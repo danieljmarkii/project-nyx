@@ -233,6 +233,13 @@ Deno.test('a vet call is kept however it is put, never softer, and none is made 
   says(null,
     'It is pancreatitis.', 'He vomited 3 times since the vet visit.', 'The vet checked him on Dec 1.', 'The vet said it was a virus.', 'You called your vet on Dec 2.', 'He went to an emergency vet on Dec 2.', 'He was seen by the vet on Dec 1.', 'You logged a call to the vet on Dec 2.', 'No need to call your vet.', "He doesn't need a vet.",
     'You can wait to call your vet.', 'This is nothing that needs a vet.', "It isn't an emergency.", 'Chicken is not toxic to dogs.', 'Blood can be seen in the photo.')
+  // What a vet said about now is not a past visit (CUL-3595). Where he was seen is.
+  says(NOW,
+    'Your vet said this is urgent.', 'The vet said this is an emergency.', "Your vet said it can't wait.", 'Your vet was right that lilies are deadly to cats.', 'The vet mentioned onions are toxic.', 'The clinic said to come back as soon as possible.',
+    'This is not something that can wait.', 'It is not one to wait on. || He is not a dog who should wait.', "This isn't something you can wait out.", 'Nothing here can wait.')
+  says(NOW, 'Your vet said the emergency room is best for him.', 'The vet said emergency room if he vomits again.', 'The clinic says emergency visit.', 'Your vet said a visit to the emergency room is best.')
+  says(TODAY, 'Your vet said to come back if he vomits again.', 'The vet said to bring him in.')
+  says(null, 'The emergency vet saw him on Dec 3.', 'You took him to the emergency vet on Dec 3.', 'The vet saw him after the emergency visit on Dec 3.', 'The vet saw him at the emergency clinic on Dec 3.', "The vet said it isn't urgent.", 'The vet did surgery on Dec 3.', 'He ate and could wait for dinner.')
 })
 
 Deno.test('the note a look-up returned reaches the check, and so does the question', async () => {

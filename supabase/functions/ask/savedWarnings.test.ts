@@ -518,7 +518,8 @@ Deno.test('CUL-3527 — a warning that changes while the model writes: its words
 
   // The line can stand still while a warning under it does not.
   const under = await ask({ findings: [NOW_CARD, unfed(20)] }, { writesFor: 4 })
-  assert.equal(under.body.safetyLead, NOW_WORDS)
+  // The words that went may have said either warning, so both are said (CUL-3595).
+  assert.equal(under.body.safetyLead, `${NOW_WORDS}\n\n${FIRMED}`)
   assert.doesNotMatch(JSON.stringify(under.body), /PLANTED/)
   // A dog's card has no 24 hours to run out.
   assert.equal((await ask({ findings: [unfed(20, { species: 'dog' })] }, { writesFor: 40 })).body.detail, 'PLANTED-MODEL-WORDS')

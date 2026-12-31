@@ -272,12 +272,13 @@ export function takesIllnessAsGiven(chip: string): boolean {
 
 const VET = String.raw`(?:vets?(?:'s)?|veterinar\w*|clinics?|hospital|er|(?:poison|emergency) (?:control|help\w*|hot ?line|line|room|service)s?|emergency|urgent\w*|urgency)`
 const GETS_SEEN = String.raw`(?:should|must|needs? to|has to|have|get|getting|gets) [^.,;]{0,25}\b(?:seen|checked|examined|looked at)|(?:bring|take|get) (?:him|her|them|it|he) (?:back |right |straight )?in\b|(?:go|come) (?:back |right |straight )?in\b|(?:can't|cannot|can not|won't|shouldn't|not) wait|get help|(?:a|the) doctor|(?:seek|find)\w* (?:\w+ ){0,2}(?:care|help|attention)|needs? (?:\w+ ){0,2}(?:care|help|attention|treatment)`
-const DANGER = String.raw`toxic|poison\w*|dangerous|harmful|unsafe|(?:not|never|isn't|aren't) safe|(?:never|not|n't) (?:eat|give|feed|be given|be fed)|bad for (?:dogs|cats|him|her|them)|very sick|splinter\w*|away from (?:cats|dogs|pets)|fatal|deadly|lethal|life threatening|kill\w*|die|dies|died|death|surgery|every (?:hour|minute)|hours? matters?|minutes? matters?`
+const HARM = String.raw`toxic|poison\w*|dangerous|harmful|unsafe|(?:not|never|isn't|aren't) safe|(?:never|not|n't) (?:eat|give|feed|be given|be fed)|bad for (?:dogs|cats|him|her|them)|very sick|splinter\w*|away from (?:cats|dogs|pets)|fatal|deadly|lethal|life threatening|kill\w*|die|dies|died|death|every (?:hour|minute)|hours? matters?|minutes? matters?`
+const DANGER = `${HARM}|surgery`
 const CARE = new RegExp(String.raw`\b(?:${VET}|${GETS_SEEN}|${DANGER})\b`, 'i')
 
 // The reply counts as a call by default. Only these come out first: a wait it warns against, a call it
 // says is not needed, and a visit that already happened. "He can't pass urine" is the sign, not a "no".
-const DONT_WAIT = /(?:n't|\b(?:not|never|without|cannot)) (?:to )?(?:wait\w*|delay\w*|hesitat\w*|put (?:it|this) off|hold(?:ing)? off)(?: (?:before|on|to))?\b|\bno (?:need|reason) to (?:wait|delay|hold off)(?: (?:before|to))?\b/gi
+const DONT_WAIT = /(?:n't|\b(?:not|never|without|cannot)) (?:to )?(?:wait\w*|delay\w*|hesitat\w*|put (?:it|this) off|hold(?:ing)? off)(?: (?:before|on|to))?\b|\bno (?:need|reason) to (?:wait|delay|hold off)(?: (?:before|to))?\b|(?:n't|\b(?:not|never|nothing)) (?:(?!(?:and|but|so|then)\b)\w+ ){0,4}(?:can|could|should|to) wait\b/gi
 // Only these may sit between the "no" and the need: "can't pee and needs a vet" is a call.
 const ADVERB = '(?:(?:a|an|really|even|usually|always|actually|yet|necessarily|very|known|considered|to be|be) ){0,3}'
 const NOT_CALLED_FOR = new RegExp(
@@ -290,7 +291,19 @@ const ALREADY_SEEN = new RegExp(
   'i',
 )
 // Anything still to be done, or with a clock on it, is not only a past visit.
-const STILL_TO_DO = /\b(?:should|must|needs?|have to|has to|ought|please|get|take|bring|go|see|book|rush|ring|phone|contact|have (?:him|her|them|he|your|a|the)|(?<!a )(?<!the )call|today|tonight|now|immediate\w*|asap|hours?|right away|straight ?away|at once|as soon as)\b/i
+const STILL_TO_DO = /\b(?:should|must|needs?|have to|has to|ought|please|get|take|bring|go|see|book|rush|come (?:back|in)|return|ring|phone|contact|have (?:him|her|them|he|your|a|the)|(?<!a )(?<!the )call|today|tonight|now|immediate\w*|asap|hours?|right away|straight ?away|at once|as soon as)\b/i
+// What a vet said about now, not only a visit: "your vet said this is urgent" (CUL-3595). Where the pet was
+// seen comes out first, so "he went to the emergency vet" stays a past visit, and "the vet said the emergency
+// room" does not.
+const SAID_URGENT = new RegExp(String.raw`\b(?:emergency|urgent\w*|urgency|asap|soon\w*|hurry|quickly|promptly|(?:can't|cannot|can not|won't|shouldn't|not) wait|${HARM})\b`, 'i')
+const PLACE = '(?:emergency|urgent care) (?:vets?|clinics?|hospitals?|room|visits?|appointments?)'
+const HIM = '(?: (?:him|her|them|it|he))?'
+const SEEN_THERE = new RegExp(
+  String.raw`\b(?:from|after|since|before|visited|called|(?:saw|seen|checked|treated|was|were)${HIM} (?:at|by)|(?:went|been|taken|(?:took|brought|rushed)${HIM}) to) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran|was|were|had)\b)`,
+  'gi',
+)
+const onlyPastVisit = (s: string): boolean =>
+  ALREADY_SEEN.test(s) && !STILL_TO_DO.test(s.replace(ALREADY_SEEN, ' ')) && !SAID_URGENT.test(s.replace(SEEN_THERE, ' ').replace(ALREADY_SEEN, ' '))
 const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight ?away|at once|emergency|urgent\w*|urgency|er|asap|soon\w*|tonight|rush|hurry|quickly|promptly|fast|hours?|minutes?|(?:can't|cannot|can not|won't|shouldn't|not) wait|${DANGER})\b`, 'i')
 
 export const CALL_NOW = `${TIER_WORDS.call_now.label}.`
@@ -313,14 +326,15 @@ export function loudestCall(call: string, saved: { call: string | null; lead: st
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
  *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). It
  *  starts loud: a vet, care or a danger mentioned at all is a call today, and any hurry in the reply makes
- *  it now. Only a visit that already happened, or a plain "no need", brings a sentence down.
+ *  it now. Only a visit that already happened, with nothing urgent said of it, or a plain "no need", brings a
+ *  sentence down.
  *  `parts` are the headline and the detail, apart. */
 export function vetCallIn(parts: readonly string[]): string | null {
   const calls = parts.flatMap((p) => sentencesOf(plain(p))).flatMap((s) => {
     const hurry = s.search(DONT_WAIT) >= 0
     const left = s.replace(DONT_WAIT, ' ').replace(NOT_CALLED_FOR, ' ')
     if (!hurry && !CARE.test(left)) return []
-    return ALREADY_SEEN.test(left) && !STILL_TO_DO.test(left.replace(ALREADY_SEEN, ' ')) ? [] : [{ left, hurry }]
+    return !hurry && onlyPastVisit(left) ? [] : [{ left, hurry }]
   })
   if (calls.length === 0) return null
   return calls.some((c) => c.hurry || AT_ONCE.test(c.left)) ? CALL_NOW : CALL_TODAY
@@ -328,9 +342,17 @@ export function vetCallIn(parts: readonly string[]): string | null {
 
 const SIGN_NOW = /(?:\b(?:not|never|cannot|nothing|no|unable to|stopped|without)|n't) (?:\w+ ){0,5}(?:pee\w*|urin\w*)\b|\b(?:strain\w*|retch\w*|bloat\w*|drag\w*|trembl\w*|litter ?(?:box|tray)|seizures?|collaps\w*|breath\w*|chok(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|passed out|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|use)|hit by)\b/i
 
+/** The call in a reply both readers passed, for when it is taken down all the same (a warning moved): the owner
+ *  would have read any sign in it, so one that is urgent on its own is a call now, as in `refusedCall`. With
+ *  neither a call nor such a sign there is none. */
+export function callInShown(parts: readonly string[]): string | null {
+  return refusedCall(parts) === CALL_NOW ? CALL_NOW : vetCallIn(parts)
+}
+
 /** The call for a reply ONLY the second reader refused (judge.ts). The lists would have shown it, with
  *  whatever sign it stated, and no list of signs is whole ("his belly is hard"). So it is always at least a
- *  call today, and now for what the lists hear as urgent or a sign that is. It errs loud. */
+ *  call today, and now for what the lists hear as urgent or a sign that is. It errs loud. Where it says today,
+ *  a larger model reads the reply again (`readsAsNow`, judge.ts). */
 export function refusedCall(parts: readonly string[]): string {
   return vetCallIn(parts) === CALL_NOW || SIGN_NOW.test(parts.map(plain).join(' ')) ? CALL_NOW : CALL_TODAY
 }
