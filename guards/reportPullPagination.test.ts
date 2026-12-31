@@ -496,7 +496,9 @@ describe('CUL-989 — an incomplete pull is acted on, in each function, and no r
     expect(loop).toBeGreaterThan(gate);
     const branch = ask.slice(gate, loop);
     expect(branch).toMatch(/buildDeflection\('llm_unavailable'/);
-    expect(branch).toMatch(/safetyLead: leadingSafetyText\(/); // escalations are never hidden
+    // Escalations are never hidden: the lead is judged over both reads of the saved warnings (CUL-3544).
+    expect(branch).toMatch(/const \{ changed, lead, every \} = warningsSince\(ctx\.engineFindingsRaw, ctx\.nowMs, await readOnceMore\(\), /);
+    expect(branch).toMatch(/safetyLead: changed \? every : lead,/);
     expect(branch).toMatch(/console\.error\('ask incomplete pulls:'/);
     expect(branch).toMatch(/return answerResponse\(/);
   });
