@@ -1,7 +1,7 @@
 import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer, noteGapEntry, onGapAnswerKept, type GapRows } from './gapWarningMemory';
 
 const v = (id: string, ms: number) => ({ id, ms, confidence: null });
-const rows = (): GapRows => ({ vomits: [v('a', 100), v('b', 200)], loggedMs: [100, 150, 200] });
+const rows = (): GapRows => ({ vomits: [v('a', 100), v('b', 200)], logs: [{ id: 'a', ms: 100 }, { id: 'meal', ms: 150 }, { id: 'b', ms: 200 }] });
 beforeEach(() => clearGapWarnings());
 
 it('the later-asked answer stands, whichever lands last', () => {
@@ -12,12 +12,14 @@ it('the later-asked answer stands, whichever lands last', () => {
   expect(keptGapAnswer('p')).toMatchObject({ order: second.order, rows: null });
 });
 
-it('a deleted vomit goes with its own cut, and a moved one takes it along', () => {
+it('a deleted entry goes from both lists, and a moved one moves in both; a meal is only a cut', () => {
   keepGapAnswer('p', rows(), beginGapRead());
   noteGapEntry('b', null);
-  expect(keptGapAnswer('p')?.rows).toEqual({ vomits: [v('a', 100)], loggedMs: [100, 150] });
+  expect(keptGapAnswer('p')?.rows).toEqual({ vomits: [v('a', 100)], logs: [{ id: 'a', ms: 100 }, { id: 'meal', ms: 150 }] });
   noteGapEntry('a', new Date(120).toISOString());
-  expect(keptGapAnswer('p')?.rows).toEqual({ vomits: [v('a', 120)], loggedMs: [150, 120] });
+  expect(keptGapAnswer('p')?.rows).toEqual({ vomits: [v('a', 120)], logs: [{ id: 'a', ms: 120 }, { id: 'meal', ms: 150 }] });
+  noteGapEntry('meal', null);
+  expect(keptGapAnswer('p')?.rows).toEqual({ vomits: [v('a', 120)], logs: [{ id: 'a', ms: 120 }] });
 });
 
 it('a read that began before the delete and answers after it does not bring the vomit back', () => {
@@ -53,6 +55,7 @@ it('a move past the moment it was asked carries that moment on, before or after 
   keepGapAnswer('q', rows(), slow);
   expect(keptGapAnswer('q')).toMatchObject({ atMs: 5000 });
   noteGapEntry('b', null);
+  noteGapEntry('meal', new Date(9000).toISOString());
   expect(keptGapAnswer('p')?.atMs).toBe(5000);
   jest.useRealTimers();
 });

@@ -14,6 +14,7 @@
 jest.mock('./db', () => ({
   softDeleteEvent: jest.fn(async () => {}),
   getEventPetId: jest.fn(async () => 'pet-1'),
+  getEventById: jest.fn(async () => ({ id: 'ev-1' })),
 }));
 jest.mock('./signal', () => ({ triggerSignalRegenDebounced: jest.fn() }));
 jest.mock('./sync', () => ({
@@ -23,7 +24,7 @@ jest.mock('./sync', () => ({
 jest.mock('./attachments', () => ({ queueRemovedLogPhotosForPurge: jest.fn(async () => {}) }));
 jest.mock('./weight', () => ({ reconcileWeightSnapshotAfterDelete: jest.fn(async () => null) }));
 
-import { getEventPetId, softDeleteEvent } from './db';
+import { getEventById, getEventPetId, softDeleteEvent } from './db';
 import { triggerSignalRegenDebounced } from './signal';
 import { syncPendingAttachments, syncPendingEvents } from './sync';
 import { queueRemovedLogPhotosForPurge } from './attachments';
@@ -57,12 +58,19 @@ describe('reverseLoggedEvent', () => {
   it('takes the vomit out of a kept warning, and not when the removal fails', async () => {
     const memory = jest.requireActual('./gapWarningMemory') as typeof import('./gapWarningMemory');
     const ids = () => memory.keptGapAnswer('pet-1')?.rows?.vomits.map((e) => e.id);
-    memory.keepGapAnswer('pet-1', { vomits: [{ id: 'ev-1', ms: 1, confidence: null }, { id: 'ev-2', ms: 2, confidence: null }], loggedMs: [1, 2] }, memory.beginGapRead());
+    memory.keepGapAnswer('pet-1', { vomits: [{ id: 'ev-1', ms: 1, confidence: null }, { id: 'ev-2', ms: 2, confidence: null }], logs: [{ id: 'ev-1', ms: 1 }, { id: 'ev-2', ms: 2 }] }, memory.beginGapRead());
     (softDeleteEvent as jest.Mock).mockRejectedValueOnce(new Error('disk full'));
     await expect(reverseLoggedEvent('ev-1')).rejects.toThrow('disk full');
     expect(ids()).toEqual(['ev-1', 'ev-2']);
     await reverseLoggedEvent('ev-1');
     expect(ids()).toEqual(['ev-2']);
+    // It threw and cannot be read back: the warning stays. It threw and is gone: it follows.
+    (softDeleteEvent as jest.Mock).mockRejectedValue(new Error('links'));
+    (getEventById as jest.Mock).mockRejectedValueOnce(new Error('locked')).mockResolvedValueOnce(null);
+    await expect(reverseLoggedEvent('ev-2')).rejects.toThrow('links');
+    expect(ids()).toEqual(['ev-2']);
+    await expect(reverseLoggedEvent('ev-2')).rejects.toThrow('links');
+    expect(ids()).toEqual([]);
     memory.clearGapWarnings();
   });
 
@@ -118,11 +126,12 @@ describe('reverseLoggedEvent', () => {
     // gives back the warnings the removed feeding spent. It writes no record row, and it
     // can only make a later heads-up MORE likely, never less (its tests are below).
     // CUL-3653 added `noteGapEntry`: the vomiting warning kept in memory stops counting the
-    // removed vomit. It writes no record.
+    // removed entry, and `getEventById` reads whether a removal that threw had landed.
+    // Neither writes a record.
     expect(imports.join('\n')).toBe(
       "import { useRecordChangeStore } from '../store/recordChangeStore';\n" +
       "import { useSyncStore } from '../store/syncStore';\n" +
-      "import { getEventPetId, softDeleteEvent } from './db';\n" +
+      "import { getEventById, getEventPetId, softDeleteEvent } from './db';\n" +
       "import { noteRemoval } from './removalNotice';\n" +
       "import { triggerSignalRegenDebounced } from './signal';\n" +
       "import { syncPendingAttachments, syncPendingEvents } from './sync';\n" +

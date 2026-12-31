@@ -29,6 +29,7 @@ jest.mock('../lib/signalWatching', () => {
     getGapWarningRead: async (petId: string, nowMs: number) => ({
       text: await getGapWarning(petId, nowMs),
       nextChangeMs: mockNextChangeMs(),
+      rows: { vomits: [], logs: [] },
     }),
   };
 });

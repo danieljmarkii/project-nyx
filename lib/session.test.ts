@@ -182,7 +182,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   // CUL-3653: the entries behind the last vomiting warning, on the same terms.
   it('empties the gap warnings synchronously', () => {
     const memory = jest.requireActual('./gapWarningMemory') as typeof import('./gapWarningMemory');
-    memory.keepGapAnswer('p1', { vomits: [], loggedMs: [] }, memory.beginGapRead());
+    memory.keepGapAnswer('p1', { vomits: [], logs: [] }, memory.beginGapRead());
     expect(memory.keptGapAnswer('p1')).toBeDefined();
     const done = wipeLocalSession({ clips: { kind: 'purge' } });
     expect(memory.keptGapAnswer('p1')).toBeUndefined();

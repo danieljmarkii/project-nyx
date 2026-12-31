@@ -405,6 +405,8 @@ describe('MedicationCompletionCard — Change time', () => {
   // after the write. A peek-and-save moved nothing and owes no re-read.
   it('a moved time bumps the record tick, after the write; a peek-and-save does not', async () => {
     const { useSyncStore } = require('../../store/syncStore');
+    // CUL-3653: a gap warning kept in memory follows the moved cut too.
+    const noted = jest.spyOn(require('../../lib/gapWarningMemory'), 'noteGapEntry');
     useSyncStore.setState({ recordTick: 0 });
     seedDose();
     const peek = render(<MedicationCompletionCard />);
@@ -428,6 +430,9 @@ describe('MedicationCompletionCard — Change time', () => {
     expect(updateEvent).toHaveBeenCalledTimes(2);
     expect(tickAtWrite).toBe(0);
     expect(useSyncStore.getState().recordTick).toBe(1);
+    const [id, fields] = (updateEvent as jest.Mock).mock.calls[1];
+    expect(noted).toHaveBeenLastCalledWith(id, fields.occurred_at);
+    noted.mockRestore();
   });
 
   // CUL-1948 — the server half of a moved time. The edit screen rebuilds the Signal when the

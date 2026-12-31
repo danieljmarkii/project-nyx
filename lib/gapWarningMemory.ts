@@ -4,23 +4,26 @@ import { currentSignOutEpoch } from './signOutEpoch';
 // (CUL-3653). Home and Record each run `useGapWarning` and both stay mounted.
 //
 // WHAT IS KEPT IS THE ENTRIES, never the sentence: `keptGapText` (lib/signalWatching.ts) asks them
-// again each time they are drawn. So the warning goes when its days do, and a vomit deleted or moved
-// since (`noteGapEntry`) changes what it says or ends it. Only the vomits it was built from are
-// followed: a new log, or a meal deleted or moved, waits for the next read that answers.
+// again each time they are drawn. So the warning goes when its days do, and an entry deleted or moved
+// since (`noteGapEntry`) changes what it says or ends it. An entry ADDED since is not followed: it
+// waits for the next read that answers, and until then the warning stands.
 //
 // A read that answered with no warning is kept as that alone: it takes an earlier warning down, and
 // nothing may read it as calm. Memory only, and wiped at sign-out.
 
-export interface GapEntry {
+export interface LoggedAt {
   id: string;
   ms: number;
+}
+
+export interface GapEntry extends LoggedAt {
   confidence: 'witnessed' | 'estimated' | 'window' | null;
 }
 
-/** What one read saw: the vomits, and every log's instant (`loggedHoursSince`). */
+/** What one read saw: the vomits, and every log, vomits included (`loggedHoursSince`). */
 export interface GapRows {
   vomits: readonly GapEntry[];
-  loggedMs: readonly number[];
+  logs: readonly LoggedAt[];
 }
 
 /** Taken when a read STARTS: two screens can be reading the same pet at once. */
@@ -42,7 +45,7 @@ export interface KeptGapAnswer {
 }
 
 const kept = new Map<string, KeptGapAnswer>();
-/** Vomits deleted (null) or written since, for a read that began before the write and answers after. */
+/** Entries deleted (null) or written since, for a read that began before the write and answers after. */
 const moved = new Map<string, { order: number; ms: number | null }>();
 const listeners = new Set<() => void>();
 let order = 0;
@@ -59,13 +62,12 @@ export function keepGapAnswer(petId: string, rows: GapRows | null, began: GapRea
   if ((kept.get(petId)?.order ?? 0) > began.order) return;
   let now = rows;
   let atMs = began.atMs;
-  if (now !== null) {
-    for (const [id, m] of moved) {
-      if (m.order <= began.order) continue;
-      const next = withEntry(now, id, m.ms);
-      if (next !== now) atMs = Math.max(atMs, m.ms ?? 0);
-      now = next;
-    }
+  for (const { id } of rows === null ? [] : [...rows.logs, ...rows.vomits]) {
+    const m = moved.get(id);
+    if (now === null || m === undefined || m.order <= began.order) continue;
+    const next = withEntry(now, id, m.ms);
+    if (next.vomits !== now.vomits) atMs = Math.max(atMs, m.ms ?? 0);
+    now = next;
   }
   const noneOrder = rows === null ? began.order : (kept.get(petId)?.noneOrder ?? 0);
   kept.set(petId, { order: began.order, atMs, rows: now, noneOrder });
@@ -73,9 +75,9 @@ export function keepGapAnswer(petId: string, rows: GapRows | null, began: GapRea
 }
 
 /**
- * A vomit left the record (null) or its time was written: call it once that write has LANDED, never
- * inside a transaction that can still roll back. Safe for any event: one no kept warning was built
- * from, or one whose time did not change, moves nothing.
+ * An entry left the record (null) or its time was written: call it once that write has LANDED, never
+ * inside a transaction that can still roll back. Safe for any event: one no kept warning was read
+ * with, or one whose time did not change, moves nothing.
  */
 export function noteGapEntry(eventId: string, occurredAt: string | null): void {
   const at = occurredAt === null ? null : Date.parse(occurredAt);
@@ -87,22 +89,23 @@ export function noteGapEntry(eventId: string, occurredAt: string | null): void {
     if (answer.rows === null) continue;
     const rows = withEntry(answer.rows, eventId, at);
     if (rows === answer.rows) continue;
-    kept.set(petId, { ...answer, rows, atMs: Math.max(answer.atMs, at ?? 0) });
+    kept.set(petId, { ...answer, rows, atMs: rows.vomits === answer.rows.vomits ? answer.atMs : Math.max(answer.atMs, at ?? 0) });
     changed = true;
   }
   if (changed) tell();
 }
 
-/** The same rows with one vomit gone or moved. It is a log too, so its cut on the logged clock goes
- *  with it. */
+/** The same rows with one entry gone or moved: the same object, and the same lists, where it is not. */
 function withEntry(rows: GapRows, id: string, ms: number | null): GapRows {
-  const was = rows.vomits.find((v) => v.id === id);
-  if (was === undefined || was.ms === ms) return rows;
-  const cut = rows.loggedMs.indexOf(was.ms);
-  const loggedMs = rows.loggedMs.filter((_, i) => i !== cut);
-  return ms === null
-    ? { vomits: rows.vomits.filter((v) => v !== was), loggedMs }
-    : { vomits: rows.vomits.map((v) => (v === was ? { ...v, ms } : v)), loggedMs: [...loggedMs, ms] };
+  const vomits = withMoved(rows.vomits, id, ms);
+  const logs = withMoved(rows.logs, id, ms);
+  return vomits === rows.vomits && logs === rows.logs ? rows : { vomits, logs };
+}
+
+function withMoved<T extends LoggedAt>(list: readonly T[], id: string, ms: number | null): readonly T[] {
+  const was = list.find((e) => e.id === id);
+  if (was === undefined || was.ms === ms) return list;
+  return ms === null ? list.filter((e) => e !== was) : list.map((e) => (e === was ? { ...e, ms } : e));
 }
 
 export function keptGapAnswer(petId: string): KeptGapAnswer | undefined {

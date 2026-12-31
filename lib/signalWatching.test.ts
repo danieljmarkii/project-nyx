@@ -197,7 +197,7 @@ describe('detectWatchingGapShortening (escalate-only, G5; ratio-gated, server-fa
 // ── The logged-time clock (CUL-1838; PM ruling 2026-10-14 on CUL-1468) ──────────────
 // "A gap in logging is not a gap in vomiting": the recency guard counts only logged time,
 // leaves out any 48h+ stretch with nothing logged but looks, and a look never moves the
-// anchor (looks are not in `loggedMs` — `readLoggedMs` excludes them in SQL, and the
+// anchor (looks are not in `loggedMs` — `readLogs` excludes them in SQL, and the
 // end-to-end proof over real SQLite is SignalZone.lookRecency.test.tsx).
 describe('loggedHoursSince', () => {
   it('counts the wall clock when the owner logs on a steady rhythm', () => {

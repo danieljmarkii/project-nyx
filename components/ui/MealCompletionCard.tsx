@@ -20,6 +20,7 @@ import { useSyncStore } from '../../store/syncStore';
 import { triggerSignalRegenDebounced } from '../../lib/signal';
 import { usePetStore, resolveRecordPetName } from '../../store/petStore';
 import { updateEvent, getEventSource } from '../../lib/db';
+import { noteGapEntry } from '../../lib/gapWarningMemory';
 import { writeOwingFloorCheck } from '../../lib/incidentFloorQueue';
 import { rateMealIntake } from '../../lib/meals';
 import { syncPendingEvents } from '../../lib/sync';
@@ -538,6 +539,8 @@ export function MealCompletionCard() {
         });
         landed = true;
       });
+      // CUL-3653: this log is a cut on the kept gap warning's logged clock.
+      noteGapEntry(payload.eventId, iso);
       patchInToday(payload.eventId, { occurred_at: iso });
       patchOccurredAt(iso);
       setPickerFor(null);

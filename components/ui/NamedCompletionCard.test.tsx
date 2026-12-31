@@ -602,7 +602,7 @@ describe('NamedCompletionCard — Change time', () => {
     const view = render(<NamedCompletionCard />);
     seed();
     const id = 'e1';
-    memory.keepGapAnswer('p', { vomits: [{ id, ms: 1, confidence: null }], loggedMs: [1] }, memory.beginGapRead());
+    memory.keepGapAnswer('p', { vomits: [{ id, ms: 1, confidence: null }], logs: [{ id, ms: 1 }] }, memory.beginGapRead());
     fireEvent.press(view.getByLabelText('Change time of this log'));
     const moved = new Date(2026, 5, 7, 16, 5);
     await act(async () => {
@@ -610,7 +610,7 @@ describe('NamedCompletionCard — Change time', () => {
     });
     await act(async () => { fireEvent.press(view.getByText('Save')); });
     const ms = Date.parse((updateEvent as jest.Mock).mock.calls[0][1].occurred_at);
-    expect(memory.keptGapAnswer('p')?.rows).toEqual({ vomits: [{ id, ms, confidence: null }], loggedMs: [ms] });
+    expect(memory.keptGapAnswer('p')?.rows).toEqual({ vomits: [{ id, ms, confidence: null }], logs: [{ id, ms }] });
     memory.clearGapWarnings();
   });
 

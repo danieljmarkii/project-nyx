@@ -702,11 +702,13 @@ describe('a vomit deleted or moved on another phone reaches a kept warning', () 
     clearGapWarnings();
     insertEvent(phoneA, 'v1');
     insertEvent(phoneA, 'v2');
+    insertEvent(phoneA, 'meal');
+    phoneA.prepare("UPDATE events SET event_type = 'meal' WHERE id = 'meal'").run();
     await sync(phoneA);
     await sync(phoneB);
     on(phoneB);
     const ms = Date.parse(T0);
-    keepGapAnswer(PET, { vomits: ['v1', 'v2'].map((id) => ({ id, ms, confidence: null })), loggedMs: [ms, ms] }, beginGapRead());
+    keepGapAnswer(PET, { vomits: ['v1', 'v2'].map((id) => ({ id, ms, confidence: null })), logs: ['v1', 'v2', 'meal'].map((id) => ({ id, ms })) }, beginGapRead());
   });
   afterEach(() => clearGapWarnings());
 
@@ -717,6 +719,14 @@ describe('a vomit deleted or moved on another phone reaches a kept warning', () 
     expect(kept()).toHaveLength(2);
     await sync(phoneB);
     expect(kept()).toEqual([['v2', Date.parse(T0)]]);
+  });
+
+  it('a meal deleted there is no longer a cut here', async () => {
+    on(phoneA);
+    await softDeleteEvent('meal');
+    await syncPendingEvents();
+    await sync(phoneB);
+    expect(keptGapAnswer(PET)?.rows?.logs.map((l) => l.id)).toEqual(['v1', 'v2']);
   });
 
   it('moved: it moves', async () => {

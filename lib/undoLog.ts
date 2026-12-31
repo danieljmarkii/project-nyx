@@ -92,7 +92,7 @@
 
 import { useRecordChangeStore } from '../store/recordChangeStore';
 import { useSyncStore } from '../store/syncStore';
-import { getEventPetId, softDeleteEvent } from './db';
+import { getEventById, getEventPetId, softDeleteEvent } from './db';
 import { noteRemoval } from './removalNotice';
 import { triggerSignalRegenDebounced } from './signal';
 import { syncPendingAttachments, syncPendingEvents } from './sync';
@@ -137,6 +137,10 @@ export async function reverseLoggedEvent(
   try {
     await writeOwingFloorCheck(eventId, () => softDeleteEvent(eventId));
   } catch (e) {
+    // CUL-3653: a delete that did land is noted for the kept warning before the throw goes on. A
+    // read that cannot say leaves the warning up.
+    const left = await getEventById(eventId).catch(() => undefined);
+    if (left === null) noteGapEntry(eventId, null);
     // CUL-1947 (adversarial pass 2) — the soft delete can land and its floor marker then
     // throw, skipping the regen trigger below that re-reads Home's gap warning. Re-read
     // anyway before the failure propagates: after a delete that never landed it is only
@@ -148,7 +152,7 @@ export async function reverseLoggedEvent(
   // letting it vanish (History v2 §4). Noted only once the local write has landed: a
   // reversal that failed must never fold a row that is still in the record.
   noteRemoval(eventId);
-  // CUL-3653: a warning kept from before this removal must not go on counting it.
+  // CUL-3653: a vomiting warning kept from before this removal must not go on counting it.
   noteGapEntry(eventId, null);
   // CUL-1665 — tell the surfaces that read a derived list on their own schedule that
   // a row left the record (the FAB's recent foods: a past-day meal is in no list
