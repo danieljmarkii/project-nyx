@@ -17,7 +17,7 @@
 // set (CUL-1941), and alongside other findings the row sits under the stack.
 
 import { getDb } from './db';
-import type { GapRows, KeptGapAnswer, LoggedAt } from './gapWarningMemory';
+import { LOOK_EVENT_TYPE, type GapRows, type LoggedAt } from './gapWarningMemory';
 import { collapseEpisodes, DEFAULT_MEAL_TIMING_CONFIG, type OnsetConfidence } from './mealTiming';
 import { median, readVomitOnsets } from './patternsTiming';
 import { watchingGapRowFromHours } from './signalCopy';
@@ -210,10 +210,6 @@ export function nextGapChangeMs(
   return next === Infinity ? null : next;
 }
 
-/** The look's event type — the one row that is never coverage (`hooks/useSignal.ts` and
- *  `lib/monthReads.ts` read it the same way). */
-const LOOK_EVENT_TYPE = 'check_in';
-
 /**
  * Every non-look log, and its instant, since `sinceMs`, for `loggedHoursSince`. The SQL bound is a
  * coarse prefilter a day wide of the real one, so the two ISO spellings of one instant can
@@ -250,21 +246,6 @@ export function gapWarningFrom({ vomits, logs }: GapRows, nowMs: number): GapWar
     text: run ? watchingGapRowFromHours(WATCHING_GAP_SYMPTOM_LABEL, run) : null,
     nextChangeMs: nextGapChangeMs(vomits, nowMs, loggedMs),
   };
-}
-
-/**
- * PURE: what a kept warning (CUL-3653) says at `nowMs`, or null once it has ended. It is walked
- * through every instant the clock could have changed it since it was read: one that ended stays
- * ended, since only a new read can tell 48 silent hours from 48 hours of logs it never saw.
- */
-export function keptGapText({ rows, atMs }: KeptGapAnswer, nowMs: number): string | null {
-  if (rows === null) return null;
-  for (let at = Math.min(atMs, nowMs); ; ) {
-    const { text, nextChangeMs } = gapWarningFrom(rows, at);
-    if (text === null) return null;
-    if (nextChangeMs === null || nextChangeMs > nowMs) return text;
-    at = nextChangeMs;
-  }
 }
 
 /**

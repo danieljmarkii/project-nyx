@@ -16,6 +16,7 @@
 // per surface, and keeping them out keeps lib/ free of a store dependency. Each
 // caller still calls prependEvent with the ids this helper returns.
 
+import { noteGapEntry } from './gapWarningMemory';
 import { getDb, getEventPetId, updateMealIntake } from './db';
 import { syncPendingEvents, syncPendingMeals } from './sync';
 import { triggerSignalRegenDebounced } from './signal';
@@ -125,6 +126,8 @@ export async function insertMeal(params: InsertMealParams): Promise<InsertMealRe
     if (mix) await writeMealComponentsTx(db, eventId, mix, new Date(now));
     if (owesCheck) await insertFloorMarker(db, eventId, petId);
   });
+  // CUL-3665: the kept gap warning follows a new entry, so a failed check does not miss it.
+  noteGapEntry(eventId, occurredAtIso, { petId, type: 'meal' });
   // CUL-3197 — the meal is committed above, so nothing from here down may reject this
   // function: a rejection reads to the caller as "nothing saved" (the log screen says
   // "Couldn't save that" and reopens the tile), and the owner's retry writes the bowl

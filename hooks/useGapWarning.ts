@@ -3,7 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 import { beginGapRead, keepGapAnswer, keptGapAnswer, onGapAnswerKept } from '../lib/gapWarningMemory';
-import { gapWarningFrom, getGapWarningRead, keptGapText } from '../lib/signalWatching';
+import { gapWarningFrom, getGapWarningRead } from '../lib/signalWatching';
 import { useAllowlistFlag } from './useAppConfig';
 
 // The time box on every read, first or re-read (adversarial pass, CUL-1943): a hung re-read
@@ -38,10 +38,10 @@ export interface GapWarningRead {
 // gate — off while the load skeleton shows, on in every other state, `stale` included
 // (CUL-1468: a record that has gone quiet is exactly when the warning must still show).
 //
-// ONE ANSWER ON HOME AND RECORD (CUL-3653). Each mounts this hook and both stay mounted, so every
-// answer is also kept for the pet (`lib/gapWarningMemory.ts`), and with Record on a screen draws the
-// later-asked of its own and the kept one. Its own keeps today's rule: a re-read that fails never
-// drops it. With Record off there is no other screen, and nothing kept is drawn. The flag is no
+// ONE ANSWER ON HOME AND RECORD (CUL-3653). Each mounts this hook and both stay mounted, so the
+// entries every read saw are kept for the pet (`lib/gapWarningMemory.ts`), and with Record on a screen
+// draws what they raise now, clean read or not (CUL-3665). Its own sentence keeps today's rule: a
+// re-read that fails never drops it. With Record off there is no other screen, and nothing kept is drawn. The flag is no
 // reason to read again: it turns on as the app opens, and a new read would cancel the first one.
 //
 // Rules of Hooks: called unconditionally; the gate is the argument, never a conditional call.
@@ -65,7 +65,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
   const [textOrder, setTextOrder] = useState<number | null>(null);
   const [, redraw] = useState(0);
   const shared = useAllowlistFlag('record');
-  const keptAnswer = useSyncExternalStore(onGapAnswerKept, () => (shared && enabled && petId ? keptGapAnswer(petId) : undefined));
+  const kept = useSyncExternalStore(onGapAnswerKept, () => (shared && enabled && petId ? keptGapAnswer(petId) : undefined));
   const [answeredKey, setAnsweredKey] = useState<string | null>(null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const [readingKey, setReadingKey] = useState<string | null>(null);
@@ -119,7 +119,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
           // A read this screen has moved on from still counts when it found a warning. When it
           // found none it counts for nothing: it may be older than the vomit that replaced it.
           if (!cancelled || next.text !== null) {
-            keepGapAnswer(petId, next.text === null ? null : next.rows, began);
+            keepGapAnswer(petId, next.rows, began, next.text === null);
           }
           if (!cancelled) {
             setText(next.text);
@@ -157,18 +157,19 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
 
-  // A kept answer asked for later than this screen's own is drawn, as it reads now. Where that has
-  // ended with its entries or its days, this screen's own earlier sentence stands, as it does over
-  // any re-read of its own that failed, unless a check asked since found none (`noneOrder`).
-  // At sign-out the kept one is wiped and the pet's reset clears this one.
-  const later = keptAnswer !== undefined && keptAnswer.order > (textOrder ?? 0) ? keptAnswer : null;
-  const own = later !== null && later.noneOrder > (textOrder ?? 0) ? null : text;
-  const drawn = (later === null ? null : keptGapText(later, Date.now())) ?? own;
+  // What the pet's entries raise as of now. This screen's own earlier sentence stands beside it, as it
+  // does over any re-read of its own that failed, unless a check asked since found none (`noneOrder`);
+  // the later asked of the two is drawn. At sign-out the kept entries are wiped and the pet's reset
+  // clears this one.
+  const ownOrder = textOrder ?? 0;
+  const raised = kept === undefined ? null : gapWarningFrom(kept.rows, Date.now()).text;
+  const own = kept !== undefined && kept.noneOrder > ownOrder ? null : text;
+  const drawn = kept !== undefined && kept.order > ownOrder ? (raised ?? own) : (own ?? raised);
 
-  // The kept one still ends when its days do, whatever this screen's own check is doing. Drawn again
-  // at that instant, never read again: a new read would cancel one that may yet answer.
+  // The clock alone ends a warning and brings one back, whatever this screen's own check is doing.
+  // Drawn again at that instant, never read again: a new read would cancel one that may yet answer.
   useEffect(() => {
-    const rows = later?.rows;
+    const rows = kept?.rows;
     if (!rows) return;
     let timer: ReturnType<typeof setTimeout>;
     const wait = () => {
@@ -181,7 +182,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
     };
     wait();
     return () => clearTimeout(timer);
-  }, [later]);
+  }, [kept]);
 
   return {
     text: drawn,

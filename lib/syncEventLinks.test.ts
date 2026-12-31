@@ -729,6 +729,15 @@ describe('a vomit deleted or moved on another phone reaches a kept warning', () 
     expect(keptGapAnswer(PET)?.rows?.logs.map((l) => l.id)).toEqual(['v1', 'v2']);
   });
 
+  it('logged there: it joins (CUL-3665)', async () => {
+    on(phoneA);
+    insertEvent(phoneA, 'v3');
+    await syncPendingEvents();
+    await sync(phoneB);
+    expect(kept()?.map(([id]) => id)).toEqual(['v1', 'v2', 'v3']);
+    expect(keptGapAnswer(PET)?.rows.logs.map((l) => l.id)).toEqual(['v1', 'v2', 'meal', 'v3']);
+  });
+
   it('moved: it moves', async () => {
     const later = '2026-12-16T10:00:00.000Z';
     on(phoneA);

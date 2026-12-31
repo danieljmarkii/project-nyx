@@ -1,15 +1,22 @@
 import { currentSignOutEpoch } from './signOutEpoch';
 
-// The gap warning any screen last found, per pet, so a screen whose own check fails still draws it
-// (CUL-3653). Home and Record each run `useGapWarning` and both stay mounted.
+// The entries behind the last gap read, per pet, so a screen whose own check fails still draws the
+// warning they raise (CUL-3653). Home and Record each run `useGapWarning` and both stay mounted.
 //
-// WHAT IS KEPT IS THE ENTRIES, never the sentence: `keptGapText` (lib/signalWatching.ts) asks them
-// again each time they are drawn. So the warning goes when its days do, and an entry deleted or moved
-// since (`noteGapEntry`) changes what it says or ends it. An entry ADDED since is not followed: it
-// waits for the next read that answers, and until then the warning stands.
+// A WARNING GOES ONLY WHEN THE ENTRIES NO LONGER RAISE IT (CUL-3665). So what is kept is the entries,
+// never the sentence, and they are kept whether or not that read raised one. Every write that adds,
+// moves or deletes an entry says so here (`noteGapEntry`), and the hook asks the detector about them,
+// as of now, each time it draws (`gapWarningFrom`, lib/signalWatching.ts). A write that skips this
+// leaves a warning standing or missing until the next read that answers.
 //
-// A read that answered with no warning is kept as that alone: it takes an earlier warning down, and
-// nothing may read it as calm. Memory only, and wiped at sign-out.
+// Entries that raise nothing are drawn as nothing, never as good news. Memory only, and wiped at
+// sign-out.
+
+/** The look's event type, the one row that is never coverage: not a log here, nor in `readLogs`. */
+export const LOOK_EVENT_TYPE = 'check_in';
+/** The one type the gap lane counts (`TIMING_SYMPTOM_TYPE`, held equal by test: importing it here
+ *  would pull the readers into every write path). */
+export const GAP_SYMPTOM_TYPE = 'vomit';
 
 export interface LoggedAt {
   id: string;
@@ -30,82 +37,125 @@ export interface GapRows {
 export interface GapReadStart {
   order: number;
   epoch: number;
-  atMs: number;
 }
 
 export interface KeptGapAnswer {
   order: number;
-  /** When it was asked, or the time a vomit was since moved to where that is later: before it the
-   *  rows would read that vomit as still to come. */
-  atMs: number;
-  /** Null when that read found no warning. */
-  rows: GapRows | null;
-  /** The latest read that found none: no warning asked for before it may be drawn again. */
+  rows: GapRows;
+  /** The latest read that found no warning: no sentence from a read asked before it may stand. */
   noneOrder: number;
 }
 
+/** Whose entry it is and of what type. Without it, an entry no read has seen cannot be added. */
+export interface LoggedAs {
+  petId: string;
+  type: string;
+}
+
+export interface GapEntryNote {
+  id: string;
+  /** Null: it left the record. */
+  occurredAt: string | null;
+  as?: LoggedAs;
+}
+
+interface Written {
+  order: number;
+  ms: number | null;
+  as?: LoggedAs;
+}
+
 const kept = new Map<string, KeptGapAnswer>();
-/** Entries deleted (null) or written since, for a read that began before the write and answers after. */
-const moved = new Map<string, { order: number; ms: number | null }>();
+/** Every write noted, for a read that began before it and answers after. */
+const written = new Map<string, Written>();
 const listeners = new Set<() => void>();
 let order = 0;
 
 export function beginGapRead(): GapReadStart {
   order += 1;
-  return { order, epoch: currentSignOutEpoch(), atMs: Date.now() };
+  return { order, epoch: currentSignOutEpoch() };
 }
 
-/** Keep what a read answered. One asked before the answer in hand changes nothing, and one that
- *  began before a sign-out is dropped. */
-export function keepGapAnswer(petId: string, rows: GapRows | null, began: GapReadStart): void {
+/** Keep what a read saw. One asked before the answer in hand changes nothing, and one that began
+ *  before a sign-out is dropped. */
+export function keepGapAnswer(petId: string, rows: GapRows, began: GapReadStart, foundNone = false): void {
   if (began.epoch !== currentSignOutEpoch()) return;
-  if ((kept.get(petId)?.order ?? 0) > began.order) return;
-  let now = rows;
-  let atMs = began.atMs;
-  for (const { id } of rows === null ? [] : [...rows.logs, ...rows.vomits]) {
-    const m = moved.get(id);
-    if (now === null || m === undefined || m.order <= began.order) continue;
-    const next = withEntry(now, id, m.ms);
-    if (next.vomits !== now.vomits) atMs = Math.max(atMs, m.ms ?? 0);
-    now = next;
-  }
-  const noneOrder = rows === null ? began.order : (kept.get(petId)?.noneOrder ?? 0);
-  kept.set(petId, { order: began.order, atMs, rows: now, noneOrder });
+  const was = kept.get(petId);
+  if ((was?.order ?? 0) > began.order) return;
+  const since = new Map([...written].filter(([, w]) => w.order > began.order));
+  const noneOrder = foundNone ? began.order : (was?.noneOrder ?? 0);
+  kept.set(petId, { order: began.order, rows: withWrites(rows, petId, since), noneOrder });
   tell();
 }
 
 /**
- * An entry left the record (null) or its time was written: call it once that write has LANDED, never
- * inside a transaction that can still roll back. Safe for any event: one no kept warning was read
- * with, or one whose time did not change, moves nothing.
+ * An entry was added, left the record (null) or had its time written: call it once that write has
+ * LANDED, never inside a transaction that can still roll back. Safe for any event, and a repeat
+ * changes nothing. An ADDED entry needs `as`.
  */
-export function noteGapEntry(eventId: string, occurredAt: string | null): void {
-  const at = occurredAt === null ? null : Date.parse(occurredAt);
-  if (at !== null && !Number.isFinite(at)) return;
-  order += 1;
-  moved.set(eventId, { order, ms: at });
+export function noteGapEntry(id: string, occurredAt: string | null, as?: LoggedAs): void {
+  noteGapEntries([{ id, occurredAt, as }]);
+}
+
+/** The same for many at once: one pass over what is kept, and one redraw (a first sync). */
+export function noteGapEntries(notes: readonly GapEntryNote[]): void {
+  const now = new Map<string, Written>();
+  for (const { id, occurredAt, as } of notes) {
+    const ms = occurredAt === null ? null : Date.parse(occurredAt);
+    if (ms !== null && !Number.isFinite(ms)) continue;
+    order += 1;
+    const w = { order, ms, as: as ?? written.get(id)?.as };
+    written.set(id, w);
+    now.set(id, w);
+  }
   let changed = false;
   for (const [petId, answer] of kept) {
-    if (answer.rows === null) continue;
-    const rows = withEntry(answer.rows, eventId, at);
+    const rows = withWrites(answer.rows, petId, now);
     if (rows === answer.rows) continue;
-    kept.set(petId, { ...answer, rows, atMs: rows.vomits === answer.rows.vomits ? answer.atMs : Math.max(answer.atMs, at ?? 0) });
+    kept.set(petId, { ...answer, rows });
     changed = true;
   }
   if (changed) tell();
 }
 
-/** The same rows with one entry gone or moved: the same object, and the same lists, where it is not. */
-function withEntry(rows: GapRows, id: string, ms: number | null): GapRows {
-  const vomits = withMoved(rows.vomits, id, ms);
-  const logs = withMoved(rows.logs, id, ms);
+/** The same rows with these writes made: the same object, and the same lists, where none counts. */
+function withWrites(rows: GapRows, petId: string, writes: ReadonlyMap<string, Written>): GapRows {
+  const vomits = withWritten<GapEntry>(rows.vomits, writes, petId, (t) => t === GAP_SYMPTOM_TYPE, (e) => ({ ...e, confidence: null }));
+  const logs = withWritten<LoggedAt>(rows.logs, writes, petId, (t) => t !== LOOK_EVENT_TYPE, (e) => e);
   return vomits === rows.vomits && logs === rows.logs ? rows : { vomits, logs };
 }
 
-function withMoved<T extends LoggedAt>(list: readonly T[], id: string, ms: number | null): readonly T[] {
-  const was = list.find((e) => e.id === id);
-  if (was === undefined || was.ms === ms) return list;
-  return ms === null ? list.filter((e) => e !== was) : list.map((e) => (e === was ? { ...e, ms } : e));
+function withWritten<T extends LoggedAt>(
+  list: readonly T[],
+  writes: ReadonlyMap<string, Written>,
+  petId: string,
+  counts: (type: string) => boolean,
+  added: (e: LoggedAt) => T,
+): readonly T[] {
+  const belongs = (as: LoggedAs) => as.petId === petId && counts(as.type);
+  const seen = new Set<string>();
+  const next: T[] = [];
+  let changed = false;
+  for (const e of list) {
+    const w = writes.get(e.id);
+    if (w === undefined) {
+      next.push(e);
+      continue;
+    }
+    seen.add(e.id);
+    if (w.ms === null || (w.as !== undefined && !belongs(w.as))) {
+      changed = true;
+    } else {
+      if (w.ms !== e.ms) changed = true;
+      next.push(w.ms === e.ms ? e : { ...e, ms: w.ms });
+    }
+  }
+  for (const [id, { ms, as }] of writes) {
+    if (seen.has(id) || ms === null || as === undefined || !belongs(as)) continue;
+    changed = true;
+    next.push(added({ id, ms }));
+  }
+  return changed ? next : list;
 }
 
 export function keptGapAnswer(petId: string): KeptGapAnswer | undefined {
@@ -120,7 +170,7 @@ export function onGapAnswerKept(heard: () => void): () => void {
 /** Sign-out (`wipeLocalSession`): these are the signing-out account's entries. */
 export function clearGapWarnings(): void {
   kept.clear();
-  moved.clear();
+  written.clear();
   tell();
 }
 

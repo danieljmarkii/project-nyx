@@ -69,6 +69,7 @@ const mockLocalAll = async (sql: string, params: unknown[] = []) => {
   return owed ? [{ watermark: owed }] : [];
 };
 
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer } from './gapWarningMemory';
 import {
   kgToLbs, kgToLbsNum, lbsToKg, parseWeightLbsToKg, MAX_WEIGHT_LBS,
   insertWeightCheck, getLatestWeightKg, getLatestWeighing, getWeightKgForEvent, updateWeightCheck,
@@ -1010,5 +1011,24 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
     // convenience, and tell the owner a removal did not happen when it did.
     mockGetFirstAsync.mockRejectedValueOnce(new Error('db closed'));
     await expect(reconcileWeightSnapshotAfterDelete('ev-1')).resolves.toBeNull();
+  });
+});
+
+describe('the kept gap warning follows a new entry (CUL-3665)', () => {
+  beforeEach(() => {
+    clearGapWarnings();
+    keepGapAnswer('pet-1', { vomits: [], logs: [] }, beginGapRead());
+  });
+
+  it('one that saved', async () => {
+    const { eventId, occurredAtIso } = await insertWeightCheck({ petId: 'pet-1', weightKg: 4.5, occurredAt: new Date('2026-08-13T17:33:00.000Z'), occurredAtSource: 'now' });
+    const entry = { id: eventId, ms: Date.parse(occurredAtIso) };
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [], logs: [entry] });
+  });
+
+  it('and not one that did not', async () => {
+    mockRunAsync.mockRejectedValueOnce(new Error('database is locked'));
+    await expect(insertWeightCheck({ petId: 'pet-1', weightKg: 4.5, occurredAt: new Date('2026-08-13T17:33:00.000Z'), occurredAtSource: 'now' })).rejects.toThrow('database is locked');
+    expect(keptGapAnswer('pet-1')?.rows).toEqual({ vomits: [], logs: [] });
   });
 });

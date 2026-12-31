@@ -10,6 +10,8 @@
 // captureInbox's ingest kicks a Signal regen per applied pet; the regen is not the
 // subject here and pulls the Supabase client.
 jest.mock('./signal', () => ({ triggerSignalRegenDebounced: jest.fn() }));
+const mockSoftDelete = jest.fn(async (_id: string) => {});
+jest.mock('./db', () => ({ ...jest.requireActual('./db'), softDeleteEvent: (id: string) => mockSoftDelete(id) }));
 
 import {
   applyOutbox,
@@ -22,6 +24,7 @@ import {
   type DrainDeps,
   type WidgetHandle,
 } from './widgetBridge';
+import { beginGapRead, clearGapWarnings, keepGapAnswer, keptGapAnswer } from './gapWarningMemory';
 import type { CulpritWidgetProps, WidgetPendingCapture } from './widgetProps';
 import { fenceWidgetPublish, widgetPublishEpoch } from './widgetSnapshot';
 import { logMealIntent } from './widgetCapture';
@@ -151,6 +154,19 @@ describe('drainResidualV1Outbox', () => {
     const outcome = await drainResidualV1Outbox(deps);
     expect(outcome.applied).toBe(1);
     expect(calls.map((c) => c.fn)).toEqual(['logMeal', 'ingest']);
+  });
+
+  it('a meal it takes back leaves the entries a gap warning is kept from (CUL-3665)', async () => {
+    const at = { id: 'undo-me', ms: 1 };
+    clearGapWarnings();
+    keepGapAnswer(PET, { vomits: [], logs: [at] }, beginGapRead());
+    const ingest = jest.spyOn(captureInbox, 'ingestCaptureInbox').mockResolvedValue(undefined);
+    const { handle } = fakeWidget([{ date: new Date(), props: { schemaVersion: 1, pending: [], revoked: ['undo-me'] } }]);
+    __setWidgetHandleForTests(handle);
+    expect(await drainResidualV1Outbox()).toMatchObject({ revoked: 1 });
+    ingest.mockRestore();
+    expect(mockSoftDelete).toHaveBeenCalledWith('undo-me');
+    expect(keptGapAnswer(PET)?.rows.logs).toEqual([]);
   });
 
   it('is a no-op on a v2 timeline (no outbox in the contract) — idempotent after the first publish', async () => {
