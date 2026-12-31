@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-31
 
-**Outcome:** shipped via #@@PR@@. The readout is § 11.10 of `docs/dispatch-retro-2026-12.md`. [CUL-3227](https://linear.app/projectnyx/issue/CUL-3227) stays open: four of its lines cannot be answered yet.
+**Outcome:** shipped via #1996. The readout is § 11.10 of `docs/dispatch-retro-2026-12.md`. [CUL-3227](https://linear.app/projectnyx/issue/CUL-3227) stays open: four of its lines cannot be answered yet.
 
 The PM asked for the full readout before Record's phone check and launch, so the launch result is written as pending.
 
