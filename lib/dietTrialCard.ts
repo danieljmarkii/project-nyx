@@ -3538,19 +3538,26 @@ export function trialResponseSoFarLine(counts: TrialResponseCounts): string | nu
   return `Vomiting: ${counts.trialCount} in the trial's ${counts.trialDayNumber} ${days}.`;
 }
 
+/** Whether the two counts prove a rise (CUL-3660), the only comparison said over a pet known not to be
+ *  eating: more in all AND more a day. Past day 49 the trial is the longer window, so 9 in its 84 days
+ *  against 8 in the 49 before is fewer a day. Stricter than `vomitingRose`, which errs toward yes. */
+export function vomitingProvenRise(counts: TrialResponseCounts | null | undefined): boolean {
+  return (
+    !!counts &&
+    vomitingComparesWithoutFall(counts) &&
+    counts.trialCount > counts.baselineCount &&
+    counts.trialCount * counts.baselineWindowDays > counts.baselineCount * counts.trialDayNumber
+  );
+}
+
 /** The strip's vomiting line. Over a pet known today not to be eating, only a comparison that shows more
  *  episodes than before, in all and a day (PM, 2026-12-31, CUL-3660): a fall, an equal pair or a count alone could read as
- *  good news there. The count alone where nobody could check and it fell, else the standing line. */
+ *  good news there. (A rise whose days before a drug covers is then cut to its count by
+ *  `maskedTrialSentence`: a rise always shows.) The count alone where nobody could check and it fell, else the standing line. */
 function vomitingLineOf(input: TrialCardInput): string | null {
   const counts = input.trialResponse;
   if (!counts) return null;
-  // More in all AND more a day: past day 49 the trial is the longer window, so 9 in its 84 days against
-  // 8 in the 49 before is fewer a day.
-  const moreThanBefore =
-    vomitingComparesWithoutFall(counts) &&
-    counts.trialCount > counts.baselineCount &&
-    counts.trialCount * counts.baselineWindowDays > counts.baselineCount * counts.trialDayNumber;
-  if (isAnimalNotEating(input) && !onlyKeptWarnings(input) && !moreThanBefore) return null;
+  if (isAnimalNotEating(input) && !onlyKeptWarnings(input) && !vomitingProvenRise(counts)) return null;
   const line = trialEatingUnknown(input) && vomitLineMayReassure(counts)
     ? trialResponseSoFarLine(counts)
     : trialResponseStandingLine(counts);

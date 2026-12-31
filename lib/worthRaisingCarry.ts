@@ -3,7 +3,7 @@ import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warnin
 import { sameWarning } from './sameDecline';
 import { withWarningsBeside } from './signalKept';
 import type { SignalFinding } from './signal';
-import { FROM_LAST_CHECK } from './dietTrialCard';
+import { FROM_LAST_CHECK, vomitingProvenRise } from './dietTrialCard';
 import { RECHECK_QUESTION_ORDER, recheckQuestion, type RecheckAnswer, type RecheckQuestion } from './trialRecheck';
 import { worthRaisingChangesAtMs } from './visitClock';
 
@@ -106,11 +106,15 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   const had = byKey.get('symptoms');
   const fact = (text: string | null | undefined): RecheckAnswer[] => (text ? [{ text, label: null, role: 'fact' }] : []);
   let dated = answersNow.some((a) => a.dated) ? [] : (had?.answers ?? []).filter((a) => a.dated);
-  if (moved && dated.length > 0) dated = fact(latest.countLine).map((a) => ({ ...a, dated: true as const }));
+  if (moved && (dated.length > 0 || (!saidNow && !latest.riseLine))) {
+    dated = fact(latest.countLine).map((a) => ({ ...a, dated: true as const }));
+  }
   let rest: RecheckAnswer[] = [];
   if (!saidNow) {
-    if (moved) rest = fact(latest.riseLine ?? (dated.length > 0 ? null : latest.countLine));
-    else rest = had ? had.answers.filter((a) => !a.dated) : fact(latest.riseLine);
+    rest = moved ? [] : (had?.answers ?? []).filter((a) => !a.dated);
+    // A row of an earlier page said the rise and is gone, so it comes back. Beside a dated count, only
+    // one the counts prove: that row may never have said a comparison.
+    if (rest.length === 0 && (moved || !had || vomitingProvenRise(latest.counts))) rest = fact(latest.riseLine);
   }
   if (dated.length + rest.length === 0) byKey.delete('symptoms');
   else {
