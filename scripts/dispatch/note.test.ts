@@ -213,6 +213,12 @@ describe('finds are judged by speed (CUL-3704)', () => {
     expect(said.sort()).toEqual(due.sort());
   });
 
+  it('one filed this morning is counted, and is no part of the share until it has had its day', () => {
+    const quick = stuck(1, { createdAt: ago(40), stateType: 'completed', completedAt: ago(30) });
+    expect(paceLine(facts({ finds: [quick, stuck(2, { createdAt: ago(2) })] }))).toBe('**Finds, last 7 days:** 2 filed, 1 fixed, 100% within a day (of the 1 at least a day old)');
+    expect(paceLine(facts({ finds: [stuck(2, { createdAt: ago(2) })] }))).toBe('**Finds, last 7 days:** 1 filed, 0 fixed');
+  });
+
   it('the pace of each is the one the readout measured', () => {
     // On January 2 every one of Record's has had its day. The readout counted 76% of 149.
     expect(paceLine(facts({ now: '2027-01-02T13:47:00Z', finds: then(RECORD, '2027-01-02T13:47:00Z') }))).toMatch(/^\*\*Finds, last 7 days:\*\* 149 filed, 116 fixed, 76% within a day \(of the 149 /);
