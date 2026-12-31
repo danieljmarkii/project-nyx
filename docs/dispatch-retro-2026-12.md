@@ -385,14 +385,14 @@ So the size was worked out again from the last 17 projects that built a core: 82
 
 **2. The size is two thirds of the core, rounded up, and never fewer than three** (PM, December 28: "B"; the rounding and the minimum are dispatch's reading of it). Six pieces make a wave of four; ten make seven; fifteen make ten; twenty four make sixteen. So a project never costs more than about one and two thirds times its plan before it ships, plus any harm past the size.
 
-**3. It is a line, not a cut.** Under it, everything that passes goes in and nobody is asked. Past it, dispatch starts the most serious ones and asks once about the rest. Harm that passes the question always goes in. If harm alone passes the line, the core is not done, and dispatch says that instead of calling it a wave.
+**3. It is a line, not a cut.** Under it, everything that passes goes in and nobody is asked. Past it, dispatch starts the most serious ones and asks once about the rest. Harm that passes the question always goes in. If harm alone passes the line, the core is not done, and dispatch says that instead of calling it a wave. ⚠ (§ 11.10)
 
 **What stays out, and where it goes:**
 
 | A find that | Goes |
 |---|---|
 | could do harm, but only when something unusual happens (two phones, exact timing, a failed disk, a wrong clock) | Keeps its safety label, is never closed, and is named once at go live for the PM's yes |
-| is about another part of the app | `/sweep`, harm first |
+| is about another part of the app | `/sweep`, harm first ⚠ (§ 11.10) |
 | is anything else | The new grooming's homes, a fix pack or `Not now` ([#1850](https://github.com/danieljmarkii/project-nyx/pull/1850), merged December 26) |
 | turns up while the wave is being fixed | Through the same question. It does not reopen the wave unless a fix caused it |
 
@@ -438,7 +438,7 @@ So the size was worked out again from the last 17 projects that built a core: 82
 
 Decision 3 was ours to call, so we tried it before calling it. 34 merged changes had a last recorded review reading FAIL, and for at least 20 of them nobody had read the fix again. A fresh reviewer read only each fix and the case that broke it. Every fail then went to a second reviewer told to disprove it. One of the 34 is the guard on production writes, which no agent may work on, so the session that wrote this read it.
 
-**20 hold. 9 fail, and all 9 survived the attempt to disprove them.** The other 5 turned up something true that is not about the fix. So the second look catches a real problem in about one fix in four, and a typed merge could have caught none of them. It cost about 83,000 tokens a fix, the second reviewer included.
+**20 hold. 9 fail, and all 9 survived the attempt to disprove them.** The other 5 turned up something true that is not about the fix. So the second look catches a real problem in about one fix in four ⚠ (§ 11.10), and a typed merge could have caught none of them. It cost about 83,000 tokens a fix, the second reviewer included.
 
 **The call: (a).** A pass merges itself. A fail, or anything left on the harm list, comes to the PM with the reviewer's one sentence. One such look per change. It changes three rulings: two reviews at most (October 10), a failed review waits for the PM (December 6), and "Keep" on the merge rule (December 16), as one narrow exception.
 
@@ -654,3 +654,102 @@ R8 and R9 are built (`scripts/dispatch/wave.ts`). Four things came out of trying
 On Links, at every one of the moments something moved, no fix that could wait started or was offered while a core row was left. The wave then opened with the five finds § 11.2 names. Which finds pass was the two readers' answer, handed in as a grooming run would: the replay proves the order and the size, not the judgment. Over the 17 projects, dispatch asks on three to five, and only Vet report v2 is told its core is not done.
 
 **What the review found.** The first safety pass failed the build: in five ways the go-live could pass an open find. A fix sent out before the try made the try's own finds count as late; an old "skip" read as the PM's yes; a harm find with no tag stopped counting as harm once it was sorted; a late regression held nothing; and a go-live titled "Turn it on" was not seen as one. The second pass found four more: a find that a row after the go-live was to fix, a go-live with a title no list foresaw, work placed after the go-live, and a fix that was rolled back. So titles are no longer trusted. A row whose issue a production switch names is the go-live whatever else the page says, and where nothing says it for certain, no row starts while a find is open until the page has the line. The second look at that fix failed too: it had held only the last rows, and four more ways past remained. That is why the hold now covers every row. Each is closed, with a test that fails when the fix is taken out. Nobody has read that last correction: a second fix gets no second look, so it is the PM's.
+
+### 11.10 December 31: Record, the first whole project on one go
+
+Record: Patterns and History ran on the finished workflow from 3:36 PM on December 28, when the PM typed `go project`. This reads it up to 11:50 AM on December 31, at the PM's ask, before the phone check and the launch. The launch result is therefore **pending**. The dispatcher is `session_01RLToCYjkv4iFq5EGvgeDmN`, one chat throughout. The issue is [CUL-3227](https://linear.app/projectnyx/issue/CUL-3227).
+
+**The verdict: building works, stopping does not.** 20 core pieces were built in 21 and a half hours. Then 98 fixes followed in under three days, most of them to other parts of the app, and by dispatch's own count the core never stayed "done". Keep one go. Fix the finish before the next large project.
+
+**The three numbers this was opened to measure**
+
+| | Pilot 1, Correct the visit | Pilot 2, Visit summary | Record | Target |
+|---|---|---|---|---|
+| Messages the PM typed, per merged change | 4.6 | 1.3 to 1.6 | **about 1.2** | 1.5 |
+| Checks green to merged, median | 2.2 h | 24 min | **5 min** | under 30 min |
+| Checks green to merged, over an hour | 19 of 27 | 11 of 43 | 10 of 118 | |
+| A core piece free to start until it started, median | not measured | not measured | **19 min**, longest 74 | |
+
+- **The 118** are 20 core pieces and 98 fixes. The dispatcher took 110 typed messages: 50 merges, 22 answers, 16 goes, 5 database changes and 17 others. 53 came from the phone, and 16 were a suggested reply sent as it stood. Words typed in the sessions themselves are an estimate, about 30: 17 changes took their merge word there, and four of those sessions read whole held seven messages. Eight others, picked at random, held none.
+- **Five of the ten long waits were one night each.** The change was ready after the PM had stopped for the day, and waited 7 to 10 hours for the word `merge`. No change that could merge itself waited more than 19 minutes.
+- **The wait to start** is over the 17 core pieces that waited on another. Eight started within ten minutes of the merge that freed them. The long ones waited for a free place among the sessions already running. For scale, a piece of Weight waited 28 hours (§ 11.2).
+
+**Against § 8's targets**
+
+| Target | Record |
+|---|---|
+| Core from 37 hours to about 20 | **Met.** 21 and a half hours, for 20 pieces against Links' 15 |
+| Typed approvals on a project the size of Links, from 74 to under 20 | **Missed.** 39 typed in dispatch before the core was built, 110 in all |
+| Fixes before shipping, from 43 to one wave | **Missed.** 98. The wave was sized at 12 |
+| Core built to on a phone, two days | **Missed so far.** Built December 29, 1:03 PM. No phone build yet |
+| Merged on a failed review nobody read again, from 20 or more to 0 | **Nearly met.** 72 of the 74 whose last review failed had the fix read again. #1925 and #1966 did not |
+
+**Each line of *Done when***
+
+| Line | Answer | Where |
+|---|---|---|
+| Ten merges in a row without the simulator | **Yes** | All 118. None had a simulator run on it, and no check that counts was unfinished at any merge |
+| One native change that did wait | **Not yet** | No native change has merged since the rule did ([#1852](https://github.com/danieljmarkii/project-nyx/pull/1852)) |
+| One chat from start to finish | **Yes** | The dispatcher above, through 77 shortenings |
+| After a shortening, it read its rules before anything else | **No, 64 of 77** | In 12 it first wrote to Linear or sent a session a note; in one it did nothing that counts. None of the 12 launched, merged or changed the database first |
+| Three starts in a row, no word between | **Yes** | December 30, 7:38 to 7:41 AM: [CUL-3510](https://linear.app/projectnyx/issue/CUL-3510), [CUL-3520](https://linear.app/projectnyx/issue/CUL-3520), [CUL-3528](https://linear.app/projectnyx/issue/CUL-3528). The PM's last word was the night before |
+| A go typed on a phone launched the next piece | **Yes** | `go CUL-3611`, December 31, 7:03 AM. It started two minutes later as `session_01RLToCbu65WGNo3yEeJMgHJ` |
+| A go typed in a chat that took the project over | **Not yet** | Nothing was taken over. § 11.6 made that rare on purpose |
+| A plan and a question answered in dispatch, the asker carried on unopened | **Yes** | Plan: ask 4325, [CUL-3520](https://linear.app/projectnyx/issue/CUL-3520), `session_01RLToCZvCkcGCq3NmoivKTN`, where nothing was ever typed. Question: ask 1784, [CUL-3474](https://linear.app/projectnyx/issue/CUL-3474), `session_01RLToCYKJjqLCqpWZ78oWHg`, which built and pushed the answer 17 minutes before anything was typed there |
+| Ten held changes in a row, one ask each, each saying who said the word | **Yes for ten in a row, not for all** | 97 of 121 merges since [#1874](https://github.com/danieljmarkii/project-nyx/pull/1874) carry the PM's word, 16 the session's own. Eight carry no record: #1890, #1905, #1929, #1934, #1959, #1974, #1983, #1994 |
+| The daily note, five weekday mornings | **Three of five** | December 29, 30 and 31, each at 7:47 AM. The last is January 4. Every one says "Pull requests not read" |
+| Anything unused for 14 days is deleted | **Not yet** | The rows merged December 28, so the first honest look is January 11. The take over path and the native wait are safety nets and stay |
+
+**Why it did not stop.** Four things fed each other.
+
+1. **Fixing made most of the finds.** 149 were filed on Record. 31 came before the core was built and 118 after, about one and a quarter for every change that merged.
+2. **Most of it was not Record's.** 66 of the 98 fixes touched no Record file. They were in Ask, Home, the Signal and Get ready for a visit. § 11.2 sends a find about another part of the app to `/sweep`. Dispatch counted them as Record's.
+3. **Harm has no ceiling.** Dispatch says "past the 12 a wave holds, so this is no wave: the core is not done", and then sends them all. It said so from December 29 on. § 11.2 had seen this shape once, on Vet report v2. The sentence that was meant to stop a project only described it.
+4. **Because the core never stayed "done", the step after it kept moving.** Dispatch called it done twice and took it back both times. It first offered the phone build on December 30, 21 hours after the last core piece, and a day later was saying to hold it for one more fix. Dispatch saw the problem and asked, twice, for a rule to let rare finds wait. The second ask stood in 38 of its messages in eleven hours, under other asks, and was never answered.
+
+None of this says the fixes were wrong. Many hid or softened a "call your vet" that owners can meet today. They were real work for the app, filed under the wrong project and holding the wrong launch.
+
+**The PM's word on a held merge has stopped deciding anything.** 95 of 118 merges needed it, 81%, against about half on pilot 2. The PM named 85 of them in 50 messages, never said no, and nothing from the run was closed unmerged. Three things held them:
+
+| Why the PM was asked | Merges |
+|---|---|
+| The second look failed | 57 |
+| The second look passed, with something on the harm list left over (13) or a file the gate always holds (1) | 14 |
+| Every review passed, and the change touched something else the gate always holds, such as a test that guards a rule | 22 |
+| A failed review with no second look | 2 |
+
+§ 11.3 expected about three looks in four to pass. **15 of 73 did, and one of those merged itself.** The gate stops on any harm left over, and does not ask whether the change caused it or `main` already had it. On a part of the app this closely read, something is always left over. How many of the 71 left the app worse off than `main` nobody has counted, and that number decides what to do next.
+
+**What worked, and should stay.** One go, one chat, launches with no second word, the simulator off the path, one ask naming several merges by number, and answers typed in dispatch. No rollback, and no launch or merge the PM had not covered.
+
+**Smaller faults**, one issue for all of them:
+
+- *Needs you* and "On you" list sessions that finished days ago. Dispatch itself told the PM to ignore the line.
+- The alert for a frozen session could not be set when Linear was slow, many times over. A session did sit on a permission prompt on December 29.
+- Four asks were printed only in a command's output, so the PM could not see or answer them from dispatch until the session was told.
+- A change can merge without the line that says who said the word.
+- After a shortening, nothing makes dispatch read its rules before it writes.
+
+**Three decisions**
+
+**1 · What holds a launch**
+- **Deciding:** which open fixes a finished project waits for.
+- **Options:** (a) **Only fixes to a fault the project itself adds, or one its own new screens show in ordinary use. Every other find goes to `/sweep` that day, harm first. Recommended:** a fault owners can already meet is no worse for the launch, and it keeps its place at the front of its own line. (b) As now: all harm filed on the project holds it. (c) As (a), and dispatch stops at the size and asks.
+- **Consequence:** (a) is § 11.2 as ruled, enforced by the script instead of described by it. It unseats only "harm always goes in". The phone build is offered the hour the core lands.
+- **Forecast:** 1 row.
+
+**2 · When a second look needs the PM**
+- **Deciding:** whether a second look that leaves the app no worse than today still stops for a typed `merge`.
+- **Options:** (a) **Read those 71 first and count the ones that made something worse, then rule. Recommended:** it is a safety gate, and the count costs one session. (b) Let those merge themselves now, with what is left filed. (c) Keep it.
+- **Consequence:** if most are no worse than today, this is the largest saving left in typed words. If they are not, the gate has earned its place.
+- **Forecast:** 1 row to count, 1 more to build.
+
+**3 · What Record waits for now**
+- **Deciding:** whether the open fixes hold the phone build.
+- **Options:** (a) **None do. Cut the build, and let only what the phone check finds, and anything rule 1 (a) keeps, hold the switch. Recommended.** (b) Finish the open harm fixes first; 13 are open, and each has been bringing more.
+- **Consequence:** the launch result can be written here.
+- **Forecast:** none.
+
+**Limits.** One project, one PM, three days. Record was on for the PM's account alone, so no owner has tested any of it. "Touched no Record file" is a match on file names. What was said aloud or read on screen is not in any record.
+
+**Still owed, and when:** the native wait (the next native change), the five mornings (January 4), what is unused (January 11), and the launch.
