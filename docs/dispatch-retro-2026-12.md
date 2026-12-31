@@ -756,10 +756,19 @@ A plain "let them through" would have been wrong at least 21 times. In 44 of the
 
 - **12 of the 95 asks could go** as those merges stood.
 - **Up to 17 more go** if their last fix is read once more and holds, so at most 12 to 29: the gate's other rules were not replayed. That costs one more read each.
-- 7 more were otherwise clear and held only because they touched a guard test. Guard tests protect the warnings, so they stay with the PM.
+- 7 more were otherwise clear and held only because they touched a guard test. Guard tests protect the warnings, so this rule alone leaves them with the PM.
 - 7 of the 22 where every review had passed touched no migration, spec, guard test or script. Why each was held was not traced, and it is the first thing to find out.
 
-This is a smaller saving than the ruling hoped for. The issue is [CUL-3705](https://linear.app/projectnyx/issue/CUL-3705).
+That is a smaller saving than the ruling hoped for, so the PM asked for half of all merges and ruled **"yes on all 4"** the same day:
+
+| Change | Asks it could free on Record |
+|---|---|
+| Nothing quieter than today merges itself | 12, and up to 17 more with one more read |
+| A quieter or unclear leftover is fixed and read again, up to twice more, before the PM is asked | up to 33 |
+| A guard test change merges itself when a reviewer shows it weakens nothing | up to 13 |
+| The gate stops holding over paperwork it misreads | up to 7 |
+
+Record had 15 of 118 merge with no word from the PM. If half of each "up to" comes through it would have been about 53%; with the first 12 alone, 23%. The aim is measured, never a quota. It unseats the cap of two adversarial passes (October 10), one second look a change (§ 11.3) and, for the third, "a guard always holds". Database changes, spec edits, the gate's own files and anything still open after the extra rounds stay with the PM. The parent issue is [CUL-3705](https://linear.app/projectnyx/issue/CUL-3705).
 
 **3 · What Record waits for:** nothing. The PM is cutting the build next.
 

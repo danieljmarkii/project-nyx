@@ -8,7 +8,7 @@ The PM asked for the full readout before Record's phone check and launch, so the
 
 ## What it says
 
-Building works and stopping does not. 20 core pieces took 21 and a half hours, then 98 fixes followed. Two thirds of those fixes touched no Record file, and 118 of the 149 finds came after the core was built. The PM's word was needed on 95 of 118 merges and was never a no. The PM ruled on all three the same day: finds are fine while they move fast, merges that leave nothing quieter should not need the PM, and Record goes to the phone build. Finds on Record were fixed in a median of 4.9 hours, against 12.8 on Links. The merge rule would save at most 12 to 29 of the 95 asks. Both builds are filed as CUL-3704 and CUL-3705.
+Building works and stopping does not. 20 core pieces took 21 and a half hours, then 98 fixes followed. Two thirds of those fixes touched no Record file, and 118 of the 149 finds came after the core was built. The PM's word was needed on 95 of 118 merges and was never a no. The PM ruled on all three the same day: finds are fine while they move fast, merges that leave nothing quieter should not need the PM, and Record goes to the phone build. Finds on Record were fixed in a median of 4.9 hours, against 12.8 on Links. The merge rule would save at most 12 to 29 of the 95 asks. The PM then asked for half of all merges and said yes to four changes, filed as CUL-3706 to CUL-3709 under CUL-3705. The slow finds build is CUL-3704. All five are rows on the Workflow v3 page.
 
 ## How it was read
 
