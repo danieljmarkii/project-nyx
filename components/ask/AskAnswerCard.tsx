@@ -35,8 +35,8 @@ interface Props {
   body: AskAnswerBody;
   petName: string;
   /** Send a follow-up question (a tapped follow-up chip). `mayQuoteNotes`: AI wrote it while it
-   *  could read notes (CUL-3456). */
-  onAsk: (question: string, mayQuoteNotes: boolean) => void;
+   *  could read notes (CUL-3456). Absent, no chips are drawn: Ask is switched off (CUL-3682). */
+  onAsk?: (question: string, mayQuoteNotes: boolean) => void;
   /** Open a provenance tap-through target (resolved to a router nav descriptor). */
   onTapThrough: (nav: AskNav) => void;
   /** Open a visit quote's source (CUL-3033). Absent, the quotes still render. */
@@ -49,7 +49,8 @@ interface Props {
   onLayout?: (e: LayoutChangeEvent) => void;
 }
 
-/** The relayed warning, verbatim, on its own surface. Drawn above an answer and above Ask's limit note. */
+/** The relayed warning, verbatim, on its own surface. Drawn above an answer and above Ask's limit note.
+ *  The `alert` role only labels it: neither platform speaks a new view for it, so `app/ask.tsx` does (CUL-3683). */
 export function AskSafetyLead({ text }: { text: string }) {
   return (
     <View style={styles.safetyCard} accessibilityRole="alert">
@@ -121,7 +122,7 @@ export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQ
       </View>
 
       {/* 3. Follow-up chips — continue in-session. */}
-      {body.followups.length > 0 ? (
+      {onAsk && body.followups.length > 0 ? (
         <View style={styles.followups}>
           {body.followups.map((f, i) => (
             <AskChip key={`${f}-${i}`} label={f} onPress={() => onAsk(f, body.notesReadable === true)} />
