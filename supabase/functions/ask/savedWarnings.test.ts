@@ -142,6 +142,18 @@ const TABLE: Case[] = [
   { name: 'eating words that only sound like the vet knows', findings: [card(`${NAME} ate less today. Your vet knows her best, so mention it.`, undefined), BOOKED_WEIGHT], lead: `${NAME} ate less today. Your vet knows her best, so mention it. ${GENERIC}`, first: BOOKED_WEIGHT.text as string, types: ['weight_loss', 'safety_flag'] },
   { name: 'a vet-knows card with nothing but its words, alone', findings: [card(VET_KNOWS.text, undefined)], lead: VET_KNOWS.text as string, types: ['safety_flag'] },
   { name: 'an intake card with nothing left but words that call', findings: [card(FIRMED, undefined)], lead: FIRMED, types: ['safety_flag'] },
+  // ── damaged: CUL-3598, another warning's name ──
+  ...['symptom_worsening', 'symptom_chronicity', 'weight_loss'].flatMap((type): Case[] => [
+    { name: `a cat's eating card named ${type}, at 25 hours`, findings: [unfed(25, { type })], lead: FIRMED, types: ['intake_decline'] },
+    { name: `the same at 20 hours, 4 hours later`, findings: [unfed(20, { type })], atHours: 4, lead: FIRMED, types: ['intake_decline'] },
+    { name: `the same, with a care state that would quiet it`, findings: [SOFT, unfed(25, { type, careState: { state: 'with_vet' } })], lead: FIRMED, types: ['intake_decline', 'symptom_worsening'] },
+  ]),
+  { name: 'words that say now keep it under another name', findings: [card(NOW_WORDS, unfed(25, { type: 'symptom_worsening' }).finding)], lead: NOW_WORDS, types: ['symptom_worsening'] },
+  { name: 'an eating card named as a photo flag keeps that call', findings: [unfed(25, { type: 'incident_red_flag', tier: 'call_now' })], lead: `${SOFT_LOW} Call your vet now.`, types: ['incident_red_flag'] },
+  { name: 'a photo flag named as a vomiting card is a call', findings: [safety('symptom_worsening', `${NAME}: worth a look.`, { incidentType: 'vomit', flags: ['blood'] })], lead: `${NAME}: worth a look. ${FLOOR_ASK.imperative}`, types: ['incident_red_flag'] },
+  // ── damaged: CUL-3625, one trace left under a calm name ──
+  { name: 'only the memory kept beside it is left', findings: [{ ...card('Saved words.', { type: 'timing_story', priorityClass: 'insight' }), memory: { ownCard: { finding: SOFT.finding } } }], lead: GENERIC, types: ['timing_story'] },
+  { name: 'only a tier nobody writes', findings: [card('Saved words.', { type: 'timing_story', priorityClass: 'insight', tier: 'firm ' })], lead: GENERIC, types: ['timing_story'] },
   // ── not read ──
   { name: 'the read fails', findings: [NOW_CARD], error: true, unread: true, lead: null, types: [] },
   { name: 'the saved value is not a list', findings: 'x', unread: true, lead: null, types: [] },
@@ -373,6 +385,35 @@ Deno.test('CUL-3527 — no field handed to the model is softer than the sentence
   assert.equal('tier' in first(unfed(30)), false)
 })
 
+Deno.test('CUL-3625 — what Ask takes off a card is every key the engine keeps beside one', async () => {
+  const src = async (f: string) => await Deno.readTextFile(new URL(f, import.meta.url))
+  const keys = (code: string, name: string) => [...(new RegExp(`const ${name}[^=]*= \\[([^\\]]+)\\]`).exec(code)?.[1] ?? '').matchAll(/'(\w+)'/g)].map((m) => m[1])
+  const engine = keys(await src('../generate-signal/photoMemory.ts'), 'MEMORY_KEYS')
+  assert.ok(engine.length > 0)
+  assert.deepEqual(keys(await src('./index.ts'), 'KEPT_BESIDE'), ['memory', ...engine])
+})
+
+Deno.test('CUL-3625 — every warning down to its words alone is one under every calm name, unless its words ask for nothing', () => {
+  for (const e of [...LOUD, ...CARED]) for (const type of INSIGHT_TYPES) {
+    const quiet = ['visit_booked', 'with_vet', 'recheck_booked'].includes(String((e.finding.careState as Row | undefined)?.state))
+    const { lead } = read([{ text: e.text, finding: { type, priorityClass: 'insight' } }])
+    if (!quiet) assert.ok(lead, `${e.text} as ${type}`)
+  }
+})
+
+Deno.test('CUL-3598 — no warning under another warning’s name asks for less than it did under its own, or than that name alone', () => {
+  const call = (r: ReturnType<typeof read>) => (/call your vet now/i.test(r.lead!) ? 2 : /call (?:to )?your vet today/i.test(r.lead!) ? 1 : 0)
+  const NAMES = Object.keys(WARNINGS)
+  let raised = 0
+  for (const e of LOUD) for (const type of NAMES) for (const at of [0, 25]) {
+    const own = read([{ text: e.text, finding: e.finding }], START + at * HOUR)
+    const other = read([{ text: e.text, finding: { ...e.finding, type } }], START + at * HOUR)
+    assert.ok(call(other) >= call(own), `${e.finding.type} as ${type} at ${at}: ${other.lead}`)
+    if (type !== e.finding.type && call(own) > 0) raised += 1
+  }
+  assert.ok(raised > 40)
+})
+
 interface Run { sent: string[]; body: Row; rpcs: string[]; selects: string[] }
 type Said = { name: string; input: Row }
 const ANSWER: Said = { name: 'provide_answer', input: { headline: `${NAME} had an entry logged.`, detail: 'PLANTED-MODEL-WORDS', followups: ['PLANTED-CHIP about it?'] } }
@@ -501,6 +542,16 @@ Deno.test('CUL-3521 — a care state that did not hold is never told to the mode
   assert.equal(state(unfed(1, { careState: { state: 'with_vet' } })), null)
   assert.equal(state(safety('symptom_worsening', 'Coming more often.', { careState: visit })), null)
   assert.equal(state(safety('symptom_chronicity', `${NAME}: ${FLOOR_ASK.inline}.`, { careState: visit })), null)
+})
+
+Deno.test('CUL-3625 — what is kept beside a card is never told to the model, only the judge that it is there', noTimers, async () => {
+  const memory = { photoReads: [{ id: 'PLANTED-MEMORY' }], ownCard: { finding: { type: 'PLANTED-MEMORY' } } }
+  for (const c of [TODAY, SOFT, EATS]) for (const saved of [{ ...c, memory }, { ...c, finding: { ...c.finding, memory, ...memory } }]) {
+    const { sent, body } = await ask({ findings: [saved] })
+    assert.notEqual(body.safetyLead, null)
+    assert.ok(sent.length >= 2)
+    assert.doesNotMatch(`${sent.join()} ${JSON.stringify(body)}`, /PLANTED-MEMORY|keptBeside|photoReads|ownCard/)
+  }
 })
 
 Deno.test('CUL-3527 — a warning that changes while the model writes: its words go, and the credit is not spent', noTimers, async () => {
