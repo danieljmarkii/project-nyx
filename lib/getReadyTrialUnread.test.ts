@@ -576,6 +576,29 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     const out = await build();
     expect(said(out)).toContain(CALL);
     expect(said(out)).not.toContain('Vomiting');
+    // Nor on the next rebuilds, with every read of the trial failing; the call stays.
+    rowFails();
+    let next = out;
+    for (let n = 0; n < 2; n += 1) {
+      next = carryUnanswered(next, await build(), clock);
+      expect(said(next)).toContain(CALL);
+      expect(said(next)).not.toContain('Vomiting');
+    }
+  });
+
+  it.each([['replaced', { id: 't2' }], ['ended', { status: 'completed', ended_at: '2026-07-12' }], ['gone', null]])('a row on screen drops the old trial’s count when the other read says it was %s', async (_n, over) => {
+    rise('refused');
+    const before = await build();
+    expect(said(before)).toContain('7 in the trial');
+    mockDb.failFirstTrialRead = true;
+    mockDb.trial = over ? { ...mockDb.trial, ...over } : null;
+    let out = carryUnanswered(before, await build(), clock);
+    for (let n = 0; n < 2; n += 1) {
+      expect(said(out)).toContain(CALL);
+      expect(said(out)).not.toContain('Vomiting');
+      rowFails();
+      out = carryUnanswered(out, await build(), clock);
+    }
   });
 
   it('the page was showing 1 vomit under a refusal, and another screen has since counted 7 and found a note', async () => {
@@ -1122,6 +1145,39 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     const out = await build();
     expect(said(out)).toContain("Vomiting logged: 2 in the trial's 10 days, the last on Jul 9 (read earlier)");
     expect(said(out)).not.toContain('Vomiting logged: 1');
+  });
+
+  it.each([['the vomits', 'SELECT event_type, occurred_at FROM events'], ['the trial’s row', 'FROM diet_trials']])('a count that lands while the page waits replaces a held rise, dated: %s failed', async (_n, part) => {
+    rise('refused');
+    const all = mockDb.events;
+    mockDb.events = all.slice(0, -4);
+    await elsewhere();
+    (readScreenSentences as jest.Mock).mockImplementationOnce(async () => {
+      mockDb.fails = [];
+      mockDb.events = all;
+      await elsewhere();
+      mockDb.fails = [part];
+      return new Map();
+    });
+    mockDb.fails = [part];
+    const out = await build();
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).toContain(`${DATED} (read earlier)`);
+    expect(said(out)).toContain(`${RISE} ${MARK}`);
+    expect(said(out)).not.toContain('3 in the trial');
+  });
+
+  it('a refusal’s row that gains a rise gains its last date too', async () => {
+    rise('refused');
+    mockDb.fails = ['SELECT event_type, occurred_at FROM events'];
+    const before = await build();
+    expect(said(before)).not.toContain('Vomiting');
+    mockDb.fails = [];
+    await elsewhere();
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain(`${DATED} (read earlier)`);
+    expect(said(out)).toContain(`${RISE} ${MARK}`);
   });
 
   it('a row built on an older count does not take the newer one off a kept row', async () => {

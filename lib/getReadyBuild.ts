@@ -6,7 +6,7 @@ import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
 import { vomitingLine } from './trialForTheCall';
-import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings, latestFindings } from './trialWarningMemory';
+import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings, forgetTrialFindings, latestFindings } from './trialWarningMemory';
 import { carryUnanswered, READ_EARLIER, soonerOverOtherCounts } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
@@ -273,10 +273,14 @@ interface PageReads {
 /** The page over one pick of the Signal. `known`: the screens' sentences an earlier round read, or null to
  *  read them. */
 async function drawPage(
-  { built, subjectId, pets, pet, nowMs, trialRead, recheckRead, petDeclines, stale }: PageReads,
-  { row: signalRow, beyond, engineFlags }: SignalToDraw,
+  reads: PageReads,
+  signal: SignalToDraw,
   known: ReadonlyMap<string, string> | null,
 ): Promise<{ page: WorthRaising; sentences: ReadonlyMap<string, string> }> {
+  const { built, subjectId, pets, pet, nowMs, trialRead, recheckRead, petDeclines, stale } = reads;
+  const { row: signalRow, beyond, engineFlags } = signal;
+  const findingsNow = () => JSON.stringify(pet ? latestFindings(pet.id) : null);
+  const findingsAtStart = findingsNow();
   // CUL-3554: a refusal another screen already read stays on a page opened cold. Its row says it was
   // read earlier (below), as a carried one does.
   const heldInput = trialRead && pet ? withKnownTrialWarnings(pet.id, trialRead) : trialRead;
@@ -285,6 +289,9 @@ async function drawPage(
   const replaced =
     heldInput !== null && trialRowUnread(heldInput) && recheckRead !== 'unreadable' &&
     (recheckRead?.trial.id !== heldInput.trial?.id || recheckRead?.trial.status !== heldInput.trial?.status);
+  // Kept past this build, so the next one that cannot read the trial does not bring its count back (CUL-3678).
+  // The eating warnings stay.
+  if (replaced && heldInput?.trial?.id) forgetTrialFindings(heldInput.trial.id);
   const stillKnown = replaced && heldInput ? withoutHeldFindings(heldInput) : heldInput;
   const trialInput = replaced && stillKnown && !cardSaysWarning(stillKnown) ? null : stillKnown;
 
@@ -397,6 +404,11 @@ async function drawPage(
     (findings ? await answeredWithin(readScreenSentences(subjectId, findings, nowMs), SIGNAL_CACHE_WAIT_MS) : null) ??
     new Map<string, string>();
   if (stale()) return { page: SUPERSEDED, sentences };
+  // The screens' sentences read the trial again, and can have counted more than this page was laid on: drawn
+  // once more, with the sentences in hand and so with no wait (CUL-3678).
+  if (!known && !replaced && findingsNow() !== findingsAtStart) {
+    return drawPage(reads, signal, sentences);
+  }
 
   // Asked of the memory, not of this build's row: a decline found today leaves all but a rise off that row, and
   // an earlier row the carry keeps would go on saying an older one (CUL-3637). Asked once, after the last wait:

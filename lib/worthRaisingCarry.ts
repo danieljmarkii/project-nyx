@@ -113,10 +113,10 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   const proven = vomitingProvenRise(latest.counts);
   const hadDated = (had?.answers ?? []).filter((a) => a.dated);
   let dated = datedNow ? [] : hadDated;
-  // The newer count goes on with its date unless this row says it as a rise. A row saying it now without
-  // one may be gone at the next rebuild, and the count with it (CUL-3686).
+  // The newer count always goes on with its date, beside a rise too (T-4). A row saying it now without one
+  // may be gone at the next rebuild, and the count with it (CUL-3686).
   const owed = moved || said.leftDated === true || (saidNow && undated.length > 0 && !proven);
-  if (!datedNow && owed && (dated.length > 0 || said.leftDated || saidNow || !(proven && latest.riseLine))) {
+  if (!datedNow && owed) {
     dated = fact(latest.countLine).map((a) => ({ ...a, dated: true as const }));
   }
   const leftDated = datedNow && (moved || said.leftDated === true || hadDated.length > 0 || (undated.length > 0 && !proven));
