@@ -98,42 +98,52 @@ const NO_BLOOD = /\b(?:(and|but|with|has|had|there (?:is|was)) )?(no|without)(?:
 const words = (s: string): ReadonlySet<string> => new Set(s.split(' '))
 /** How it looked, and what it was. No word that something is there, how sure, when or where ("Now present", "Hard to
  *  tell", "Stool: visible"). */
-const LOOKS = words('eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks chunky bubbles yellow white clear green brown tan orange foreign material object objects')
+const LOOKS = words('eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed well-formed firm solid chunks chunky bubbles yellow white clear green brown tan orange foreign material object objects')
 const JOINS = words('and with the a')
 /** Nothing alone, and something only of the word it stands on: "partially digested" is a look, "mostly no blood" is not. */
 const OF_THE_NEXT = words('no or mostly partly partially')
 /** Before "no blood" alone. After it they can be where the blood was: "No blood in vomit, some in stool". */
 const LOOKS_BEFORE = words('stool vomit poop pile puddle')
-const OF_THE_NEXT_BEFORE = words('of some small large few several pale light dark')
+const OF_THE_NEXT_BEFORE = words('of some small large few several pale light')
+/** Said of a part, they leave the rest open: "Some stool had no blood". */
+const A_PART = /\b(?:some|few|several|small|large|mostly|piles?|puddles?|part(?:ial)?ly(?! (?:un)?(?:digested|eaten)))\b/i
+/** Only a color can follow it: a dark stool can be digested blood. */
+const DARK_COLOUR = /\bdark (?=(?:brown|green|yellow|orange|tan)\b)/gi
 const ON_A_SURFACE = / on (?:(?:the|a) )?(?:grass|floor|carpet|rug|towel|tile|pavement|sidewalk)\b/gi
 
 /** A photo's words with "no blood" let go, or all of them where any other word is not how it looked (CUL-3641). One
  *  rule, whoever wrote them: the row can't always say. A list of what doubts or turns it missed one each time it was
  *  read ("Almost no blood", "No blood in vomit, a streak in stool", "Hard to tell in this light, but no blood visible"). */
 function denied(note: string): string {
-  // "No foam without blood" says there is some. So a "no" before it turns it, unless "no blood" stands apart from that one.
+  // None in one place says nothing of the other.
+  if (/\bvomit/i.test(note) && /\b(?:stool|poop)/i.test(note)) return note
+  // "No foam without blood" says there is some, and "some stool had no blood" that there may be. So either before it
+  // turns it, unless "no blood" stands apart from that one.
   let turned = false
   const marked = note.replace(NO_BLOOD, (_all: string, lead: string | undefined, no: string, at: number) => {
     const before = note.slice(0, at)
     const apart = no.toLowerCase() === 'no' && (/^(?:and|but)$/i.test(lead ?? '') || (lead === undefined && /[.,;]\s*$/.test(before)))
-    if (!apart && /\b(?:no|without)\b/i.test(before)) turned = true
+    if (!apart && (/\b(?:no|without)\b/i.test(before) || A_PART.test(before))) turned = true
+    if (/^ha[sd]$/i.test(lead ?? '') && !/^\s*(?:the )?(?:vomit|stool|poop)\s*$/i.test(before)) turned = true
     return ' § '
   })
   if (turned || !marked.includes('§')) return note
-  const read = marked.replace(ON_A_SURFACE, ' ').toLowerCase().match(/[.,;:]|[^\s.,;:]+/g) ?? []
+  // Before it alone: "No blood on the carpet" is one place more.
+  const at = marked.indexOf('§')
+  const read = `${marked.slice(0, at).replace(DARK_COLOUR, ' ').replace(ON_A_SURFACE, ' ')}${marked.slice(at).replace(DARK_COLOUR, ' ')}`.toLowerCase().match(/[.,;:]|[^\s.,;:]+/g) ?? []
   const first = read.indexOf('§')
   const looked = (w: string | undefined, i: number): boolean => w !== undefined && (LOOKS.has(w) || (i < first && LOOKS_BEFORE.has(w)))
   const leans = (w: string | undefined, i: number): boolean => w !== undefined && (OF_THE_NEXT.has(w) || (i < first && OF_THE_NEXT_BEFORE.has(w)))
   const plain = read.every((w, i) => {
     if (w === '§' || /^[.,;:]$/.test(w) || JOINS.has(w) || looked(w, i)) return true
     let on = i
-    while (leans(read[on], on)) on++
+    while (leans(read[on], on) || (on > i && read[on] === ',')) on++
     return on > i && looked(read[on], on)
   })
   return plain ? note.replace(NO_BLOOD, ' ') : note
 }
 
-/** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
+/** Blood or foreign material marked present or possible, or named in what was typed. "None" says nothing.
  *  "No blood seen" is let go only where the blood field beside it says none too. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
@@ -142,7 +152,8 @@ export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
   const colour = !blood && (typed.length > 0 || BLOOD_COLOURS.has(r.colour ?? '') || BLOOD_COLOURS.has(r.stool_colour ?? '') || BLOOD_COLOURS.has(r.stool_blood_type ?? ''))
-  const foreign = r.foreign_material_present === 'yes'
+  // "Unsure" beside a note of what it may be, too: the entry's own page shows it as possible (CUL-3641).
+  const foreign = r.foreign_material_present === 'yes' || (r.foreign_material_present === 'unsure' && (r.foreign_material_note ?? '').trim() !== '')
   return blood || colour || foreign ? { blood, colour, foreign } : undefined
 }
 

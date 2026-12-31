@@ -118,7 +118,7 @@ Deno.test('CUL-3585: what no summary may leave out is in every answer, in the fi
   assert(c.ok, JSON.stringify(c))
   const drawn = c.answer.summary.map((l) => l.map((s) => s.t).join(''))
   assertEquals([drawn[0], ...drawn.slice(2)], [
-    'Your notes mention blood (last on Dec 18).', '1 note on a symptom on Dec 18 isn’t in this summary.', '1 dose refused, on Dec 20, from Dec 8 to 21 (2 doses logged).', '1 entry under Other on Dec 19.', CAUSE_LINE.medicine,
+    'Your notes mention blood (last on Dec 18).', '1 note on a symptom on Dec 18 isn’t in this summary.', '1 dose refused, on Dec 20, from Dec 8 to 21 (2 doses logged), with no dose logged after Dec 20.', '1 entry under Other on Dec 19.', CAUSE_LINE.medicine,
   ])
   // Said once, in the first part, for what stands under it too.
   assertEquals(c.answer.more.length, 1)

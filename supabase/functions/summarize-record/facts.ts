@@ -466,7 +466,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const src = doses(k, first, 'logged')
     if (n(src) < 2 || matching({ ...src, from: today }, entries, tz).length > 0) return [{ t: ' since then' }]
     const said = lastSaid(src, entries, tz)
-    return said === null ? [] : [{ t: ` since then, the last on ${recordDay(said, today) ?? said}`, last: { src, day: said } }]
+    // Nor where none that day was given in full: the last one logged would read as the last one the pet had. The
+    // app's own line says that day, and what it was (`doseLine`; CUL-3641).
+    const given = said !== null && matching({ ...src, from: said, to: said }, entries, tz).some((e) => e.dose!.adherence === 'given')
+    return said === null || !given ? [] : [{ t: ` since then, the last on ${recordDay(said, today) ?? said}`, last: { src, day: said } }]
   }
   const seen = new Map<number, number>()
   const shown = [...drugs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).filter(([k, d], i) => i < MAX_MEDICINES || missed(k, d).length > 0)
@@ -576,12 +579,16 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
         const t = all ? count(mine.length) : plural(mine.length, 'dose', 'doses')
         // A number opens one medicine's doses: a selector over all of them is one installed phones don't know.
         return [drugKeys.length === 1 ? { t, n: mine.length, src: doses(drugKeys[0], a, kind) } : { t },
-          { t: ` ${all ? 'in all' : word}${word === 'not given in full' && refused > 0 ? ` (${count(refused)} refused)` : ''}${all ? '' : latest} ${when} (${plural(logged, 'dose', 'doses')} logged)` }]
+          { t: ` ${all ? 'in all' : word}${all ? '' : latest}${word === 'not given in full' && refused > 0 ? (all ? ` (${count(refused)} refused)` : (mine.length === 1 ? ' refused,' : ` ${count(refused)} of them refused,`)) : ''} ${when} (${plural(logged, 'dose', 'doses')} logged)` }]
       }
       const lately = mineAll.some((e) => dayOf(e) >= recentIx), older = mineAll.some((e) => dayOf(e) < recentIx)
       const whole = `since ${say(startIx)}`
       const parts = !lately ? since(startIx, whole, false) : [...since(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...since(startIx, whole, true)] : [])]
-      out.push({ id, classes: ['medicine'], parts })
+      // With none on a later day, it says so: no medicine's own line can (`sinceThen`). `last` takes the words down
+      // once there is one.
+      const newest = mineAll[mineAll.length - 1], src = doses(newest.dose!.drugKey, startIx, 'logged'), said = lastSaid(src, entries, tz)
+      const none: Part[] = said === key(dayOf(newest)) && said !== today ? [{ t: `, with no dose logged after ${day}`, last: { src, day: said } }] : []
+      out.push({ id, classes: ['medicine'], parts: [...parts, ...none] })
     }
     doseLine('told_doses', 'short', entries.filter(isShort))
     doseLine('told_unconfirmed', 'unmarked', entries.filter((e) => e.dose && e.dose.adherence === null))
