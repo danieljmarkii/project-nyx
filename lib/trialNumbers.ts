@@ -55,9 +55,9 @@ export function trialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' 
   if (went !== 'unknown') return went;
   const { day, baselineDays, trial, baseline } = trialNumbersOf(f);
   if (trial !== null && baseline !== null) {
-    // The engine writes the trial's length twice, and the stretch before one is one length unless the card says another.
-    const during = loggedRange(f.trialLoggedDays, day ?? daysOf(f.trialWindowDays) ?? MAX_DAYS);
-    const before = loggedRange(f.baselineLoggedDays, baselineDays ?? TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays);
+    // The engine writes the trial's length twice, and the stretch before one is always one length.
+    const during = loggedRange(f.trialLoggedDays, Math.max(day ?? 0, daysOf(f.trialWindowDays) ?? 0));
+    const before = loggedRange(f.baselineLoggedDays, Math.max(baselineDays ?? 0, TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays));
     if (trial / during.most > baseline / before.least) return 'rise';
     if (trial / during.least < baseline / before.most) return 'fall';
   }
@@ -67,13 +67,16 @@ export function trialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' 
 
 /**
  * The days a window was logged on. The engine compares episodes per LOGGED day (`detectTrialResponse`), so a
- * thinly logged rise can be a fall by the calendar. It never compares over fewer than its floor, so a count
- * under that, or over the window, was lost: it is anything from the floor to the whole window.
+ * thinly logged rise can be a fall by the calendar. It never compares over fewer than its floor, so a count or
+ * a window under that was lost, and a count over its window means one of them was. A lost part only ever widens
+ * the range, so damage can cost the answer and never turn it round.
  */
 function loggedRange(logged: unknown, window: number): { least: number; most: number } {
-  const least = Math.min(TRIAL_RESPONSE_COUNTS_DEFAULTS.minLoggingDaysPerWindow, window);
-  const days = whole(logged, least, window);
-  return days === null ? { least, most: window } : { least: days, most: days };
+  const least = TRIAL_RESPONSE_COUNTS_DEFAULTS.minLoggingDaysPerWindow;
+  const longest = window < least ? MAX_DAYS : window;
+  const days = whole(logged, least, MAX_DAYS);
+  if (days === null) return { least, most: longest };
+  return days > longest ? { least, most: MAX_DAYS } : { least: days, most: days };
 }
 
 /** True when a number the card compares by could not be read. */

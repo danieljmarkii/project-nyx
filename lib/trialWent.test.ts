@@ -79,27 +79,37 @@ describe('a direction that was lost', () => {
     ['a count lost', { pooledTrialCount: null }, 'unknown'],
     // The engine never compares over fewer than 7 logged days, so a 1 is damage and proves nothing.
     ['a rise with too few days logged before', { baselineLoggedDays: 1 }, 'unknown'],
+    ['a fall whose day is under the floor', { ...FALL, trialDayNumber: 3 }, 'fall'],
+    ['a rise whose weeks before are under the floor', { baselineWindowDays: 1 }, 'rise'],
+    ['a trial logged on more days than its one length', { pooledTrialCount: 5, pooledBaselineCount: 10, trialDayNumber: 10, trialWindowDays: 10 }, 'unknown'],
     ['a fall with too few days logged in the trial', { pooledTrialCount: 5, pooledBaselineCount: 10, trialLoggedDays: 1 }, 'unknown'],
   ])('%s', (_name, over, went) => {
     expect(trialWent(lost(over))).toBe(went);
   });
 
-  it('is never answered against the engine: over every card it could write, less the word and either count of logged days', () => {
-    let told = 0;
-    for (const day of [7, 14, 30, 120]) for (const t of [0, 1, 4, 9, 40]) for (const b of [0, 1, 8, 30]) {
-      for (const during of [7, Math.ceil(day / 2), day]) for (const before of [7, 25, 49]) {
+  // The second look: a day of 3, or 3 days before, made a fall a rise and a rise a fall.
+  it('is never answered against the engine, whatever any two of its days are damaged to', () => {
+    const DAYS = ['trialDayNumber', 'trialWindowDays', 'baselineWindowDays', 'trialLoggedDays', 'baselineLoggedDays'];
+    const BAD = [null, 'x', 0, 1, 3, 6, 1e12];
+    const wrong: string[] = [];
+    let [seen, told] = [0, 0];
+    for (const day of [7, 14, 30, 120]) for (const t of [1, 4, 9, 40]) for (const b of [1, 8, 30]) {
+      for (const during of new Set([7, Math.ceil(day / 2), day])) for (const before of [7, 25, 49]) {
         if (during < 7 || t / during === b / before) continue;
         const truth = t / during > b / before ? 'rise' : 'fall';
-        const whole = { trialDayNumber: day, pooledTrialCount: t, pooledBaselineCount: b, trialLoggedDays: during, baselineLoggedDays: before, trialWindowDays: day };
-        expect([whole, trialWent(lost(whole))]).toEqual([whole, truth]);
-        for (const gone of [{ trialLoggedDays: null }, { baselineLoggedDays: 1 }, { trialLoggedDays: null, baselineLoggedDays: null }, { trialDayNumber: null }, { trialDayNumber: null, trialLoggedDays: 1 }, { baselineWindowDays: null }]) {
-          const went = trialWent(lost({ ...whole, ...gone }));
-          expect([whole, gone, [truth, 'unknown'].includes(went)]).toEqual([whole, gone, true]);
+        const whole = { trialDayNumber: day, trialWindowDays: day, pooledTrialCount: t, pooledBaselineCount: b, trialLoggedDays: during, baselineLoggedDays: before };
+        if (trialWent(lost(whole)) !== truth) wrong.push(JSON.stringify(whole));
+        for (const [i, one] of DAYS.entries()) for (const two of DAYS.slice(i)) for (const v of BAD) for (const w of BAD) {
+          const went = trialWent(lost({ ...whole, [one]: v, [two]: w }));
+          seen += 1;
           if (went === truth) told += 1;
+          else if (went !== 'unknown') wrong.push(JSON.stringify({ ...whole, [one]: v, [two]: w, went }));
         }
       }
     }
-    expect(told).toBeGreaterThan(200);
+    expect(wrong.slice(0, 5)).toEqual([]);
+    expect(seen).toBeGreaterThan(200_000);
+    expect(told / seen).toBeGreaterThan(0.5);
   });
 });
 
