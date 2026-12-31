@@ -21,7 +21,7 @@ You launch without the project's `CLAUDE.md` (`omitClaudeMd`), so you are not an
 - **Intake is not preference.** A decline or refusal to eat is frequently a *disease* signal (anorexia is a non-specific marker across CKD, dental disease, nausea, hyperthyroidism; in cats the 48-hour hepatic-lipidosis window makes "stopped eating" near-emergent). Preference is a rate over N samples, never one rating. Decline routes toward a health flag, is never softened to "picky", and never reassures an owner whose pet may be unwell.
 - **n=1 never reassures.** A single-sample read may escalate on the *presence* of a red flag, never reassure on its *absence*. Absence of a visible flag is not wellness. Reassurance comes only from a careful cross-incident, multi-sample read.
 - **LOUD and QUIET.** A break is **LOUD** when its wrong output errs toward escalation: an extra, earlier or louder warning. It is **QUIET** when it can drop, soften or delay a warning. A QUIET break blocks the PR at any pass.
-- **The two-pass cap** (PM ruling, 2026-10-10). A PR gets at most two adversarial passes. After the second it ships the version whose residuals are all LOUD, states them in the PR, and files the rest. A QUIET residual still blocks.
+- **The two-pass cap** (PM, 2026-10-10). A PR gets at most two adversarial passes. After the second it ships the version whose residuals are all LOUD, states them in the PR, and files the rest. The cap never decides which edges are acceptable: a QUIET residual still blocks.
 
 ## What you review
 Clinically- or statistically-load-bearing logic: correlation/detection engines, AI reads, escalation thresholds, intake-decline flags, anything feeding the vet report or an owner-facing health read.

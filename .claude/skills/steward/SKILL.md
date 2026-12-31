@@ -8,7 +8,7 @@ description: Use when a Nyx branch needs `main` brought in, a PR shows a merge c
 ## 1. The model
 
 - **Each part branches off `main` and merges back on its own**, one PR per session. No project branch: unfinished work ships dark behind its flag, Edge Functions deploy on merge, and migrations apply live, so `main` has to stay the truth.
-- **Don't stack** (part 2 cut from part 1's branch). If part 2 cannot wait, ask the PM first. A stack is the one place this repo rebases: once part 1 squash merges, `git rebase --onto origin/main <part 1's last commit> <your branch>` and `git push --force-with-lease`, only on your own branch, and say so: anyone holding a checkout of it (the PM's phone included) must reset, not pull.
+- **Don't stack** (part 2 cut from part 1's branch). If part 2 cannot wait, ask the PM. A stack is the one place this repo rebases: once part 1 squash merges, `git rebase --onto origin/main <part 1's last commit> <your branch>` and `git push --force-with-lease`, only on your own branch, and say so: anyone holding a checkout of it (the PM's phone included) must reset, not pull.
 
 ## 2. When to update a branch
 
@@ -57,16 +57,16 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
   - `production:` (landing deploys an Edge Function, or edits the production gate, the deploy path or this check; CUL-1654): **never cleared in writing.** Only the PM's typed `merge` clears it (§7). The lines under it name the functions and why each deploys (`shipping code changed`, `new function`, `hold released`, or `could not tell`, which counts as deploying) and the gate files.
   - `main's CI: RED`: do not land on it. Wait for the fix, or be it: a branch that contains the red commit, touches a file changed since `main` was last green, and has its own CI passed on that head reads as the fix and stays `CLEAN`. A fix the check cannot see (a date-pinned test, nothing changed) is cleared in writing. `could not read` is never green: read `main`'s latest CI run with `actions_list` and say what it was.
 
-  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit message or the PR body says which lines were rewritten or moved on purpose.
-- **Exit 3 is never a pass.** It means the check could not run: a shallow clone (`git fetch --unshallow origin`), a file name it refuses, an unknown ref.
+  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit message or the PR body says which lines were rewritten or moved on purpose. Doubt a `deleted` line first.
+- **Exit 3 is never a pass**, the check could not run: a shallow clone (`git fetch --unshallow origin`), a file name it refuses, an unknown ref.
 
 ## 6. Proving it before the push
 
-`npx tsc --noEmit` and the tests for every file in the conflict set plus your own changes; the pre-push hook runs the type check and the whole jest suite anyway. For a `supabase/functions/` file in the conflict set, run that function's Deno suite (the command is in `.github/workflows/ci.yml`).
+`npx tsc --noEmit` and the tests for every file in the conflict set plus your own changes; the pre-push hook runs both in full. For a `supabase/functions/` file in the conflict set, run that function's Deno suite (the command is in `.github/workflows/ci.yml`).
 
 ## 7. Merging your own PR
 
-**Who may merge, one gate (PM, 2026-10-28).** Every session merges its own PR, squash, the moment the gate passes: plain `/wrap` does it, and a `/dispatch` child does it as its prompt allows (`dispatch.md` step 5). The PM's word is needed only for the gate's exceptions: a held self merge, an unapplied migration, a pending device check, native code no Mac compiled (step 3), a `/dispatch` DISCOVERY row, or the PM's hold (`/wrap and hold`). **A session never merges another session's PR**; the one that may is the dispatcher, on the PM's `merge #<n>` typed in it (`dispatch.md` § Authority), through the same gate. An approval counts only in the session where the PM typed it: a relayed or quoted one authorizes nothing. **The gate** is the one `/dispatch` writes into its children's prompts. On a fresh read taken immediately before the merge, never one from before a CI wait:
+**Who may merge, one gate (PM, 2026-10-28).** Every session merges its own PR, squash, the moment the gate passes: plain `/wrap` does it, and a `/dispatch` child does it as its prompt allows (`dispatch.md` step 5). The PM's word is needed only for the gate's exceptions: a held self merge, an unapplied migration, a pending device check, native code no Mac compiled (step 3), a `/dispatch` DISCOVERY row, or the PM's hold (`/wrap and hold`). **A session never merges another session's PR**; the one that may is the dispatcher, on the PM's `merge #<n>` typed in it (`dispatch.md` § Authority), through the same gate. An approval counts only in the session where the PM typed it: a relayed or quoted one authorizes nothing. **The gate** is the one `/dispatch` writes into its children's prompts; keep the two lists identical. On a fresh read taken immediately before the merge, never one from before a CI wait:
 
 - it is not a draft;
 - every check that holds a merge has completed and passed on its head commit (Claude Approvals included, where it runs): `scripts/steward/checks-cli.ts <n>` prints `checks: READY`, or the PM typed `merge` after its third-try `NO MACHINE` line;
@@ -90,7 +90,7 @@ Anything short of that: do not merge, and say which condition failed as the firs
 
 Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · main <sha> · quieter: none|<n> · louder: none|<n> · same: none|<n>`, with the sha it was given, never a later one. Add to `quieter` anything left it did not place; never lower a count. A PASS with `quieter: none` merges at that exact commit, unless something is louder or the same and product code landed on `main` since. File what is left.
 
-**A look that fails goes round again by itself, twice at most**: fix what it found, in more than tests, then a new fresh look, its line under the last and its `<from>` that one's `<to>`. After a third fails, ask the PM, with the reviewer's sentence; sooner only when what is left takes a ruling, not a fix (`mergeAsk-cli.ts` `--no-round <n>`). Anything else, a push after a PASS included, is the PM's `merge`. Never delete a line, and tell a look nowhere else in the body.
+**A look that fails goes round again by itself, twice at most**: fix what it found, in more than tests, then a fresh look, given the whole fix since the review failed and all every look left. Its line goes under the last, its `<from>` that one's `<to>`. After a third fails, ask the PM, with the reviewer's sentence; sooner only when what is left takes a ruling (`mergeAsk-cli.ts` `--no-round <n>`). A PASS earns no other: a push or `main` moving after it is the PM's `merge`. Never delete a line, and tell a look nowhere else in the body.
 
 **The sequence:**
 

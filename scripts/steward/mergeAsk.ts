@@ -82,7 +82,7 @@ export function beforeAsking(c: Checked, noPlan = false, noRound = false): strin
 // ---- the ask -----------------------------------------------------------------------------------
 
 /** `checks`: where they stand, `green` when nothing is left to wait for. */
-export type Change = { pr: number; title: string; sha: string; checks: string; check: Checked };
+export type Change = { pr: number; title: string; sha: string; checks: string; check: Checked; noRound?: boolean };
 
 /**
  * A native change GitHub had no Mac for, three tries over, is the PM's word too, and a word typed
@@ -130,6 +130,7 @@ export function renderAsk(changes: Change[]): string {
     ...changes.flatMap((c) => [
       `**#${c.pr} · ${linked(c.title)}**`,
       ...shortReasons(c.check.why).map((w) => `- ${linked(w.replace(/^./, (x) => x.toUpperCase()))}`),
+      ...(c.noRound ? ['- The session says what is left takes your ruling, not a fix, so it stopped before its last look'] : []),
       `- Checks: ${c.checks}`,
       `- Asked at ${c.sha.slice(0, 7)}, ask ${askCode(c)}`,
       '',

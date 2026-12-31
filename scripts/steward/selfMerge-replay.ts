@@ -45,7 +45,7 @@ import { readReviews, replayRow } from './candidateMerge.ts';
 import { readLanding } from './landing.ts';
 import { afterRounds, cutBody, goesRound, judge, labelAlone, LEFT, readAtHead, type RecordRow, spread } from './recordReplay.ts';
 import { reviewEvidence } from './reviewEvidence.ts';
-import { OPEN_PRODUCT, selfMerge, type SelfMerge } from './selfMerge.ts';
+import { decisive, OPEN_PRODUCT, reviewLines, selfMerge, type SelfMerge } from './selfMerge.ts';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const args = process.argv.slice(2);
@@ -375,6 +375,7 @@ function replayRecord(rows: RecordRow[]) {
   out.push(`| Open when only the second passes, at most | ${opened(['FAIL', 'PASS'])} |`);
   out.push(`| Open when both fail | ${opened(['FAIL', 'FAIL'])} |`);
   out.push(`| One round, a read and a fix, by the commit times of ${rows.filter((r) => r.roundMin !== undefined).length} | ${took.half} min; a quarter took ${took.quarter} or more |`);
-  out.push(`| Added over the project, every one taking one round, or two | ${sum(round)} h, or ${2 * sum(round)} h, across sessions running side by side |`);
+  out.push(`| Of them, another reviewer had passed too, and reads each new fix again | ${round.filter((r) => [...decisive(reviewLines(r.input.body ?? '').lines).values()].some((l) => l.verdict === 'PASS')).length} |`);
+  out.push(`| Added over the project, every one taking one round, or two | ${sum(round)} h, or ${2 * sum(round)} h, across sessions running side by side, checks and those other reads not counted |`);
   console.log(out.join('\n'));
 }

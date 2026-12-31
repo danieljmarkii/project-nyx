@@ -100,6 +100,8 @@ export function afterRounds(row: RecordRow, rounds: ('PASS' | 'FAIL')[]): SelfMe
     from = to;
     return line;
   });
+  // What each look's start and the head differ in: a fix nobody backed out.
+  for (const l of lookLines([body, ...added].join('\n')).lines) fixes[lookKey({ from: l.from, to: head })] ??= ['lib/fix.ts'];
   const whole = [body, ...added].join('\n');
   return judge({ ...row, input: { ...row.input, body: whole } }, 'today', { fixes, afterReview: { ...row.input.afterReview, [head]: [] } });
 }

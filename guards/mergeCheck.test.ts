@@ -1379,6 +1379,9 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(look('FAIL', from, one), look('PASS', one, one))).toContain('the fix look 2 read changes no file of this PR but tests and session records');
       const two = step('Call your vet today');
       expect(run(look('FAIL', from, one), look('PASS', one, two))).toContain('self-merge: open');
+      // Adversarial pass 1: the fix backed out is the code that failed, whatever each step changed.
+      const back = step('Worth a look');
+      expect(run(look('FAIL', from, one), look('PASS', one, back))).toContain(`the code at ${back} is the code at ${from} again, which failed`);
       expect(run(look('PASS', one, two))).toContain(`its fix starts at ${one}, and the failed pass read ${from}`);
     });
 

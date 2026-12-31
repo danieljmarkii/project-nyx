@@ -45,7 +45,9 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
   }
 
   const fixes: Evidence['fixes'] = {};
-  for (const l of looks) {
+  // Each look's own fix, and the whole way from its start to where the last one ended.
+  const ends = looks.slice(-1).flatMap((z) => looks.map((l) => ({ from: l.from, to: z.to })));
+  for (const l of [...looks, ...ends]) {
     const from = place(l.from);
     const to = place(l.to);
     if (typeof from === 'string') fixes[lookKey(l)] = `starts at ${l.from}, which ${from}`;

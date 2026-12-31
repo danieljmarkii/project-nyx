@@ -101,7 +101,7 @@ if (verb === 'ask') {
     if (first.length) console.error([`#${c.pr} is not the PM's yet:`, ...first.map((l) => `  ${l}`)].join('\n'));
     else if (!c.check.held) console.error(`#${c.pr} needs no word: it merges on the gate`);
     else if (c.bad) console.error(`#${c.pr} is not the PM's yet:\n  its checks are ${c.checks}`);
-    else ask.push(c);
+    else ask.push({ ...c, noRound: noRound.includes(c.pr) });
   }
   if (ask.length) console.log(renderAsk(ask));
   // For the session, not for the PM: what to run once they have typed it.

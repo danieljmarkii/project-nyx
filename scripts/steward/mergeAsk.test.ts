@@ -88,7 +88,7 @@ describe('what is put right before anybody is asked', () => {
   // CUL-3707: a failed look is the session's to fix and have read again, until the third.
   it('a look at a fix that failed goes round again before anybody is asked, and the last does not', () => {
     const look = (n: number) => {
-      const shas = ['abc1234', 'aaa1111', 'bbb2222', 'ccc3333'];
+      const shas = ['abc1234', 'aaa1111', 'bbb2222', 'ccc3333', 'ddd4444', 'eee5555'];
       const lines = Array.from({ length: n }, (_, i) => `Second look: code-reviewer · FAIL · fix ${shas[i]}..${shas[i + 1]} · main fff9999 · quieter: 1 · louder: none · same: none`);
       return check(gate({ body: ['Review: code-reviewer · FAIL · at abc1234 · pass 2 of 2', ...lines].join('\n') }));
     };
@@ -97,7 +97,8 @@ describe('what is put right before anybody is asked', () => {
       expect(beforeAsking(look(n), false, true)).toEqual([]);
     }
     expect(look(3).why.join('\n')).toContain('ended FAIL (look 3 of 3)');
-    expect(beforeAsking(look(3))).toEqual([]);
+    // A fourth or a fifth is past the last too (adversarial pass 1: it went round without end).
+    for (const n of [3, 4, 5]) expect(beforeAsking(look(n))).toEqual([]);
     expect(beforeAsking(check(gate({ body: null })), false, true)).toHaveLength(2);
   });
 
@@ -338,6 +339,7 @@ process.stdout.write(fs.readFileSync(f));
     expect(cli('ask', held, '--no-round', '8').code).toBe(1);
     const asked = cli('ask', held, pr(8, [GUARD]), '--no-round', '7');
     expect(asked).toMatchObject({ code: 0, out: expect.stringContaining('Merge #7 and #8?') });
+    expect(asked.out.match(/takes your ruling, not a fix/g)).toHaveLength(1);
     const word = ['--typed', 'merge', ...PM, '--ask', codeIn(asked.out)];
     expect(cli('record', held, ...word).code).toBe(1);
     expect(cli('record', held, ...word, '--no-round', '7').code).toBe(0);
