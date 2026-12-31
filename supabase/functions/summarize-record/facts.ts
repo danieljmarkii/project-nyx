@@ -586,8 +586,8 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const parts = !lately ? since(startIx, whole, false) : [...since(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...since(startIx, whole, true)] : [])]
       // With none on a later day, it says so: no medicine's own line can (`sinceThen`). `last` takes the words down
       // once there is one.
-      const newest = mineAll[mineAll.length - 1], src = doses(newest.dose!.drugKey, startIx, 'logged'), said = lastSaid(src, entries, tz)
-      const none: Part[] = said === key(dayOf(newest)) && said !== today ? [{ t: `, with no dose logged after ${day}`, last: { src, day: said } }] : []
+      const newest = mineAll[mineAll.length - 1], src = doses(newest.dose!.drugKey, startIx, kind), said = lastSaid(src, entries, tz)
+      const none: Part[] = said === key(dayOf(newest)) && said !== today ? [{ t: `, with no dose logged on a later day`, last: { src, day: said } }] : []
       out.push({ id, classes: ['medicine'], parts: [...parts, ...none] })
     }
     doseLine('told_doses', 'short', entries.filter(isShort))

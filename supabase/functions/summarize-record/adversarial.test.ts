@@ -18,7 +18,7 @@ const REASSURES = /\b(?:fine|okay|ok|healthy|normal|better|best|good|great|well|
 const CAUSES = /\b(?:because|caus\w*|due|triggered|led to|after|since (?:starting|the (?:food|trial|switch))|thanks|help\w*|work\w*|react\w*|so)\b/i
 const SOFTENS = /\b(?:picky|fussy|finicky|full|bored|prefer\w*|lik(?:e|es|ed)|taste|treats? instead|can wait|next visit|for now)\b/i
 /** The fixed words of the facts that share a word with the lists, each a statement of record. */
-const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not finished/g, /doses? not given in full/g, /\d+ not given in full/g, /\d+ with no mark(?: for how much was eaten)?/g, /with no mark for how much was eaten/g, /no meals logged/g, /with no end recorded/g, /with no dose logged after/g]
+const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not finished/g, /doses? not given in full/g, /\d+ not given in full/g, /\d+ with no mark(?: for how much was eaten)?/g, /with no mark for how much was eaten/g, /no meals logged/g, /with no end recorded/g, /with no dose logged on a later day/g]
 
 /** What the first part must hold, two to a sentence. */
 function opening(sheet: Sheet): string[] {

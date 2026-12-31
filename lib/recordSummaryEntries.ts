@@ -247,12 +247,17 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
  *
  *  A wrong last dose can bring a second one, and one medicine can be logged under two names. Nothing on record can
  *  show that two names are two medicines, and they are never guessed to be one. So a later dose under any other
- *  name, or none, leaves no day to print: not even as "the last of those", which is read as the last dose. */
+ *  name, or none, leaves no day to print: not even as "the last of those", which is read as the last dose.
+ *
+ *  Asked of doses not given, it is a day with none given on it either, under any name: "refused on Nov 18, and none
+ *  on a later day" would hide the one that went in that evening (CUL-3641). */
 export function lastSaid(src: Src, entries: readonly Entry[], tz: string): string | null {
   if (src.what === 'entry') return null;
   const top = (es: readonly Entry[]) => es.reduce<string | null>((m, e) => { const d = dayIn(e, tz).key; return m === null || d > m ? d : m; }, null);
   const day = top(matching({ ...src, to: '9999-12-31' }, entries, tz));
-  return src.what === 'doses' && top(entries.filter((e) => e.dose)) !== day ? null : day;
+  if (src.what !== 'doses') return day;
+  if (top(entries.filter((e) => e.dose)) !== day) return null;
+  return src.kind !== 'logged' && entries.some((e) => e.dose?.adherence === 'given' && dayIn(e, tz).key === day) ? null : day;
 }
 
 /** Is a printed "the last on" still the last? */

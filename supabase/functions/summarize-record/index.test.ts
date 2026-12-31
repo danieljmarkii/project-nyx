@@ -275,7 +275,7 @@ Deno.test('the exact columns read, so a new one is argued here', async () => {
     'id, notes',
   ])
   // Tested here and never sent (CUL-3585).
-  assertEquals(cols('event_ai_analysis'), ['event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description'])
+  assertEquals(cols('event_ai_analysis'), ['event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description, edited_at'])
   assertEquals(['medications', 'feeding_arrangements', 'vet_visits', 'diet_trials', 'ai_signals', 'pets'].map(cols), [
     ['id, medication_item_id, drug_name'], ['id, food_item_id, active_from, active_until, created_at, ended_at'], ['id, visited_at'],
     ['id, started_at, ended_at, completed_at, target_duration_days'], ['findings, expires_at, generated_at'], ['id, user_id, name, sex'],
@@ -810,7 +810,7 @@ Deno.test('CUL-3585: whatever the model writes, a dose refused, an entry under O
   for (const x of s.sent) for (const word of ['PLANTED', 'notes mention', 'under Other', '1 dose refused']) assert(!x.body.includes(word), `${word} was sent`)
   const r = await ask(s, 'read')
   const said = (r.body.answer as { summary: { t: string }[][] }).summary.map((l) => l.map((x) => x.t).join('')).join(' ')
-  for (const line of ['Your notes mention blood (last on Dec 13).', '1 dose refused, on Dec 18, from Dec 8 to 21 (1 dose logged), with no dose logged after Dec 18.', '1 entry under Other on Dec 12.']) assert(said.includes(line), said)
+  for (const line of ['Your notes mention blood (last on Dec 13).', '1 dose refused, on Dec 18, from Dec 8 to 21 (1 dose logged), with no dose logged on a later day.', '1 entry under Other on Dec 12.']) assert(said.includes(line), said)
   // An edit to any of the three is an edit to what the answer rests on.
   const edits: ((s: State) => void)[] = [
     (x) => { mine(x).find((e) => e.event_type === 'other')!.deleted_at = 'x' },
@@ -847,7 +847,7 @@ Deno.test('CUL-3585, pass 1, B6: blood or foreign material marked on a vomit or 
   assertEquals((await ask(later, 'read')).body.ok, true)
   later.tables.event_ai_analysis = [row(later, { event_id: 'new', stool_colour: 'black_tarry' })]
   assertEquals((await ask(later, 'read')).body.reason, 'out_of_date')
-  for (const over of [{ colour: 'yellow', stool_colour: 'dark_brown', blood_present: 'none_visible', stool_blood_present: 'no', foreign_material_present: 'unsure', description: 'PLANTED yellow' }, { stool_blood_present: 'no', description: 'PLANTED brown, no visible blood' }, { pet_id: OTHERS_PET, blood_present: 'fresh_red' }, { event_id: 'gone-1', blood_present: 'fresh_red' }]) assert(!(await page((s) => row(s, over))).includes('in the details of'), JSON.stringify(over))
+  for (const over of [{ colour: 'yellow', stool_colour: 'dark_brown', blood_present: 'none_visible', stool_blood_present: 'no', foreign_material_present: 'unsure', description: 'PLANTED yellow' }, { stool_blood_present: 'no', description: 'Brown stool, no visible blood' }, { pet_id: OTHERS_PET, blood_present: 'fresh_red' }, { event_id: 'gone-1', blood_present: 'fresh_red' }]) assert(!(await page((s) => row(s, over))).includes('in the details of'), JSON.stringify(over))
   // Marked later: the stored answer is no longer what the record says. Unread, there is none.
   const s = await written()
   s.tables.event_ai_analysis = [row(s, { blood_present: 'fresh_red' })]
