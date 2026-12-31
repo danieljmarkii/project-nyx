@@ -38,11 +38,11 @@ export interface GapWarningRead {
 // gate — off while the load skeleton shows, on in every other state, `stale` included
 // (CUL-1468: a record that has gone quiet is exactly when the warning must still show).
 //
-// ONE ANSWER ON HOME AND RECORD (CUL-3653). Each mounts this hook and both stay mounted, so with
-// Record on every answer is also kept for the pet (`lib/gapWarningMemory.ts`), and a screen draws
-// the later-asked of its own and the kept one. Its own keeps today's rule: a re-read that fails
-// never drops it. With Record off there is no other screen: nothing is kept
-// and nothing kept is drawn.
+// ONE ANSWER ON HOME AND RECORD (CUL-3653). Each mounts this hook and both stay mounted, so every
+// answer is also kept for the pet (`lib/gapWarningMemory.ts`), and with Record on a screen draws the
+// later-asked of its own and the kept one. Its own keeps today's rule: a re-read that fails never
+// drops it. With Record off there is no other screen, and nothing kept is drawn. The flag is no
+// reason to read again: it turns on as the app opens, and a new read would cancel the first one.
 //
 // Rules of Hooks: called unconditionally; the gate is the argument, never a conditional call.
 export function useGapWarning(enabled: boolean): GapWarningRead {
@@ -61,8 +61,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
   // answer, and a phone kept awake on Home sees none of those.
   const [clockTick, setClockTick] = useState(0);
   const [text, setText] = useState<string | null>(null);
-  // Which read `text` came from (`beginGapRead`): numbered with Record off too, so a flag that
-  // turns on mid-session never puts an older kept answer over a newer one found here.
+  // Which read `text` came from (`beginGapRead`).
   const [textOrder, setTextOrder] = useState<number | null>(null);
   const [, redraw] = useState(0);
   const shared = useAllowlistFlag('record');
@@ -119,7 +118,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
           nextChangeMs = next.nextChangeMs;
           // A read this screen has moved on from still counts when it found a warning. When it
           // found none it counts for nothing: it may be older than the vomit that replaced it.
-          if (shared && (!cancelled || next.text !== null)) {
+          if (!cancelled || next.text !== null) {
             keepGapAnswer(petId, next.text === null ? null : next.rows, began);
           }
           if (!cancelled) {
@@ -153,7 +152,7 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
         clearTimeout(timeout);
         if (clockTimer !== null) clearTimeout(clockTimer);
       };
-    }, [enabled, petId, shared, signalTick, recordTick, hydrationTick, retryTick, clockTick]),
+    }, [enabled, petId, signalTick, recordTick, hydrationTick, retryTick, clockTick]),
   );
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);

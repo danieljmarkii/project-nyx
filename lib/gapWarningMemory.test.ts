@@ -43,3 +43,16 @@ it('tells its listeners of a change, not of an entry nothing was built from or a
   expect(heard).toHaveBeenCalledTimes(2);
   off();
 });
+
+it('a move past the moment it was asked carries that moment on, before or after the read lands', () => {
+  jest.useFakeTimers({ now: 1000 });
+  const slow = beginGapRead();
+  keepGapAnswer('p', rows(), beginGapRead());
+  noteGapEntry('b', new Date(5000).toISOString());
+  expect(keptGapAnswer('p')?.atMs).toBe(5000);
+  keepGapAnswer('q', rows(), slow);
+  expect(keptGapAnswer('q')).toMatchObject({ atMs: 5000 });
+  noteGapEntry('b', null);
+  expect(keptGapAnswer('p')?.atMs).toBe(5000);
+  jest.useRealTimers();
+});

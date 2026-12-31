@@ -173,12 +173,34 @@ describe('what a kept warning was built from', () => {
     expect(other.current.text).toBeNull();
   });
 
+  it('a vomit moved to after the check was asked still counts, whenever the check lands', async () => {
+    const { other } = await foundOn('home', 'record', fails);
+    const later = L + 2 * HOUR;
+    jest.setSystemTime(L + 3 * HOUR);
+    act(() => noteGapEntry('v0', new Date(later).toISOString()));
+    expect(other.current.text).toMatch(SAYS);
+    act(() => other.current.retry());
+    await flush();
+    expect(other.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
   it('the screen that found it itself keeps it over its own failed check, as it always has', async () => {
     const { finder } = await foundOn('home', 'record', () => {});
     fails();
     act(() => noteGapEntry('v0', null));
     await open('home');
     expect(finder.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it('and in its own words, a vomit moved under it included', async () => {
+    mockFocus.set('home', true);
+    const home = mount('home');
+    await flush();
+    fails();
+    act(() => noteGapEntry('v0', new Date(L - 24 * HOUR).toISOString()));
+    act(() => home.current.retry());
+    await flush();
+    expect(home.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
   });
 
   it('but not once the other screen has found none since, whatever it found after', async () => {
@@ -338,27 +360,24 @@ describe('what may not take a warning down', () => {
     mockRecordOn = false;
     rerender({});
     expect(result.current.text).toMatch(SAYS);
+    act(() => result.current.retry());
     await flush();
     expect(result.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
   });
 
-  it('the flag turned on over a warning found since the last kept answer, its next check failing', async () => {
-    const found = mockRows;
-    mockRows = [];
+  // Adversarial pass 2: the flag turns on as the app opens, over the first check still running.
+  it.each([[false, true], [true, false]])('the flag going from %s to %s while a check runs, every later one failing', async (from, to) => {
+    mockRecordOn = from;
     mockFocus.set('home', true);
     mockMounting = 'home';
+    const land = holdNext();
     const { result, rerender } = renderHook(() => useGapWarning(true));
-    await flush();
-    mockRecordOn = false;
-    mockRows = found;
-    rerender({});
-    await flush();
-    expect(result.current.text).toMatch(SAYS);
     fails();
-    mockRecordOn = true;
+    mockRecordOn = to;
     rerender({});
     await flush();
-    expect(result.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+    await land();
+    expect(result.current).toMatchObject({ failed: false, text: expect.stringMatching(SAYS) });
   });
 });
 
@@ -371,13 +390,18 @@ it('a flag off and on again does not bring back a warning a later check here fou
   mockRecordOn = false;
   mockRows = [];
   rerender({});
+  act(() => result.current.retry());
   await flush();
   expect(result.current.text).toBeNull();
   fails();
   mockRecordOn = true;
   rerender({});
+  act(() => result.current.retry());
   await flush();
   expect(result.current).toMatchObject({ failed: true, text: null });
+  const record = mount('record');
+  await open('record');
+  expect(record.current).toMatchObject({ failed: true, text: null });
 });
 
 describe('Record off: Home is what it was', () => {
@@ -389,7 +413,7 @@ describe('Record off: Home is what it was', () => {
     expect(home.current).toMatchObject({ failed: true, text: null });
   });
 
-  it('nothing is kept: a pet switched away and back over a failed check shows none', async () => {
+  it('nothing kept is drawn: a pet switched away and back over a failed check shows none', async () => {
     mockRecordOn = false;
     mockFocus.set('home', true);
     const home = mount('home');

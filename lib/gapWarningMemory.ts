@@ -32,7 +32,8 @@ export interface GapReadStart {
 
 export interface KeptGapAnswer {
   order: number;
-  /** When it was asked. */
+  /** When it was asked, or the time a vomit was since moved to where that is later: before it the
+   *  rows would read that vomit as still to come. */
   atMs: number;
   /** Null when that read found no warning. */
   rows: GapRows | null;
@@ -57,9 +58,17 @@ export function keepGapAnswer(petId: string, rows: GapRows | null, began: GapRea
   if (began.epoch !== currentSignOutEpoch()) return;
   if ((kept.get(petId)?.order ?? 0) > began.order) return;
   let now = rows;
-  if (now !== null) for (const [id, m] of moved) if (m.order > began.order) now = withEntry(now, id, m.ms);
+  let atMs = began.atMs;
+  if (now !== null) {
+    for (const [id, m] of moved) {
+      if (m.order <= began.order) continue;
+      const next = withEntry(now, id, m.ms);
+      if (next !== now) atMs = Math.max(atMs, m.ms ?? 0);
+      now = next;
+    }
+  }
   const noneOrder = rows === null ? began.order : (kept.get(petId)?.noneOrder ?? 0);
-  kept.set(petId, { order: began.order, atMs: began.atMs, rows: now, noneOrder });
+  kept.set(petId, { order: began.order, atMs, rows: now, noneOrder });
   tell();
 }
 
@@ -78,7 +87,7 @@ export function noteGapEntry(eventId: string, occurredAt: string | null): void {
     if (answer.rows === null) continue;
     const rows = withEntry(answer.rows, eventId, at);
     if (rows === answer.rows) continue;
-    kept.set(petId, { ...answer, rows });
+    kept.set(petId, { ...answer, rows, atMs: Math.max(answer.atMs, at ?? 0) });
     changed = true;
   }
   if (changed) tell();
