@@ -63,7 +63,7 @@ const ILLNESSES: readonly string[] = [
 const NAME = new RegExp(String.raw`(?<![\w])(?:${ILLNESSES.join('|')})(?![\w])`, 'gi')
 
 /** A curly apostrophe, an unseen character, bold marks or a hyphen between two words is not a way past. */
-const plain = (s: string): string =>
+export const plain = (s: string): string =>
   s.replace(/[\u00ad\u200b-\u200d\u2060]/g, '').replace(/[*_"“”]/g, ' ').replace(/&/g, ' and ').replace(/[’‘ʼ]/g, "'").replace(/[\u2010-\u2015]/g, '-')
     .replace(/(?<=[a-z]{3})-(?=[a-z]{4})/gi, ' ').replace(/\s+/g, ' ').trim()
 
@@ -141,7 +141,7 @@ function setAside(text: string, ctx: IllnessContext): string {
   return pet ? out.replace(new RegExp(String.raw`(?<!\w)${pet}(?!\w)`, 'gi'), 'he') : out
 }
 
-const sentencesOf = (s: string): string[] => s.replace(/\b(dr)\. /gi, '$1 ').split(/(?<=[.?!])\s+|\n+/).filter(Boolean)
+export const sentencesOf = (s: string): string[] => s.replace(/\b(dr)\. /gi, '$1 ').split(/(?<=[.?!])\s+|\n+/).filter(Boolean)
 
 // ── 1. The owner's own note ──────────────────────────────────────────────────────
 

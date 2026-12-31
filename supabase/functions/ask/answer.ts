@@ -93,6 +93,7 @@ import {
 import { assessCourse, MASK_TAIL_DAYS } from '../../../lib/maskingSpans.ts'
 import { localDayIndex } from '../../../lib/utils.ts'
 import type { VisitBlock } from './visits.ts'
+import { CALL_LOUDNESS, FLAG_WORDS, notCarried } from './carries.ts'
 import { namesPetsIllness, NO_ILLNESS_CONTEXT, takesIllnessAsGiven, type IllnessContext } from './illness.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
@@ -987,14 +988,6 @@ export function featuredNonEscalatingRead(captured: { name: string; result: unkn
   return !!last && !(readCameBack(last) && holdsWarning(last.read))
 }
 
-/** How loud each call is, loudest first; a flag with no call comes after them all. */
-const CALL_LOUDNESS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.label, DEFERENTIAL_ASK.label, TIER_WORDS.worth_a_call.label]
-const FLAG_WORDS: Readonly<Record<DerivedFlag, string>> = {
-  blood: 'what looks like blood',
-  foreign_material: "something that doesn't look like food",
-  stool_blood: 'blood in the stool',
-}
-
 export interface WarningInHand {
   id: string
   /** The entry's day and the warning's first words: a headline on its own. */
@@ -1005,6 +998,8 @@ export interface WarningInHand {
   readText: string | null
   call: string | null
   flags: DerivedFlag[]
+  /** When the entry happened, or '' for one that is no longer in the record. */
+  at: string
 }
 
 /** Every warning Ask has in hand, one dated statement per entry, loudest first, then newest; all of
@@ -1088,27 +1083,48 @@ export function withWarningsInHand(
   }
 }
 
+/** The entries this question looked up that can hold a photo read. */
+function readableEntries(captured: readonly { name: string; result: unknown }[]): string[] {
+  return captured.flatMap((c) => {
+    const r = (c.result ?? {}) as { event?: RecalledEvent | null; events?: RecalledEvent[] }
+    return RECALL_TOOLS.has(c.name) ? [...(r.events ?? []), r.event].flatMap((e) => (e && PHOTO_READ_EVENT_TYPES.has(e.type) ? [e.id] : [])) : []
+  })
+}
+
+/** The most urgent warning on an entry the question only looked up that the reply leaves out (CUL-3495), as
+ *  `photoLineFor` hands one over, or null. One, never them all: "what happened this month" would list every
+ *  older call. `shown` is what the owner will read of the model's words, null where their end is missing.
+ *  `leads`: false where the reply already carries one at least as loud, so a softer call never sits above it. */
+export function leftOut(
+  shown: readonly string[] | null,
+  captured: readonly { name: string; result: unknown }[],
+  ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone' | 'petName' | 'nowMs'>,
+): (PhotoLine & { leads: boolean }) | null {
+  const warnings = warningsInHand(captured, ctx)
+  const [owed] = shown === null ? warnings : notCarried(warnings, shown, { ...ctx, onlyOne: new Set(readableEntries(captured)).size === 1 })
+  return owed ? { line: owed.text, warnings: [owed], tapThrough: tapToWarnings([owed]), unread: false, leads: owed === warnings[0] } : null
+}
+
+interface PhotoLine { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough']; unread: boolean }
+
 /** A finished answer's photo line, and the warnings it carries (CUL-2209). Once a photo was asked for,
  *  or the model's words cannot carry what was opened (`wordsCannot`: dropped whole beside a visit, or
  *  written before a result came back), it lists every warning on every entry the question opened. The
  *  entries only recalled count: "what did the last two look like" recalls the one already read and asks
  *  for the photo of the other, and a quiet line about that one, with the model silent on the first,
  *  reads as the answer to both. With no photo asked for and the model's words standing, this says
- *  nothing: they carry what they recalled (rule 11). */
+ *  nothing, and `leftOut` says a call they leave out. */
 export function photoLineFor(
   captured: readonly { name: string; result: unknown }[],
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone' | 'petName'>,
   wordsCannot: boolean,
-): { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough']; unread: boolean } {
+): PhotoLine {
   const photos = photosAsked(captured)
   const warnings = photos.size > 0 || wordsCannot ? warningsInHand(captured, ctx) : []
   const tapThrough = warnings.length > 0 ? tapToWarnings(warnings) : null
   // Each photo's own line. Where the reply is about several entries a line names its day, or it reads as
   // the answer to them all, and "that photo" as the wrong one.
-  const recalled = captured.flatMap((c) => {
-    const r = (c.result ?? {}) as { event?: RecalledEvent | null; events?: RecalledEvent[] }
-    return RECALL_TOOLS.has(c.name) ? [...(r.events ?? []), r.event].flatMap((e) => (e && PHOTO_READ_EVENT_TYPES.has(e.type) ? [e.id] : [])) : []
-  })
+  const recalled = readableEntries(captured)
   const several = new Set([...photos.keys(), ...recalled, ...warnings.map((w) => w.id)]).size > 1
   const lines = [...photos.values()].flatMap((r) => {
     const own = buildReadLine(r, ctx.petName)
