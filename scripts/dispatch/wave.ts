@@ -190,7 +190,7 @@ export function waveOf(i: WaveInput): Wave {
   const openedAt = tried && since.map((l) => l.at).filter((at) => ms(at) >= ms(tried)).sort((a, b) => ms(a) - ms(b))[0];
   const late = (c: Candidate) => !!openedAt && ms(c.createdAt) > ms(openedAt) && !saysCaused(`${c.title}\n${c.description}`) && !i.ahead(c).length;
 
-  const base: Omit<Wave, 'finished'> = { core: i.core, left, landedAt: done ? i.landedAt : undefined, tried, size, taken, first: [], waiting: [], ready: [], going: [], ask: [], named: [], unsorted: [], aside: aside.filter((x) => !agreed.includes(x)), agreed, harm: 0, harmOpen: members.filter(harmful).map((c) => c.id), pending: members.length > 0 || set.length > agreed.length || open.some((c) => FINDINGS_MILESTONE.test(c.milestone ?? '') && !hasLabel(c.labels, 'Fix pack') && !c.skipped) };
+  const base: Omit<Wave, 'finished'> = { core: i.core, left, landedAt: done ? i.landedAt : undefined, tried, size, taken, first: [], waiting: [], ready: [], going: [], ask: [], named: [], unsorted: [], aside: aside.filter((x) => !agreed.includes(x)), agreed, harm: 0, harmOpen: [...members.filter(harmful).map((c) => c.id), ...aside.filter((x) => !agreed.includes(x))], pending: members.length > 0 || set.length > agreed.length || open.some((c) => FINDINGS_MILESTONE.test(c.milestone ?? '') && !hasLabel(c.labels, 'Fix pack') && !c.skipped) };
   const fix = (c: Candidate): Fix => ({ id: c.id, title: c.title.split('\n')[0].slice(0, 90), harm: harmful(c) });
   const name = (c: Candidate, why: string, holds = true): Named => ({ ...fix(c), why, holds });
 

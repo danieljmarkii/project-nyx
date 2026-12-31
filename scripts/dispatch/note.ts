@@ -131,15 +131,17 @@ export function deviceFrom(description: string, comments: string[]): Device {
 
 export const paceFrom = (now: string): string => new Date(ms(now) - PACE_DAYS * DAY).toISOString();
 const isFind = (f: Find) => hasDirectionLine(f.description) || hasLabel(f.labels, LIVE_HARM) || FINDINGS_MILESTONE.test(f.milestone ?? '') || BEFORE_SHIP_MILESTONE.test(f.milestone ?? '');
-// Harm is never offered as something to park. An untagged find counts as harm, as in the sort.
-const isHarm = (f: Find) => [LIVE_HARM, ...HARM_GATES].some((l) => hasLabel(f.labels, l)) || !['LOUD', 'neither'].includes(directionOf(f.description) ?? '');
+// Harm is never offered as something to park. An untagged find counts as harm, as in the sort, and so
+// does one whose reviewer's field line names what it can do to the data, whatever its tag.
+const HARM_FIELD = /\bHarm\b[*_`\s]*:[*_`\s]*(?:exposure|loss|corruption|quiet)\b/i;
+const isHarm = (f: Find) => [LIVE_HARM, ...HARM_GATES].some((l) => hasLabel(f.labels, l)) || HARM_FIELD.test(f.description) || !['LOUD', 'neither'].includes(directionOf(f.description) ?? '');
 
 const IDLE_HEAD = '**Nobody has started:**';
 // The first id of each line under the heading, and every one on its last: a title may name another issue.
 export function namedIn(comments: { body: string }[]): string[] {
   const out = comments.filter((c) => c.body.trimStart().startsWith(NOTE_HEAD)).flatMap(({ body }) => {
     const at = body.indexOf(IDLE_HEAD);
-    const lines = at < 0 ? [] : body.slice(at).split(/\n\s*\n/)[0].split('\n').slice(1);
+    const lines = at < 0 ? [] : /^.*\n(?:\s*[-*+] .*(?:\n|$)|\s*\n)*/.exec(body.slice(at))?.[0].split('\n').slice(1) ?? [];
     return lines.flatMap((l) => { const ids = l.match(/\bCUL-\d+\b/g) ?? []; return /^\W*and \d+ more/.test(l) ? ids : ids.slice(0, 1); });
   });
   return [...new Set(out)];

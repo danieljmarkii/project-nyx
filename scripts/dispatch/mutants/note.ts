@@ -32,6 +32,8 @@ export const NOTE: Mutant[] = [
   { check: 'nor one kept for a fix pack', file: F, from: " && !hasLabel(x.labels, 'Fix pack')", to: '' },
   { check: 'work that is no find is not one', file: F, from: '=> isFind(x) && x.stateType', to: '=> x.stateType' },
   { check: 'harm is never offered to be parked', file: F, from: "isHarm(x) ? 'start it' : 'start it or park it'", to: "'start it or park it'" },
+  { check: 'nor one that can lose or leak data, whatever its tag', file: F, from: 'HARM_FIELD.test(f.description) || ', to: '' },
+  { check: 'the list is read back with a blank line above it', file: F, from: '|\\s*\\n)*/.exec', to: ')*/.exec' },
   { check: 'an untagged find is harm', file: F, from: "directionOf(f.description) ?? ''", to: "directionOf(f.description) ?? 'LOUD'" },
   { check: 'a title that names another issue does not name it', file: F, from: 'ids : ids.slice(0, 1)', to: 'ids : ids' },
   { check: 'every one past the five counts as named', file: F, from: '? ids : ids.slice(0, 1)', to: '? [] : ids.slice(0, 1)' },

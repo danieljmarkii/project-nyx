@@ -151,14 +151,22 @@ describe('finds are judged by speed (CUL-3704)', () => {
   });
 
   it('harm is never offered as something to park', () => {
-    for (const over of [{ labels: ['Gate: clinical'] }, { labels: ['Live harm'] }, { description: 'Direction: QUIET' }, { description: '', milestone: 'Found along the way' }]) expect(renderNote(facts({ finds: [stuck(1, over)] }))).toMatch(/Find 1: start it$/m);
-    expect(renderNote(facts({ finds: [stuck(1, { description: 'Direction: LOUD' })] }))).toMatch(/start it or park it$/m);
+    for (const over of [{ labels: ['Gate: clinical'] }, { labels: ['Live harm'] }, { description: 'Direction: QUIET' }, { description: 'Direction: LOUD · Origin: diff · Harm: loss' }, { description: '', milestone: 'Found along the way' }]) expect(renderNote(facts({ finds: [stuck(1, over)] }))).toMatch(/Find 1: start it$/m);
+    expect(renderNote(facts({ finds: [stuck(1, { description: 'Direction: LOUD · Harm: none' })] }))).toMatch(/start it or park it$/m);
   });
 
   it('past five the rest are named by number, and a title that names another issue does not name it', () => {
     const finds = [stuck(1, { title: 'Like CUL-77' }), ...[2, 3, 4, 5, 6, 7].map((n) => stuck(n))];
     expect(renderNote(facts({ finds }))).toContain('- and 2 more: [CUL-6](https://linear.app/projectnyx/issue/CUL-6), [CUL-7](https://linear.app/projectnyx/issue/CUL-7)');
     expect(names(facts({ finds }))).toEqual([1, 2, 3, 4, 5, 6, 7].map((n) => `CUL-${n}`));
+  });
+
+  it('is read back however Linear spaces the list, and stops at the next section', () => {
+    const text = renderNote(facts({ finds: [1, 2, 3, 4, 5, 6].map((n) => stuck(n)) }));
+    const all = [1, 2, 3, 4, 5, 6].map((n) => `CUL-${n}`);
+    expect(text).toContain('CUL-2895');
+    const loose = text.replace(/(\*\*Nobody has started:.*)\n/, '$1\n\n').replace(/^- /gm, '* ');
+    for (const body of [text, loose, loose.replace(/\[(CUL-\d+)\]\([^)]*\)/g, '<issue id="x" label="$1">$1</issue>')]) expect(namedIn([{ body }])).toEqual(all);
   });
 
   it('one that has waited past the week is in the count, not named', () => {

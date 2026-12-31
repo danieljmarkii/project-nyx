@@ -244,6 +244,8 @@ describe('what the wave takes, asks about and leaves out by name', () => {
       // The offer is of a build to try. Going live still waits for the harm.
       expect(p.verdicts.find((v) => v.row === '90')!.reasons.at(-1)).toMatch(/^the wave: /);
     }
+    // Harm set aside is open in that build too.
+    expect(project(3, [harm(1, { unusual: { quote: 'a warning can hide' } })]).wave!.harmOpen).toEqual(['CUL-5001']);
     expect(said(project(3, [find(1)]))).not.toContain('Harm fixes still open');
     expect(said(project(3, many, { rollbacks: [{ pr: 800, at: NOW }] }))).not.toContain('phone build');
   });
