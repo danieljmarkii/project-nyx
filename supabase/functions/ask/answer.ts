@@ -96,6 +96,7 @@ import type { VisitBlock } from './visits.ts'
 import { namesPetsIllness, NO_ILLNESS_CONTEXT, takesIllnessAsGiven, type IllnessContext } from './illness.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { INSIGHT_TYPES, isInsight } from '../../../lib/savedInsight.ts'
 import { compareAsks, intakeMeetsCatFloor, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
 
 // ── Model & loop bounds ─────────────────────────────────────────────────────────
@@ -1666,41 +1667,6 @@ interface SafetyCardAt extends WarningFields {
 /** The tiers that are a call. No other card carries one of these words. */
 const CALL_TIERS: readonly unknown[] = ['call_now', 'call_today', 'today']
 const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal']
-
-/** Every type the engine writes as an insight, and its stand-down marker. A name not here under an
- *  `insight` class is a damaged one, which may have been a warning's. Held to the engine's own types by
- *  savedWarnings.test.ts, so a new insight cannot ship without its line here. */
-export const INSIGHT_TYPES: ReadonlySet<string> = new Set([
-  'food_symptom_correlation', 'reflection', 'weight_recheck', 'postprandial_timing', 'empty_stomach_timing', 'timing_story',
-  'trial_response', 'gap_shortening', 'timeofday_clustering', 'stood_down',
-])
-/** Every field a warning has and no insight or stand-down marker does. One left on an entry saved as an
- *  insight means it was a warning (CUL-3543). Held to the engine's own types by savedWarnings.test.ts. */
-export const WARNING_ONLY_FIELDS: ReadonlySet<string> = new Set([
-  // the photo flag
-  'incidentType', 'flags', 'mostRecentFlaggedIso', 'flaggedIncidentCount', 'tierIso', 'laterCallTodayIso', 'tierReadIso',
-  'callTodaySaidIso', 'callOnly', 'mostRecentFlaggedLocalDay', 'tierLocalDay', 'laterCallTodayLocalDay',
-  // intake
-  'trigger', 'species', 'baselineScore', 'recentScore', 'daysBelowBaseline', 'refusedFoodLabel', 'ratedMealsConsidered',
-  'lastFullMealIso', 'refusedThenVomited', 'sustainedRefusal', 'allRefused', 'lastGoodMealIso', 'noGoodMeal24h',
-  // coming more often, and several days close together
-  'currentDays', 'priorDays', 'count', 'days', 'runDays', 'daysSinceRunEnd', 'countArm', 'persistenceArm',
-  // weight
-  'basis', 'high', 'low', 'mixedInstruments', 'since', 'planned', 'juvenile',
-  // ongoing
-  'spanDays', 'activeWeeks', 'episodeWeeks', 'symptomDays', 'daysSinceLastEpisode', 'firstOnsetIso', 'coughVomitAdjacent', 'compare',
-  // what the pipeline stamps on a warning after detection
-  'careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso', 'bookedVisit', 'carriedFrom', 'ownCard', 'photoReads', 'earlierCall',
-])
-/** The tiers of a warning that is not a call. An insight's are 'early' and 'established'. */
-const WARNING_TIERS: readonly unknown[] = ['soft', 'standard', 'firm', 'soon']
-
-/** Whether an entry under an insight's name is one, or a warning that lost its name. */
-function isInsight(type: string, payload: WarningFields, saved: string): boolean {
-  if (!INSIGHT_TYPES.has(type) || Object.keys(payload).some((k) => WARNING_ONLY_FIELDS.has(k))) return false
-  // The marker carries a warning's tier, so its words are what tell it from one.
-  return type === 'stood_down' ? MARKER_WORDS_RE.test(saved) : !WARNING_TIERS.includes(payload.tier)
-}
 
 /** The care states whose sentence asks for nothing, and those sentences' own words (`careState.ts`,
  *  generate-signal), for a card that kept the words and lost the state. */

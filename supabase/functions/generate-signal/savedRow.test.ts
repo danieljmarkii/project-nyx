@@ -11,6 +11,7 @@ import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/
 import { CARRY_MAX_DAYS, readPriorSafetyEntries, runSignalPipeline, templatePayload, type SignalRows } from './pipeline.ts'
 import { CORRELATION_SYMPTOM_TYPES, SAFETY_TYPE_ORDER } from './detection.ts'
 import { EMPTY_CARE_RECORD } from './careState.ts'
+import { templateStoodDown, type StoodDownMarker } from './standDown.ts'
 
 type Row = Record<string, unknown>
 const DAY = 86_400_000
@@ -119,8 +120,10 @@ for (const c of CASES) {
 }
 
 Deno.test('CUL-3538: a healthy row leaves no unread entry, and its insights are passed over', () => {
+  // A stand-down is known by its own words (CUL-3597), so it carries the engine's.
+  const marker = { type: 'stood_down', priorityClass: 'insight', symptomType: 'vomit', tier: 'firm', recencyDays: 14 } as unknown as StoodDownMarker
   for (const f of [chronic, worse, burden, weight, intake, flag, { ...flag, tier: 'call_now' }, { ...flag, flags: [], callOnly: true, tier: 'call_today' }]) {
-    const p = runOver([...saved(f), { rank: 1, text: 'x', finding: { type: 'reflection', priorityClass: 'insight' } }, { rank: 2, text: 'x', finding: { type: 'stood_down', priorityClass: 'insight' } }])
+    const p = runOver([...saved(f), { rank: 1, text: 'x', finding: { type: 'reflection', priorityClass: 'insight' } }, { rank: 2, text: templateStoodDown(marker, 'Rex'), finding: marker as unknown as Row }])
     assertEquals(p.findings.map((e) => e.finding.type), [f.type])
     const { priorityClass: _p, ...fields } = f
     for (const [k, v] of Object.entries(fields)) assertEquals((p.findings[0].finding as unknown as Row)[k], v)

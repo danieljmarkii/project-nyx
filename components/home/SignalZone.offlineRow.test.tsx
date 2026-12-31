@@ -43,7 +43,7 @@ const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 const PET = { id: 'pet-1', name: 'Pixel', species: 'cat' } as never;
 const stoodDown = {
   rank: 0,
-  text: 'placeholder',
+  text: 'this card has stood down', // known by its own words (CUL-3597)
   finding: {
     type: 'stood_down', priorityClass: 'insight', symptomType: 'vomit', recencyDays: 14, tier: 'firm',
     lastEpisodeIso: ago(16), stoodDownAt: ago(1), formerRank: 0,

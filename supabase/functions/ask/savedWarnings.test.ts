@@ -7,8 +7,9 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, mapEngineFindings, refusedRowsAnswer } from './index.ts'
-import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, findingsAt, INSIGHT_TYPES, leadingSafetyText, NOT_EATING_FIELDS, WARNING_ONLY_FIELDS, type AskDataContext } from './answer.ts'
+import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, findingsAt, leadingSafetyText, NOT_EATING_FIELDS, type AskDataContext } from './answer.ts'
 import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { INSIGHT_TYPES, WARNING_ONLY_FIELDS } from '../../../lib/savedInsight.ts'
 import type { Finding } from '../generate-signal/detection.ts'
 import { templateForFinding } from '../generate-signal/phrasing.ts'
 import { bookedVisitSentence } from '../generate-signal/careState.ts'
@@ -128,6 +129,7 @@ const TABLE: Case[] = [
   { name: 'only a warning’s tier is left of it', findings: [card(`${NAME}: worth booking a vet visit soon.`, { type: 'timing_story', priorityClass: 'insight', tier: 'soon' })], lead: `${NAME}: worth booking a vet visit soon.`, types: ['timing_story'] },
   { name: 'a warning renamed as a stood-down line, saved as an insight', findings: [card('Worth booking a vet visit.', { type: 'stood_down', priorityClass: 'insight', tier: 'firm' })], lead: 'Worth booking a vet visit.', types: ['safety_flag'] },
   { name: 'the same with a warning’s field, under the marker’s own words', findings: [card(DOWN.text, { ...DOWN.finding, activeWeeks: 6 })], lead: GENERIC, types: ['safety_flag'] },
+  { name: 'nothing left of it but words about a vet', findings: [EATS, card(`${NAME}: a word with your vet.`, { type: 'reflection', priorityClass: 'insight' })], lead: `${NAME}: a word with your vet. ${GENERIC}`, types: ['reflection', 'reflection'] },
   { name: 'a stood-down line that lost its words', findings: [card('', DOWN.finding)], lead: GENERIC, types: ['safety_flag'] },
   // An intake card that lost its finding: the soft words were soft because of a clock that is gone.
   // The words stand, since they name what was seen, and the generic line follows them (ruling A).

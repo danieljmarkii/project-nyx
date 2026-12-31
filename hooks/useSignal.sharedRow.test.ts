@@ -54,7 +54,8 @@ const built = (hoursAgo: number, findings: unknown[]) => ({
 const rising = { rank: 0, text: 'placeholder', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial' } };
 const falling = { ...rising, finding: { ...rising.finding, comparisonDirection: 'fewer_during_trial' } };
 const steady = { rank: 1, text: 'placeholder', finding: { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', direction: 'flat' } };
-const stoodDown = { rank: 0, text: 'placeholder', finding: { type: 'stood_down', priorityClass: 'insight' } };
+// A stand-down is known by its own words (CUL-3597).
+const stoodDown = { rank: 0, text: 'this card has stood down', finding: { type: 'stood_down', priorityClass: 'insight' } };
 const CALM = built(5, []);
 const WARNED = built(1, [warning]);
 
