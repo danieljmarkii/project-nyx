@@ -3,7 +3,8 @@ import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warnin
 import { sameWarning } from './sameDecline';
 import { withWarningsBeside } from './signalKept';
 import type { SignalFinding } from './signal';
-import type { RecheckQuestion } from './trialRecheck';
+import { FROM_LAST_CHECK } from './dietTrialCard';
+import { RECHECK_QUESTION_ORDER, type RecheckQuestion } from './trialRecheck';
 import { worthRaisingChangesAtMs } from './visitClock';
 
 // What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
@@ -75,11 +76,29 @@ function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readon
   if (!now.trialRowUnread) return false;
   if (!now.fromBefore && !next.rows.some((r) => r.source === 'intake' && r.isSafety && !r.fromBefore)) return false;
   const same = stays.filter((r) => r.source === 'trial' && r.trialId === now.trialId);
-  // A decline's row says no vomiting count, so a rise the new row holds would go with it (CUL-3637).
-  const counts = (r: WorthRaisingRow) => r.recheck?.questions.some((q) => q.key === 'symptoms') === true;
-  if (counts(now) && !same.some(counts)) return false;
   const said = new Set(same.flatMap(flagLines));
   return same.length > 0 && flagLines(now).every((l) => said.has(l));
+}
+
+/**
+ * A carried trial row with what the new row it stands in for held about the food and the vomiting
+ * (CUL-3637). Both come from the phone's last answer, which is as new as the row or newer, so the
+ * vomiting answer replaces the row's own and a note it does not have is added.
+ */
+function withHeldFindingsOf(row: WorthRaisingRow, dropped: readonly WorthRaisingRow[]): WorthRaisingRow {
+  const now = row.source === 'trial' && row.recheck ? dropped.find((r) => r.source === 'trial' && r.trialId === row.trialId) : undefined;
+  if (!row.recheck || !now?.recheck) return row;
+  const byKey = new Map(row.recheck.questions.map((q) => [q.key, q]));
+  const symptoms = now.recheck.questions.find((q) => q.key === 'symptoms');
+  if (symptoms) byKey.set('symptoms', symptoms);
+  const theirs = now.recheck.questions.find((q) => q.key === 'by_mouth');
+  const mine = byKey.get('by_mouth');
+  const bare = (t: string) => t.replace(` ${FROM_LAST_CHECK}`, '');
+  const has = new Set(mine?.answers.map((a) => bare(a.text)));
+  const added = theirs?.answers.filter((a) => a.text.endsWith(FROM_LAST_CHECK) && !has.has(bare(a.text))) ?? [];
+  if (theirs && added.length > 0) byKey.set('by_mouth', { ...(mine ?? theirs), answers: [...(mine?.answers ?? []), ...added] });
+  const questions = RECHECK_QUESTION_ORDER.flatMap((k) => byKey.get(k) ?? []);
+  return { ...row, recheck: { ...row.recheck, questions } };
 }
 
 const fromRundown = (q: RecheckQuestion): boolean => q.key === 'other_meds' || q.key === 'weight';
@@ -259,7 +278,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const over = new Set(signal.filter((n) => n.fromBefore && stays.some((r) => r.source === 'signal' && !saidOf(r, n, clock).now)));
   if (stays.length === 0) return next;
   for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, next, stays)) over.add(r);
-  const carriedRows = stays.map((r) => withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]));
+  const carriedRows = stays.map((r) => withHeldFindingsOf(withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]), [...over]));
   return {
     ...next,
     rows: withOwnIds(placedAgain([...next.rows.filter((r) => !over.has(r)), ...carriedRows], clock)),

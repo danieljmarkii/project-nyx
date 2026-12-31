@@ -1072,7 +1072,7 @@ export function vomitingRose(counts: TrialResponseCounts | null | undefined): bo
 
 /** A held rise's counts as a screen may print them. Where the raw counts fell the comparison goes, for
  *  every reader of these counts at once: no logged day before the trial means nothing to compare. */
-function heldRiseCounts(counts: TrialResponseCounts): TrialResponseCounts {
+export function heldRiseCounts(counts: TrialResponseCounts): TrialResponseCounts {
   return vomitLineMayReassure(counts) ? { ...counts, baselineLoggedDays: 0 } : counts;
 }
 
@@ -1149,10 +1149,10 @@ function refusalRank(input: TrialCardInput): number {
 /**
  * `next`, with the warnings an earlier read of this PET found and this one could not check
  * (CUL-3554). A part that answered replaces its own warning, with nothing or otherwise. Only
- * warnings come back, never a ratio, an all-matched line or a vomiting count, but for a rise, which
- * says it is from earlier (CUL-3637). A decline is about the pet, so it outlives a change of trial;
- * the refusal, the trial food's note and a rise are one trial's, the last two only while it runs.
- * The refusal's fields move as one group: its counts are a ratio over one population.
+ * eating warnings come back here, never a ratio or an all-matched line; the trial food's note and a
+ * rise in vomiting are laid by `lib/trialWarningMemory.ts` (CUL-3637). A decline is about the pet, so
+ * it outlives a change of trial; the refusal is one trial's. Its fields move as one group: its counts
+ * are a ratio over one population.
  *
  * A held decline never covers a refusal read today: the card draws one register, the decline's
  * first, and both carry the call. `forMemory` keeps it anyway, for the read after.
@@ -1188,17 +1188,6 @@ export function keepTrialWarnings<T extends TrialCardInput>(
   if (kept.length > 0) {
     out.keptWarnings = kept;
     if (isAnimalNotEating(next) && !next.keptWarnings) out.notEatingToday = true;
-  }
-  const unread = (part: TrialUnreadPart) => sameTrial && next.trial?.status === 'active' && (next.unreadParts?.includes(part) || trialRowUnread(next));
-  // Over the pause note too, which the loader fills in without having read the ingredients.
-  if (unread('ingredients') && earlier.standingNote) {
-    out.standingNote = earlier.standingNote;
-    out.keptNote = true;
-  }
-  if (unread('vomiting') && !next.trialResponse && earlier.trialResponse && vomitingRose(earlier.trialResponse)) {
-    // The memory keeps the counts as read, so the next failed read can still see the rise.
-    out.trialResponse = forMemory ? earlier.trialResponse : heldRiseCounts(earlier.trialResponse);
-    out.keptRise = true;
   }
   return out;
 }

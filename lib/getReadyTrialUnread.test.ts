@@ -561,6 +561,27 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(out).toMatchObject({ rows: [], trialUnavailable: true });
   });
 
+  it('the page was showing 1 vomit under a refusal, and another screen has since counted 7 and found a note', async () => {
+    rise('refused');
+    const all = mockDb.events;
+    mockDb.events = all.filter((e, i) => e.event_type === 'meal' || i === all.length - 7);
+    const before = await build();
+    expect(said(before)).toContain('1 in the trial');
+    mockDb.events = all;
+    (trialDietNote as jest.Mock).mockReturnValue(NOTE);
+    await elsewhere();
+    rowFails();
+    let out = carryUnanswered(before, await build(), clock);
+    for (let n = 0; n < 2; n += 1) {
+      expect(trialRows(out)).toHaveLength(1);
+      expect(said(out)).toContain(CALL);
+      expect(said(out)).toContain(`${RISE} ${MARK}`);
+      expect(said(out)).not.toContain('1 in the trial');
+      expect(said(out).split(NOTE.title)).toHaveLength(2);
+      out = carryUnanswered(out, await build(), clock);
+    }
+  });
+
   it('an earlier decline’s row does not take the rise off the page', async () => {
     rise();
     (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });

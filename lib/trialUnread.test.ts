@@ -48,7 +48,7 @@ import { loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { buildTrialDoorRow } from './trialDoorRow';
 import { buildTrialScreenModel, type TrialScreenTrial } from './trialScreenModel';
 import { toLocalDayKey } from './utils';
-import { beginTrialRead, clearTrialWarnings, knownOverUnreadTrial, overShownTrial, rememberNoTrial, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
+import { beginTrialRead, clearTrialWarnings, forgetTrialFindings, knownOverUnreadTrial, overShownTrial, rememberNoTrial, rememberTrialWarnings, shownAfterFailedRead, withKnownTrialWarnings } from './trialWarningMemory';
 
 const NOW = new Date(2026, 6, 12, 20).getTime();
 const MEALS = 'FROM meals m';
@@ -743,6 +743,70 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     await loadDietTrialFacts({ pet, nowMs: NOW, rethrowUnreadable: true });
     rowFails();
     expect((await cold()).screen.vomiting).toBe(`${RISE} ${MARK}`);
+  });
+
+  // Reads overlap: Home, a trial screen and the widget all read one pet.
+  it.each([
+    ['the widget’s, which counts nothing', undefined, undefined],
+    ['one that failed on the vomiting', null, ['vomiting']],
+    ['one that failed on the whole row', undefined, ['trial']],
+  ])('a slow read’s 10 vomits are not lost to an older count under a quicker read, %s', async (_n, trialResponse, unreadParts) => {
+    rising();
+    const slow = beginTrialRead();
+    const quick = beginTrialRead();
+    const shown = await loadDietTrialFacts({ pet, signalsV2: true, nowMs: NOW });
+    clearTrialWarnings();
+    rememberTrialWarnings(pet.id, { ...shown, trialResponse: { ...shown.trialResponse!, trialCount: 5 } }, { ...slow, order: slow.order - 1 });
+    rememberTrialWarnings(pet.id, { ...shown, trialResponse, unreadParts } as TrialCardInput, quick);
+    rememberTrialWarnings(pet.id, shown, slow);
+    rowFails();
+    for (const on of [shown, null]) expect((await cold(undefined, on)).screen.vomiting).toBe(`${RISE} ${MARK}`);
+  });
+
+  it('a slow read that finds no rise and no note takes down the ones held, whatever failed since', async () => {
+    noted();
+    mockDb.events = vomits(10, 4);
+    await draw();
+    const slow = beginTrialRead();
+    rowFails();
+    await cold();
+    seed('all');
+    (trialDietNote as jest.Mock).mockReturnValue(null);
+    const calm = await loadDietTrialFacts({ pet: { ...pet, id: 'elsewhere' }, signalsV2: true, nowMs: NOW });
+    rememberTrialWarnings(pet.id, calm, slow);
+    rowFails();
+    await expect(read()).rejects.toThrow('database is locked');
+  });
+
+  it('an open screen showing a calm count takes the rise another screen found since', async () => {
+    seed('all');
+    const calm = (await draw()).input;
+    mockDb.events = vomits(10, 4);
+    await draw();
+    rowFails();
+    expect((await cold(undefined, calm)).screen.vomiting).toBe(`${RISE} ${MARK}`);
+  });
+
+  it('an open screen drops the rise and the note a newer read elsewhere no longer found', async () => {
+    noted();
+    mockDb.events = vomits(10, 4);
+    const shown = (await draw()).input;
+    seed('all');
+    (trialDietNote as jest.Mock).mockReturnValue(null);
+    await draw();
+    rowFails();
+    const input = shownAfterFailedRead(pet.id, shown, await read().catch((e: unknown) => e));
+    expect(model(input)).toMatchObject({ kind: 'trial', standingNote: null, vomiting: null });
+    expect(trialGapLine(input)).toContain('I couldn’t pull Mochi’s trial just now.');
+  });
+
+  it('the owner ends the trial on this phone and the read after fails: its note and rise are gone', async () => {
+    noted();
+    mockDb.events = vomits(10, 4);
+    await draw();
+    forgetTrialFindings('t1');
+    rowFails();
+    await expect(read()).rejects.toThrow('database is locked');
   });
 
   it('a calm trial alone still brings nothing back', async () => {

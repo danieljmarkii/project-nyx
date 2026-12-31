@@ -478,9 +478,9 @@ export async function loadDietTrialFacts(args: {
    *  the gap (CUL-3545). */
   rethrowUnreadable?: boolean;
   /** CUL-3574 — with `rethrowUnreadable`: when the trial row fails and this phone already knows a
-   *  not-eating warning, the trial food's note or a rise in vomiting, resolve to the last trial known
-   *  with every part unread, for the caller to
-   *  lay `withKnownTrialWarnings` over. Rejects as before when none is known. */
+   *  not-eating warning, the trial food's note or a rise in vomiting, resolve to the last trial
+   *  known with every part unread, for the caller to lay `withKnownTrialWarnings` over. Rejects
+   *  when none is known. */
   knownWhenUnreadable?: boolean;
 }): Promise<TrialCardInput> {
   const { pet } = args;
