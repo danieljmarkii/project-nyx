@@ -64,6 +64,7 @@ async function boundaryOf(userId: string): Promise<AiConsentRead | null> {
 
 export async function loadRecordReading(userId: string): Promise<void> {
   const began = writes;
+  const { row: atStart } = useRecordReadingStore.getState();
   const [read, boundary] = await Promise.all([
     fetchRecordReading(userId),
     boundaryOf(userId),
@@ -72,7 +73,7 @@ export async function loadRecordReading(userId: string): Promise<void> {
   if (!isCurrent(userId) || writes !== began) return;
   const { set, userId: held, row } = useRecordReadingStore.getState();
   if (read.status === 'ok') {
-    if (held === userId && row !== 'unread' && isOlderAnswer(read.row, row)) return;
+    if (held === userId && row !== 'unread' && isOlderAnswer(read.row, row, atStart)) return;
     set(userId, read.row);
     // Taken back on another phone, or never given: only the first has a conversation to end.
     if (read.row?.granted !== true) {

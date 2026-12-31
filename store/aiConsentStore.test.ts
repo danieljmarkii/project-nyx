@@ -124,6 +124,11 @@ describe('keyed by user id', () => {
     expect(await land(0, LATER_NO)).toEqual(LATER_NO);
     expect(await land(2, YES)).toEqual(LATER_NO);
     expect(await land(3, null)).toEqual(LATER_NO);
+    // Two phones can save at one moment, and the last to land carry the earlier time.
+    const again = loadAiConsent('a');
+    replies[4]({ status: 'ok', row: YES });
+    await again;
+    expect(cachedAiConsent('a')).toEqual(YES);
   });
 
   it('a read that started before a saved write never puts the older answer back', async () => {

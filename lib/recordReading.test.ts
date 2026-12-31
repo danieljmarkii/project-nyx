@@ -254,6 +254,13 @@ describe('the phone’s copy', () => {
         }
       });
 
+    it.each<[string, 'record' | 'boundary']>([['the record', 'record'], ['AI reading itself', 'boundary']])('a no to %s read afterwards ends it, though its time is the earlier one', async (_name, which) => {
+      const earlierNo = async () => ({ data: { ...dbRow(false), decided_at: '2026-12-30T11:59:59Z' }, error: null });
+      if (which === 'record') mockRead = earlierNo; else mockBoundary = earlierNo;
+      await rereadAnswers();
+      expect(turns()).toBe(0);
+    });
+
     it('no answer never replaces one: a row is never deleted', async () => {
       mockRead = async () => ({ data: null, error: null });
       await rereadAnswers();
