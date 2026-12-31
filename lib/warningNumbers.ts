@@ -6,6 +6,7 @@
 // engine's sentence and its ask never do. Pure.
 import type { SignalFinding } from './signal';
 import { daysOf, episodesOf } from './trialNumbers';
+import { formatCalendarDate } from './utils';
 
 type Read = (n: unknown, card: { trigger?: unknown }) => number | null;
 
@@ -107,22 +108,26 @@ export function withClaimWhole<F extends SignalFinding>(marked: F): F {
   return { ...marked, sustainedRefusal: { ...marked.sustainedRefusal, days: 1, windowHours: 1, picked: 0, some: 0, refusedRun: Number.isNaN(refusedRun) ? undefined : refusedRun } };
 }
 
-/** "vomited soon after turning down a meal, on 2 days", where a number in that fact was lost and the card's
- *  own words drop it whole. Null when they say it, or its own claim does. */
+/**
+ * What is left of "vomited soon after turning down a meal 3 times, on 2 days since Sep 1" where a number in
+ * it was lost: the card's own words then drop the rest too. Null when nothing was lost.
+ */
 export function refusalVomitLessLost(marked: SignalFinding): string | null {
-  if (marked.type !== 'intake_decline' || marked.trigger === 'refused_then_vomited') return null;
-  const facts = marked.refusedThenVomited;
+  const facts = marked.type === 'intake_decline' ? marked.refusedThenVomited : null;
   if (!facts || !holdsLost(facts)) return null;
   const say = (n: number, one: string) => (Number.isNaN(n) ? '' : `${n} ${one}${n === 1 ? '' : 's'}`);
-  const [times, days] = [say(facts.episodeCount, 'time'), say(facts.dayCount, 'day')];
-  return `vomited soon after turning down a meal${times && ` ${times}`}${days && `, on ${days}`}`;
+  const first = typeof facts.firstLocalDay === 'string' ? formatCalendarDate(facts.firstLocalDay) : null;
+  const [times, days, since] = [say(facts.episodeCount, 'time'), say(facts.dayCount, 'day'), first ? `since ${first}` : ''];
+  const when = [days && `on ${days}`, since].filter(Boolean).join(' ');
+  return `vomited soon after turning down a meal${times && ` ${times}`}${when && `, ${when}`}`;
 }
 
-/** The sentences that print no lost number, in order. A name with a full stop in it is not an ending. */
+/** The sentences that print no lost number, in order, and a comparison's without the half that was lost. A name with a full stop in it is not an ending. */
 export function sentencesLessLost(finding: SignalFinding, words: string, petName: string): string {
   if (!saysLost(finding, words)) return words;
   const held = petName ? words.split(petName).join('\u0001') : words;
-  return held.split(/(?<=\.) /).filter((s) => !saysLost(finding, s)).join(' ').split('\u0001').join(petName);
+  const trimmed = held.replace(/ (?:for|over the last) NaN days/, '').replace(/, compared with NaN recent meals/, '');
+  return trimmed.split(/(?<=\.) /).filter((s) => !saysLost(finding, s)).join(' ').split('\u0001').join(petName);
 }
 
 /**
@@ -140,5 +145,6 @@ export function factsLessLost<F extends { label: string; value: string }>(findin
     return saysLost(finding, `${f.label} ${value}`) ? [] : [{ ...f, value }];
   });
   const vomited = refusalVomitLessLost(finding);
-  return vomited ? [...kept, { label: 'Also mention', value: vomited }] : kept;
+  const own = finding.type === 'intake_decline' && finding.trigger === 'refused_then_vomited';
+  return vomited ? [...kept, { label: own ? 'What was logged' : 'Also mention', value: vomited }] : kept;
 }

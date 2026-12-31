@@ -71,8 +71,8 @@ import {
   type ScreenMasking,
 } from './screenMasking';
 import { trialNumberLost } from './trialNumbers';
-import { holdsLost, refusalVomitLessLost, sentencesLessLost, withClaimWhole, withLostMarked } from './warningNumbers';
-import { DENSITY_WITHHELD, evidenceText, hasBannedSignalVocabulary, incidentRedFlagSentenceAt, intakeSentenceAt, reflectionExpandedExtras, REFUSAL_VET_TAIL, symptomWord, type PhoneScriptCounting } from './signalCopy';
+import { holdsLost, refusalVomitLessLost, sentencesLessLost, withLostMarked } from './warningNumbers';
+import { DENSITY_WITHHELD, evidenceText, hasBannedSignalVocabulary, incidentRedFlagSentenceAt, intakeSentenceAt, reflectionExpandedExtras, REFUSAL_VET_TAIL, sustainedRefusalOf, symptomWord, type PhoneScriptCounting } from './signalCopy';
 import { isFallingVomitPair, signalSaysNotEating, visibleFindings } from './signalVisible';
 import {
   compareGateCounts,
@@ -776,15 +776,17 @@ export const NUMBERS_LOST_LINE = "Part of this couldn't be read, so some of its 
 function evidenceLessLost(marked: SignalFinding, petName: string, nowMs: number | undefined): string {
   const whole = evidenceText(marked, petName, nowMs);
   const kept = sentencesLessLost(marked, whole, petName);
-  const claimed = withClaimWhole(marked);
-  const claim = claimed === marked ? '' : signalTitle(claimed, null);
+  const floorLost = marked.type === 'intake_decline' && marked.trigger === 'sustained_refusal' && marked.sustainedRefusal != null && sustainedRefusalOf(marked) === null;
+  const claim = floorLost ? signalTitle(marked, null) : '';
   const vomited = refusalVomitLessLost(marked);
-  if (kept === whole && !claim && !vomited) return whole;
+  if (kept === whole && !floorLost && !vomited) return whole;
+  const bare = `${petName} vomited soon after turning down a meal.`;
+  const said = vomited ? `${petName} ${vomited}.` : '';
   return [
     NUMBERS_LOST_LINE,
     /^Refused/.test(claim) ? `${petName} ${claim[0].toLowerCase()}${claim.slice(1)}.` : '',
-    kept,
-    vomited ? `${petName} ${vomited}. ${REFUSAL_VET_TAIL}` : '',
+    vomited ? kept.replace(bare, () => said) : kept,
+    vomited && !kept.includes(bare) ? `${said} ${REFUSAL_VET_TAIL}` : '',
   ].filter(Boolean).join(' ');
 }
 

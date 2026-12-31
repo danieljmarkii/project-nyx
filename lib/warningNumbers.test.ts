@@ -44,7 +44,9 @@ const WARNINGS: Record<string, ScreenWarning> = {
   'a count, soon': { ...BURDEN, tier: 'soon' },
   photo: { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: at(1), flaggedIncidentCount: 2, windowDays: 14 },
   'eating less': { ...INTAKE, trigger: 'consecutive_low', refusedThenVomited: { episodeCount: 3, dayCount: 2, firstIso: at(5), firstLocalDay: '2026-09-01', windowMinutes: 30 } },
+  'every meal refused': { ...INTAKE, trigger: 'consecutive_low', allRefused: true },
   'usual food refused': { ...INTAKE, daysBelowBaseline: 0, trigger: 'refused_normal_food' },
+  'vomited after refusing': { ...INTAKE, daysBelowBaseline: 0, ratedMealsConsidered: 0, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 3, dayCount: 2, firstIso: at(5), firstLocalDay: '2026-09-01', windowMinutes: 30 } },
   'refusing for days': { ...INTAKE, trigger: 'sustained_refusal', sustainedRefusal: { meals: 6, refused: 4, picked: 1, some: 1, days: 3, windowHours: 72, refusedRun: 2, firstIso: at(3) } },
 };
 
@@ -138,7 +140,7 @@ it.each(CASES)('%s, %s damaged: the screen opens, keeps its ask and prints no da
       const lost = saysLost(m.scriptFinding, 'NaN');
       if (!lost) continue;
       const partOf = (r: string) => whole.some((w) => w === r || (w.split(': ')[0] === r.split(': ')[0] && w.split(': ')[1]?.includes(r.split(': ')[1])));
-      if (days.length === 0) expect([where, rows.filter((r) => !partOf(r) && !/what you usually log|no meal eaten well|across 7 weeks|^Also mention: vomited soon after/.test(r))]).toEqual([where, []]);
+      if (days.length === 0) expect([where, rows.filter((r) => !partOf(r) && !/what you usually log|no meal eaten well|across 7 weeks|^(Also mention|What was logged): vomited soon after/.test(r))]).toEqual([where, []]);
       // The week before goes with the count it is compared with: alone, it would read as the calmer one.
       const comparedLost = path === (name === 'worse in days' ? 'currentDays' : 'currentCount');
       if (comparedLost && !m.composed) expect([where, rows.some((r) => r.startsWith('Week before'))]).toEqual([where, false]);
@@ -244,14 +246,14 @@ describe('what a lost number leaves standing', () => {
   it.each(BAD)('eating less, how often she vomited after refusing %s: that she did is still said, with its ask', async (_what, v) => {
     phoneHolds([], null);
     const m = await open(damaged(DOG, 'refusedThenVomited.episodeCount', v), null);
-    expect(m.why[0]).toMatch(new RegExp(`^${NUMBERS_LOST_LINE}.*Nyx vomited soon after turning down a meal, on 2 days\\. That's worth mentioning to your vet\\.$`));
-    expect(value(script(m), 'Also mention')).toBe('vomited soon after turning down a meal, on 2 days');
+    expect(m.why[0]).toMatch(new RegExp(`^${NUMBERS_LOST_LINE}.*Nyx vomited soon after turning down a meal, on 2 days since Sep 1\\. That's worth mentioning to your vet\\.$`));
+    expect(value(script(m), 'Also mention')).toBe('vomited soon after turning down a meal, on 2 days since Sep 1');
   });
 
   it('eating less, only its half hour lost: how often still counts', async () => {
     phoneHolds([], null);
     const m = await open(damaged(DOG, 'refusedThenVomited.windowMinutes', 1e18), null);
-    expect(value(script(m), 'Also mention')).toBe('vomited soon after turning down a meal 3 times, on 2 days');
+    expect(value(script(m), 'Also mention')).toBe('vomited soon after turning down a meal 3 times, on 2 days since Sep 1');
   });
 
   it('eating less, for how long lost: the vomiting after a refusal keeps its own words', async () => {
@@ -267,6 +269,30 @@ describe('what a lost number leaves standing', () => {
     expect(m.title).toBe('Refused every meal you rated');
     expect(value(script(m), 'Concern')).toBe('refused every meal you rated');
     expect(m.why[0]).toMatch(/Nyx refused every meal you rated\..*vet/);
+  });
+
+  it('vomited after refusing, its half hour lost: the rest of the fact stays on its own card', async () => {
+    phoneHolds([], null);
+    const m = await open(damaged(WARNINGS['vomited after refusing'], 'refusedThenVomited.windowMinutes', null), null);
+    const left = 'vomited soon after turning down a meal 3 times, on 2 days since Sep 1';
+    expect(m.why[0].startsWith(`${NUMBERS_LOST_LINE} Nyx ${left}. That's worth mentioning to your vet.`)).toBe(true);
+    expect(m.why[0].match(/turning down/g)).toHaveLength(1);
+    expect(value(script(m), 'What was logged')).toBe(left);
+  });
+
+  it('eating less, one side of its comparison lost: the other is still said', async () => {
+    phoneHolds([], null);
+    expect((await open(damaged(DOG, 'daysBelowBaseline', null), null)).why[0]).toContain('Nyx has eaten less than usual, compared with 9 recent meals.');
+    expect((await open(damaged(DOG, 'ratedMealsConsidered', null), null)).why[0]).toContain('Nyx has eaten less than usual for 3 days.');
+    expect((await open(damaged(WARNINGS['every meal refused'], 'daysBelowBaseline', null), null)).why[0]).toContain('Nyx refused every meal you rated, compared with 9 recent meals.');
+  });
+
+  it('refusing for days: a lost run of refusals takes no other words, a lost count says so', async () => {
+    phoneHolds([], null);
+    const why = async (f: ScreenWarning) => (await open(f, null)).why[0];
+    const every = damaged(damaged(WARNINGS['refusing for days'], 'sustainedRefusal.refused', 6), 'sustainedRefusal.picked', 0);
+    expect(await why(damaged(every, 'sustainedRefusal.refusedRun', 'qq'))).toBe(await why(every));
+    expect(await why(damaged(every, 'sustainedRefusal.meals', null))).toMatch(new RegExp(`^${NUMBERS_LOST_LINE}.*vet`));
   });
 
   it('a pet’s name with a full stop in it is not an ending', () => {
