@@ -355,8 +355,6 @@ interface Leaving {
   danger?: readonly string[]
   /** What the second reader heard, where it read words that are not on the screen. */
   heard?: JudgedCall
-  /** Beside a vet visit the model's words are dropped whole, by ruling (CUL-3032). */
-  besideVisit?: boolean
 }
 
 /** THE ONE WAY OUT (CUL-3623). It listens for a call in every sentence the model wrote that `reply` does not
@@ -367,7 +365,6 @@ interface Leaving {
  *  Where the words were not refused only a call now is kept: "ask your vet about portions" is no call today. */
 function leave(reply: AskAnswerBody, out: Leaving, opened: readonly Captured[], ctx: AskDataContext): Finished {
   const finish = (body: AskAnswerBody, call: string | null): Finished => ({ body, refused: out.refused, call } as Finished)
-  if (out.besideVisit) return finish(reply, out.call)
   const shown = [reply.headline, reply.detail]
   const lost = missingFrom(out.wrote, shown)
   const isNow = out.heard === 'now' || nowInDropped(lost)
@@ -849,7 +846,9 @@ async function finalizeAnswer(
       conversationCredited: false,
       generalMode: false,
       visit,
-    }, { wrote: written, refused: false, call: null, besideVisit: true }, opened, ctx)
+      // A call now that went with them is said in the app's own words, by the lists alone: nothing beside a visit
+      // goes to the second reader (ask 9094, ruled A by the PM, 2026-12-31).
+    }, { wrote: written, refused: false, call: null }, opened, ctx)
   }
   return leave({
     outcome,

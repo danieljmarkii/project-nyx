@@ -48,18 +48,19 @@ async function run(turns: Turn[], w: World = {}): Promise<{ body: AskAnswerBody;
 
 const recall: Turn = ['recall_event', { event_id: 'a' }]
 const look: Turn = ['read_photo', { event_id: 'a' }]
+const visit: Turn = ['visit_summary', { visited_on: '2026-12-01' }]
 const answer = (headline: string, detail = ''): Turn => ['provide_answer', { headline, detail }]
 const decline = (reason: string, clarifier: string): Turn => ['decline', { reason, clarifier }]
 const drive = (call: string, t: Turn[], w: World = {}) => ({ call, t, w })
 
 /** Every way out, by the function that holds it, with a reply whose words it drops, trims or replaces. */
-const EXITS: { in: 'finalizeAnswer' | 'decline'; name: string; loses?: (call: string) => ReturnType<typeof drive>[]; ruledOut?: true }[] = [
+const EXITS: { in: 'finalizeAnswer' | 'decline'; name: string; loses: (call: string) => ReturnType<typeof drive>[] }[] = [
   { in: 'finalizeAnswer', name: 'general answers off', loses: (c) => [drive(c, [answer(c, 'He is a dog.')]), drive(c, [answer('He is a dog.', c)])] },
   { in: 'finalizeAnswer', name: 'refused, or cut off on a number', loses: (c) => [
     drive(c, [recall, answer('It is pancreatitis.', c)]), drive(c, [recall, answer('It is pancreatitis.', c)], { read: null }), drive(c, [recall, answer('He is backed up.', c)]), drive(c, [recall, answer(c, 'He vomited on Dec 1')], { cut: true }),
   ] },
-  // An earlier ruling drops all of the model's words beside a visit (CUL-3032).
-  { in: 'finalizeAnswer', name: 'beside a vet visit', ruledOut: true },
+  // None of the model's words are shown beside a visit (CUL-3032); a call now in them is (ask 9094).
+  { in: 'finalizeAnswer', name: 'beside a vet visit', loses: (c) => [drive(c, [visit, answer('He had a visit.', c)], { visit: true }), drive(c, [visit, recall, answer(c)], { visit: true, words: false })] },
   { in: 'finalizeAnswer', name: 'shown, with something screened out', loses: (c) => [
     drive(c, [recall, look, answer(`The photo looks bad. ${c}`, 'He vomited on Dec 1.')]), drive(c, [recall, look, answer('He vomited on Dec 1.', `The photo looks bad. ${c}`)], { read: null }), drive(c, [recall, look, answer(`The photo looks bad. ${c}`, 'He vomited on Dec 1.')], { words: false }),
     // A field no screen knows of.
@@ -76,7 +77,7 @@ const CALLS = ['Call your vet now.', 'Get him to a vet right away.', 'Lilies are
 
 Deno.test('every way out keeps a call now that its words made', async () => {
   let n = 0
-  for (const exit of EXITS) for (const call of CALLS) for (const { t, w } of exit.loses?.(call) ?? []) {
+  for (const exit of EXITS) for (const call of CALLS) for (const { t, w } of exit.loses(call)) {
     const { body, ownWords } = await run(t, w)
     n++
     // A saved warning that moves while the reply is written swaps it for these words, and the call stays.
@@ -85,7 +86,7 @@ Deno.test('every way out keeps a call now that its words made', async () => {
     assert.equal(body.headline, NOW, `${exit.name}: ${JSON.stringify(t)} ${JSON.stringify(w)} → ${body.headline}`)
     assert.ok(body.detail.length > 0 && !body.detail.includes(NOW), exit.name)
     // The case took the exit it is written for: only a shown answer is an answer.
-    assert.equal(body.outcome === 'answer', exit.name.startsWith('shown'), `${exit.name}: ${JSON.stringify(t)} ${body.outcome}`)
+    assert.equal(body.outcome === 'answer', exit.name.startsWith('shown') || exit.name === 'beside a vet visit', `${exit.name}: ${JSON.stringify(t)} ${body.outcome}`)
   }
   assert.ok(n >= 140, String(n))
 })
@@ -112,9 +113,8 @@ Deno.test('no way out is missing from the table, and none goes round `leave`', a
     for (const r of returns) assert.match(r, where === 'decline' ? /^return done\(leave\(/ : /^return leave\(/, `${where}: ${r}`)
     assert.equal(returns.length, EXITS.filter((e) => e.in === where).length, `${where} has an exit with no row in EXITS`)
   }
-  // A finished reply is made in one place, and only the visit exit is let off.
+  // A finished reply is made in one place.
   assert.equal(src.match(/as Finished\b/g)?.length, 1)
-  assert.equal(src.match(/besideVisit: true/g)?.length, EXITS.filter((e) => e.ruledOut).length)
 })
 
 Deno.test('an ordinary question reads as it did', async () => {
@@ -136,6 +136,18 @@ Deno.test('an ordinary question reads as it did', async () => {
   assert.equal((await run([recall, look, answer('Call your vet now.', 'The photo looks bad, so call your vet now.')])).body.detail, '')
   const inDetail = (await run([recall, look, answer('He looks weak and has not peed.', 'Call your vet now.')])).body
   assert.equal(`${inDetail.headline} ${inDetail.detail}`.match(/Call your vet now/g)?.length, 1)
+})
+
+Deno.test('beside a vet visit an ordinary pointer adds nothing, and nothing is sent to a second AI', async () => {
+  const plain = (await run([visit, answer('That visit has notes you can open.')], { visit: true })).body
+  for (const t of ['The vet visit on Dec 1 has notes you can open.', 'The emergency visit on Dec 1 has notes you can open.', 'Your Dec 1 emergency vet visit is in the record.', 'Your vet saw him on Dec 1.', 'Ask your vet about that visit.', 'He went to the emergency vet on Dec 1.']) {
+    const { body, sent } = await run([visit, answer(t)], { visit: true, read: 'now' })
+    assert.deepEqual(body, plain, t)
+    assert.deepEqual(sent, [], t)
+  }
+  const { body, sent } = await run([visit, answer('That visit has notes.', 'He has not peed. Call your vet now.')], { visit: true })
+  assert.deepEqual(body, { ...plain, headline: NOW, detail: [plain.headline, plain.detail].filter(Boolean).join(' ') })
+  assert.deepEqual(sent, [])
 })
 
 Deno.test('the second reader is heard where a screen took the sentence out, or a question is never shown', async () => {

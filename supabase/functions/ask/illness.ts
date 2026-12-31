@@ -386,8 +386,9 @@ const NOT_GIVEN = /(?:\b(?:never|not)|n't) (?:eat|give|feed|be given|be fed)\b/g
 const FEEDING = /\b(?:meals?|feed\w*|fed|foods?|diets?|portions?|switch\w*|bowls?)\b/i
 const MISSED = /\b(?:skip\w*|miss\w*|refus\w*|without|since|stopp\w*|vomit\w*|sick|weak|blood\w*|not|never|no)\b|n't\b/i
 const PACE = /\b(?:hours?|minutes?|soon\w*|fast|quickly|promptly)\b/gi
-// A visit he already had, with how long before or after it: "2 hours after the vet visit".
-const AFTER_VISIT = /(?:\bwithin )?(?:\b\d+ (?:hours?|minutes?) )?\b(?:after|since|before|from|of|at) (?:(?:the|that|a|his|her|your|last) )*(?:emergency )?(?:vet |clinic )?visit\b/gi
+// A visit he already had, by its date or with how long before or after it: "the emergency visit on Dec 1",
+// "2 hours after the vet visit".
+const AFTER_VISIT = new RegExp(String.raw`(?:\bwithin )?(?:\b\d+ (?:hours?|minutes?) )?\b(?:after|since|before|from|of|at) (?:(?:the|that|a|his|her|your|last) )*(?:emergency )?(?:vet |clinic )?visit\b|\b(?:${MONTH} )?emergency (?:vet |clinic )?visit (?:on|from|of) ${MONTH}|\b${MONTH} emergency (?:vet |clinic )?visit\b`, 'gi')
 
 /** Whether words the owner will not read asked for help now, or state a sign that is. Said in place of nothing,
  *  so it leaves an ordinary sentence alone. */
