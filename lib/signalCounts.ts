@@ -35,6 +35,7 @@ import type { WeeklyBucketsModel } from './chartModels';
 import { DEFAULT_MEAL_TIMING_CONFIG } from './mealTiming';
 import type { SignalFinding, SymptomChronicityFinding, SymptomWorseningFinding, ReflectionFinding } from './signal';
 import { chronicityWeeks, symptomWord } from './signalCopy';
+import { daysOf } from './trialNumbers';
 import { formatCalendarDate, formatTime, localDayIndexOf, toLocalDayKey } from './utils';
 
 /** The finding types whose title and sentence the screen composes from its own counts. */
@@ -94,6 +95,12 @@ function indexOf(key: string): number {
   return i;
 }
 
+/** How many of the `drawn` bars the lookback covers: all of them where it cannot be read (CUL-3615). */
+function lookbackWeeksOf(finding: CountedFinding, drawn: number): number {
+  const days = daysOf(finding.windowDays);
+  return days === null ? drawn : Math.max(1, Math.min(drawn, Math.ceil(days / 7)));
+}
+
 /**
  * Every number the composed title and sentence state, read off the drawn bars. `bouts` is the
  * SAME list the bars were built from (one entry per episode, its onset the bar's key); it is
@@ -134,7 +141,7 @@ export function signalCountsOf(
   // `ceil`, the bars' own rule (`signalWeekCount`): a lookback that is not whole weeks still
   // counts every bar its days fall in, so the sentence never leaves the oldest bar out. The
   // engine pins chronicity at 56 and the pair at 7, where the two agree.
-  const lookbackWeeks = Math.max(1, Math.min(n, Math.ceil(finding.windowDays / 7)));
+  const lookbackWeeks = lookbackWeeksOf(finding, n);
   const lookback = weekly.weeks.slice(n - lookbackWeeks);
   const from = indexOf(lookback[0].startKey);
   // The newest bout in the lookback, by onset. Bouts never overlap in time, so the newest onset
@@ -191,6 +198,8 @@ export function countsMayCompose(
   if ((finding as { countIsFloor?: unknown }).countIsFloor === true) return false;
   switch (finding.type) {
     case 'symptom_chronicity': {
+      // The weeks it counted cannot be read, so no count of the drawn ones stands in (CUL-3615).
+      if (daysOf(finding.windowDays) === null) return false;
       // The newest episode may be no staler than the engine's newest, aged by the days since it
       // counted: a phone holding older backfill but not another device's latest log would
       // otherwise print "the most recent 20 days ago" under a course that is still going.
@@ -233,8 +242,7 @@ export function statedCounts(finding: CountedFinding, c: SignalCounts): SignalCo
 export function composedWindowStart(finding: CountedFinding, weekly: WeeklyBucketsModel): string {
   const n = weekly.weeks.length;
   if (finding.type === 'symptom_chronicity') {
-    const weeks = Math.max(1, Math.min(n, Math.ceil(finding.windowDays / 7)));
-    return weekly.weeks[n - weeks].startKey;
+    return weekly.weeks[n - lookbackWeeksOf(finding, n)].startKey;
   }
   return weekly.weeks[Math.max(0, n - 2)].startKey;
 }
@@ -350,7 +358,8 @@ function recentCarryPhrase(w: WindowCount, axis: 'days' | 'episodes'): string | 
  * stated number is at least as alarming as the engine's, or it is not stated.
  */
 function priorMayPrint(recent: number, prior: number | null, enginePrior: number, safety: boolean, withheld: boolean): prior is number {
-  if (prior == null || prior === 0 || withheld || prior > enginePrior) return false;
+  // Never above it, and an engine count that was lost bounds nothing (CUL-3615).
+  if (prior == null || prior === 0 || withheld || !(prior <= enginePrior)) return false;
   // Under a safety card the pair is stated only while it still RISES (the third pass): a flat
   // "5, and 5 before" under a worsening reads calmer than the engine's "up from".
   return safety ? prior < recent : true;

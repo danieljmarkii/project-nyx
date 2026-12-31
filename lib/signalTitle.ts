@@ -25,6 +25,7 @@
 import type { SignalFinding } from './signal';
 import { chronicityWeeks, incidentFlagPhrase, isCallOnlyFinding, localHourBand, stripNameLine, symptomWord } from './signalCopy';
 import { trialNumbersOf } from './trialNumbers';
+import { saysLost, withLostMarked } from './warningNumbers';
 import type { SignalTrialWindow } from './signalWindows';
 import { signalWindowDays } from './signalWindows';
 import { weightHeadline } from './weightFinding';
@@ -143,8 +144,16 @@ export function hasSignalTitleRule(finding: SignalFinding): boolean {
  *
  * `trial` is read only by the trial card: every other claim is the same claim on a trial
  * day, and the trial's own day lives on the trial strip.
+ *
+ * A claim whose number cannot be read is its sign alone (CUL-3615).
  */
 export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | null): string {
+  const marked = withLostMarked(finding);
+  const title = claimOf(marked, trial);
+  return 'symptomType' in marked && saysLost(marked, title) ? symptomThing(marked.symptomType) : title;
+}
+
+function claimOf(finding: SignalFinding, trial: SignalTrialWindow | null): string {
   switch (finding.type) {
     case 'symptom_chronicity':
       // templateChronicity: "across {episodeWeeks ?? activeWeeks} of the last {round(windowDays / 7)} weeks".

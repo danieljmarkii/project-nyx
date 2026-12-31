@@ -71,6 +71,7 @@ import {
   type ScreenMasking,
 } from './screenMasking';
 import { trialNumberLost } from './trialNumbers';
+import { holdsLost, saysLost, withLostMarked } from './warningNumbers';
 import { DENSITY_WITHHELD, evidenceText, hasBannedSignalVocabulary, incidentRedFlagSentenceAt, intakeSentenceAt, reflectionExpandedExtras, symptomWord, type PhoneScriptCounting } from './signalCopy';
 import { isFallingVomitPair, signalSaysNotEating, visibleFindings } from './signalVisible';
 import {
@@ -764,7 +765,7 @@ export function whyLines(
     lines.push('A diet change is one of several things that can move this.');
     lines.push(trialLine(input.trial));
   }
-  return lines.filter((l) => l.trim().length > 0 && !hasBannedSignalVocabulary(l));
+  return lines.filter((l) => l.trim().length > 0 && !hasBannedSignalVocabulary(l) && !saysLost(finding, l));
 }
 
 /** The burden screen's two units, in words (CUL-1576 (a)). */
@@ -798,7 +799,9 @@ export function screenLeadsWithLanes(model: Pick<SignalScreenModel, 'finding' | 
 
 // ── The builder (pure) ────────────────────────────────────────────────────────
 
-export function buildSignalScreenModel(input: SignalScreenInput): SignalScreenModel {
+export function buildSignalScreenModel(given: SignalScreenInput): SignalScreenModel {
+  // A number that cannot be read places no window and is never printed (CUL-3615).
+  const input = { ...given, cached: { ...given.cached, finding: withLostMarked(given.cached.finding) } };
   const { finding } = input.cached;
   const symptom = signalChartSymptomOf(finding);
   const noun = symptom ? symptomWord(symptom) : null;
@@ -809,7 +812,7 @@ export function buildSignalScreenModel(input: SignalScreenInput): SignalScreenMo
   if (!symptom) {
     return {
       identity,
-      finding,
+      finding: given.cached.finding,
       title,
       // A red-flag call now past its first day is dated at the clock (PR-30c); every other
       // card keeps the server's sentence verbatim.
@@ -925,7 +928,7 @@ export function buildSignalScreenModel(input: SignalScreenInput): SignalScreenMo
 
   return {
     identity,
-    finding,
+    finding: given.cached.finding,
     title: composed ? countedTitle(composed.finding, composed.counts) : title,
     // CUL-2680: an intake card past D3 since its run says the floor's sentence (`intakeSentenceAt`).
     sentence: composed ? countedSentence(composed.finding, composed.counts, input.petName, lineWithheld != null) : intakeSentenceAt(finding, input.petName, input.cached.text, input.nowMs),
@@ -1067,13 +1070,23 @@ function laneSplitOf(
   return null;
 }
 
+/** The script's comparing row needs a number that cannot be read (CUL-3615): one it prints or, where a
+ *  drug could hide the sign, the window that says which days the drug would have to touch. */
+function scriptCompareLost(f: SignalFinding, masked: boolean): boolean {
+  if (f.type === 'symptom_chronicity') return f.compare != null && (typeof f.compare !== 'object' || holdsLost(f.compare));
+  if (f.type !== 'symptom_worsening') return false;
+  const pair = f.trigger === 'more_days' ? [f.currentDays, f.priorDays] : [f.currentCount, f.priorCount];
+  return pair.some(Number.isNaN) || (masked && Number.isNaN(f.windowDays));
+}
+
 /** The safety phone script's masking (D3): the rows naming each span on board, and whether its
  *  comparing row must stay quiet. The engine counted the script's windows at `generatedOn`; with
  *  no date, today stands in and the windows widen by a day toward it. */
 function scriptMaskingOf(input: SignalScreenInput): PhoneScriptMasking | null {
   const m = input.masking;
-  if (!m) return null;
   const f = input.cached.finding;
+  if (scriptCompareLost(f, m != null)) return { rows: m ? maskScriptRows(m, input.today) : [], withholdCompare: true, recentOnly: false };
+  if (!m) return null;
   const anchor = input.generatedOn ?? input.today;
   const slack = input.generatedOn ? 0 : 1;
   let mode: EngineCompareMode = 'show';
