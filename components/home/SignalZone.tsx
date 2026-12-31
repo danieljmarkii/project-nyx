@@ -14,6 +14,7 @@ import { GUTTER_RAIL, HomeCard, RAIL_GUTTER, ZONE_LABEL_SPACING } from '../surfa
 import { Divider } from '../ui/Divider';
 import { SectionLabel } from '../ui/SectionLabel';
 import { useSignal } from '../../hooks/useSignal';
+import { signalUnreadCopy } from '../../lib/signalUnread';
 import { signalSaysNotEating, visibleFindings } from '../../lib/signalVisible';
 import type { SignalTrialAnchor } from '../../lib/signalTrialAnchor';
 import { signalTrialWindowOf } from '../../lib/signalScreen';
@@ -1370,10 +1371,6 @@ const GAP_RETRY_HITSLOP = { top: 0, bottom: 0, left: 8, right: 8 } as const;
 const GAP_RETRY_MIN_HEIGHT = 44;
 function gapReadFailedCopy(petName: string): string {
   return `Couldn't check ${petName}'s vomiting pattern just now, so this isn't an all-clear.`;
-}
-
-function signalUnreadCopy(petName: string): string {
-  return `Couldn't read everything in ${petName}'s Signal just now, so this isn't an all-clear.`;
 }
 
 // B-734 (CUL-72): the flag-on loading frame — content-shaped Tier-1 skeleton for the

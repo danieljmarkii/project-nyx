@@ -1,6 +1,6 @@
 # Record: Patterns and History on one page. Requirements
 
-**Version:** 1.2 | **Last Updated:** 2026-12-29
+**Version:** 1.3 | **Last Updated:** 2026-12-31
 **Project:** Linear, *Record: Patterns and History on one page* (alias *Record*). Discovery: [CUL-3316](https://linear.app/projectnyx/issue/CUL-3316).
 **Design authority:** `docs/culprit-record-mockups.html`, round 3, **build ready**, viewed at https://claude.ai/artifact/Pqca7RHtvcEp98JKUWUszr. The repo file wins on divergence. The options the PM did not take are in git (round 1 at `973cf3fe0`).
 **The Weight view** is drawn in `docs/culprit-weight-mockups.html`, round 1, which wins over round 3 for that view alone.
@@ -24,6 +24,7 @@
 | **R-8** | **Weight always has an icon,** even before the first weigh in. | 2026-12-23. "I think we always show it". |
 | **R-9** | **Weight lives here and leaves the profile** on the day Record opens for that account. | 2026-12-23. "let's go w/ your recommendation". |
 | **R-10** | **The strip names every live warning,** most urgent first, not only the leading one. | 2026-12-29. "A, show every warning". Drawn at commit `202e5cf8e`, `docs/drawings/record-two-warnings.png`. |
+| **R-11** | **When part of the Signal could not be read, the strip says so,** in Home's own sentence. | 2026-12-30. "CUL-3610 A". |
 
 ### 0.2 What these unseat
 
@@ -67,7 +68,7 @@ All three are on [CUL-3323](https://linear.app/projectnyx/issue/CUL-3323). Each 
 One scrolling list under a pinned block. The pinned block is the header, the view icons and the chart.
 
 1. **Header.** The pet's name (switches pet when there are two or more) and search.
-2. **Warning strip** (§4). Only when a warning is live.
+2. **Warning strip** (§4). Only when a warning is live, or part of the Signal could not be read.
 3. **Written summary** (§6). Only with `record_ai` on and permission given. Tucks away when a view other than All is chosen or the list is scrolled.
 4. **View icons** (§2.1).
 5. **Chart** (§2.2), with its two line caption above and the chapter band below.
@@ -155,7 +156,8 @@ A card with nothing to show is absent. Each card opens the deep screen that exis
 - With several, or at the largest text, it keeps to half the page and scrolls inside that; an arrow under it shows there is more. Where that would leave the entries no room, the icons and the chart scroll away with them, as they do at the largest text.
 - It sits above everything, in every view, and never tucks away.
 - **No model writes, moves or rewords it.**
-- If the Signal could not be read, the strip says nothing and the written summary does not show either: AI never appears on a page whose warnings are unknown. Nor does it show beside a warning the strip has no words for, or while a gap warning stands: no summary has been written with one in mind.
+- **If part of the Signal could not be read**, the strip says so in Home's own sentence: "Couldn't read everything in Nyx's Signal just now, so this isn't an all-clear." It stands under every warning that could be read, never in place of one, and goes once the Signal is read in full (R-11).
+- If the Signal was never read at all, the strip says nothing. In both cases the written summary does not show: AI never appears on a page whose warnings are unknown. Nor does it show beside a warning the strip has no words for, or while a gap warning stands: no summary has been written with one in mind.
 - It fires no haptic.
 
 ---
@@ -252,7 +254,7 @@ Drawn in the mock: nothing logged yet; day five; loading; couldn't load; no conn
 
 **The warning**
 14. Every live warning is on the strip. The strip's words equal the Signal's own, in every view; no model output can reach it (guard).
-15. With the Signal unread, neither the strip nor the summary shows (component).
+15. With the Signal never read, neither the strip nor the summary shows. With part of it unread, the strip says so in Home's sentence, under any warning that could be read, and the summary does not show (component).
 
 **Notes**
 16. All three note boxes carry the cue before a note shows in any row (guard).
@@ -278,6 +280,7 @@ Care as a tab; Home; asking questions of the record; household sharing; changing
 
 ## 11. Version history
 
+- **1.3** (2026-12-31): the strip says when part of the Signal could not be read, from the PM's pick on CUL-3610. R-11; §2, §4, §9 criterion 15.
 - **1.2** (2026-12-29): the strip names every live warning, from the PM's pick on CUL-3473. R-10; §2, §4, §9 criterion 14.
 - **1.1** (2026-12-23): the Weight view, from the PM's picks on CUL-3348. R-8, R-9, T-10; §2.1, §2.2, §2.4, §2.5, §3, §7, §9.
 - **1.0** (2026-12-22): first cut, from round 3.

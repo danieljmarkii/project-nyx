@@ -10,6 +10,7 @@ jest.mock('expo-file-system', () => ({ File: class {} }));
 let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
 let mockSession: object | null = {};
 const mockFilters: unknown[][] = [];
+let mockSignal: object | null = null;
 /** The server says a watched photo read moved. */
 const mockReadMoved = new Set<() => void>();
 jest.mock('../../lib/supabase', () => {
@@ -19,6 +20,9 @@ jest.mock('../../lib/supabase', () => {
     return query;
   };
   query.abortSignal = async () => mockServerWeighIns;
+  // The saved Signal's own read, for a test that hands it a row. Any other finds none, as before.
+  const saved: Record<string, unknown> = { maybeSingle: async () => ({ data: mockSignal, error: null }) };
+  for (const k of ['select', 'eq', 'order', 'limit']) saved[k] = () => saved;
   const channel = () => {
     let moved: () => void = () => {};
     const self = {
@@ -35,7 +39,7 @@ jest.mock('../../lib/supabase', () => {
   return {
     supabase: {
       auth: { getSession: async () => ({ data: { session: mockSession } }) },
-      from: () => query,
+      from: (table: string) => (table === 'ai_signals' && mockSignal !== null ? saved : query),
       channel,
       removeChannel: (c: { stop: () => void }) => c.stop(),
     },
@@ -154,6 +158,7 @@ import { clearSpentTaps } from '../../lib/spentTaps';
 import { toLocalDayKey } from '../../lib/utils';
 import { useEventStore } from '../../store/eventStore';
 import { useHistoryListStore } from '../../store/historyListStore';
+import { cancelPendingSignalRegens } from '../../lib/signal';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { useAuthStore } from '../../store/authStore';
 import { usePetStore, type Pet } from '../../store/petStore';
@@ -1827,6 +1832,29 @@ describe('the largest text: the page scrolls as one', () => {
     await open();
     expect(screen.getByTestId('record-failed')).toBeTruthy();
     expect(strip()).toBe('record-warning-box');
+  });
+  it.each([['the largest text', 3.571, 522], ['ordinary text', 1, 44]])('part of the Signal unread, at 320pt and %s: the line is in the strip, in every view, and a short phone scrolls as one (CUL-3610)', async (_name, scale, height) => {
+    mockScale = scale;
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockSignal = { signal_text: null, is_building: false, findings: [null], coverage: [], engine_flags: null, generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + 3_600_000).toISOString() };
+    try {
+      await open();
+      const inStrip = () => screen.UNSAFE_getAllByType(WarningStrip).flatMap((n) => n.findAll((c: { type: unknown; props: { testID?: string } }) => typeof c.type === 'string' && c.props.testID === 'record-signal-unread')).length;
+      expect(inStrip()).toBe(1);
+      expect(strip()).toBe('record-warning-box');
+      // The shortest phone's page, and the line's own height at 320pt, measured in Geist.
+      fireEvent(screen.getByTestId('record-screen'), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 498 } } });
+      fireEvent(screen.getByTestId('record-warning-box'), 'contentSizeChange', 320, height);
+      await settle();
+      expect(inList('record-chart')).toBe(true);
+      expect(inStrip()).toBe(1);
+      act(() => useHistoryScopeStore.getState().openSearch(NYX.id));
+      await settle();
+      expect(inStrip()).toBe(1);
+    } finally {
+      mockSignal = null;
+      act(() => cancelPendingSignalRegens());
+    }
   });
   it('where the warnings would leave the entries no room, the page scrolls as one; one warning does not (CUL-3473)', async () => {
     mockScale = 1;
