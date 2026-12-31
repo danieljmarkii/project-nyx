@@ -1689,7 +1689,7 @@ interface Reached {
  * A call the hours alone raised since then is not held: this run's card can only sit under the floor
  * by a meal eaten well that it read, which is the owner's own answer. Unless the free-fed bowls did
  * not all load, when such a meal may be a bowl nobody watched, and the call stands. Or unless the card's
- * own words made the call, or it was all refused, which only a card with another trigger says (CUL-3675): then
+ * own words made the call, or it was all refused under a trigger the engine never says that of (CUL-3675): then
  * the read that wrote it made the call, and the field that says why is lost.
  */
 function asksForLess(f: Finding, p: PriorSafetyEntry, bowlsWhole: boolean, nowMs: number): boolean {

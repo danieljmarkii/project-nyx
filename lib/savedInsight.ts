@@ -104,8 +104,9 @@ export const isPhotoMarked = (fields: WarningFields): boolean =>
 /** Whether a card named a photo's or several days' is an eating card that lost its name (CUL-3675): the kind or sign
  *  that name needs is not there, and an eating card's fields are. The name's own words would print what is missing. */
 export const isEatingMisnamed = (fields: WarningFields): boolean => {
-  const { incidentType, symptomType } = fields as { incidentType?: unknown; symptomType?: unknown };
-  const lost = fields.type === 'incident_red_flag' ? incidentType !== 'vomit' && incidentType !== 'stool' : fields.type === 'symptom_burden' && typeof symptomType !== 'string';
+  const f = fields as { incidentType?: string; symptomType?: unknown };
+  // Each is read only of the name that needs it.
+  const lost = fields.type === 'incident_red_flag' ? !['vomit', 'stool'].includes(f.incidentType ?? '') : fields.type === 'symptom_burden' && typeof f.symptomType !== 'string';
   return lost && mostlyEating(fields);
 };
 
