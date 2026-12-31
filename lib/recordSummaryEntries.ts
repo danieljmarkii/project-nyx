@@ -38,7 +38,7 @@ export type Src =
 /** What a note is on: a symptom, or an entry that is not one (a meal, a dose, a weigh-in, a formed stool). */
 export type NoteOf = 'symptom' | 'ordinary';
 /** A printed "the last on", and what it is the last of: a meal, or one medicine's dose. */
-export interface Last { src: Src; day: string }
+export interface Last { src: Src; day: string; /** Said as the last "of those": of the doses counted beside it, whatever the same medicine has under another name. */ own?: true }
 
 /** What a record needs before there is a summary to write, or to offer. */
 export const MIN_DAYS = 14;
@@ -238,25 +238,26 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
   });
 }
 
-/** The days of a meal or a medicine from the selector's first day on. A dose of the same library item under
- *  another name is one of them. */
-export function daysOfLast(src: Src, entries: readonly Entry[], tz: string): string[] {
-  if (src.what === 'entry') return [];
-  const from = src.from;
+type Touched = Entry & { touchedMs?: number };
+
+/** The last day of what a selector counts, from its first day on, and the last day the same medicine has under
+ *  any name: a dose of the same library item is one of it. */
+export function lastDays(src: Src, entries: readonly Entry[], tz: string): { own: string | null; any: string | null } {
+  if (src.what === 'entry') return { own: null, any: null };
+  const top = (es: readonly Entry[]) => es.reduce<string | null>((m, e) => { const d = dayIn(e, tz).key; return m === null || d > m ? d : m; }, null);
   const own = matching({ ...src, to: '9999-12-31' }, entries, tz);
   const items = new Set(own.flatMap((e) => e.dose?.items ?? []));
-  const same = src.what !== 'doses' ? [] : entries.filter((e) => (e.dose?.items ?? []).some((i) => items.has(i)) && dayIn(e, tz).key >= from);
-  return [...own, ...same].map((e) => dayIn(e, tz).key);
+  return { own: top(own), any: top(src.what === 'doses' ? [...own, ...entries.filter((e) => (e.dose?.items ?? []).some((i) => items.has(i)))] : own) };
 }
 
 /** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a dose new
  *  since the answer, of no medicine on record then, counts as this one's: this phone may not know what it is. */
-export function lastStands(last: Last, entries: readonly (Entry & { touchedMs?: number })[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
+export function lastStands(last: Last, entries: readonly Touched[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
   const past = entries.filter((e) => e.ms <= at.nowMs);
-  const days = daysOfLast(last.src, past, at.tz);
-  if (days.some((d) => d > last.day) || !days.includes(last.day)) return false;
+  const { own, any } = lastDays(last.src, past, at.tz);
+  if (own !== last.day || (!last.own && any !== last.day)) return false;
   if (last.src.what !== 'doses') return true;
-  const isNew = (e: Entry & { touchedMs?: number }) => e.ms > at.asOfMs || (e.touchedMs ?? 0) > at.asOfMs;
+  const isNew = (e: Touched) => e.ms > at.asOfMs || (e.touchedMs ?? 0) > at.asOfMs;
   const known = new Set(past.filter((e) => e.dose && e.dose.drug !== null && !isNew(e)).map((e) => e.dose!.drugKey));
   return !past.some((e) => e.dose && isNew(e) && !known.has(e.dose.drugKey) && dayIn(e, at.tz).key > last.day);
 }

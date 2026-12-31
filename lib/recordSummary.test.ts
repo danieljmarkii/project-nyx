@@ -451,13 +451,15 @@ describe('"the last on" is still the last (CUL-3604)', () => {
     expect(day.summary).toHaveLength(1);
     expect(draw(day, add(pet, more), { nowMs: later, eatingWarned: true }) !== null).toBe(stands);
   });
-  it('stands on the later day the same medicine has under another name, and goes when that one does', () => {
+  it('said of the doses counted beside it, it stands whatever the other name has, and goes with one of its own', () => {
     const pet = new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [20, 9]).dose(9).dose(5).dose(3, 'Generic');
     pet.entries.forEach((e) => { if (e.dose) e.dose.items = ['i1']; });
-    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12.*the last on/);
-    expect(textOf(a.summary[0])).toContain('2 doses logged since then, the last on Dec 18');
+    const a = decodeAnswer(JSON.parse(JSON.stringify({ ...only(everyFact(sheetOf(pet)!), /first logged on Dec 12.*the last/), version: ANSWER_VERSION })))!;
+    expect(textOf(a.summary[0])).toContain('2 doses logged since then, the last of those on Dec 16');
+    const with_ = (key: string, drug: string) => draw(a, add(pet, { dose: { drugKey: key, drug, adherence: 'given', items: ['i1'] } }), { nowMs: later, eatingWarned: true });
     expect(draw(a, phone(pet), { eatingWarned: true })).not.toBeNull();
-    expect(draw(a, phone(pet).filter((e) => e.dose?.drug !== 'Generic'), { eatingWarned: true })).toBeNull();
+    expect(with_('generic', 'Generic')).not.toBeNull();
+    expect(with_('motozol', 'Motozol')).toBeNull();
   });
   it('goes when that last one is deleted', () => {
     const pet = p();

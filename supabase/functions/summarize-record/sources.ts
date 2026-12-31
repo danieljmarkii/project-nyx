@@ -95,13 +95,24 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
 /** `components/event/vomitFields.ts` and `stoolFields.ts`: every red or black choice an owner has. */
 const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'black_coffee_ground', 'red_streaked', 'black_tarry', 'fresh_red', 'dark_tarry'])
 
+const NO_BLOOD = /\b(?:no|without)(?: (?:visible|obvious|signs? of|any))* (?:blood|bleeding)\b(?: (?:is |was )?(?:seen|visible))?(?: in (?:it|(?:the )?(?:vomit|stool|poop|photo|image)))?/gi
+/** What may stand after "no blood" in a photo's words and add nothing to it: how the rest looked. */
+const LOOKED: ReadonlySet<string> = new Set('no or and with the a of is was are it appears looks mostly partly partially well now recently eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects seen visible present stool vomit'.split(' '))
+/** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600). A list of what
+ *  turns it always missed one: "No blood in vomit, a streak in stool". This one can only err toward saying it. */
+function denied(note: string): string {
+  const at = note.search(NO_BLOOD)
+  if (at < 0) return note
+  const after = note.slice(at).replace(NO_BLOOD, ' ').toLowerCase().match(/[^\s.,;:]+/g) ?? []
+  return after.every((w) => LOOKED.has(w)) ? note.replace(NO_BLOOD, ' ') : note
+}
+
 /** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
- *  The words are the photo read's own until the owner edits them. */
+ *  The words are the photo read's own until the owner edits them. "No blood seen" is let go only where the
+ *  blood field beside it says none too. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
-  // "No blood seen" is let go only where the blood field beside it says none too, and not where what follows it
-  // turns: "No blood at first, now there is" (CUL-3600).
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
-  const said = (note: string | null) => (none ? note?.replace(/\b(?:no|without)(?: (?:visible|obvious|fresh|sign of|signs of|any))* (?:blood|bleeding)\b(?![^.!?\n]*\b(?:first|initially|earlier|before|until|now|then|later|afterwards|but|yesterday)\b|[^.!?\n]*[.!?\n]\s*(?:now|then|later|but|yesterday|today|tonight|earlier)\b|[\s\S]*\b(?:some|just|a little|a bit|a few|a lot|lots)(?: (?:in|on|this|today|tonight|last|later|after|yesterday|appeared|came|showed|started|was|were)\b|\W*$))/gi, ' ') ?? null : note)
+  const said = (note: string | null) => (none && note !== null ? denied(note) : note)
   const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodNamed({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
