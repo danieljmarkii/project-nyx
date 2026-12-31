@@ -503,7 +503,7 @@ The PM types `go project` once, on the offer `plan` prints, and every row on it 
 
 ## The core, then one wave (CUL-3386; PM, 2026-12-24 and 28)
 
-`wave.ts` prints where the project stands and names every find left out, with why; do what its lines say.
+Do what `wave.ts` prints; it names every find left out, with why.
 
 - **The core** is the path before the ship step (device pass, go-live, flag removal). The script reads that step from go-live issues and titles; every other row is core. Where it finds none, or a wrong one, write `Ships at (row): <NN>` or `none` when the page's own words settle it, else ask.
 - **While a core row is left, a fix that can wait waits, by name.** First go a find that holds a core row, harm anyone but the PM can hit, and a find you show reaches owners today (`keys`, `arm`, `liveSurfaces`).
@@ -530,7 +530,7 @@ A progress block opens every round digest. One note a day covers every project, 
 1. **The block is the script's output, never composed.** `node --experimental-strip-types scripts/dispatch/cli.ts progress <facts.json>` prints six lines (`scripts/dispatch/progress.ts`): progress, scope, moved since the last one, next, on you, and an estimate that is never a date.
 
    The facts are step 0's facts file plus `wakes` (each child wake this session received, with its time), `progressSince` (when the last digest printed one; absent, a day back) and, on a project with no run-order table, `projectIssues` (every issue: id, state type, milestone, labels, parent), whose issues then stand in for rows.
-2. **Every round digest opens with it** (step 9.4), above its `/dispatch · <project short> · <local time>` line, and so does step 6's brief. Nothing else in the digest changes.
+2. **Every round digest opens with it** (step 9.4), above its `/dispatch · <project short> · <local time>` line, and so does step 6's brief.
 3. **The daily note runs by itself**, weekdays at 07:45 America/Chicago, in a fresh session. `scripts/dispatch/noteCli.ts --post` posts one comment on the issue `note.ts` names (the pace of finds; each idle a day, once) and prints the phone line. The PM's word starts an idle find (step 7b) or, harm aside, parks it. On its first non-dry run a dispatcher reads `list_triggers`; with no task named `Daily note`, on or off, it creates one with `create_trigger`: that name, `cron_expression` `CRON_TZ=America/Chicago 45 7 * * 1-5`, `create_new_session_on_fire` true, `notifications` `{push: true}`, `initiation: human_request` (the PM's merge of CUL-3387), and this prompt:
 
    ```
