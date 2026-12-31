@@ -3506,6 +3506,12 @@ export function vomitLineMayReassure(counts: TrialResponseCounts | null | undefi
   return trialResponseLineCompares(counts) && counts.trialCount < counts.baselineCount;
 }
 
+/** Whether the standing line compares its two windows and does not read as a fall. An equal pair passes:
+ *  a caller that needs more episodes than before asks that too (`vomitingLineOf`). */
+export function vomitingRises(counts: TrialResponseCounts | null | undefined): boolean {
+  return !!counts && trialResponseLineCompares(counts) && !vomitLineMayReassure(counts);
+}
+
 export function trialResponseStandingLine(counts: TrialResponseCounts): string | null {
   const days = counts.trialDayNumber === 1 ? 'day' : 'days';
   const showComparison = trialResponseLineCompares(counts);
@@ -3532,11 +3538,14 @@ export function trialResponseSoFarLine(counts: TrialResponseCounts): string | nu
   return `Vomiting: ${counts.trialCount} in the trial's ${counts.trialDayNumber} ${days}.`;
 }
 
-/** The strip's vomiting line: none over a pet known today not to be eating, the count alone where
- *  nobody could check and it fell, else the standing line. */
+/** The strip's vomiting line. Over a pet known today not to be eating, only a comparison that shows more
+ *  episodes than before (PM, 2026-12-31, CUL-3660): a fall, an equal pair or a count alone could read as
+ *  good news there. The count alone where nobody could check and it fell, else the standing line. */
 function vomitingLineOf(input: TrialCardInput): string | null {
   const counts = input.trialResponse;
-  if (!counts || (isAnimalNotEating(input) && !onlyKeptWarnings(input))) return null;
+  if (!counts) return null;
+  const moreThanBefore = vomitingRises(counts) && counts.trialCount > counts.baselineCount;
+  if (isAnimalNotEating(input) && !onlyKeptWarnings(input) && !moreThanBefore) return null;
   const line = trialEatingUnknown(input) && vomitLineMayReassure(counts)
     ? trialResponseSoFarLine(counts)
     : trialResponseStandingLine(counts);
@@ -3578,9 +3587,9 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
   // the register one tap away; never a reassuring summary of a trial the record says
   // isn't running.
   if (input.intakeDeclineHeadline) {
-    // A live safety flag suppresses the strip's record lines — the vomit-count line included (CUL-13):
-    // a two-sided count next to "the pet stopped eating" is exactly the reassuring-summary composition
-    // this branch exists to withhold. Header only; the record is one tap away on the Pet tab.
+    // A live safety flag suppresses the strip's record lines, a vomit count that could reassure included
+    // (CUL-13): that next to "the pet stopped eating" is the composition this branch exists to withhold.
+    // A rise is not one, so `vomitingLineOf` keeps it (CUL-3660).
     // A gap is still said (CUL-3554): the decline may itself be the last one this phone read.
     const gapOnly = trialGapClause(input);
     return {
@@ -3689,8 +3698,8 @@ export function resolveTrialStrip(input: TrialCardInput): TrialStripModel | null
     progressFraction: progress.fraction,
     // CUL-13 — the standing vomit-count line, a SECOND line below the coverage line. Null unless
     // `signals_v2` is on (the loader only computes `input.trialResponse` then), so the strip is
-    // byte-identical off the flag. Withheld on a not-eating record (above) so it never reassures over a
-    // refusing/anorexic cat; its own render rule (comparison vs trial-so-far vs nothing) lives in
+    // byte-identical off the flag. Withheld on a not-eating record (above) unless it rose, so it never
+    // reassures over a refusing/anorexic cat; its own render rule (comparison vs trial-so-far vs nothing) lives in
     // `trialResponseStandingLine`.
     // CUL-1972 / CUL-3554 — where nobody knows if the pet is eating, a raw count that fell keeps
     // the COUNT and loses the comparison: 9 in 10 days against 10 in 49 is a rise in rate that

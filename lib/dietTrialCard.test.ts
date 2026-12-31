@@ -1907,6 +1907,35 @@ describe('resolveTrialStrip — the standing line wiring (CUL-13)', () => {
     expect(strip.trialResponseLine).toBeNull();
   });
 
+  // CUL-3660 (PM, 2026-12-31): more vomiting beside "has eaten less than usual today" is the stronger
+  // reason to call, so it is said. Only a comparison that shows more episodes than before.
+  describe.each([
+    ['a decline read today', { intakeDeclineHeadline: 'Mochi has eaten less than usual today.' }],
+    ['a refusal of the trial food', { trialDietRefusal: REFUSING_NOW }],
+    ['a refusal over the whole range', { rangeRefusal: REFUSING_RANGE }],
+  ])('over %s', (_name, notEating) => {
+    const lineOf = (over: Partial<TrialResponseCounts>) =>
+      resolveTrialStrip(activeInput({ ...notEating, trialResponse: counts(over) }))!.trialResponseLine;
+
+    it('says a rise, in the line’s own words', () => {
+      expect(lineOf({ trialCount: 9, baselineCount: 3 }))
+        .toBe("Vomiting: 9 in the trial's 20 days · 3 in the 49 days before, a longer stretch.");
+      expect(lineOf({ trialCount: 4, baselineCount: 3 })).toContain('4 in the trial');
+      // Days logged unevenly never hold back a rise.
+      expect(lineOf({ trialCount: 9, baselineCount: 3, densityComparable: false })).toContain('9 in the trial');
+    });
+
+    it.each<[string, Partial<TrialResponseCounts>]>([
+      ['a fall', { trialCount: 2, baselineCount: 3 }],
+      ['a fall in the count that is a rise a day', { trialCount: 9, baselineCount: 10, trialDayNumber: 10 }],
+      ['a fall on uneven logging', { trialCount: 2, baselineCount: 3, densityComparable: false }],
+      ['an equal pair', { trialCount: 3, baselineCount: 3 }],
+      ['none at all', { trialCount: 0, baselineCount: 0 }],
+      ['too few days logged in the trial', { trialCount: 9, baselineCount: 3, trialLoggedDays: 6 }],
+      ['too few days logged before it', { trialCount: 9, baselineCount: 3, baselineLoggedDays: 6 }],
+    ])('says nothing for %s', (_n, over) => expect(lineOf(over)).toBeNull());
+  });
+
   // Scoped to the NOT-EATING reasons: a broken off-diet comparator or a free-fed arrangement does not
   // make the VOMIT count dishonest, so it must not drop an otherwise-valid vomiting finding (over-
   // suppression would lose a real safety-relevant count on the wedge surface — Sam's grazing cat).

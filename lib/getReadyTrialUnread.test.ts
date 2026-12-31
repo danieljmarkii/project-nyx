@@ -652,15 +652,38 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(JSON.stringify(out.rows.map((r) => r.recheck))).not.toContain(NOTE.title);
   });
 
+  const decline = () => (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+  const eatingAgain = () => (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+
   it('an earlier decline’s row does not take the rise off the page', async () => {
     rise();
-    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    decline();
     const before = await build();
-    expect(said(before)).not.toContain('Vomiting');
-    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    // The page read whole says the rise beside the decline (CUL-3660), as today's.
+    expect(said(before)).toContain(RISE);
+    expect(said(before)).not.toContain('read earlier');
+    eatingAgain();
     rowFails();
     const out = carryUnanswered(before, await build(), clock);
     expect(said(out)).toContain(CALL);
-    expect(said(out)).toContain(`${RISE} ${MARK}`);
+    expect(said(out)).toContain(RISE);
+    expect(said(out)).toContain('from the trial, read earlier');
+  });
+
+  it('a rise a day that a decline’s row left out is added to it, marked', async () => {
+    rise();
+    // Ten in the 49 days before, nine in the trial's ten.
+    mockDb.events = [
+      ...mockEvents,
+      ...Array.from({ length: 8 }, (_, i) => ({ event_type: 'vomit', occurred_at: new Date(2026, 6, i < 2 ? 3 + i : 4 + i, 9).toISOString() })),
+    ];
+    decline();
+    const before = await build();
+    expect(said(before)).not.toContain('Vomiting');
+    eatingAgain();
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).toContain(`Vomiting: 9 in the trial's 10 days. ${MARK}`);
   });
 });

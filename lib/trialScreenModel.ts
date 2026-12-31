@@ -39,9 +39,8 @@ import {
   cardSaysWarning,
   trialGapLine,
   trialRowUnread,
-  trialResponseLineCompares,
   viewAllowedFoodsAction,
-  vomitLineMayReassure,
+  vomitingRises,
   type TrialCardAction,
   type TrialCardInput,
   type TrialCardLine,
@@ -357,8 +356,6 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
       : null;
 
   const forTheCall = safety ? buildForTheCall(input, state, card.foodLabel) : null;
-  const vomitingRises =
-    !!input.trialResponse && trialResponseLineCompares(input.trialResponse) && !vomitLineMayReassure(input.trialResponse);
 
   const hasAction = (id: TrialCardAction['id']) => card.actions.some((a) => a.id === id);
   // §3.4: the head alone until the set has hydrated. The door is Jordan's first moment,
@@ -427,9 +424,9 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
     ledger,
     ledgerUnreadable,
     facts: factLines,
-    // Beside a refusal held from an earlier read the strip keeps its count (CUL-3554), which the
-    // facts for the call already state with its date: said once, unless the line adds a rise.
-    vomiting: forTheCall?.vomiting && !vomitingRises ? null : strip?.trialResponseLine ?? null,
+    // Beside a refusal the facts for the call already state the count with its date: said once,
+    // unless the line adds a rise (CUL-3554, CUL-3660).
+    vomiting: forTheCall?.vomiting && !vomitingRises(input.trialResponse) ? null : strip?.trialResponseLine ?? null,
     freeFed: planTrialCard(screenCardInput(input)).register === 'free_fed',
     notEating,
     qualifier,
