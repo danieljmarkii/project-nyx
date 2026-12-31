@@ -285,6 +285,44 @@ describe('useDietTrial', () => {
     });
   });
 
+  // CUL-3574: the trial's own row failed. The rule is `lib/trialUnread.test.ts`.
+  describe('a warning known over a trial that could not be read', () => {
+    const refusal = { refusedFeedings: 9, ratedFeedings: 9, days: 9, population: 'trial_diet' };
+    const base = { trial: { id: 't1' }, petName: 'Pixel', nowMs: 0 };
+    const known = { ...base, unreadParts: ['trial'] };
+    beforeEach(() => {
+      rememberTrialWarnings('pet-1', { ...base, trialDietRefusal: refusal } as never, beginTrialRead());
+      mockedLoad.mockReset();
+    });
+    afterEach(() => clearTrialWarnings());
+
+    it('opened cold, it is drawn', async () => {
+      mockedLoad.mockResolvedValue(known);
+      const { result } = renderHook(() => useDietTrial('pet-1'));
+      await waitFor(() => expect(result.current.input).toMatchObject({ trialDietRefusal: refusal, keptWarnings: ['refusal'], unreadParts: ['trial'] }));
+      expect(result.current.status).toBe('loaded');
+      expect(mockedLoad).toHaveBeenCalledWith(expect.objectContaining({ knownWhenUnreadable: true }));
+    });
+
+    it.each([
+      ['a screen already saying it', { ...base, trialDietRefusal: refusal }],
+      ['a calm screen', base],
+    ])('%s takes the warning, marked, and keeps its counts', async (_n, over) => {
+      const counts = { trialResponse: { trial: 10 }, exposures: { offDiet: 2, mayStateRecordClean: true } };
+      const first = { ...over, ...counts };
+      mockedLoad.mockResolvedValueOnce(first).mockResolvedValueOnce(known);
+      const { result } = renderHook(() => useDietTrial('pet-1'));
+      await waitFor(() => expect(result.current.input).toBe(first));
+      act(() => result.current.reload());
+      await waitFor(() => expect(mockedLoad).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      expect(result.current.input).toMatchObject({
+        trialDietRefusal: refusal, keptWarnings: ['refusal'], unreadParts: ['trial'],
+        trialResponse: { trial: 10 }, exposures: { offDiet: 2, mayStateRecordClean: false },
+      });
+    });
+  });
+
   // CUL-3554: the wiring; the rule is `lib/trialUnread.test.ts`.
   it('a re-read that failed in part keeps the refusal it was showing', async () => {
     const refusal = { refusedFeedings: 9, ratedFeedings: 9, days: 9, population: 'trial_diet' };

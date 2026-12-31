@@ -14,7 +14,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, type TrialCardInput } from './dietTrialCard';
+import { isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { lastAnsweredSignal, readSignalCache, signalThatCounts, type CachedFinding, type SignalCacheRow, type SignalInHand } from './signal';
 import { raises } from './signalEntry';
 import { withWarningsBeside } from './signalKept';
@@ -212,6 +212,7 @@ export async function buildForAppointment(
           // CUL-3545: without this a trial that could not be read resolves as "no trial", and a
           // cat's refusal left the page with nothing said. Null below is "could not be read".
           rethrowUnreadable: true,
+          knownWhenUnreadable: true,
         }).catch(() => null)
       : Promise.resolve(null),
     // For the appointment's pet (C-9).
@@ -315,8 +316,9 @@ async function drawPage(
   // lose a rise or an exposure, so they name the gap too; they say nothing about eating.
   const trialFacts = recheckFactsState(recheckRead, trialInput?.trial?.id ?? null);
   const linesUnread = (trialInput !== null && trialReadGap(trialInput)) || trialFacts.status !== 'ready' || trialFacts.facts === null;
+  // The trial's own row unread is a gap whatever its last known status (CUL-3574).
   const trialUnavailable =
-    trialInput === null || (trialInput.trial?.status === 'active' && (trialPartlyRead || linesUnread));
+    trialInput === null || trialRowUnread(trialInput) || (trialInput.trial?.status === 'active' && (trialPartlyRead || linesUnread));
   const running = trialScreenModel && trialScreenModel.kind === 'trial' ? trialScreenModel : null;
   const vomitMasking = maskingFor(maskRecord, 'vomit', symptomWord('vomit'), today);
   // The pet's own read is the one that covers every pet, so ITS silence is the unknown:
@@ -438,6 +440,7 @@ async function drawPage(
         r.source === 'trial'
           ? {
               ...r, trialId, trialSafetyRead: !trialPartlyRead,
+              ...(trialInput && trialRowUnread(trialInput) ? { trialRowUnread: true as const } : {}),
               ...(earlier && r.isSafety ? marked(r) : {}),
             }
           : r,

@@ -3,6 +3,7 @@ import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warnin
 import { sameWarning } from './sameDecline';
 import { withWarningsBeside } from './signalKept';
 import type { SignalFinding } from './signal';
+import type { RecheckQuestion } from './trialRecheck';
 import { worthRaisingChangesAtMs } from './visitClock';
 
 // What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
@@ -60,16 +61,41 @@ function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
   const now = next.rows.find((r) => r.source === 'trial');
   if (!now) return true;
   if (now.trialId !== row.trialId || now.trialSafetyRead === true) return false;
+  // The new row is the held warning alone: an earlier one read whole also says what the vomiting did
+  // and what else was eaten (CUL-3574).
+  if (now.trialRowUnread && !row.trialRowUnread) return true;
   const lines = flagLines(row);
   const said = new Set(flagLines(now));
   return !(lines.length > 0 && lines.every((l) => said.has(l)));
+}
+
+/** Whether a new trial row that is a held warning alone is already said by an earlier row that stays.
+ *  One about a decline read today goes only while the eating check's own row says it as today's. */
+function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readonly WorthRaisingRow[]): boolean {
+  if (!now.trialRowUnread) return false;
+  if (!now.fromBefore && !next.rows.some((r) => r.source === 'intake' && r.isSafety && !r.fromBefore)) return false;
+  const same = stays.filter((r) => r.source === 'trial' && r.trialId === now.trialId);
+  const said = new Set(same.flatMap(flagLines));
+  return same.length > 0 && flagLines(now).every((l) => said.has(l));
+}
+
+const fromRundown = (q: RecheckQuestion): boolean => q.key === 'other_meds' || q.key === 'weight';
+
+/** A carried trial row with the meds and weight answers of the new row it stands in for: the rundown
+ *  gave them now, and an overdue weigh-in is said nowhere else once the trial's row holds it. */
+function withRundownAnswersOf(row: WorthRaisingRow, dropped: readonly WorthRaisingRow[]): WorthRaisingRow {
+  const now = row.source === 'trial' && row.recheck ? dropped.find((r) => r.source === 'trial' && r.trialId === row.trialId) : undefined;
+  const answers = now?.recheck?.questions.filter(fromRundown) ?? [];
+  if (!row.recheck || answers.length === 0) return row;
+  // Both are last in the vet's order, so they go after what the row kept.
+  return { ...row, recheck: { ...row.recheck, questions: [...row.recheck.questions, ...answers] } };
 }
 
 /** The meds and weight answers are quoted from the rundown, which answered this time: an earlier
  *  copy of them could contradict the page's own, so a carried trial row leaves them out. */
 function withoutRundownAnswers(row: WorthRaisingRow): WorthRaisingRow {
   if (row.source !== 'trial' || !row.recheck) return row;
-  const questions = row.recheck.questions.filter((q) => q.key !== 'other_meds' && q.key !== 'weight');
+  const questions = row.recheck.questions.filter((q) => !fromRundown(q));
   return { ...row, recheck: { ...row.recheck, questions } };
 }
 
@@ -229,7 +255,8 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const stays = kept.filter((r) => r.source !== 'signal' || signal.every((n) => saidOf(r, n, clock).before));
   const over = new Set(signal.filter((n) => n.fromBefore && stays.some((r) => r.source === 'signal' && !saidOf(r, n, clock).now)));
   if (stays.length === 0) return next;
-  const carriedRows = stays.map((r) => withoutRundownAnswers(carried(r, clock)));
+  for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, next, stays)) over.add(r);
+  const carriedRows = stays.map((r) => withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]));
   return {
     ...next,
     rows: withOwnIds(placedAgain([...next.rows.filter((r) => !over.has(r)), ...carriedRows], clock)),

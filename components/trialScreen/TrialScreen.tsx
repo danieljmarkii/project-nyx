@@ -221,6 +221,10 @@ export function TrialScreen({ petId, openOnArrive }: { petId: string; openOnArri
           busyAction={lifecycle.extending ? 'trial_extend' : null}
           onManage={lifecycle.openManage}
           onRetryLedger={reloadFacts}
+          onRetry={() => {
+            reload();
+            reloadFacts();
+          }}
         />
       )}
       <TrialLifecycleSheets lifecycle={lifecycle} onReplaceTrial={handOffToStart} />
@@ -241,6 +245,8 @@ interface TrialBodyProps {
   onManage: () => void;
   /** CUL-1336 — *Try again* over a ledger read that failed. */
   onRetryLedger: () => void;
+  /** CUL-3574 — *Try again* under a trial known only from an earlier read. */
+  onRetry: () => void;
 }
 
 function TrialBody({
@@ -252,6 +258,7 @@ function TrialBody({
   busyAction,
   onManage,
   onRetryLedger,
+  onRetry,
 }: TrialBodyProps) {
   const safety = model.safety !== null;
   const hasRecordCard =
@@ -262,6 +269,24 @@ function TrialBody({
     model.qualifier !== null ||
     model.standingMeta !== null ||
     model.standingNote !== null;
+
+  const gap =
+    model.gap === null ? null : (
+      <View>
+        <GapLine text={model.gap} />
+        {model.retry ? (
+          <Pressable
+            onPress={onRetry}
+            accessibilityRole="button"
+            accessibilityLabel={TRY_AGAIN}
+            testID="trial-gap-action"
+            style={styles.linkAction}
+          >
+            <ThemedText style={styles.linkActionText}>{TRY_AGAIN}</ThemedText>
+          </Pressable>
+        ) : null}
+      </View>
+    );
 
   const doors = (
     <View style={styles.doors}>
@@ -323,7 +348,7 @@ function TrialBody({
 
       {/* CUL-3554: above the milestone's decision and the record, so neither reads as whole. On a
           safety face it follows the warning, which leads. */}
-      {!safety && model.gap !== null ? <GapLine text={model.gap} /> : null}
+      {!safety ? gap : null}
 
       {safety ? (
         <>
@@ -358,7 +383,7 @@ function TrialBody({
               </View>
             ) : null}
           </View>
-          {model.gap !== null ? <GapLine text={model.gap} /> : null}
+          {gap}
           {model.facts.length > 0 ? (
             <Card testID="trial-record-card" style={styles.recordCard}>
               <FactLines model={model} />

@@ -37,6 +37,7 @@ import {
   resolveTrialStrip,
   trialEndDayIndex,
   trialGapLine,
+  trialRowUnread,
   trialResponseLineCompares,
   viewAllowedFoodsAction,
   vomitLineMayReassure,
@@ -76,9 +77,7 @@ export function toPetTab(petName: string): string {
 }
 export const TO_HOME = 'Go Home';
 
-export function unreadableLine(petName: string): string {
-  return `I couldn’t pull ${petName}’s trial just now.`;
-}
+export { unreadableLine } from './dietTrialCard';
 
 /** §3.5 / S9 (CUL-1336) — the ledger's read failed while the trial's did not. Said where the
  *  ledger would be, beside *Try again*, so the facts below it are not mistaken for all there is. */
@@ -121,6 +120,8 @@ export interface TrialScreenTrial {
   safety: string[] | null;
   /** What could not be read (`trialGapLine`, CUL-3554), drawn above the record on every face. */
   gap: string | null;
+  /** The trial's own row is among it (CUL-3574), so *Try again* sits under the line. */
+  retry: boolean;
   /** What those lines ask at their loudest (`loudestAsk`), null with none. Get ready places its
    *  trial row by it (CUL-3515). Never drawn. */
   safetyAsk: TrialVetAsk | null;
@@ -213,7 +214,7 @@ const RUNNING_STATES: ReadonlySet<TrialCardState> = new Set([
 // keeps its own *Change or end the trial*; the milestone keeps its three choices only.
 
 export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenModel {
-  const { trial, facts } = args;
+  const { trial } = args;
 
   // §4, S9: loading, unreadable and "no trial" are three different screens, and an
   // unknown pet is a fourth. The pet list comes first: a cold start from a link has no
@@ -225,6 +226,13 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
 
   const input = trial.input;
   if (!input.trial) return { kind: 'no_trial', petName: args.petName };
+
+  // A trial known only from earlier (CUL-3574) can have been replaced since, and the ledger's own
+  // read can answer for the new one. Its warning is not held back for that: the ledger is unread.
+  const facts: TrialFactsState =
+    trialRowUnread(input) && args.facts.status === 'ready' && args.facts.trialId !== undefined && args.facts.trialId !== input.trial.id
+      ? { status: 'unreadable' }
+      : args.facts;
 
   // THE FRESHNESS GATE (S3). The facts read is the ledger's; until it has answered for
   // this pet the screen draws nothing that counts, so a grid can never pop in under a
@@ -398,6 +406,7 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
     subline: sublineFor(input, card.foodLabel, card.dayLine, state),
     safety: safety ? safetyLines : null,
     gap: trialGapLine(input),
+    retry: trialRowUnread(input),
     safetyAsk: loudestAsk(card.lines),
     forTheCall,
     headline: card.dayLineRole === 'headline' ? card.dayLine : null,

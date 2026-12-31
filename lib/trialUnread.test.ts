@@ -47,7 +47,7 @@ import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { buildTrialDoorRow } from './trialDoorRow';
 import { buildTrialScreenModel, type TrialScreenTrial } from './trialScreenModel';
-import { beginTrialRead, clearTrialWarnings, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
+import { beginTrialRead, clearTrialWarnings, knownOverUnreadTrial, overShownTrial, rememberNoTrial, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
 
 const NOW = new Date(2026, 6, 12, 20).getTime();
 const MEALS = 'FROM meals m';
@@ -444,4 +444,164 @@ it('the ledger’s own read coming back empty beside a card read whole is said',
     facts: { status: 'ready', trialId: 't1', facts: null }, allowedSet: UNKNOWN_ALLOWED_SET, appointment: null,
   }) as TrialScreenTrial;
   expect(screen.ledgerUnreadable).toContain('week-by-week');
+});
+
+// CUL-3574: the trial's own row could not be read, so there is no trial to lay the warning over.
+describe('the trial’s own row could not be read', () => {
+  const pet = { id: 'pet-1', name: 'Mochi', species: 'cat' as const, sex: 'female' as const };
+  const read = () => loadDietTrialFacts({ pet, signalsV2: true, nowMs: NOW, rethrowUnreadable: true, knownWhenUnreadable: true });
+  const cold = async (facts: object = { status: 'unreadable' }, shown: TrialCardInput | null = null) => {
+    const input = withKnownTrialWarnings(pet.id, overShownTrial(shown, await read()));
+    const screen = buildTrialScreenModel({
+      petId: pet.id, pet, petsLoaded: true, petName: pet.name,
+      trial: { status: 'loaded', input, inputIsForPet: true },
+      facts: facts as never, allowedSet: UNKNOWN_ALLOWED_SET, appointment: null,
+    }) as TrialScreenTrial;
+    return { input, screen, strip: resolveTrialStrip(input), row: buildTrialDoorRow(input) };
+  };
+  const checkFails = () => (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
+  const watch = () => (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+  const PULL = 'I couldn’t pull Mochi’s trial just now.';
+  const EARLIER = 'What this says about Mochi’s eating is from the last time I could.';
+
+  it('a refusal known: the same words and call on every screen, marked, over the gap, and nothing counted', async () => {
+    seed('refused');
+    const before = await draw();
+    fail('FROM diet_trials')();
+    const { input, screen, strip, row } = await cold();
+    expect(screen.safety).toEqual(before.screen.safety);
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen.gap).toBe(`${PULL} ${EARLIER}`);
+    expect(screen.retry).toBe(true);
+    expect(screen).toMatchObject({ vomiting: null, ledger: null, notEating: true });
+    expect(row?.alert?.join(' ')).toContain(CALL);
+    expect(row?.subline).toContain('couldn’t read all of the trial, so this is from earlier');
+    expect(strip?.trialResponseLine).toBeNull();
+    expect(input).toMatchObject({ unreadParts: ['trial'], keptWarnings: ['refusal'] });
+    expect(input.exposures ?? input.coverage ?? input.trialResponse ?? null).toBeNull();
+    // A second failure says the same, and a read that answers is the record.
+    checkFails();
+    expect((await cold()).screen.safety).toEqual(before.screen.safety);
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    seed('all');
+    expect((await draw()).screen).toMatchObject({ safety: null, gap: null, retry: false });
+  });
+
+  it('a decline known: held while the check fails, gone when it answers, and today’s is not called old', async () => {
+    seed('all');
+    watch();
+    await draw();
+    fail('FROM diet_trials')();
+    expect((await cold()).screen.gap).toBe(PULL);
+    expect((await cold()).screen.safety).not.toBeNull();
+    checkFails();
+    const held = await cold();
+    expect(held.screen.safety?.join(' ')).toContain(CALL);
+    expect(held.screen.gap).toBe(`I couldn’t check how Mochi has been eating just now. ${PULL} ${EARLIER}`);
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    await expect(read()).rejects.toThrow('database is locked');
+  });
+
+  it.each([
+    ['nothing was read before', () => undefined],
+    ['only a calm trial was', async () => { seed('all'); await draw(); }],
+    ['the pet signed out since', async () => { seed('refused'); await draw(); clearTrialWarnings(); }],
+    ['a read since found no trial', async () => { seed('refused'); await draw(); mockDb.trial = null; await read(); }],
+  ])('it still rejects when %s', async (_n, first) => {
+    seed('refused');
+    await first();
+    fail('FROM diet_trials')();
+    checkFails();
+    await expect(read()).rejects.toThrow('database is locked');
+  });
+
+  it('a calm screen that takes the warning keeps its vomiting rise and off diet count', async () => {
+    seed('all');
+    mockDb.events = vomits(10, 4);
+    mockDb.feedings.push(meal('t1', 5, 12, 'all', 'f2'), meal('t2', 6, 12, 'all', 'f2'));
+    const calm = await draw();
+    expect(calm.screen.safety).toBeNull();
+    expect(calm.screen.vomiting).toContain('10 in the trial\'s 10 days · 4 in the 49 days before');
+    // A decline read today: the screen a full read of it would draw, and the gap.
+    watch();
+    const whole = await draw();
+    clearTrialWarnings();
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    await draw();
+    fail('FROM diet_trials')();
+    watch();
+    const { input, screen, strip } = await cold(undefined, calm.input);
+    expect(screen.safety).toEqual(whole.screen.safety);
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen.facts).toEqual(whole.screen.facts);
+    expect(screen.exposures).toEqual(whole.screen.exposures);
+    expect(screen.exposures).not.toBeNull();
+    expect(screen.vomiting).toBe(whole.screen.vomiting);
+    expect(strip?.trialResponseLine).toBe(whole.strip?.trialResponseLine);
+    expect(input.exposures).toMatchObject({ offDiet: 2, mayStateRecordClean: false });
+    // Its check then failing, the decline is held and marked, and the rise is back beside it.
+    checkFails();
+    const after = await cold(undefined, input);
+    expect(after.screen.safety?.join(' ')).toContain(CALL);
+    expect(after.screen.gap).toContain(EARLIER);
+    expect(after.screen.vomiting).toBe(calm.screen.vomiting);
+    expect(after.strip?.trialResponseLine).toBe(calm.strip?.trialResponseLine);
+  });
+
+  it('a clean record and a fall in vomiting say nothing calm once the warning is laid over them', async () => {
+    seed('all');
+    const calm = await draw();
+    fail('FROM diet_trials')();
+    watch();
+    const { screen, strip } = await cold(undefined, calm.input);
+    expect(screen.vomiting ?? '').not.toContain('before');
+    expect(strip?.trialResponseLine ?? '').not.toContain('before');
+    expect(JSON.stringify([screen.facts, strip])).not.toMatch(/all \d+ matched|days logged|Meals logged/i);
+  });
+
+  it('the trial replaced since, the ledger answering for the new one: the warning, the gap and the retry, never a skeleton', async () => {
+    seed('refused');
+    await draw();
+    fail('FROM diet_trials')();
+    const { screen } = await cold({ status: 'ready', trialId: 't2', facts: null });
+    expect(screen.kind).toBe('trial');
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen).toMatchObject({ retry: true, ledger: null });
+  });
+
+  it('a decline found while the row failed is known to the next screen, whose check fails too', async () => {
+    seed('all');
+    await draw();
+    fail('FROM diet_trials')();
+    watch();
+    await cold();
+    checkFails();
+    const { screen } = await cold();
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen.gap).toContain(EARLIER);
+  });
+
+  it('a read that found no trial never drops a decline a slower read brings, nor lets an older trial back', async () => {
+    seed('all');
+    const calm = (await draw()).input;
+    const slow = beginTrialRead();
+    const none = beginTrialRead();
+    rememberNoTrial(pet.id, none);
+    rememberTrialWarnings(pet.id, { ...calm, intakeDeclineHeadline: 'Mochi has eaten less than usual today.' }, slow);
+    const today = { ...calm, intakeDeclineUnknown: true };
+    expect(withKnownTrialWarnings(pet.id, today).intakeDeclineHeadline).toContain('less than usual');
+    expect(knownOverUnreadTrial(pet.id, today)).toBeNull();
+    // Nor when nothing was held as that read answered.
+    clearTrialWarnings();
+    rememberNoTrial(pet.id, none);
+    rememberTrialWarnings(pet.id, { ...calm, intakeDeclineHeadline: 'Mochi has eaten less than usual today.' }, slow);
+    expect(knownOverUnreadTrial(pet.id, today)).toBeNull();
+  });
+
+  it('a caller that did not ask for it still gets the rejection', async () => {
+    seed('refused');
+    await draw();
+    fail('FROM diet_trials')();
+    await expect(loadDietTrialFacts({ pet, nowMs: NOW, rethrowUnreadable: true })).rejects.toThrow('database is locked');
+  });
 });

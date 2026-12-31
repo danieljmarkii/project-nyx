@@ -376,6 +376,20 @@ describe('loading, unreadable, no trial, unknown pet (S9)', () => {
     expect(view.queryByText('This pet isn’t in your account any more.')).toBeNull();
   });
 
+  // CUL-3574: a warning known from earlier over a trial that could not be read.
+  it('a trial known only from earlier keeps the gap and Try again under its warning', async () => {
+    mockTrial = {
+      input: { ...running(), exposures: null, coverage: null, unreadParts: ['trial'], intakeDeclineUnknown: true, keptWarnings: ['decline'], intakeDeclineHeadline: 'Mochi has eaten less than usual today.' },
+      status: 'loaded', inputIsForPet: true,
+    };
+    const view = await renderRoute();
+    expect(view.getByText(/I couldn’t pull Mochi’s trial just now\. What this says about Mochi’s eating is from the last time I could\.$/)).toBeTruthy();
+    const ids = JSON.stringify(view.toJSON());
+    expect(ids.indexOf('"trial-safety"')).toBeLessThan(ids.indexOf('"trial-gap"'));
+    fireEvent.press(view.getByTestId('trial-gap-action'));
+    expect(mockReload).toHaveBeenCalled();
+  });
+
   // CUL-3554: once, before the record; and under a warning, never above it.
   it('says what of the trial could not be read, on a quiet face and on a warning one', async () => {
     mockTrial = { input: { ...running(), exposures: null, coverage: null, unreadParts: ['meals'] }, status: 'loaded', inputIsForPet: true };

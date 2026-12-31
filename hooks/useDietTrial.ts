@@ -11,10 +11,10 @@
 // for, whichever pet is selected. Home and the Pet tab pass the active pet's id, so
 // they read exactly what they always did. Still one loader, keyed by pet (B-421) —
 // never a second loader keyed by trial.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadDietTrialFacts } from '../lib/dietTrialFacts';
 import type { TrialCardInput } from '../lib/dietTrialCard';
-import { withKnownTrialWarnings } from '../lib/trialWarningMemory';
+import { overShownTrial, withKnownTrialWarnings } from '../lib/trialWarningMemory';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 
@@ -25,7 +25,9 @@ import { useSyncStore } from '../store/syncStore';
  * - `loading`    — nothing has answered for THIS pet yet (a cold start, or a switch
  *                  to a pet whose read is still in flight). `input` may still hold the
  *                  previous pet's facts; `inputIsForPet` is false.
- * - `unreadable` — the trial read threw and there is no earlier answer for this pet.
+ * - `unreadable` — the trial read threw and there is no earlier answer for this pet, nor a
+ *                  not-eating warning known from another screen (CUL-3574: that one is `loaded`,
+ *                  with its trial marked unread).
  *                  Never "no trial": that is a fact, and this is the absence of one.
  *                  A failed RE-read of a pet that already answered keeps the last good
  *                  input and stays `loaded` (the strip never flashes empty).
@@ -61,6 +63,9 @@ export function useDietTrial(petId: string | null): {
   const [failedPetId, setFailedPetId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [tick, setTick] = useState(0);
+
+  const shown = useRef({ petId: loadedPetId, input });
+  shown.current = { petId: loadedPetId, input };
 
   const reload = useCallback(() => setTick((t) => t + 1), []);
 
@@ -99,11 +104,15 @@ export function useDietTrial(petId: string | null): {
       // CUL-1297 — without this the loader answers a failed trial read with the
       // trial-less input, and `unreadable` could not be told from "no trial".
       rethrowUnreadable: true,
+      knownWhenUnreadable: true,
     })
       .then((next) => {
         if (cancelled) return;
+        // CUL-3574: the trial's row failed and a warning is known. A screen that already shows this
+        // trial keeps its counts under the warning.
+        const on = shown.current.petId === resolvedId ? shown.current.input : null;
         // CUL-3554: a read that failed in part never takes down a refusal already shown.
-        setInput(withKnownTrialWarnings(resolvedId, next));
+        setInput(withKnownTrialWarnings(resolvedId, overShownTrial(on, next)));
         setLoadedPetId(resolvedId);
         setFailedPetId(null);
       })
