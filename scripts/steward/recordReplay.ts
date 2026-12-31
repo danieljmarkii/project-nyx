@@ -9,7 +9,7 @@
 // three readers placed what each of the 71 held merges left against main, from its description
 // alone. No code was opened, so `left` is evidence about the rule, not proof about a merge.
 
-import { alongTheWay, lookKey, lookLines, selfMerge, type LookLine, type SelfMerge, type SelfMergeInput } from './selfMerge.ts';
+import { alongTheWay, lookKey, lookLines, reviewLines, selfMerge, type LookLine, type SelfMerge, type SelfMergeInput } from './selfMerge.ts';
 
 export const LEFT = ['quieter in ordinary use', 'quieter in a rare case', 'not said', 'louder', 'same'] as const;
 export type Left = (typeof LEFT)[number];
@@ -101,7 +101,7 @@ export function afterRounds(row: RecordRow, rounds: ('PASS' | 'FAIL')[]): SelfMe
     return line;
   });
   // No fix backed out, and none of main's changes since: the most a round could open.
-  const back = Object.fromEntries(lookLines([body, ...added].join('\n')).lines.map((l) => [lookKey({ from: l.from, to: head }), []]));
+  const back = Object.fromEntries([...reviewLines(body).lines.map((l) => l.sha), ...lookLines([body, ...added].join('\n')).lines.map((l) => l.to)].map((sha) => [sha, []]));
   const whole = [body, ...added].join('\n');
   return judge({ ...row, input: { ...row.input, body: whole } }, 'today', { fixes, back, afterReview: { ...row.input.afterReview, [head]: [] } });
 }

@@ -66,8 +66,9 @@
 //       are one chain: the first starts at the commit the failed pass read, each later one
 //       where the one before it ended, so a failed look taken out of the body breaks it. Every
 //       link's fix changed a file that is no test, nor prose when the PR has product code; and
-//       no file a fix changed is back, at the end, as it was at a commit a reader failed before
-//       (adversarial passes 1 and 2: a fix backed out). Once product code lands on main after a
+//       nothing a fix took out since a commit this reviewer failed, at a pass or a look, is back
+//       at the end, one line of a file counting, and main edited no such file in between
+//       (reviewEvidence.ts; four ways round a finer reading were found in review). Once product code lands on main after a
 //       look that left anything louder or the same, that look's list is stale and the chain
 //       holds, whatever the last one counts: no count says it is the same things. Only a look that failed earns another, all are at one agent's fix,
 //       and the last alone decides. One that passed and went stale (main moved, a push) does not.
@@ -104,7 +105,7 @@
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
 //     it was handed (what earlier looks left included), that each thing left was placed right
-//     against main, that a fix between two looks is more than a token one, or a backed out one with a token beside it in the same file, and that no look was
+//     against main, that a fix between two looks is more than a token one (a comment, or a word added to the very line that failed), and that no look was
 //     deleted with the next one's start rewritten are unread, and so is a `main` sha later than the one
 //     the reviewer was given. A fix that landed on main outside the product folders is not seen
 //     (a guard, a doc, a script, modules/, plugins/, patches/, a root file). On
@@ -152,8 +153,8 @@ export type SelfMergeInput = {
   mainSince?: Record<string, string[] | string>;
   // Per look (lookKey): the files its fix changed, or why the fix could not be placed.
   fixes?: Record<string, string[] | string>;
-  // Per look before the last, from its start to where the last one ended (lookKey): the files a
-  // fix changed since that are back as they were at that start, or why that could not be read.
+  // Per commit the looks' reviewer failed: the files where what a later fix took out is back at
+  // the last look's end, or may be, or why that could not be read. Read for two looks or more.
   back?: Record<string, string[] | string>;
 };
 
@@ -399,12 +400,14 @@ function lookGap(looks: LookLine[], failed: ReviewLine, lines: ReviewLine[], inp
     if (typeof fix === 'string') return `${its} ${fix}`;
     if (fix.every(noFix)) return `${its} changes no file of this PR but tests and session records`;
     if (i && input.files.some((f) => PRODUCT.test(f)) && fix.every((f) => noFix(f) || PROSE.test(f))) return `${its} changes no code, only prose and tests`;
-    if (l === look) continue;
-    // A fix backed out later leaves the code that reader failed.
-    const back = input.back?.[lookKey({ from: l.from, to: look.to })];
-    if (!Array.isArray(back)) return `what is back as it was at ${l.from} ${back ?? 'was not read'}`;
+  }
+  // A fix backed out later leaves the code that reader failed. One look alone reads as it always did.
+  const readers = [...own.filter((x) => x.verdict !== 'PASS').map((x) => x.sha), ...looks.slice(0, -1).map((l) => l.to)];
+  for (const sha of looks.length > 1 ? new Set(readers) : []) {
+    const back = input.back?.[sha];
+    if (!Array.isArray(back)) return `what is back from ${sha}, which failed, ${back ?? 'was not read'}`;
     const again = back.filter((f) => !noFix(f));
-    if (again.length) return `${again.slice(0, 4).join(', ')} at ${look.to} is as it was at ${l.from}, which failed`;
+    if (again.length) return `${again.slice(0, 4).join(', ')} at ${look.to} has back what a fix took out since ${sha}, which failed, or main edited it in between`;
   }
   const after = input.afterReview?.[look.to];
   if (after === undefined) return `its last commit ${look.to} was not read`;

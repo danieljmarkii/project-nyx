@@ -1381,11 +1381,11 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(look('FAIL', from, one), look('PASS', one, two))).toContain('self-merge: open');
       // Adversarial pass 1: the fix backed out is the code that failed, whatever each step changed.
       const back = step('Worth a look');
-      expect(run(look('FAIL', from, one), look('PASS', one, back))).toContain(`lib/signalCopy.ts at ${back} is as it was at ${from}, which failed`);
+      expect(run(look('FAIL', from, one), look('PASS', one, back))).toContain(`lib/signalCopy.ts at ${back} has back what a fix took out since ${from}, which failed`);
       // Nor does another file changed beside it hide that, or make a round by itself (pass 2).
       write(s, 'docs/open-questions.md', 'a line\n');
       commitAll(s, 'a doc');
-      expect(run(look('FAIL', from, one), look('PASS', one, at(s)))).toContain(`is as it was at ${from}, which failed`);
+      expect(run(look('FAIL', from, one), look('PASS', one, at(s)))).toContain(`took out since ${from}, which failed`);
       const three = step('Call your vet now');
       write(s, 'docs/open-questions.md', 'two lines\n');
       commitAll(s, 'a doc again');
@@ -1393,35 +1393,80 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(look('PASS', one, two))).toContain(`its fix starts at ${one}, and the failed pass read ${from}`);
     });
 
-    // Adversarial pass 2: a merge of main moves the lines round a fix, and hid one backed out.
-    it('a fix backed out over a merge of main is still backed out, and a real one is not', () => {
+    // Four reviews' ways to bring back code a reader failed, each on real commits (CUL-3707).
+    describe('code a reader failed comes back', () => {
+      const F = 'lib/signalCopy.ts';
       const file = (...l: string[]) => `${l.map((x, i) => `export const v${i} = '${x}';`).join('\n')}\n`;
-      const fx = withFns();
-      landOnMain(fx, { 'lib/signalCopy.ts': file('a', 'b', 'c', 'd', 'e') }, 'five lines');
-      const s = session(fx, 'claude/look-merged', { 'lib/signalCopy.ts': file('Monitor', 'b', 'c', 'd', 'mine') });
-      const from = at(s);
-      const put = (text: string, why: string) => {
-        write(s, 'lib/signalCopy.ts', text);
-        commitAll(s, why);
-        return at(s);
+      const start = (name: string, first: string) => {
+        const fx = withFns();
+        landOnMain(fx, { [F]: file('a', 'b', 'c', 'd', 'e'), 'lib/other.ts': 'export const o = 1;\n' }, 'five lines');
+        const s = session(fx, `claude/back-${name}`, { [F]: first });
+        const put = (text: string | null, rel = F) => {
+          if (text === null) git(s, ['rm', '--quiet', rel]);
+          else write(s, rel, text);
+          commitAll(s, 'a step');
+          return at(s);
+        };
+        const main = (files: Record<string, string>) => {
+          landOnMain(fx, files, 'another PR');
+          git(s, ['fetch', '--quiet', 'origin']);
+          spawnSync('git', ['merge', '--quiet', '--no-edit', 'origin/main'], { cwd: s });
+        };
+        // The review failed at `from`, look 1 failed at `one`, and look 2 passes at the head.
+        const run = (from: string, one: string, first?: string) => {
+          const m = git(s, ['rev-parse', 'origin/main']).trim().slice(0, 9);
+          const look = (v: string, a: string, b: string) => `Second look: adversarial-reviewer · ${v} · fix ${a}..${b} · main ${m} · quieter: ${v === 'PASS' ? 'none' : 1} · louder: none · same: none`;
+          const r = reviewed(s, [...(first ? [`Review: adversarial-reviewer · FAIL · at ${first} · pass 1 of 2`] : []), `Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, look('FAIL', from, one), look('PASS', one, at(s))], '**Plan** Edit `lib/signalCopy.ts`, `lib/moved.ts` and `lib/fixed.ts`. **Reviews.** `adversarial-reviewer`.');
+          return check(s, r.args, r.env).out;
+        };
+        return { s, put, main, run, from: at(s) };
       };
-      const one = put(file('Call your vet', 'b', 'c', 'd', 'mine'), 'the fix');
-      const run = () => {
-        const main = git(s, ['rev-parse', 'origin/main']).trim().slice(0, 9);
-        const look = (v: string, a: string, b: string) => `Second look: adversarial-reviewer · ${v} · fix ${a}..${b} · main ${main} · quieter: ${v === 'PASS' ? 'none' : 1} · louder: none · same: none`;
-        const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, look('FAIL', from, one), look('PASS', one, at(s))], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
-        return check(s, r.args, r.env).out;
-      };
-      // Main edits the line the PR edits, takes another of the PR's lines, and edits a third.
-      landOnMain(fx, { 'lib/signalCopy.ts': file('main', 'b', 'from main', 'd', 'mine') }, 'another PR');
-      git(s, ['fetch', '--quiet', 'origin']);
-      spawnSync('git', ['merge', '--quiet', 'origin/main'], { cwd: s });
-      put(file('Monitor', 'b', 'from main', 'd', 'mine'), 'merged, the fix backed out');
-      expect(run()).toContain(`is as it was at ${from}, which failed`);
-      put(file('Call your vet today', 'b', 'from main', 'd', 'mine'), 'a real fix');
-      expect(run()).toContain('self-merge: open');
-      put(`${file('Monitor', 'b', 'from main', 'd', 'mine')}export const also = 'Call your vet';\n`, 'a real fix that only adds');
-      expect(run()).toContain('self-merge: open');
+      const failed = (sha: string) => `has back what a fix took out since ${sha}, which failed`;
+
+      it('one bad line of two, or with a line beside it', () => {
+        const t = start('part', file('BUG1', 'b', 'c', 'd', 'BUG2'));
+        const one = t.put(file('FIX1', 'b', 'c', 'd', 'FIX2'));
+        t.put(file('BUG1', 'b', 'c', 'd', 'FIX2'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(`${file('BUG1', 'b', 'c', 'd', 'FIX2')}// a word\n`);
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(file('FIX3', 'b', 'c', 'd', 'FIX2'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+      });
+      it('a line of main the failed code had dropped, put back and dropped again', () => {
+        const t = start('cut', file('a', 'b', 'c', 'd', 'e').replace("export const v2 = 'c';\n", ''));
+        const one = t.put(file('a', 'b', 'c', 'd', 'e2'));
+        t.put(file('a', 'b', 'c', 'd', 'e3').replace("export const v2 = 'c';\n", ''));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('what the first pass failed, after the second', () => {
+        const t = start('pass1', file('BUG1', 'b', 'c', 'd', 'e'));
+        const two = t.put(file('BUG2', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.put(file('BUG1', 'b', 'c', 'd', 'e'));
+        expect(t.run(two, one, t.from)).toContain(failed(t.from));
+      });
+      it('in a file of another name', () => {
+        const t = start('moved', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        write(t.s, 'lib/moved.ts', file('BUG', 'b', 'c', 'd', 'e'));
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('joined with an edit main made to the same file', () => {
+        const t = start('joined', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.main({ [F]: file('main', 'b', 'c', 'd', 'e') });
+        t.put(file('main BUG', 'b', 'c', 'd', 'e'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('and a real fix over a merge of main that left the file alone is none of these', () => {
+        const t = start('clean', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.main({ 'lib/other.ts': 'export const o = 2;\n' });
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+      });
     });
 
     // CUL-3706, adversarial pass 1: "the same as main" stops being true when main is fixed.

@@ -560,7 +560,7 @@ describe('A12: product paths open on their reviews and plan', () => {
       const L3 = L1.replace('abc1234..aaa1111', 'bbb2222..ccc3333');
       const pass = (l: string) => l.replace('FAIL', 'PASS').replace('quieter: 1', 'quieter: none').replace(/\.\.\w+/, '..def5678');
       const FIXES = { 'abc1234..aaa1111': [files[0]], 'aaa1111..bbb2222': [files[0]], 'aaa1111..def5678': [files[0]], 'bbb2222..ccc3333': [files[0]], 'bbb2222..def5678': [files[0]], 'ccc3333..def5678': [files[0]] };
-      const BACK = { 'abc1234..def5678': [], 'aaa1111..def5678': [], 'aaa11112..def5678': [] };
+      const BACK = { '0dd1234': [], abc1234: [], aaa1111: [], bbb2222: [] };
       const F = { fixes: FIXES, back: BACK };
       it('the second or the third look passing at the head opens it, and the last alone decides', () => {
         expect(fixed([PASS1, FAIL2, L1, pass(L2)], F)).toEqual(expect.objectContaining({ verdict: 'open', reasons: [] }));
@@ -598,11 +598,16 @@ describe('A12: product paths open on their reviews and plan', () => {
       });
       // Adversarial passes 1 and 2: each step changed something, and the last put back what had failed.
       it('nor is code a reader failed passed once a fix is backed out', () => {
-        holds([FAIL2, L1, pass(L2)], new RegExp(`${files[0].replace(/\./g, '\\.')} at def5678 is as it was at abc1234, which failed`), { ...F, back: { 'abc1234..def5678': [files[0]] } });
-        holds([FAIL2, L1, L2, pass(L3)], /at def5678 is as it was at aaa1111, which failed/, { ...F, back: { 'abc1234..def5678': [], 'aaa1111..def5678': [files[0]] } });
-        holds([FAIL2, L1, pass(L2)], /what is back as it was at abc1234 was not read/, { ...F, back: {} });
-        holds([FAIL2, L1, pass(L2)], /what is back as it was at abc1234 could not be placed/, { ...F, back: { 'abc1234..def5678': 'could not be placed' } });
-        expect(fixed([FAIL2, L1, pass(L2)], { ...F, back: { 'abc1234..def5678': ['lib/visitBooking.test.ts'] } }).verdict).toBe('open');
+        const back = (sha: string, was: string[] | string | undefined) => ({ ...F, back: { ...BACK, [sha]: was as string[] } });
+        const why = (sha: string) => new RegExp(`${files[0].replace(/\\./g, '\\\\.')} at def5678 has back what a fix took out since ${sha}, which failed`);
+        for (const sha of ['0dd1234', 'abc1234', 'aaa1111']) holds([PASS1, FAIL2, L1, pass(L2)], why(sha), back(sha, [files[0]]));
+        holds([FAIL2, L1, L2, pass(L3)], why('bbb2222'), back('bbb2222', [files[0]]));
+        holds([FAIL2, L1, pass(L2)], /what is back from abc1234, which failed, was not read/, back('abc1234', undefined));
+        holds([FAIL2, L1, pass(L2)], /what is back from abc1234, which failed, could not be placed/, back('abc1234', 'could not be placed'));
+        expect(fixed([FAIL2, L1, pass(L2)], back('abc1234', ['lib/visitBooking.test.ts'])).verdict).toBe('open');
+        // One look alone, and a pass that was no failure, read as they did.
+        expect(fixed([PASS1, FAIL2, LOOK], { back: undefined }).verdict).toBe('open');
+        expect(fixed([PASS1.replace('FAIL', 'PASS'), FAIL2, L1, pass(L2)], back('0dd1234', undefined)).verdict).toBe('open');
       });
       it('a doc is no fix to code, so it buys no other read', () => {
         holds([FAIL2, L1, pass(L2)], /the fix look 2 read changes no code, only prose and tests/, { ...F, fixes: { ...FIXES, 'aaa1111..def5678': ['docs/open-questions.md', 'lib/visitBooking.test.ts'] } });

@@ -58,31 +58,39 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
       fixes[lookKey(l)] = moved(from.c, to.c).filter((f) => !merged || own(from.c, f) !== own(to.c, f));
     }
   }
-  // What a later fix changed and the last one put back (CUL-3707). With no merge between, the file
-  // is the same again. A merge of main moves the lines round the branch's own, so there it is back
-  // when the branch says nothing new in it and what it no longer says or removes is main's doing.
-  const text = (c: string, f: string) => (ok(['cat-file', '-e', `${c}:${f}`]) ? execFileSync('git', ['show', `${c}:${f}`], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 }) : null);
-  const said = (c: string, f: string) => {
-    const base0 = git(['merge-base', base, c]);
-    const lines = git(['diff', '-U0', '--no-renames', '--no-color', '--text', base0, c, '--', f]).split('\n').filter((l) => !/^(---|\+\+\+) /.test(l));
-    const of = (sign: string) => new Set(lines.filter((l) => l.startsWith(sign)).map((l) => l.slice(1)));
-    return { adds: of('+'), cuts: of('-'), main: new Set((text(base0, f) ?? '').split('\n')) };
-  };
-  const isBack = (from: string, to: string, f: string) => {
-    if (text(from, f) === text(to, f)) return true;
-    if (git(['rev-list', '--merges', '--first-parent', `${from}..${to}`]) === '') return false;
-    const a = said(from, f);
-    const b = said(to, f);
-    return [...b.adds].every((l) => a.adds.has(l)) && [...a.adds].every((l) => b.adds.has(l) || b.main.has(l)) && [...a.cuts].every((l) => b.cuts.has(l) || !b.main.has(l)) && [...b.cuts].every((l) => a.cuts.has(l) || !a.main.has(l));
-  };
+  // Per commit a reader failed: the files where the last look's end brings back what a later fix
+  // took out (CUL-3707). Read loud, since each finer reading was got round in review: one line of
+  // it is enough, wherever in the file or in a new file it stands; so is a line of main's that a
+  // fix put back and the end lacks; and where main itself edited the file in between, nobody can
+  // say whose line is whose, so that counts as back too.
   const back: Evidence['back'] = {};
   const end = looks[looks.length - 1];
-  for (const [i, l] of looks.slice(0, -1).entries()) {
-    const from = place(l.from);
+  const failed = [...new Set([...reviewLines(body).lines.filter((l) => l.verdict !== 'PASS' && l.review === end?.review).map((l) => l.sha), ...looks.slice(0, -1).flatMap((l) => [l.from, l.to])])];
+  if (looks.length > 1) {
+    const blob = (c: string, f: string) => git(['ls-tree', c, '--', f]);
+    const text = (c: string, f: string) => (blob(c, f) ? execFileSync('git', ['show', `${c}:${f}`], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 }) : '');
+    const lines = (t: string) => new Set(t.split('\n').map((l) => l.trim()).filter((l) => /\w/.test(l)));
+    const at = failed.map((sha) => ({ sha, c: place(sha) }));
     const to = place(end.to);
-    const since = looks.slice(i).map((x) => fixes[lookKey(x)]);
-    back[lookKey({ from: l.from, to: end.to })] =
-      typeof from === 'string' || typeof to === 'string' || !since.every(Array.isArray) ? 'could not be placed' : [...new Set((since as string[][]).flat())].filter((f) => isBack(from.c, to.c, f));
+    for (const { sha, c: from } of at) {
+      if (typeof from === 'string' || typeof to === 'string' || at.some((x) => typeof x.c === 'string')) {
+        back[sha] = 'could not be placed';
+        continue;
+      }
+      const s = from.c;
+      const z = to.c;
+      const later = [...new Set(at.map((x) => (x.c as { c: string }).c))].filter((c) => c !== s && ok(['merge-base', '--is-ancestor', s, c]));
+      const fork = (c: string) => git(['merge-base', base, c]);
+      const made = moved(s, z).filter((f) => !blob(s, f) && blob(z, f));
+      back[sha] = [...new Set(later.flatMap((c) => moved(s, c)))].filter((f) => {
+        if (blob(s, f) === blob(z, f) || blob(fork(s), f) !== blob(fork(z), f)) return true;
+        const [was, now, main] = [lines(text(s, f)), lines([f, ...made].map((x) => text(z, x)).join('\n')), lines(text(fork(s), f))];
+        return later.some((c) => {
+          const then = lines(text(c, f));
+          return [...was].some((l) => !then.has(l) && now.has(l)) || [...then].some((l) => !was.has(l) && main.has(l) && !now.has(l));
+        });
+      });
+    }
   }
   // What landed on main after the look compared with it (CUL-3706): `base` is main as it is now.
   const mainSince: Evidence['mainSince'] = {};
