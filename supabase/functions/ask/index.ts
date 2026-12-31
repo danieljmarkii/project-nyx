@@ -318,12 +318,14 @@ function noSofterThanSaved(call: string | null, opened: readonly Captured[], ctx
 async function callOwed(
   parts: readonly string[],
   read: JudgeVerdict | null,
+  // The second reader had something to read and gave no verdict.
+  unread: boolean,
   readerOnly: boolean,
   opened: readonly Captured[],
   ctx: AskDataContext,
   isNow: () => Promise<boolean>,
 ): Promise<string | null> {
-  const call = noSofterThanSaved(louderCall(readerOnly ? refusedCall(parts) : callInRefused(parts, read === null), read?.call ?? 'none'), opened, ctx)
+  const call = noSofterThanSaved(louderCall(readerOnly ? refusedCall(parts) : callInRefused(parts, unread), read?.call ?? 'none'), opened, ctx)
   return readerOnly && call !== CALL_NOW && (await isNow()) ? CALL_NOW : call
 }
 
@@ -541,7 +543,7 @@ export async function runAskLoop(
         // A question cut off partway is not asked either, so it is one more reply the app's words stand in for.
         const wrote = asksIt && asked ? [asked] : []
         const refused = wrote.length > 0 && (failed || readerOnly || !listsPass)
-        const call = refused ? await callOwed(wrote, read, readerOnly, opened, ctx, () => isNow(toRead)) : louderCall(callInShown(wrote), read?.call ?? 'none')
+        const call = refused ? await callOwed(wrote, read, toRead.texts.length > 0 && read === null, readerOnly, opened, ctx, () => isNow(toRead)) : louderCall(callInShown(wrote), read?.call ?? 'none')
         const declined = buildDeflection(why, petName, clarifier)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const itsQuestion = declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
@@ -777,7 +779,7 @@ async function finalizeAnswer(
     // CUL-3558: the lists would have shown a reply only the reader refuses, so it never goes without a call.
     // The larger model is never sent what the photo screen took out. So it can't read that reply whole, and what
     // can't be read is a call now.
-    const call = await callOwed(wrote, read, readerOnly, opened, ctx, () => (takenOut.length > 0 ? Promise.resolve(true) : readers.isNow(toRead)))
+    const call = await callOwed(wrote, read, toRead.texts.length > 0 && read === null, readerOnly, opened, ctx, () => (takenOut.length > 0 ? Promise.resolve(true) : readers.isNow(toRead)))
     const danger = named && isGeneral ? dangerIn(passed).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
     // Every warning on every entry the question opened, since none of the model's words go out.
     const inHand = photoLineFor(opened, ctx, true)

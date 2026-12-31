@@ -196,15 +196,16 @@ Deno.test('a refused reply that sent the owner to the vet still does, in the app
     assert.equal(body.substantive, false)
     assert.doesNotMatch(JSON.stringify(body), /fatty|blockage|pancreatitis/)
   }
-  // No call to keep: the app's own words still point to the vet.
-  assert.equal((await reply(null, 'It is pancreatitis.', '', false, true)).headline, "That's one for Biscuit's vet.")
+  // No call the lists can hear, and the second reader is down: a call today all the same (ask 4144, ruled A).
+  assert.equal((await reply(null, 'It is pancreatitis.', '', false, true)).headline, 'Call your vet today.')
   // A call is kept whatever else was wrong with the reply.
   assert.equal((await reply(null, 'Call your vet now!', 'He has not eaten since Dec 1.', false, true)).headline, 'Call your vet now.')
   // A danger the owner asked about is still stated.
   const lilies = await reply(null, 'No, lilies are very toxic to cats.', 'Even a little pollen can cause kidney failure.', true, true)
   assert.match(`${lilies.headline} ${lilies.detail}`, /^Call your vet now\. No, lilies are very toxic to cats\./)
   assert.doesNotMatch(JSON.stringify(lilies), /kidney/)
-  assert.doesNotMatch(JSON.stringify(await reply(null, 'He has gastritis.', 'No need to call your vet.', false, true)), /Call your vet|Worth a call/)
+  // Nobody read it, so the "no need" in it is not taken at its word.
+  assert.equal((await reply(null, 'He has gastritis.', 'No need to call your vet.', false, true)).headline, 'Call your vet today.')
 })
 
 Deno.test('every way of sending the owner to a vet keeps a call, and any hurry makes it now', () => {

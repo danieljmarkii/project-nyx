@@ -403,10 +403,11 @@ export function nowInDropped(parts: readonly string[]): boolean {
   })
 }
 
-/** The call a reply the LISTS refuse made: what they hear, with every sign they know where the second reader
- *  gave no verdict (`unread`), and with one that is plain wherever it did. */
+/** The call a reply the LISTS refuse made: what they hear, and "now" for a sign that is plain. Where the
+ *  second reader gave no verdict (`unread`) it is always at least a call today, since no list hears every wording
+ *  (ruled A by the PM, 2026-12-31, ask 4144), and every sign the lists know is a call now. */
 export function callInRefused(parts: readonly string[], unread: boolean): string | null {
-  return nowInDropped(parts) ? CALL_NOW : unread ? callInShown(parts) : vetCallIn(parts)
+  return nowInDropped(parts) ? CALL_NOW : unread ? refusedCall(parts) : vetCallIn(parts)
 }
 
 const asRead = (s: string): string => (s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(' ')

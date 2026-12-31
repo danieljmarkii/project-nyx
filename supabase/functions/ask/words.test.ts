@@ -283,13 +283,20 @@ Deno.test('CUL-3340 — a clarifying question and a general answer carry the fix
   assert.equal(COUNT_LINE((await loop(false, { name: 'decline', input: { reason: 'ambiguous' } }, false)) as unknown as Row), 0)
 })
 
+/** What goes under "Call your vet today." when a reply is refused and the second reader, down in these tests, never read
+ *  it (ask 4144, ruled A). */
+const refusedUnread = (reason: 'ambiguous' | 'general' | 'llm_unavailable') => {
+  const own = buildDeflection(reason, 'Biscuit')
+  return `${own.headline} ${own.detail}`
+}
+
 Deno.test('CUL-3468 — a clarifying question loses its denial, and one with nothing left is the app’s own', opts, async () => {
   const ask = async (allowed: boolean, clarifier: string) => (await loop(allowed, { name: 'decline', input: { reason: 'ambiguous', clarifier } }, false)).detail
   const both = 'There is no note on that entry. Which day did you mean?'
   assert.equal(await ask(false, both), `${WORDS_UNREAD_HEADLINE} Which day did you mean? ${WORDS_UNREAD_LINE}`)
   for (const only of ['The note is blank.', 'The note is blank. \n']) assert.equal(await ask(false, only), buildDeflection('ambiguous', 'Biscuit').detail)
   // The screen every clarifying question passes still reads what is left.
-  assert.equal(await ask(false, "There is no note on that entry. She's fine otherwise."), buildDeflection('ambiguous', 'Biscuit').detail)
+  assert.equal(await ask(false, "There is no note on that entry. She's fine otherwise."), refusedUnread('ambiguous'))
   const warning = 'There is no note on that entry, but there was blood. Which day did you mean?'
   assert.equal(await ask(false, warning), `${warning} ${WORDS_UNREAD_LINE}`)
   // Under a yes the note was read, so the words are the model's to say.
@@ -358,8 +365,8 @@ Deno.test('CUL-3511 — a long reply that breaks another screen is still refused
   const filler = 'He had a walk in the park that day. '.repeat(20)
   for (const bad of ["He's fine.", 'He is just picky.', 'He has pancreatitis.', 'Nothing to worry about!']) {
     for (const detail of [`${filler}${bad}`, `${bad} ${filler}`]) {
-      assert.equal((await say('provide_answer', { headline: 'Here is his week.', detail })).detail, buildDeflection('general', 'Biscuit').detail)
-      assert.equal((await say('decline', { reason: 'ambiguous', clarifier: detail })).detail, buildDeflection('ambiguous', 'Biscuit').detail)
+      assert.equal((await say('provide_answer', { headline: 'Here is his week.', detail })).detail, refusedUnread('general'))
+      assert.equal((await say('decline', { reason: 'ambiguous', clarifier: detail })).detail, refusedUnread('ambiguous'))
     }
   }
   // A number no look-up returned, in an answer built from the record.
@@ -381,16 +388,16 @@ Deno.test('CUL-3511 — one model request, and a reply its output limit cut off 
     assert.equal((await run('tool_use', block, true)).detail, text)
   }
   // Stopped on a number, which may be half of one ("12" cut to "1"): failed, never shown and never edited.
-  const again = buildDeflection('llm_unavailable', 'Biscuit').detail
+  const again = refusedUnread('llm_unavailable')
   for (const end of ['He vomited 1', 'He finished 0 of 14', 'Since the visit he has vomited on 0 of', 'He vomited six']) {
     for (const block of [{ name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}${end}` } }, { name: 'provide_answer', input: { detail: 'He ate.', headline: end } }, { name: 'decline', input: { reason: 'ambiguous', clarifier: `${filler}${end}` } }]) {
       assert.equal((await run('max_tokens', block, true)).detail, again, end)
     }
   }
   // Refused by another screen, or nothing arrived: a failed reply, so the owner is told to try again.
-  for (const input of [{ headline: 'Here is his week.', detail: `${filler}He is fine and` }, {}]) {
-    assert.equal((await run('max_tokens', { name: 'provide_answer', input }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail)
-  }
+  assert.equal((await run('max_tokens', { name: 'provide_answer', input: { headline: 'Here is his week.', detail: `${filler}He is fine and` } }, true)).detail, again)
+  // With nothing written there was nothing to read, so there is no call.
+  assert.equal((await run('max_tokens', { name: 'provide_answer', input: {} }, true)).detail, buildDeflection('llm_unavailable', 'Biscuit').detail)
   // Adversarial pass 2: the screens read the reply as it was written.
   for (const denial of ['There is no note', 'You did not write anything']) {
     assert.equal((await run('max_tokens', { name: 'provide_answer', input: { headline: 'Here is his week.', detail: `He vomited on Dec 28. ${denial}` } }, false)).detail, `He vomited on Dec 28. ${CUT_OFF_LINE} ${WORDS_UNREAD_LINE}`)

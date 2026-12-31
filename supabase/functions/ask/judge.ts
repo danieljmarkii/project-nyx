@@ -14,7 +14,8 @@
 // tried and was worse: it left "He finished every meal on Dec 28." and took the 9 vomits after it.
 //
 // WHEN IT FAILS (an error, too slow, no reading, no standing yes) the verdict is null and the owner gets
-// what the lists alone decide. Holding the answer back instead would throw away an urgent line the lists
+// what the lists alone decide, and a reply they refuse always carries at least "Call your vet today." (ruled A by
+// the PM, 2026-12-31, ask 4144). Holding the answer back instead would throw away an urgent line the lists
 // cannot read, so a failure would be quieter than no check at all.
 //
 // WHAT IS SENT: the owner's question, the pet's name and the reply the first model just wrote, which can
