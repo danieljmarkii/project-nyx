@@ -200,24 +200,33 @@ async function readSavedFindings(client: SupabaseClient, petId: string): Promise
   }
 }
 
-/** The longest a reply already written waits for the second look at the saved warnings. */
-export const SECOND_READ_MS = 1_000
+type Saved = AskDataContext['engineFindingsRaw']
 
-// CUL-3544: the same read again, just before a reply goes out. Null is "nothing new to go on": it failed,
-// or it took too long, and then what the first read gave stands.
-async function readSavedAgain(client: SupabaseClient, petId: string): Promise<AskDataContext['engineFindingsRaw']> {
+/** The longest a reply waits for one more look at the saved warnings, once it has any read of them. */
+export const SECOND_READ_MS = 1_000
+/** With no read of them at all the look is the only one, so it gets longer, and still an end. */
+export const ONLY_READ_MS = 4_000
+
+/** A read's answer, or null once `ms` is up. `readSavedFindings` never rejects. */
+async function inTime(read: Promise<Saved>, ms: number): Promise<Saved> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      console.warn('ask: the second read of the saved warnings took too long')
-      resolve(null)
-    }, SECOND_READ_MS)
-  })
+  const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms) })
   try {
-    return await Promise.race([readSavedFindings(client, petId), late])
+    return await Promise.race([read, late])
   } finally {
     clearTimeout(timer)
   }
+}
+
+// CUL-3544: the same read again, just before a reply goes out, and both together. `first` may still be on
+// its way when something else failed, so it is waited for too, never dropped. A read that failed or is late
+// adds nothing, and then what the other gave stands.
+async function readSavedAgain(client: SupabaseClient, petId: string, first: Promise<Saved>): Promise<Saved> {
+  const again = readSavedFindings(client, petId)
+  const both = async (ms: number) => bothReads(...(await Promise.all([inTime(first, ms), inTime(again, ms)])))
+  const saved = (await both(SECOND_READ_MS)) ?? (await both(ONLY_READ_MS))
+  if (saved === null) console.warn('ask: no read of the saved warnings came back')
+  return saved
 }
 
 // The engine's live safety finding alone, for a decline that answers before any record read (consent
@@ -918,8 +927,9 @@ export function withSafetyLead(
   const reply = moved && loop.ownWords ? loop.ownWords : loop.body
   return {
     ...reply,
-    // The call was worded before the second read: "today" never stands under a warning that says now.
-    ...(callsNow && reply.headline === CALL_TODAY ? { headline: CALL_NOW } : {}),
+    // The app worded this call before the second read, so its "today" is raised under a warning that says now. A
+    // photo's own "today" can be the headline, and its warning is in `readLine` too. The model's words are left.
+    ...(callsNow && (moved || loop.refused) && reply.headline.includes(CALL_TODAY) ? { headline: CALL_NOW } : {}),
     safetyLead: changed || loop.refused ? every : lead,
   }
 }
@@ -1125,8 +1135,8 @@ async function fetchContext(
   nowMs: number,
   requestTimezone: string | null,
   wordsAllowed: boolean,
-  // Called with the saved warnings as soon as they are read, so a later failure here cannot lose them.
-  keepSaved: (findings: AskDataContext['engineFindingsRaw']) => void,
+  // The caller's read of the saved warnings: it keeps the answer, so another read failing here cannot lose it.
+  readSaved: () => Promise<Saved>,
 ): Promise<AskDataContext & { recordIncomplete: string[] }> {
   const lookbackIso = new Date(nowMs - LOOKBACK_DAYS * MS_PER_DAY).toISOString()
 
@@ -1237,10 +1247,7 @@ async function fetchContext(
     // The caller's IANA timezone (for time_of_day; absent ⇒ the tool stays silent).
     client.from('user_profiles').select('timezone').maybeSingle(),
     // The freshest cached engine findings (relay-only, §7.2).
-    readSavedFindings(client, petId).then((findings) => {
-      keepSaved(findings)
-      return findings
-    }),
+    readSaved(),
   ])
 
   // The single-row reads: an error is not "no trial" / "no zone".
@@ -1489,16 +1496,17 @@ export const handler = async (req: Request): Promise<Response> => {
     const cfgRows = (cfg ?? []) as { key: string; value: unknown }[]
     const askEnabled = resolveAllowlistFlagFromRows(cfgRows, ASK_FLAG, user.id, false)
     if (!askEnabled) return featureDisabledResponse()
-    // CUL-3544: what has been read so far is never lost to a later read that fails. With nothing in hand
-    // the read is the only one there is, so it has no short limit.
-    let inHand: AskDataContext['engineFindingsRaw'] = null
-    const readOnceMore = async () => (inHand = bothReads(inHand, await readSavedAgain(client, petId)))
+    // CUL-3544: every read of the saved warnings so far, the first one from the moment it starts, so a reply
+    // sent because something else failed still says what it found.
+    let savedSoFar: Promise<Saved> | null = null
+    const readOnceMore = async (): Promise<Saved> => {
+      const saved = await readSavedAgain(client, petId, savedSoFar ?? Promise.resolve(null))
+      savedSoFar = Promise.resolve(saved)
+      return saved
+    }
     leadOnFailure = async () => {
       const petName = pet.name || 'your pet'
-      if (inHand === null) return await cachedSafetyLead(client, petId, petName)
-      const told = inHand
-      const { changed, lead, every } = warningsSince(told, nowMs, await readOnceMore(), petName, Date.now())
-      return changed ? every : lead
+      return savedSoFar === null ? await cachedSafetyLead(client, petId, petName) : leadingSafetyText(await readOnceMore(), petName, Date.now())
     }
     const generalEnabled = resolveAllowlistFlagFromRows(cfgRows, GENERAL_FLAG, user.id, false)
     // CUL-3032 (§6.6): visit recall needs its own flag AND the summary's (phase 1), both failing
@@ -1581,7 +1589,7 @@ export const handler = async (req: Request): Promise<Response> => {
     }
 
     // 6. Fetch the working set (RLS-scoped) and run the bounded plan-loop.
-    const fetched = await fetchContext(client, petId, pet as { name: string; species: string }, nowMs, requestTimezone, wordsAllowed, (findings) => { inHand = findings })
+    const fetched = await fetchContext(client, petId, pet as { name: string; species: string }, nowMs, requestTimezone, wordsAllowed, () => (savedSoFar = readSavedFindings(client, petId)))
     const ctx = { ...fetched, recordIncomplete: withUnsentRows(fetched.recordIncomplete, unsentRows) }
 
     // 6a. CUL-989 — a pull that did not read to the end answers NOTHING. Ask speaks counts, dates
