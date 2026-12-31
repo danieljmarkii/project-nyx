@@ -376,7 +376,8 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip: true, summary: true });
     signal([cached(redFlag, 0), cached({ type: 'someday_loss', priorityClass: 'safety' }, 1), cached(eatingLess, 2)]);
     await reopen();
-    expect(screen.getAllByTestId('record-warning')).toHaveLength(2);
+    // Not read in full (CUL-3651), so the refusal said before stays beside the new two.
+    expect(screen.getAllByTestId('record-warning')).toHaveLength(3);
     expect(shows()).toEqual({ strip: true, summary: false });
   });
 
