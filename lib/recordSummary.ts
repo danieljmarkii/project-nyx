@@ -105,7 +105,7 @@ function segOf(v: unknown): Seg | null {
   if (v.later !== undefined) return isObject(v.later) && v.later.n !== undefined && v.src === undefined && v.n === undefined ? segOf({ t: v.t, n: v.later.n, src: v.later.src }) : null;
   if (v.last !== undefined) {
     const of = isObject(v.last) ? srcOf(v.last.src) : null;
-    return of !== null && isObject(v.last) && isDay(v.last.day) && (v.last.own === undefined || v.last.own === true) && v.src === undefined && v.n === undefined ? { t: v.t, last: { src: of, day: v.last.day, ...(v.last.own === true ? { own: true as const } : {}) } } : null;
+    return of !== null && isObject(v.last) && isDay(v.last.day) && v.src === undefined && v.n === undefined ? { t: v.t, last: { src: of, day: v.last.day } } : null;
   }
   if (v.src === undefined) return v.n === undefined ? { t: v.t } : null;
   const src = srcOf(v.src);

@@ -91,8 +91,8 @@ const DAY_MS = 86_400_000;
 
 /**
  * Keeps the store's summary true while the page is open. Mounted only with the flag on and beside
- * known warnings. Reads again when the page is opened, when this phone's entries change, when the
- * Signal is rebuilt and when the clock takes the words down, and each time checks what it holds
+ * known warnings. Reads again when the page is opened, when this phone's entries or a photo's
+ * details change, when the Signal is rebuilt and when the clock takes the words down, and each time checks what it holds
  * against this phone's record first.
  *
  * Returns whether the record holds enough to write about: the ask waits for that too.
@@ -202,7 +202,8 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   if (unsentRows || unsaved.size > 0) return;
 
   const read = await readSummary(petId);
-  // A photo's details moved meanwhile, so this may be from before them. Their change asks again.
+  // A photo's details moved meanwhile, so this may be from before them. Their change asks again. (`live` says so
+  // too once this hook has rendered; the set says it at once.)
   if (!live() || read.kind === 'unreached' || usePhotoMarkStore.getState().unsaved !== unsaved) return;
   // Judged beside a Signal this phone has not read: what that one warns of is not on this page.
   // The strip's next read brings it, and this asks again.

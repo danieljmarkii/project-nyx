@@ -1206,6 +1206,25 @@ describe('a photo’s details take the written summary down (CUL-3630)', () => {
     expect(up()).toBe(true);
   });
 
+  it('two saves of one photo that overlap: the one that lands answers for none pressed after it', async () => {
+    const { marked, saved } = usePhotoMarkStore.getState();
+    const first = marked('ev-1');
+    const second = marked('ev-1');
+    saved(first);
+    put();
+    expect(up()).toBe(false);
+    saved(second);
+    put();
+    expect(up()).toBe(true);
+    // The later one landing answers for the one before it, which may have failed.
+    const slow = marked('ev-1');
+    saved(marked('ev-1'));
+    put();
+    expect(up()).toBe(true);
+    saved(slow);
+    expect(usePhotoMarkStore.getState().unsaved.size).toBe(0);
+  });
+
   it.each([['vomit', triggerVomitAnalysis], ['stool', triggerStoolAnalysis]])('AI’s own read of a %s photo takes it down as it lands, and holds nothing back', async (_kind, trigger) => {
     (refreshReadCopyOutcome as jest.Mock).mockResolvedValueOnce('changed');
     await trigger('ev-3');

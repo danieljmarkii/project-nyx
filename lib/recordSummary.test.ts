@@ -437,7 +437,7 @@ describe('"the last on" is still the last (CUL-3604)', () => {
     expect(draw(a, add(pet, more), { nowMs: later, eatingWarned: true }) !== null).toBe(stands);
   });
   it.each<[string, Partial<SummaryEntry>, boolean]>([
-    ['the same medicine under another name', { dose: { drugKey: 'generic', drug: 'Generic', adherence: 'given', items: ['i1'] } }, false],
+    ['the same medicine under another name', dose('generic', 'Generic'), false],
     ['a medicine nobody had logged before', dose('new', 'New'), false],
     ['one with no name, logged since and dated before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW + 1000 }, false],
     ['one with no name, on record before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW - 3_600_000 }, false],
@@ -445,31 +445,11 @@ describe('"the last on" is still the last (CUL-3604)', () => {
     ['one dated ahead of now', { ...dose('motozol', 'Motozol'), ms: later + 1000, touchedMs: later + 1000 }, true],
   ])('%s', (_name, more, stands) => {
     const pet = p();
-    pet.entries.forEach((e) => { if (e.dose?.drug === 'Motozol') e.dose.items = ['i1']; });
     const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12/);
     // The day alone, with no count beside it to take the words down first.
     const day: Answer = { ...a, summary: a.summary.map((l) => l.filter((s) => s.last)).filter((l) => l.length > 0) };
     expect(day.summary).toHaveLength(1);
     expect(draw(day, add(pet, more), { nowMs: later, eatingWarned: true }) !== null).toBe(stands);
-  });
-  it('said of the doses counted beside it, it stands whatever the other name has, and goes with one of its own', () => {
-    const pet = new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [20, 9]).dose(9).dose(5).dose(3, 'Generic');
-    pet.entries.forEach((e) => { if (e.dose) e.dose.items = ['i1']; });
-    const a = decodeAnswer(JSON.parse(JSON.stringify({ ...only(everyFact(sheetOf(pet)!), /first logged on Dec 12.*the last/), version: ANSWER_VERSION })))!;
-    expect(textOf(a.summary[0])).toContain('2 doses logged since then, the last of those on Dec 16');
-    const with_ = (key: string, drug: string) => draw(a, add(pet, { dose: { drugKey: key, drug, adherence: 'given', items: ['i1'] } }), { nowMs: later, eatingWarned: true });
-    expect(draw(a, phone(pet), { eatingWarned: true })).not.toBeNull();
-    expect(with_('generic', 'Generic')).not.toBeNull();
-    expect(with_('motozol', 'Motozol')).toBeNull();
-    // One that shares nothing with it may be it (CUL-3629).
-    expect(draw(a, add(pet, dose('other', 'Other')), { nowMs: later, eatingWarned: true })).toBeNull();
-  });
-  it('a plain last day goes with a later dose under a name already on record', () => {
-    const pet = p();
-    pet.entries.forEach((e) => { if (e.dose) e.dose.items = ['i1']; });
-    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12.*the last on Dec 20/);
-    expect(draw(a, phone(pet), { nowMs: later, eatingWarned: true })).not.toBeNull();
-    expect(draw(a, add(pet, { dose: { drugKey: 'other', drug: 'Other', adherence: 'given', items: ['i1'] } }), { nowMs: later, eatingWarned: true })).toBeNull();
   });
   it('goes when that last one is deleted', () => {
     const pet = p();
@@ -509,7 +489,6 @@ describe('the decoder', () => {
     ['a later count with nothing behind it', (a) => { a.summary[0].push({ t: '2 notes', later: { n: 2 } }); }],
     ['a later count with no number', (a) => { a.summary[0].push({ t: '2 notes', later: { src: { what: 'notes', of: 'symptom', except: [], from: '2026-12-01', to: '2026-12-21' } } }); }],
     ['a kind of note this build does not know', (a) => { a.summary[0].push({ t: '2 notes', later: { n: 2, src: { what: 'notes', of: 'looks', except: [], from: '2026-12-01', to: '2026-12-21' } } }); }],
-    ['a last day said of nobody knows what', (a) => { a.summary[0].push({ t: ', the last on Dec 3', last: { src: { what: 'meals', kind: 'meal', from: '2026-12-01', to: '2026-12-21' }, day: '2026-12-03', own: 'x' } }); }],
     ['a last day of nothing', (a) => { a.summary[0].push({ t: ', the last on Dec 3', last: { day: '2026-12-03' } }); }],
     ['a span that is not days', (a) => { a.summary[0].find((x: any) => x.src).src.from = 'May'; }],
     ['one bad line in the second part', (a) => { a.more.push([{ t: 4 }]); }],

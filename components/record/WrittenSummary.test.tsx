@@ -127,7 +127,7 @@ import { useEventStore } from '../../store/eventStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useRecordReadingStore } from '../../store/recordReadingStore';
-import { usePhotoMarkStore } from '../../store/photoMarkStore';
+import { usePhotoMarkStore, type PhotoSave } from '../../store/photoMarkStore';
 import { useRecordSummaryStore } from '../../store/recordSummaryStore';
 import { useRecordWarningStore } from '../../store/recordWarningStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
@@ -890,7 +890,8 @@ describe('when it is read, and when it goes', () => {
     await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
     await settle();
     const before = calls().length;
-    act(() => usePhotoMarkStore.getState().marked('ev-1'));
+    let save!: PhotoSave;
+    act(() => { save = usePhotoMarkStore.getState().marked('ev-1'); });
     expect([has('record-summary'), has('record-chart-pin'), anyAi()]).toEqual([false, false, false]);
     answer(await served()());
     await settle();
@@ -901,7 +902,7 @@ describe('when it is read, and when it goes', () => {
     await settle();
     expect([calls().length, has('record-summary')]).toEqual([before, false]);
     // Saved: asked again at once, and what the server still stands by is drawn.
-    await act(async () => { usePhotoMarkStore.getState().saved('ev-1'); });
+    await act(async () => { usePhotoMarkStore.getState().saved(save); });
     await settle();
     expect([calls().slice(before)[0], has('record-summary')]).toEqual(['read', true]);
   });

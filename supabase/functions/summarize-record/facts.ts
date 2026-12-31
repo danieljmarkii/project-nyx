@@ -466,8 +466,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const src = doses(k, first, 'logged')
     if (n(src) < 2 || matching({ ...src, from: today }, entries, tz).length > 0) return [{ t: ' since then' }]
     const said = lastSaid(src, entries, tz)
-    if (said === null) return []
-    return [{ t: ` since then, the last ${said.own ? 'of those ' : ''}on ${recordDay(said.day, today) ?? said.day}`, last: { src, ...said } }]
+    return said === null ? [] : [{ t: ` since then, the last on ${recordDay(said, today) ?? said}`, last: { src, day: said } }]
   }
   const seen = new Map<number, number>()
   const shown = [...drugs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).filter(([k, d], i) => i < MAX_MEDICINES || missed(k, d).length > 0)

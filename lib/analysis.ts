@@ -579,7 +579,7 @@ async function writeFieldEdit(
   // Record's written summary comes down before the write, and none is drawn until the write lands (CUL-3630):
   // offline, slow or refused, the owner has still just marked what those words may not say. Whichever field it was:
   // the phone keeps no copy of these, so nothing here could tell which one matters.
-  usePhotoMarkStore.getState().marked(eventId);
+  const save = usePhotoMarkStore.getState().marked(eventId);
   try {
     const { data, error } = await matchShown(
       supabase.from('event_ai_analysis').update(write).eq('event_id', eventId),
@@ -587,7 +587,7 @@ async function writeFieldEdit(
     ).select('event_id');
     if (error) return { outcome: 'failed', error: error.message };
     if (!data || data.length === 0) return { outcome: 'read_changed', error: null };
-    usePhotoMarkStore.getState().saved(eventId);
+    usePhotoMarkStore.getState().saved(save);
     void refreshReadCopyOutcome(eventId);
     // An edit can raise or clear the red-flag card the server builds from this row
     // (CUL-1105), and the copy does not mirror edits, so it rebuilds on every save.

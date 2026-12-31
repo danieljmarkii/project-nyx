@@ -958,6 +958,9 @@ Deno.test('CUL-3600, 2: on a photo, "no blood" is let go only where the field sa
   // How a photo's read is worded: nothing after "no blood" turns it.
   assertEquals(['Yellow foam with some food, but no visible blood.', 'Undigested kibble, likely eaten shortly before. No blood.', 'No visible blood. No foreign material.', 'No blood seen in the vomit. Brown liquid with grass.'].map((d) => blood(d)), [false, false, false, false])
   assertEquals(blood('No blood', { blood_present: 'unsure' }), true)
+  // Doubted or qualified before it, or anywhere (CUL-3629).
+  for (const d of ['Not sure there is no blood in it', 'Can’t say there is no blood', 'I doubt there is no blood', 'Hard to say no blood', 'Almost no blood', 'Little to no blood', 'First time there was no blood', 'Not sure, no blood', 'No blood?', 'no blood, hard to tell']) assertEquals(blood(d), true, d)
+  for (const d of ['There is no blood.', 'Yellow foam on a wooden floor, no blood visible.', 'A soft stool on grass, possibly with hair. No visible blood.', 'Brown liquid with no blood']) assertEquals(blood(d), false, d)
 })
 
 Deno.test('CUL-3604, 1: every sign inside the last four weeks, or the meals line’s own days, is owed', () => {
@@ -989,21 +992,6 @@ Deno.test('CUL-3604, 2: under a cough warning new sneezes are said, and no count
   assertEquals(domainsOf([COUGH, { ...COUGH, symptomType: 'sneeze' }])!.get('sign:sneeze'), 'own')
 })
 
-Deno.test('CUL-3604, 3: a medicine’s day is of the doses counted beside it, whatever it has under another name', () => {
-  const line = (p: Pet, on: string, item = true) => {
-    if (item) for (const e of p.entries) if (e.dose) e.dose.items = ['item-1']
-    return build(p).facts.filter((f) => /^medicine_\d$/.test(f.id)).map(textOf).find((t) => t.includes(`first logged on ${on}`))!.replace(/^.*?, /, '')
-  }
-  const daily = () => { const p = new Pet().meals(60, 0); for (let a = 40; a >= 30; a--) p.dose(a, 'Cerenia'); return p }
-  assertEquals(line(daily(), 'Nov 11'), '11 doses logged since then, the last on Nov 21')
-  // A later one under the other name, long past, daily since, refused, or today: these still stopped on Nov 21.
-  assertEquals(line(daily().dose(25, 'maropitant'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(25, 'maropitant', 'refused'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(0, 'maropitant'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(0, 'maropitant', 'refused'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(35, 'maropitant').dose(34, 'maropitant'), 'Nov 16'), '2 doses logged since then, the last of those on Nov 17')
-})
-
 Deno.test('CUL-3629: a later dose that may be the same medicine leaves no last day to print, and no word that it goes on', () => {
   const line = (p: Pet) => textOf(build(p).facts.find((f) => /^medicine_\d$/.test(f.id) && textOf(f).includes('first logged on Nov 11'))!)
   const daily = () => { const p = new Pet().meals(60, 0); for (let a = 40; a >= 30; a--) p.dose(a, 'Cerenia'); return p }
@@ -1015,14 +1003,6 @@ Deno.test('CUL-3629: a later dose that may be the same medicine leaves no last d
   const nameless = daily().dose(25, 'x')
   Object.assign(nameless.entries[nameless.entries.length - 1].dose!, { drug: null, drugKey: 'dose:x' })
   assertEquals(line(nameless), bare)
-  // Another library item is no proof of another medicine: one can be added twice.
-  const two = daily().dose(25, 'maropitant')
-  for (const e of two.entries) if (e.dose) e.dose.items = [e.dose.drug === 'Cerenia' ? 'item-1' : 'item-2']
-  assertEquals(line(two), bare)
-  // One known to be the same and one that may be: still none.
-  const both = daily().dose(26, 'maropitant').dose(25, 'Other')
-  for (const e of both.entries) if (e.dose && e.dose.drug !== 'Other') e.dose.items = ['item-1']
-  assertEquals(line(both), bare)
   // On that last day or before it, the day is true whichever medicine it was.
   assertEquals([line(daily().dose(30, 'maropitant')), line(daily().dose(35, 'maropitant'))], [dated, dated])
   // What was missed is still said beside it.

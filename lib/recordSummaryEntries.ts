@@ -20,7 +20,7 @@ export interface Entry {
   note: string | null;
   /** Every food in it: one, or each food of a mixed bowl. */
   meal?: { foods: readonly { key: string; name: string | null }[]; treat: boolean; rating: string | null; freeFed: boolean };
-  dose?: { drugKey: string; drug: string | null; adherence: string | null; /** The library items it is of: one medicine can have two names, and so two keys. */ items?: readonly string[] };
+  dose?: { drugKey: string; drug: string | null; adherence: string | null };
   kg?: number;
   /** Marked or typed on what a photo showed. The server's alone: this phone keeps no copy of those. */
   marked?: { blood: boolean; colour: boolean; foreign: boolean };
@@ -38,7 +38,7 @@ export type Src =
 /** What a note is on: a symptom, or an entry that is not one (a meal, a dose, a weigh-in, a formed stool). */
 export type NoteOf = 'symptom' | 'ordinary';
 /** A printed "the last on", and what it is the last of: a meal, or one medicine's dose. */
-export interface Last { src: Src; day: string; /** Said as the last "of those": of the doses counted beside it, whatever the same medicine has under another name. */ own?: true }
+export interface Last { src: Src; day: string }
 
 /** What a record needs before there is a summary to write, or to offer. */
 export const MIN_DAYS = 14;
@@ -241,23 +241,16 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
 /** The last day that may be printed of what a selector counts, or null (CUL-3604, CUL-3629). The server prints
  *  by this, and a printed day stands only while this still gives it.
  *
- *  A wrong last dose can bring a second one, and one medicine can be logged under two names. So a later dose under
- *  another name, or none, is either known to be this medicine (they share a library item), and the day is said
- *  "of those"; or it may be, and there is no day to print. Nothing on record can show that two names are two
- *  medicines, and they are never guessed to be one. */
-export function lastSaid(src: Src, entries: readonly Entry[], tz: string): { day: string; own?: true } | null {
+ *  A wrong last dose can bring a second one, and one medicine can be logged under two names. Nothing on record can
+ *  show that two names are two medicines, and they are never guessed to be one. So a later dose under any other
+ *  name, or none, leaves no day to print: not even as "the last of those", which is read as the last dose. */
+export function lastSaid(src: Src, entries: readonly Entry[], tz: string): string | null {
   if (src.what === 'entry') return null;
-  const mine = matching({ ...src, to: '9999-12-31' }, entries, tz);
-  const day = mine.reduce<string | null>((m, e) => { const d = dayIn(e, tz).key; return m === null || d > m ? d : m; }, null);
-  if (day === null || src.what !== 'doses') return day === null ? null : { day };
-  const items = new Set(mine.flatMap((e) => e.dose?.items ?? []));
-  const later = entries.filter((e) => e.dose && e.dose.drugKey !== src.drug && dayIn(e, tz).key > day);
-  if (later.some((e) => !(e.dose!.items ?? []).some((i) => items.has(i)))) return null;
-  return later.length > 0 ? { day, own: true } : { day };
+  const top = (es: readonly Entry[]) => es.reduce<string | null>((m, e) => { const d = dayIn(e, tz).key; return m === null || d > m ? d : m; }, null);
+  const day = top(matching({ ...src, to: '9999-12-31' }, entries, tz));
+  return src.what === 'doses' && top(entries.filter((e) => e.dose)) !== day ? null : day;
 }
 
-/** Is a printed "the last on" still the last? "The last of those on" stays true when the other name's doses go. */
-export function lastStands(last: Last, entries: readonly Entry[], at: { nowMs: number; tz: string }): boolean {
-  const said = lastSaid(last.src, entries.filter((e) => e.ms <= at.nowMs), at.tz);
-  return said !== null && said.day === last.day && (last.own === true || said.own === undefined);
-}
+/** Is a printed "the last on" still the last? */
+export const lastStands = (last: Last, entries: readonly Entry[], at: { nowMs: number; tz: string }): boolean =>
+  lastSaid(last.src, entries.filter((e) => e.ms <= at.nowMs), at.tz) === last.day;

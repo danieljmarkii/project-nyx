@@ -83,8 +83,7 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
     const course = a?.medication_id ? courses.get(a.medication_id) : undefined
     const item = first(a?.medication_items)
     const drug = course?.drug_name ?? (item?.created_by_user_id === who.uid ? item.generic_name : null) ?? null
-    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null, // Compared within this pet's own doses, and never looked up or sent.
-      items: [a?.medication_item_id, course?.medication_item_id].filter((i) => typeof i === 'string') }
+    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null }
   } else if (r.event_type === 'weight_check') {
     const kg = Number(mine(r.weight_checks)?.weight_kg)
     if (Number.isFinite(kg) && kg > 0) e.kg = kg
@@ -99,12 +98,22 @@ const NO_BLOOD = /\b(?:no|without)(?: (?:visible|obvious|signs? of|any))* (?:blo
 /** What may stand after "no blood" in a photo's words and add nothing to it: what the rest looked like. No word
  *  that something is there, or when, or where ("Now present", "It is now", "Stool: visible"). */
 const LOOKED: ReadonlySet<string> = new Set('no or and with the a mostly partly partially eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects'.split(' '))
-/** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600). A list of what
- *  turns it always missed one: "No blood in vomit, a streak in stool". */
+/** What may stand in the same clause before it: how the rest looked, or "there is". So "Not sure there is no blood",
+ *  "Little to no blood" and "First time there was no blood" are said (CUL-3629). Its own clause, since the words
+ *  are mostly the photo read's own ("Yellow foam on a wooden floor, no blood visible"). */
+const BEFORE: ReadonlySet<string> = new Set([...LOOKED, 'there', 'is', 'was', 'but', 'some', 'vomit', 'stool', 'poop'])
+/** Doubt about the whole, in any clause: "Not sure, no blood", "No blood?". Not "possibly grass", which is the photo
+ *  read's way of naming what it saw. */
+const DOUBTED = /\?|\b(?:sure|unsure|doubt\w*|hard to|difficult to|unclear|(?:can(?:no|['’]?)t|could(?:n['’]?t| not)) (?:tell|say|see))\b/i
+/** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600) or its clause opens
+ *  with anything else. A list of what turns it always missed one: "No blood in vomit, a streak in stool". */
 function denied(note: string): string {
   const at = note.search(NO_BLOOD)
   if (at < 0) return note
-  const after = note.slice(at).replace(NO_BLOOD, ' ').toLowerCase().match(/[^\s.,;:]+/g) ?? []
+  const words = (t: string) => t.toLowerCase().match(/[^\s.,;:]+/g) ?? []
+  const clause = note.slice(0, at).split(/[.,;:\n]/).pop() ?? ''
+  if (DOUBTED.test(note) || !words(clause).every((w) => BEFORE.has(w))) return note
+  const after = words(note.slice(at).replace(NO_BLOOD, ' '))
   return after.every((w) => LOOKED.has(w)) ? note.replace(NO_BLOOD, ' ') : note
 }
 
