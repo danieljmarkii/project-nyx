@@ -68,9 +68,11 @@ function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
   return !(lines.length > 0 && lines.every((l) => said.has(l)));
 }
 
-/** Whether a new trial row that is a held warning alone is already said by an earlier row that stays. */
-function heldAlreadySaid(now: WorthRaisingRow, stays: readonly WorthRaisingRow[]): boolean {
-  if (!now.trialRowUnread || !now.fromBefore) return false;
+/** Whether a new trial row that is a held warning alone is already said by an earlier row that stays.
+ *  One about a decline read today goes only while the eating check's own row says it as today's. */
+function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readonly WorthRaisingRow[]): boolean {
+  if (!now.trialRowUnread) return false;
+  if (!now.fromBefore && !next.rows.some((r) => r.source === 'intake' && r.isSafety && !r.fromBefore)) return false;
   const said = new Set(stays.filter((r) => r.source === 'trial' && r.trialId === now.trialId).flatMap(flagLines));
   return flagLines(now).every((l) => said.has(l));
 }
@@ -239,7 +241,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const stays = kept.filter((r) => r.source !== 'signal' || signal.every((n) => saidOf(r, n, clock).before));
   const over = new Set(signal.filter((n) => n.fromBefore && stays.some((r) => r.source === 'signal' && !saidOf(r, n, clock).now)));
   if (stays.length === 0) return next;
-  for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, stays)) over.add(r);
+  for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, next, stays)) over.add(r);
   const carriedRows = stays.map((r) => withoutRundownAnswers(carried(r, clock)));
   return {
     ...next,

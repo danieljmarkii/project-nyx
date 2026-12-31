@@ -214,7 +214,7 @@ const RUNNING_STATES: ReadonlySet<TrialCardState> = new Set([
 // keeps its own *Change or end the trial*; the milestone keeps its three choices only.
 
 export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenModel {
-  const { trial, facts } = args;
+  const { trial } = args;
 
   // §4, S9: loading, unreadable and "no trial" are three different screens, and an
   // unknown pet is a fourth. The pet list comes first: a cold start from a link has no
@@ -226,6 +226,13 @@ export function buildTrialScreenModel(args: TrialScreenModelArgs): TrialScreenMo
 
   const input = trial.input;
   if (!input.trial) return { kind: 'no_trial', petName: args.petName };
+
+  // A trial known only from earlier (CUL-3574) can have been replaced since, and the ledger's own
+  // read can answer for the new one. Its warning is not held back for that: the ledger is unread.
+  const facts: TrialFactsState =
+    trialRowUnread(input) && args.facts.status === 'ready' && args.facts.trialId !== undefined && args.facts.trialId !== input.trial.id
+      ? { status: 'unreadable' }
+      : args.facts;
 
   // THE FRESHNESS GATE (S3). The facts read is the ledger's; until it has answered for
   // this pet the screen draws nothing that counts, so a grid can never pop in under a

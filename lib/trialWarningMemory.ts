@@ -1,12 +1,14 @@
-import { isAnimalNotEating, keepTrialWarnings, type TrialCardInput } from './dietTrialCard';
+import { isAnimalNotEating, keepTrialWarnings, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { currentSignOutEpoch } from './signOutEpoch';
 
 // The last trial read per pet, for one purpose (CUL-3554): when a later read fails in part, the
 // refusal or decline this phone already found stays up. In memory only. After a restart nothing
 // is known, and the screens say what could not be read instead. A read that finds no trial leaves
 // it alone: the refusal is matched on its trial, and the decline is the pet's.
-// `gone`: a read after it found no trial at all, so its trial is never drawn on its own (CUL-3574).
-const lastRead = new Map<string, { input: TrialCardInput; order: number; gone?: true }>();
+const lastRead = new Map<string, { input: TrialCardInput; order: number }>();
+// The newest read that found no trial at all: a trial read before it is never drawn on its own
+// (CUL-3574). Apart from `lastRead`, so it never ages out a warning a slower read still brings.
+const noTrialAt = new Map<string, number>();
 let reads = 0;
 
 /** Taken when a read STARTS: Home, a trial screen and the widget can read the same pet at once. */
@@ -29,17 +31,15 @@ export function rememberTrialWarnings(petId: string, input: TrialCardInput, bega
   lastRead.set(
     petId,
     held && began.order < held.order
-      ? { ...held, input: keepTrialWarnings(input, held.input, true) }
+      ? { input: keepTrialWarnings(input, held.input, true), order: held.order }
       : { input: keepTrialWarnings(held?.input ?? null, input, true), order: began.order },
   );
 }
 
 /** Note that a read answered: this pet has no trial. */
 export function rememberNoTrial(petId: string, began: TrialReadStart): void {
-  const held = lastRead.get(petId);
-  if (held && began.epoch === currentSignOutEpoch() && began.order > held.order) {
-    lastRead.set(petId, { ...held, gone: true, order: began.order });
-  }
+  if (began.epoch !== currentSignOutEpoch()) return;
+  noTrialAt.set(petId, Math.max(began.order, noTrialAt.get(petId) ?? 0));
 }
 
 /**
@@ -50,9 +50,34 @@ export function rememberNoTrial(petId: string, began: TrialReadStart): void {
  */
 export function knownOverUnreadTrial(petId: string, today: TrialCardInput): TrialCardInput | null {
   const held = lastRead.get(petId);
-  if (!held || held.gone || !held.input.trial) return null;
+  if (!held || !held.input.trial || (noTrialAt.get(petId) ?? 0) > held.order) return null;
   const unread: TrialCardInput = { ...today, trial: held.input.trial, unreadParts: ['trial'] };
   return isAnimalNotEating(withEveryKnownTrialWarning(petId, unread)) ? unread : null;
+}
+
+/**
+ * `next` as a screen already showing `shown` should draw it (CUL-3574). When only the trial's row
+ * failed, the bare trial would take a vomiting rise or an off-diet count off the screen, so what it
+ * shows of that trial stays. Its warnings are laid again from the memory, marked, and it no longer
+ * says the record is clean.
+ */
+export function overShownTrial(shown: TrialCardInput | null, next: TrialCardInput): TrialCardInput {
+  if (!trialRowUnread(next) || !shown?.trial || shown.trial.id !== next.trial?.id) return next;
+  return {
+    ...shown,
+    exposures: shown.exposures ? { ...shown.exposures, mayStateRecordClean: false, mayImplyRecordClean: false } : shown.exposures,
+    intakeDeclineHeadline: next.intakeDeclineHeadline,
+    intakeDeclineFacts: next.intakeDeclineFacts,
+    intakeDeclineUnknown: next.intakeDeclineUnknown,
+    trialDietRefusal: null,
+    rangeRefusal: null,
+    rangeRefusalSpansEpisodes: false,
+    recentFinishedFeedings: 0,
+    recentRatedFeedings: 0,
+    keptWarnings: undefined,
+    notEatingToday: undefined,
+    unreadParts: next.unreadParts,
+  };
 }
 
 /** The input as a screen should draw it: with the warnings this read could not check. */
@@ -69,4 +94,5 @@ export function withEveryKnownTrialWarning(petId: string, input: TrialCardInput)
 /** Sign-out teardown, wired into `wipeLocalSession`. */
 export function clearTrialWarnings(): void {
   lastRead.clear();
+  noTrialAt.clear();
 }

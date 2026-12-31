@@ -508,7 +508,11 @@ export async function loadDietTrialFacts(args: {
     const known = args.knownWhenUnreadable
       ? knownOverUnreadTrial(pet.id, { ...base, ...declineFields(decline) })
       : null;
-    if (known) return known;
+    if (known) {
+      // A decline found just now is known to the next screen too, if its own check then fails.
+      rememberTrialWarnings(pet.id, known, began);
+      return known;
+    }
     throw e;
   }
   if (!core) {

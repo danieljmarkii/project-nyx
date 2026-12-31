@@ -305,17 +305,21 @@ describe('useDietTrial', () => {
     });
 
     it.each([
-      ['a screen already saying it keeps all it shows', { ...base, trialDietRefusal: refusal }, false],
-      ['a calm screen takes the warning', base, true],
-    ])('%s', async (_n, first, takes) => {
+      ['a screen already saying it', { ...base, trialDietRefusal: refusal }],
+      ['a calm screen', base],
+    ])('%s takes the warning, marked, and keeps its counts', async (_n, over) => {
+      const counts = { trialResponse: { trial: 10 }, exposures: { offDiet: 2, mayStateRecordClean: true } };
+      const first = { ...over, ...counts };
       mockedLoad.mockResolvedValueOnce(first).mockResolvedValueOnce(known);
       const { result } = renderHook(() => useDietTrial('pet-1'));
       await waitFor(() => expect(result.current.input).toBe(first));
       act(() => result.current.reload());
       await waitFor(() => expect(mockedLoad).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(result.current.isLoading).toBe(false));
-      if (takes) expect(result.current.input).toMatchObject({ keptWarnings: ['refusal'] });
-      else expect(result.current.input).toBe(first);
+      expect(result.current.input).toMatchObject({
+        trialDietRefusal: refusal, keptWarnings: ['refusal'], unreadParts: ['trial'],
+        trialResponse: { trial: 10 }, exposures: { offDiet: 2, mayStateRecordClean: false },
+      });
     });
   });
 

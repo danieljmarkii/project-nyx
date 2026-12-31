@@ -13,8 +13,8 @@
 // never a second loader keyed by trial.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadDietTrialFacts } from '../lib/dietTrialFacts';
-import { isAnimalNotEating, trialRowUnread, type TrialCardInput } from '../lib/dietTrialCard';
-import { withKnownTrialWarnings } from '../lib/trialWarningMemory';
+import type { TrialCardInput } from '../lib/dietTrialCard';
+import { overShownTrial, withKnownTrialWarnings } from '../lib/trialWarningMemory';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 
@@ -108,12 +108,11 @@ export function useDietTrial(petId: string | null): {
     })
       .then((next) => {
         if (cancelled) return;
-        // CUL-3574: the trial's row failed and a warning is known from earlier. A screen already
-        // saying this pet is not eating keeps what it shows, which is more than this holds.
-        const on = shown.current;
-        if (trialRowUnread(next) && on.petId === resolvedId && on.input && isAnimalNotEating(on.input)) return;
+        // CUL-3574: the trial's row failed and a warning is known. A screen that already shows this
+        // trial keeps its counts under the warning.
+        const on = shown.current.petId === resolvedId ? shown.current.input : null;
         // CUL-3554: a read that failed in part never takes down a refusal already shown.
-        setInput(withKnownTrialWarnings(resolvedId, next));
+        setInput(withKnownTrialWarnings(resolvedId, overShownTrial(on, next)));
         setLoadedPetId(resolvedId);
         setFailedPetId(null);
       })

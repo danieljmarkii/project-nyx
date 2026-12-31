@@ -47,7 +47,7 @@ import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { loadTrialProteinContext, trialDietNote } from './trialContaminant';
 import { buildTrialDoorRow } from './trialDoorRow';
 import { buildTrialScreenModel, type TrialScreenTrial } from './trialScreenModel';
-import { beginTrialRead, clearTrialWarnings, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
+import { beginTrialRead, clearTrialWarnings, knownOverUnreadTrial, overShownTrial, rememberNoTrial, rememberTrialWarnings, withKnownTrialWarnings } from './trialWarningMemory';
 
 const NOW = new Date(2026, 6, 12, 20).getTime();
 const MEALS = 'FROM meals m';
@@ -450,12 +450,12 @@ it('the ledger’s own read coming back empty beside a card read whole is said',
 describe('the trial’s own row could not be read', () => {
   const pet = { id: 'pet-1', name: 'Mochi', species: 'cat' as const, sex: 'female' as const };
   const read = () => loadDietTrialFacts({ pet, signalsV2: true, nowMs: NOW, rethrowUnreadable: true, knownWhenUnreadable: true });
-  const cold = async () => {
-    const input = withKnownTrialWarnings(pet.id, await read());
+  const cold = async (facts: object = { status: 'unreadable' }, shown: TrialCardInput | null = null) => {
+    const input = withKnownTrialWarnings(pet.id, overShownTrial(shown, await read()));
     const screen = buildTrialScreenModel({
       petId: pet.id, pet, petsLoaded: true, petName: pet.name,
       trial: { status: 'loaded', input, inputIsForPet: true },
-      facts: { status: 'unreadable' }, allowedSet: UNKNOWN_ALLOWED_SET, appointment: null,
+      facts: facts as never, allowedSet: UNKNOWN_ALLOWED_SET, appointment: null,
     }) as TrialScreenTrial;
     return { input, screen, strip: resolveTrialStrip(input), row: buildTrialDoorRow(input) };
   };
@@ -513,6 +513,89 @@ describe('the trial’s own row could not be read', () => {
     fail('FROM diet_trials')();
     checkFails();
     await expect(read()).rejects.toThrow('database is locked');
+  });
+
+  it('a calm screen that takes the warning keeps its vomiting rise and off diet count', async () => {
+    seed('all');
+    mockDb.events = vomits(10, 4);
+    mockDb.feedings.push(meal('t1', 5, 12, 'all', 'f2'), meal('t2', 6, 12, 'all', 'f2'));
+    const calm = await draw();
+    expect(calm.screen.safety).toBeNull();
+    expect(calm.screen.vomiting).toContain('10 in the trial\'s 10 days · 4 in the 49 days before');
+    // A decline read today: the screen a full read of it would draw, and the gap.
+    watch();
+    const whole = await draw();
+    clearTrialWarnings();
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
+    await draw();
+    fail('FROM diet_trials')();
+    watch();
+    const { input, screen, strip } = await cold(undefined, calm.input);
+    expect(screen.safety).toEqual(whole.screen.safety);
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen.facts).toEqual(whole.screen.facts);
+    expect(screen.exposures).toEqual(whole.screen.exposures);
+    expect(screen.exposures).not.toBeNull();
+    expect(screen.vomiting).toBe(whole.screen.vomiting);
+    expect(strip?.trialResponseLine).toBe(whole.strip?.trialResponseLine);
+    expect(input.exposures).toMatchObject({ offDiet: 2, mayStateRecordClean: false });
+    // Its check then failing, the decline is held and marked, and the rise is back beside it.
+    checkFails();
+    const after = await cold(undefined, input);
+    expect(after.screen.safety?.join(' ')).toContain(CALL);
+    expect(after.screen.gap).toContain(EARLIER);
+    expect(after.screen.vomiting).toBe(calm.screen.vomiting);
+    expect(after.strip?.trialResponseLine).toBe(calm.strip?.trialResponseLine);
+  });
+
+  it('a clean record and a fall in vomiting say nothing calm once the warning is laid over them', async () => {
+    seed('all');
+    const calm = await draw();
+    fail('FROM diet_trials')();
+    watch();
+    const { screen, strip } = await cold(undefined, calm.input);
+    expect(screen.vomiting ?? '').not.toContain('before');
+    expect(strip?.trialResponseLine ?? '').not.toContain('before');
+    expect(JSON.stringify([screen.facts, strip])).not.toMatch(/all \d+ matched|days logged|Meals logged/i);
+  });
+
+  it('the trial replaced since, the ledger answering for the new one: the warning, the gap and the retry, never a skeleton', async () => {
+    seed('refused');
+    await draw();
+    fail('FROM diet_trials')();
+    const { screen } = await cold({ status: 'ready', trialId: 't2', facts: null });
+    expect(screen.kind).toBe('trial');
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen).toMatchObject({ retry: true, ledger: null });
+  });
+
+  it('a decline found while the row failed is known to the next screen, whose check fails too', async () => {
+    seed('all');
+    await draw();
+    fail('FROM diet_trials')();
+    watch();
+    await cold();
+    checkFails();
+    const { screen } = await cold();
+    expect(screen.safety?.join(' ')).toContain(CALL);
+    expect(screen.gap).toContain(EARLIER);
+  });
+
+  it('a read that found no trial never drops a decline a slower read brings, nor lets an older trial back', async () => {
+    seed('all');
+    const calm = (await draw()).input;
+    const slow = beginTrialRead();
+    const none = beginTrialRead();
+    rememberNoTrial(pet.id, none);
+    rememberTrialWarnings(pet.id, { ...calm, intakeDeclineHeadline: 'Mochi has eaten less than usual today.' }, slow);
+    const today = { ...calm, intakeDeclineUnknown: true };
+    expect(withKnownTrialWarnings(pet.id, today).intakeDeclineHeadline).toContain('less than usual');
+    expect(knownOverUnreadTrial(pet.id, today)).toBeNull();
+    // Nor when nothing was held as that read answered.
+    clearTrialWarnings();
+    rememberNoTrial(pet.id, none);
+    rememberTrialWarnings(pet.id, { ...calm, intakeDeclineHeadline: 'Mochi has eaten less than usual today.' }, slow);
+    expect(knownOverUnreadTrial(pet.id, today)).toBeNull();
   });
 
   it('a caller that did not ask for it still gets the rejection', async () => {

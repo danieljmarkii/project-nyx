@@ -353,6 +353,14 @@ describe('the trial’s own row could not be read, and a warning is known', () =
     const out = carryUnanswered(before, next, clock);
     expect(out.rows).toHaveLength(1);
     expect(out.rows[0].recheck!.questions.map((q) => q.key)).toContain('symptoms');
+    // Said once when today's check says the same decline: the fuller row, and the check's own row.
+    seed('all');
+    watch();
+    const eating = await build();
+    mockDb.fails = ['FROM diet_trials'];
+    const again = carryUnanswered(eating, await build(), clock);
+    expect(again.rows.map((r) => [r.source, r.fromBefore === true]).sort()).toEqual([['intake', false], ['trial', true]]);
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'none', flags: [] });
     // A decline read today is not what that row said: both are there.
     watch();
     const both = carryUnanswered(before, await build(), clock);
