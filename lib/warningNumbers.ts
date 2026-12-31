@@ -125,9 +125,13 @@ export function refusalVomitLessLost(marked: SignalFinding): string | null {
 /** The sentences that print no lost number, in order, and a comparison's without the half that was lost. A name with a full stop in it is not an ending. */
 export function sentencesLessLost(finding: SignalFinding, words: string, petName: string): string {
   if (!saysLost(finding, words)) return words;
-  const held = petName ? words.split(petName).join('\u0001') : words;
-  const trimmed = held.replace(/ (?:for|over the last) NaN days/, '').replace(/, compared with NaN recent meals/, '');
-  return trimmed.split(/(?<=\.) /).filter((s) => !saysLost(finding, s)).join(' ').split('\u0001').join(petName);
+  // The lost numbers are set aside before the name is: a pet may be called "N".
+  const held = words
+    .replace(/ (?:for|over the last) NaN days/, '')
+    .replace(/, compared with NaN recent meals/, '')
+    .replace(/\bNaN\b/g, '\u0002');
+  const named = petName ? held.split(petName).join('\u0001') : held;
+  return named.split(/(?<=\.) /).filter((s) => !s.includes('\u0002')).join(' ').split('\u0001').join(petName);
 }
 
 /**

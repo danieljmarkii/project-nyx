@@ -300,6 +300,11 @@ describe('what a lost number leaves standing', () => {
     expect(sentencesLessLost(lost, 'We’ve logged NaN episodes for Mr. Whiskers. Mr. Whiskers may need a visit.', 'Mr. Whiskers')).toBe('Mr. Whiskers may need a visit.');
   });
 
+  it.each(['N', 'a', 'Mr. Whiskers'])('a pet called %s: no lost number is printed', (name) => {
+    const lost = withLostMarked(damaged(WARNINGS.weeks, 'episodeCount', null));
+    expect(sentencesLessLost(lost, `We've logged NaN episodes for ${name}. Worth a visit for ${name}.`, name)).toBe(`Worth a visit for ${name}.`);
+  });
+
   it('two counts side by side go together, never cut off part way', () => {
     const lost = withLostMarked(damaged(WARNINGS.weeks, 'compare.priorLoggingDays', null)) as Extract<ScreenWarning, { type: 'symptom_chronicity' }>;
     expect(factsLessLost(lost, [chronicityComparePhoneScriptFact(lost.compare!)])).toEqual([]);
