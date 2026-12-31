@@ -841,11 +841,11 @@ Deno.test('CUL-3585, 1: doses not given are said, how many were refused, and bes
     // The app leaves a dose unconfirmed when the food it was in was not finished (pass 1, B4).
     '1 dose unconfirmed, on Dec 20, from Dec 8 to 21 (14 doses logged)',
   ])
-  assertEquals(told(new Pet().meals(50, 0).dose(40, 'Motozol', 'refused').dose(39, 'Motozol', 'refused')), ['2 doses refused, most recently on Nov 12, since Nov 1 (2 doses logged), with no dose logged on a later day'])
-  assertEquals(told(new Pet().meals(50, 0).dose(4).dose(3, 'Motozol', 'missed')), ['1 dose not given in full, on Dec 18, from Dec 8 to 21 (2 doses logged), with no dose logged on a later day'])
+  assertEquals(told(new Pet().meals(50, 0).dose(40, 'Motozol', 'refused').dose(39, 'Motozol', 'refused')), ['2 doses refused, most recently on Nov 12, since Nov 1 (2 doses logged), with no dose logged on a day after Nov 12'])
+  assertEquals(told(new Pet().meals(50, 0).dose(4).dose(3, 'Motozol', 'missed')), ['1 dose not given in full, on Dec 18, from Dec 8 to 21 (2 doses logged), with no dose logged on a day after Dec 18'])
   // Two medicines: one total, which no one selector opens.
   const two = build(new Pet().meals(50, 0).dose(4, 'A', 'refused').dose(3, 'B', 'refused')).told[0]
-  assertEquals([textOf(two), two.parts.some((x) => x.n !== undefined)], ['2 doses refused, most recently on Dec 18, from Dec 8 to 21 (2 doses logged), with no dose logged on a later day', false])
+  assertEquals([textOf(two), two.parts.some((x) => x.n !== undefined)], ['2 doses refused, most recently on Dec 18, from Dec 8 to 21 (2 doses logged), with no dose logged on a day after Dec 18', false])
 })
 
 Deno.test('CUL-3585, 2: entries under Other are counted, and never said to go unread', () => {
@@ -978,7 +978,7 @@ Deno.test('CUL-3629, CUL-3641: a photo’s "no blood" is let go only where nothi
   for (const d of ['Vomit has no blood', 'Soft brown stool on grass, no blood visible', 'No foam and no blood', 'No foam, no blood', 'Foam without blood', 'Mostly foam, no blood', 'Dark brown stool. No blood seen.', 'No blood, mostly foam', 'A small, brown puddle. No visible blood.', 'Brown, well-formed stool on grass. No visible blood.', 'Partially digested food with no visible blood', 'The stool had no blood']) assertEquals([d, read(d, null)], [d, false])
   assertEquals([blood('x', { description: null, foreign_material_note: 'almost no blood' }), blood('no blood', { blood_present: null, stool_blood_present: 'no' })], [true, false])
   // Pass 2. On an edited row nothing main said is let go, so plain prose there is still said: loud, on purpose.
-  for (const d of ['Stool with and without blood', 'Foam with and without blood', 'Foam with or without blood', 'Firm stool without blood, soft with', 'Foam without blood, liquid with', 'Soft stool with, firm without blood', 'No blood mostly, brown liquid', 'No blood, mostly, brown liquid', 'No blood partly, foam', 'Some on the floor, brown liquid, no blood in vomit', 'Some on the carpet, soft stool, no blood', 'Few on the floor, brown stool, no blood', 'Some, brown stool, no blood', 'Without blood no foam']) assertEquals([read(d, null), blood(d)], [true, true], d)
+  for (const d of ['Stool with and without blood', 'Foam with and without blood', 'Foam with or without blood', 'Firm stool without blood, soft with', 'Foam without blood, liquid with', 'Soft stool with, firm without blood', 'No blood mostly, brown liquid', 'No blood, mostly, brown liquid', 'No blood partly, foam', 'Some on the floor, brown liquid, no blood in vomit', 'Some on the carpet, soft stool, no blood', 'Few on the floor, brown stool, no blood', 'Some, brown stool, no blood', 'Without blood no foam', 'Soft with and firm without blood', 'Food with and hairball without visible blood', 'Soft @ no blood']) assertEquals([read(d, null), blood(d)], [true, true], d)
   for (const d of ['Vomit has no blood', 'Soft brown stool on grass, no blood visible', 'Some stool, no blood', 'Dark brown liquid, no blood', 'Mostly foam, no blood']) assertEquals([read(d, null), blood(d)], [false, true], d)
 })
 
@@ -1005,13 +1005,13 @@ Deno.test('CUL-3641, 3: the day of a refused dose stands by the refusals, never 
   assertEquals(told(p), ['2 doses refused, most recently on Nov 18, since Oct 22 (41 doses logged)'])
   // Pass 1, B4: where the last one logged was not given, no medicine's line prints its day as the last, and the app's own line has it.
   const course = (last: string | null, more = (x: Pet) => x) => { const x = new Pet().meals(60, 0); for (let a = 40; a >= 34; a--) x.dose(a); return build(more(x.dose(33, 'Motozol', last))) }
-  assertEquals([say(course('refused'), 'medicine_1'), ...course('refused').told.map((f) => textOf(f))], ['a medicine first logged on Nov 11, 8 doses logged, 1 not given in full', '1 dose refused, on Nov 18, since Oct 22 (8 doses logged), with no dose logged on a later day'])
-  assertEquals([say(course(null), 'medicine_1'), ...course(null).told.map((f) => textOf(f))], ['a medicine first logged on Nov 11, 8 doses logged, 1 unconfirmed', '1 dose unconfirmed, on Nov 18, since Oct 22 (8 doses logged), with no dose logged on a later day'])
+  assertEquals([say(course('refused'), 'medicine_1'), ...course('refused').told.map((f) => textOf(f))], ['a medicine first logged on Nov 11, 8 doses logged, 1 not given in full', '1 dose refused, on Nov 18, since Oct 22 (8 doses logged), with no dose logged on a day after Nov 18'])
+  assertEquals([say(course(null), 'medicine_1'), ...course(null).told.map((f) => textOf(f))], ['a medicine first logged on Nov 11, 8 doses logged, 1 unconfirmed', '1 dose unconfirmed, on Nov 18, since Oct 22 (8 doses logged), with no dose logged on a day after Nov 18'])
   assert(say(course('given'), 'medicine_1').endsWith('the last on Nov 18'))
   assert(say(course('refused', (x) => x.dose(33)), 'medicine_1').includes('the last on Nov 18'))
-  assert(!textOf(course('refused', (x) => x.dose(20, 'Other')).told[0]).includes('later day'))
-  // Pass 2: refused in the morning and given that evening, under any name, is not "none since".
-  for (const drug of ['Motozol', 'Motozol 5mg']) assert(!textOf(course('refused', (x) => x.dose(33, drug)).told[0]).includes('later day'), drug)
+  assert(!textOf(course('refused', (x) => x.dose(20, 'Other')).told[0]).includes('a day after'))
+  // Pass 2: refused in the morning and given that evening is not "none since", and that they stopped is still said.
+  for (const [drug, too] of [['Motozol', 'a dose marked given'], ['Motozol 5mg', 'a dose under another name marked given']]) assertEquals(textOf(course('refused', (x) => x.dose(33, drug)).told[0]), `1 dose refused, on Nov 18, since Oct 22 (9 doses logged), with ${too} that day too, and none logged on a day after Nov 18`)
   // The phone takes it down once there is one, that same day too.
   const last = course('refused').told[0].parts.find((x) => x.last)!.last!
   const has = new Pet().dose(33, 'Motozol', 'refused')

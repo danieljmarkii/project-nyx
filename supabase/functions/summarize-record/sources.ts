@@ -133,7 +133,7 @@ function turned(note: string): boolean {
  *  theirs, and the prose words count for nothing: "Stool with and without blood". That is loud where they are still
  *  the photo read's own. */
 function denied(note: string, edited: boolean): string {
-  if (turned(note)) return note
+  if (turned(note) || /[§@]/.test(note)) return note
   const marked = edited
     ? note.replace(/^\s*there (?:is|was) (?=(?:no|without)\b)/i, '').replace(NO_BLOOD, (_all: string, lead?: string) => (lead && !/^(?:and|with)$/i.test(lead) ? ` ${lead} § ` : ' § '))
     : note.replace(NO_BLOOD, ' § ')
@@ -153,7 +153,8 @@ function denied(note: string, edited: boolean): string {
     if (looked(i)) return true
     if (sized(i)) return leads(read[i + 1] === ',' ? i + 2 : i + 1)
     if (howMuch(i)) return !joins(i + 1) && leads(i + 1)
-    return joins(i) && leads(i + 1)
+    // "Soft with and firm without blood": the first "with" is of the blood.
+    return joins(i) && !(read[i] === 'with' && ['and', 'or'].includes(read[i + 1])) && leads(i + 1)
   }
   const plain = read.every((w, i) => {
     // "No blood mostly" is how much, and "without blood no foam" turns it.

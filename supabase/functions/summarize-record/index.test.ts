@@ -810,7 +810,7 @@ Deno.test('CUL-3585: whatever the model writes, a dose refused, an entry under O
   for (const x of s.sent) for (const word of ['PLANTED', 'notes mention', 'under Other', '1 dose refused']) assert(!x.body.includes(word), `${word} was sent`)
   const r = await ask(s, 'read')
   const said = (r.body.answer as { summary: { t: string }[][] }).summary.map((l) => l.map((x) => x.t).join('')).join(' ')
-  for (const line of ['Your notes mention blood (last on Dec 13).', '1 dose refused, on Dec 18, from Dec 8 to 21 (1 dose logged), with no dose logged on a later day.', '1 entry under Other on Dec 12.']) assert(said.includes(line), said)
+  for (const line of ['Your notes mention blood (last on Dec 13).', '1 dose refused, on Dec 18, from Dec 8 to 21 (1 dose logged), with no dose logged on a day after Dec 18.', '1 entry under Other on Dec 12.']) assert(said.includes(line), said)
   // An edit to any of the three is an edit to what the answer rests on.
   const edits: ((s: State) => void)[] = [
     (x) => { mine(x).find((e) => e.event_type === 'other')!.deleted_at = 'x' },

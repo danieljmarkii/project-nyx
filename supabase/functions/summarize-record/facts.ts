@@ -584,10 +584,14 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const lately = mineAll.some((e) => dayOf(e) >= recentIx), older = mineAll.some((e) => dayOf(e) < recentIx)
       const whole = `since ${say(startIx)}`
       const parts = !lately ? since(startIx, whole, false) : [...since(recentIx, `from ${range(recentIx, todayIx)}`, false), ...(older ? [{ t: ', and ' }, ...since(startIx, whole, true)] : [])]
-      // With none on a later day, it says so: no medicine's own line can (`sinceThen`). `last` takes the words down
-      // once there is one.
-      const newest = mineAll[mineAll.length - 1], src = doses(newest.dose!.drugKey, startIx, kind), said = lastSaid(src, entries, tz)
-      const none: Part[] = said === key(dayOf(newest)) && said !== today ? [{ t: `, with no dose logged on a later day`, last: { src, day: said } }] : []
+      // With none on a later day, it says so: no medicine's own line can (`sinceThen`). One given that same day is said
+      // with it, and whether it went in under the same name: "refused, and none since" would hide it, and leaving both
+      // out would hide that the doses stopped. `last` takes the words down once they are no longer so.
+      const lastDay = dayOf(mineAll[mineAll.length - 1]), of = mineAll.filter((e) => dayOf(e) === lastDay).map((e) => e.dose!.drugKey)
+      const given = entries.filter((e) => e.dose?.adherence === 'given' && dayOf(e) === lastDay)
+      const src = doses(of[of.length - 1], startIx, given.length > 0 ? 'logged' : kind), said = lastSaid(src, entries, tz)
+      const too = given.length === 0 ? 'no dose logged' : `a dose ${given.some((e) => of.includes(e.dose!.drugKey)) ? '' : 'under another name '}marked given that day too, and none logged`
+      const none: Part[] = said === key(lastDay) && said !== today ? [{ t: `, with ${too} on a day after ${day}`, last: { src, day: said } }] : []
       out.push({ id, classes: ['medicine'], parts: [...parts, ...none] })
     }
     doseLine('told_doses', 'short', entries.filter(isShort))
