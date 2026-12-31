@@ -42,14 +42,22 @@
 //       pass rule (2026-10-10) and to the "Keep" on the typed merge (2026-12-16). One fresh
 //       reviewer reads only the fix and the cases that broke it, once per change, on a line
 //       of its own, so it is never taken for a third full review:
-//         Second look: <agent> · PASS|FAIL · fix <from>..<to> · harm left: none|<n>
+//         Second look: <agent> · PASS|FAIL · fix <from>..<to> · quieter: none|<n> · louder: none|<n> · same: none|<n>
 //       A PASS stands in for that agent's failed last line only when it is the one such line
 //       in the body; the agent's passes are used up (the last of them, the second or later);
 //       <from> is the commit the failed pass read; between them the branch itself changed a
 //       file that is no test and no session record (main's own edits, merged in, are no fix);
-//       nothing but tests moved after <to>; and nothing on the harm list is left. It answers for one
-//       agent: a second failed review, or another agent's PASS the fix moved past, still
-//       holds, and that agent may read again. A look that FAILS, leaves harm, repeats or
+//       <to> is the very commit that merges; and nothing it leaves is quieter than main. It
+//       answers for one agent: a second failed review, or another agent's PASS the fix moved
+//       past, still holds, and that agent may read again.
+//       NOTHING QUIETER (CUL-3706; PM, 2026-12-31, "Yes on all 4"). The look used to give one
+//       count of harm left, main's own included, and any of it held: 13 of Record's 95 asks.
+//       It now places each thing left against main: quieter, louder or the same, and what it
+//       cannot place is quieter. Quieter is worse than main anywhere on the harm list (a
+//       warning hidden, weaker or later; data lost; a wrong fact; a leak), so what is new and
+//       harmful holds as it did. Louder and the same open. In exchange the commit is exact: a
+//       test pushed after the look holds too. The older form does not parse, so it holds.
+//       A look that FAILS, leaves anything quieter, repeats or
 //       does not parse holds every landing whose body was read, whatever the `Review:` lines
 //       say or the paths are, and so does one that passed and no longer answers its FAIL. It
 //       opens nothing on the KEPT list. The 34 fixes it was ruled on: dispatch-retro-2026-12 § 11.3.
@@ -81,7 +89,8 @@
 //     names; a plan naming the wrong reviewer passes (PR-38's fork question is the stop).
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
-//     it was handed, and that an earlier look was not deleted from the body are unread. On
+//     it was handed, that each thing left was placed right against main, and that an earlier
+//     look was not deleted from the body are unread. On
 //     open paths a body that was not read (no --pr, or GitHub would not give it) is not held
 //     (selfMerge-cli.ts), a failed look in it included.
 //   - The plan is the file the session passes (--plan), its copy of the plan comment on the
@@ -120,6 +129,7 @@ export type SelfMergeInput = {
   // or why the commit could not be placed on this branch. selfMerge-cli.ts reads it from git.
   // The commit a `Second look:` ends at is placed the same way.
   afterReview?: Record<string, string[] | string>;
+  head?: string; // the commit that merges, in full; a look answers a FAIL only at this one
   // Per look (lookKey): the files its fix changed, or why the fix could not be placed.
   fixes?: Record<string, string[] | string>;
 };
@@ -311,8 +321,10 @@ export function decisive(lines: ReviewLine[]): Map<Review, ReviewLine> {
 }
 
 // ---- 10b. the second look at a fix (CUL-3385) --------------------------------------------------
-export type LookLine = { review: Review; verdict: 'PASS' | 'FAIL'; from: string; to: string; harm: number };
-const LOOK_LINE = new RegExp(`^Second look: (${AGENTS}) · (PASS|FAIL) · fix ([0-9a-f]{7,40})\\.\\.([0-9a-f]{7,40}) · harm left: (none|[1-9]\\d*)$`);
+// What a look leaves, each thing placed against main. `quieter` holds the ones it could not place.
+export type LookLine = { review: Review; verdict: 'PASS' | 'FAIL'; from: string; to: string; quieter: number; louder: number; same: number };
+const LOOK_LINE = new RegExp(`^Second look: (${AGENTS}) · (PASS|FAIL) · fix ([0-9a-f]{7,40})\\.\\.([0-9a-f]{7,40}) · quieter: (none|[1-9]\\d*) · louder: (none|[1-9]\\d*) · same: (none|[1-9]\\d*)$`);
+const count = (n: string) => (n === 'none' ? 0 : Number(n));
 export const lookKey = (l: { from: string; to: string }) => `${l.from}..${l.to}`;
 
 // Any other line that names a second look is `bad`, prose included. Two reviews listed the
@@ -331,7 +343,7 @@ export function lookLines(body: string): { lines: LookLine[]; bad: string[] } {
     if (!LOOK_WORDS.test(unmarked(l))) continue;
     const m = LOOK_LINE.exec(l);
     if (!m) bad.push(l.trim());
-    else lines.push({ review: m[1] as Review, verdict: m[2] as LookLine['verdict'], from: m[3], to: m[4], harm: m[5] === 'none' ? 0 : Number(m[5]) });
+    else lines.push({ review: m[1] as Review, verdict: m[2] as LookLine['verdict'], from: m[3], to: m[4], quieter: count(m[5]), louder: count(m[6]), same: count(m[7]) });
   }
   return { lines, bad };
 }
@@ -352,8 +364,9 @@ function lookGap(look: LookLine, failed: ReviewLine, lines: ReviewLine[], input:
   const after = input.afterReview?.[look.to];
   if (after === undefined) return `its last commit ${look.to} was not read`;
   if (typeof after === 'string') return `its last commit ${look.to} ${after}`;
-  const moved = after.filter((f) => !isTest(f));
-  return moved.length ? `${moved.slice(0, 4).join(', ')}${moved.length > 4 ? `, and ${moved.length - 4} more` : ''} changed after it` : null;
+  // The exact commit (CUL-3706): a test or a merge of main after the look is unread too.
+  if (!input.head) return 'the commit that merges was not read';
+  return input.head.startsWith(look.to) ? null : `it read ${look.to}, and ${input.head.slice(0, 9)} is what merges`;
 }
 
 /** The body's `## Along the way` section, or '' when it has none. */
@@ -375,7 +388,7 @@ function lookHolds(body: string): string[] {
   if (lines.length > 1) out.push(`rule 10: ${lines.length} second looks, and a change gets one`);
   for (const l of lines) {
     if (l.verdict !== 'PASS') out.push(`rule 10: the second look at ${l.review}'s fix ended ${l.verdict}`);
-    if (l.harm) out.push(`rule 10: the second look at ${l.review}'s fix left ${l.harm} on the harm list`);
+    if (l.quieter) out.push(`rule 10: the second look at ${l.review}'s fix left ${l.quieter} quieter than main, or not placed`);
   }
   return out;
 }

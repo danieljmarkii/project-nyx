@@ -135,9 +135,14 @@ const MUTANTS: Mutant[] = [
   { check: 'a verdict on a line that opens with Review is read', file: S, from: ' && !(/^\\W*review\\b/i.test(l) && /\\b(PASS|FAIL|BROKEN)\\b/.test(l))', to: '' },
   { check: 'one look a change', file: S, from: 'if (lines.length > 1) out.push(', to: 'if (false) out.push(' },
   { check: 'a failed look holds', file: S, from: '    if (l.verdict !== \'PASS\') out.push(', to: '    if (false) out.push(' },
-  { check: 'harm left holds', file: S, from: 'if (l.harm) out.push(', to: 'if (false) out.push(' },
-  { check: 'harm left is read', file: S, from: 'm[5] === \'none\' ? 0 : Number(m[5])', to: '0' },
-  { check: 'a look says what harm is left', file: S, from: ' · harm left: (none|[1-9]\\\\d*)$`', to: '( · harm left: (none|[1-9]\\\\d*))?$`' },
+  { check: 'anything quieter left holds (CUL-3706)', file: S, from: 'if (l.quieter) out.push(', to: 'if (false) out.push(' },
+  { check: 'the quieter count is read', file: S, from: 'quieter: count(m[5])', to: 'quieter: 0' },
+  { check: 'the quieter count is not the louder one', file: S, from: 'quieter: count(m[5]), louder: count(m[6])', to: 'quieter: count(m[6]), louder: count(m[5])' },
+  { check: 'what is louder opens', file: S, from: 'if (l.quieter) out.push(', to: 'if (l.quieter || l.louder) out.push(' },
+  { check: 'what main does too opens', file: S, from: 'if (l.quieter) out.push(', to: 'if (l.quieter || l.same) out.push(' },
+  { check: 'a look says what is left quieter', file: S, from: ' · quieter: (none|[1-9]\\\\d*) · louder', to: '(?: · quieter: (none|[1-9]\\\\d*))? · louder' },
+  { check: 'a look says what is left louder', file: S, from: ' · louder: (none|[1-9]\\\\d*) · same', to: '(?: · louder: (none|[1-9]\\\\d*))? · same' },
+  { check: 'a look says what is the same', file: S, from: ' · same: (none|[1-9]\\\\d*)$`', to: '(?: · same: (none|[1-9]\\\\d*))?$`' },
   { check: 'a look line is read from its first character', file: S, from: 'new RegExp(`^Second look: ', to: 'new RegExp(`Second look: ' },
   { check: 'a look line is read anywhere, bold or not', file: S, from: '/(?<![a-z])(?:second|2nd)', to: '/^(?:second|2nd)' },
   { check: 'prose that names one is no exception', file: S, from: 'const m = LOOK_LINE.exec(l);', to: 'if (!/:|PASS|FAIL/.test(l)) continue; const m = LOOK_LINE.exec(l);' },
@@ -152,8 +157,9 @@ const MUTANTS: Mutant[] = [
   { check: 'an empty fix is none', file: S, from: 'if (fix.every(', to: 'if (fix.length && fix.every(' },
   { check: 'a look\'s last commit not read holds', file: S, from: 'if (after === undefined) return `its last', to: 'if (after === undefined) return null; if (false) return `its last' },
   { check: 'a look\'s last commit off this branch holds', file: S, from: 'if (typeof after === \'string\') return `its last commit', to: 'if (typeof after === \'string\') return null; if (false) return `its last commit' },
-  { check: 'a change after the look holds', file: S, from: 'return moved.length ? `', to: 'return false ? `' },
-  { check: 'a test after it does not', file: S, from: 'const moved = after.filter((f) => !isTest(f));\n  return', to: 'const moved = after;\n  return' },
+  { check: 'only the exact commit a look read merges (CUL-3706)', file: S, from: 'return input.head.startsWith(look.to) ? null : `', to: 'return true ? null : `' },
+  { check: 'a head not read is no head', file: S, from: "if (!input.head) return 'the commit that merges was not read';", to: 'if (!input.head) return null;' },
+  { check: 'the check hands over the commit it checked', file: CLI, from: '  head: at || undefined,\n', to: '' },
   { check: 'a look\'s last commit is placed', file: EV, from: '...looks.map((l) => l.to)', to: '' },
   { check: 'a fix that starts off the branch is none', file: EV, from: 'if (typeof from === \'string\') fixes', to: 'if (false) fixes' },
   { check: 'a fix runs forwards', file: EV, from: 'else if (!ok([\'merge-base\', \'--is-ancestor\', from.c, to.c]))', to: 'else if (false)' },
@@ -268,7 +274,7 @@ for (const m of MUTANTS) {
   fs.writeFileSync(abs, original.replace(m.from, m.to));
   try {
     // The pure suite first (seconds); the end to end cases only when it stays green.
-    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/dodFormat.test.ts', 'scripts/steward/planRead.test.ts']);
+    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/selfMerge-record.test.ts', 'scripts/steward/dodFormat.test.ts', 'scripts/steward/planRead.test.ts']);
     const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another|a pipe that can close early|a changed path git quotes']).status !== 0;
     if (killed) console.log(`✓ killed   ${m.check}`);
     else {

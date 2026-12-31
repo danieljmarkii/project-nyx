@@ -1329,7 +1329,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
       const from = at(s);
       const FAIL = `Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`;
-      const look = (a: string, b: string) => `Second look: adversarial-reviewer · PASS · fix ${a}..${b} · harm left: none`;
+      const look = (a: string, b: string) => `Second look: adversarial-reviewer · PASS · fix ${a}..${b} · quieter: none · louder: none · same: none`;
       const run = (...lines: string[]) => {
         const r = reviewed(s, lines, plan);
         return check(s, r.args, r.env).out;
@@ -1356,7 +1356,7 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(FAIL.replace(from, to), look(to, from))).toContain('its fix runs backwards');
       write(s, 'lib/signalCopy.ts', "export const tier = 'Monitor';\n");
       commitAll(s, 'another change after the look');
-      expect(run(FAIL, look(from, to))).toContain('does not answer it: lib/signalCopy.ts changed after it');
+      expect(run(FAIL, look(from, to))).toContain(`does not answer it: it read ${to}, and ${git(s, ['rev-parse', 'HEAD']).trim().slice(0, 9)} is what merges`);
     });
 
     it("main's own edit to the PR's file, merged in, is no fix; a fix merged over it is", () => {
@@ -1366,7 +1366,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const s = session(fx, 'claude/look-main', { 'lib/signalCopy.ts': lines('Worth a look', 'e') });
       const from = at(s);
       const run = () => {
-        const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, `Second look: adversarial-reviewer · PASS · fix ${from}..${at(s)} · harm left: none`], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
+        const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, `Second look: adversarial-reviewer · PASS · fix ${from}..${at(s)} · quieter: none · louder: none · same: none`], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
         return check(s, r.args, r.env).out;
       };
       // A line moved, its words unchanged, is a fix: the order can be what was wrong.
