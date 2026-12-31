@@ -302,8 +302,11 @@ const SEEN_THERE = new RegExp(
   String.raw`\b(?:from|after|since|before|visited|called|(?:saw|seen|checked|treated|was|were)${HIM} (?:at|by)|(?:went|been|taken|(?:took|brought|rushed)${HIM}) to) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran|was|were|had)\b)`,
   'gi',
 )
+// Where someone is quoted, an emergency place is never one already visited: "your vet said he is best taken to
+// the emergency vet", and no list of the ways to say that is whole (CUL-3627).
+const QUOTED = /\b(?:sa(?:id|ys?)|told|tells?|think\w*|thought|felt|feels|mention\w*|noted|advi[sc]\w*|recommend\w*|suggest\w*|want\w*|ask\w*|warn\w*|according)\b/i
 const onlyPastVisit = (s: string): boolean =>
-  ALREADY_SEEN.test(s) && !STILL_TO_DO.test(s.replace(ALREADY_SEEN, ' ')) && !SAID_URGENT.test(s.replace(SEEN_THERE, ' ').replace(ALREADY_SEEN, ' '))
+  ALREADY_SEEN.test(s) && !STILL_TO_DO.test(s.replace(ALREADY_SEEN, ' ')) && !SAID_URGENT.test((QUOTED.test(s) ? s : s.replace(SEEN_THERE, ' ')).replace(ALREADY_SEEN, ' '))
 const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight ?away|at once|emergency|urgent\w*|urgency|er|asap|soon\w*|tonight|rush|hurry|quickly|promptly|fast|hours?|minutes?|(?:can't|cannot|can not|won't|shouldn't|not) wait|${DANGER})\b`, 'i')
 
 export const CALL_NOW = `${TIER_WORDS.call_now.label}.`
@@ -347,6 +350,31 @@ const SIGN_NOW = /(?:\b(?:not|never|cannot|nothing|no|unable to|stopped|without)
  *  neither a call nor such a sign there is none. */
 export function callInShown(parts: readonly string[]): string | null {
   return refusedCall(parts) === CALL_NOW ? CALL_NOW : vetCallIn(parts)
+}
+
+// The signs in `SIGN_NOW` with no ordinary meaning. "He used the litter box" and "a choking hazard" have one.
+const SIGN_PLAIN = new RegExp(
+  String.raw`(?:\b(?:not|never|cannot|unable to|stopped)|n't) (?:\w+ ){0,3}(?:pee\w*|urinat\w*|pass\w* (?:any )?urine)\b|\bseizures?\b${GIVEN}|\b(?:collaps(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|passed out|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|breathe)|(?:not|n't|stopped) breath\w*|(?:trouble|hard time|struggl\w*|difficulty) (?:\w+ )?breath\w*|hit by)\b`,
+  'i',
+)
+// "Drive there now.": told to go at once, with no vet named (CUL-3627).
+const GO_NOW = /\b(?:go|drive|head|leave|rush|hurry|get|take|bring|call|phone|ring)\b[^.,;?]{0,40}\b(?:now|right away|immediately|at once|straight ?away|tonight|asap)\b/i
+const NO_NEED = /\b(?:no (?:need|reason) to|needn't|(?:don't|doesn't) (?:need|have) to) \w+/gi
+
+/** The call in words the owner will not read (CUL-3623, CUL-3627): what the lists hear, and "now" for a sign
+ *  that is urgent on its own. `unread`: a refused reply the second reader gave no verdict on, so every sign the lists
+ *  know counts. Elsewhere only the plain ones do: "that stool in the litter box looked soft" is an ordinary answer. */
+export function callInDropped(parts: readonly string[], unread = false): string | null {
+  if (parts.some((p) => GO_NOW.test(plain(p).replace(NO_NEED, ' ')))) return CALL_NOW
+  if (unread) return callInShown(parts)
+  return SIGN_PLAIN.test(parts.map(plain).join(' ')) ? CALL_NOW : vetCallIn(parts)
+}
+
+/** The sentences of `wrote` that are nowhere in `shown`, whatever took them out. */
+export function missingFrom(wrote: readonly string[], shown: readonly string[]): string[] {
+  const its = (t: string) => ` ${(plain(t).toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(' ')} `
+  const there = shown.map(its)
+  return wrote.flatMap((w) => sentencesOf(plain(w))).filter((s) => !there.some((t) => t.includes(its(s))))
 }
 
 /** The call for a reply ONLY the second reader refused (judge.ts). The lists would have shown it, with

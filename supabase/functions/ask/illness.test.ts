@@ -292,3 +292,8 @@ Deno.test("every illness the Signal's summary screens is screened here, or left 
   }
   for (const k of Object.keys(LEFT_OUT)) assert.ok(all.includes(k), `${k} left the Signal's list`)
 })
+
+Deno.test('CUL-3627 — an emergency place in what a vet said is no past visit, and one the pet was seen at is', () => {
+  for (const t of ['Your vet said he is best taken to the emergency vet.', 'Your vet said the emergency clinic was the place for him.', 'The vet thought he should have been taken to the emergency vet.', 'Your vet recommended the emergency room.']) assert.equal(vetCallIn([t]), 'Call your vet now.', t)
+  for (const t of ['He went to the emergency vet on Dec 1.', 'Your vet saw him on Dec 1.', 'Your vet said he weighed 12 lb.']) assert.notEqual(vetCallIn([t]), 'Call your vet now.', t)
+})
