@@ -18,6 +18,11 @@
 // though the strip says it: this phone read it, so the server wrote without knowing of it.
 // A warning already in hand is drawn whatever its age, as Home draws it.
 //
+// PART OF THE SIGNAL COULD NOT BE READ (PM, 2026-12-30, CUL-3610): what was lost may be a warning, so
+// the strip says so in Home's sentence, last, under every warning that could be read. It is no
+// warning of its own: no box, no colour of concern, and it opens nothing. A Signal never read at all
+// has no row to be damaged, and says nothing here.
+//
 // No haptic, and no motion: it is there or it is not.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View, type ScrollViewInstance } from 'react-native';
@@ -31,7 +36,9 @@ import { isSignalCacheStale, lastAnsweredSignal, onSignalAnswered, type SignalFi
 import { foldIdentity } from '../../lib/signalFold';
 import { rowReadsScreen } from '../../lib/signalHomeLine';
 import { loadSignalRowScreen, type SignalRowScreen } from '../../lib/signalLead';
+import { signalUnreadCopy } from '../../lib/signalUnread';
 import { useHistoryScopeStore } from '../../store/historyScopeStore';
+import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useRecordWarningStore } from '../../store/recordWarningStore';
 import { useSyncStore } from '../../store/syncStore';
 import { ThemedText } from '../ui/ThemedText';
@@ -104,6 +111,7 @@ export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () =
     return () => setKnown(petId, false);
   }, [petId, known, setKnown]);
 
+  const petName = usePetStore((s) => resolveRecordPetName(s.pets, petId));
   const generatedAt = row?.generatedAt ?? null;
   return (
     <>
@@ -116,6 +124,7 @@ export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () =
       {gapWarnings(gap.text, row?.findings ?? []).map(({ sign, words, door }) => (
         <WarningRow key={`gap ${sign}`} words={words} door={door} petId={petId} onWords={onWords} />
       ))}
+      {row?.findingsUnreadable ? <UnreadLine text={signalUnreadCopy(petName)} petId={petId} onWords={onWords} /> : null}
     </>
   );
 }
@@ -175,6 +184,18 @@ function WarningRow({ words, door, petId, onWords }: { words: WarningWords; door
   );
 }
 
+function UnreadLine({ text, petId, onWords }: { text: string; petId: string; onWords?: () => void }) {
+  useEffect(() => {
+    onWords?.();
+  }, [petId, text, onWords]);
+  return (
+    <View style={styles.unread} testID="record-signal-unread">
+      <View style={[styles.rail, styles.railNeutral]} />
+      <ThemedText style={styles.unreadText} accessibilityRole="text">{text}</ThemedText>
+    </View>
+  );
+}
+
 /** Draws its children only while this pet's warnings are known (§4, criterion 15). */
 export function BesideWarning({ petId, children }: { petId: string; children: ReactNode }) {
   return useRecordWarningStore((s) => s.knownFor === petId) ? <>{children}</> : null;
@@ -198,6 +219,17 @@ const styles = StyleSheet.create({
     backgroundColor: colorRoles.concern.wash,
   },
   rail: { alignSelf: 'stretch', width: theme.railWidth, borderRadius: theme.radiusFull, backgroundColor: colorRoles.concern.glyphOnLight },
+  railNeutral: { backgroundColor: theme.colorBorder },
+  // The strip's own insets without its box, so the line's words stand under a warning's.
+  unread: {
+    flexDirection: 'row',
+    gap: theme.space1_5,
+    marginHorizontal: theme.space2,
+    marginBottom: theme.space1,
+    paddingLeft: theme.space1,
+    paddingRight: theme.space1_5,
+  },
+  unreadText: { flex: 1, minWidth: 0, fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
   words: { flex: 1, minWidth: 0 },
   text: { fontSize: theme.textMD, lineHeight: theme.lineHeightBody, color: colorRoles.concern.textOnLight },
   claim: { fontWeight: theme.weightSemibold },

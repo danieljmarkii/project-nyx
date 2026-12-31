@@ -57,7 +57,7 @@ jest.mock('../../lib/vetVisits', () => ({ visitMovedNearBuild: async () => null 
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { ScrollView, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
-import { cancelPendingSignalRegens, type CachedFinding, type SignalFinding } from '../../lib/signal';
+import { cancelPendingSignalRegens, regenerateSignal, type CachedFinding, type SignalFinding } from '../../lib/signal';
 import type { SignalCounts } from '../../lib/signalCounts';
 import { useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
@@ -444,6 +444,147 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows().summary).toBe(true);
     view.rerender(<BesideWarning petId={PET}><ThemedText>the summary</ThemedText></BesideWarning>);
     expect(shows().summary).toBe(false);
+  });
+});
+
+// PM, 2026-12-30: A.
+describe('part of the Signal could not be read (CUL-3610)', () => {
+  const MOCHI: Pet = { ...NYX, id: 'pet-2', name: 'Mochi' };
+  const line = () => {
+    const at = screen.queryByTestId('record-signal-unread');
+    return at === null ? null : textOf(at as unknown as Drawn).trim();
+  };
+  const summary = () => screen.queryByText('the summary') !== null;
+  const page = (petId = PET) => (
+    <>
+      <WarningStrip petId={petId} />
+      <BesideWarning petId={petId}><ThemedText>the summary</ThemedText></BesideWarning>
+    </>
+  );
+  const open = async () => {
+    const view = render(page());
+    await settle();
+    return view;
+  };
+  const NYXS = "Couldn't read everything in Nyx's Signal just now, so this isn't an all-clear.";
+  beforeEach(() => { jest.spyOn(console, 'warn').mockImplementation(() => {}); });
+
+  it.each<[string, unknown]>([
+    ['the saved list is not a list', 'nope'],
+    ['an entry is nothing', [null]],
+    ['an entry has lost its finding', [{ rank: 0, text: 'x' }]],
+  ])('%s: Record says Home’s sentence, word for word, and no summary', async (_name, findings) => {
+    signal(findings);
+    const view = render(<SignalZone />);
+    await settle();
+    expect(view.getByText(NYXS)).toBeTruthy();
+    view.unmount();
+    await open();
+    expect(line()).toBe(NYXS);
+    expect(screen.queryByTestId('record-warning')).toBeNull();
+    expect(summary()).toBe(false);
+  });
+
+  it.each<[string, unknown[]]>([
+    ['before', [null, cached(chronic, 1)]],
+    ['after', [cached(chronic, 0), null]],
+  ])('what was lost was stored %s a warning: the warning is what it was, and the line is under it', async (_name, findings) => {
+    signal([cached(chronic)]);
+    const whole = await said(<WarningStrip petId={PET} />, 'record-warning');
+    cancelPendingSignalRegens();
+    mockGap = { text: 'Gaps.', answered: true, failed: false };
+    signal(findings);
+    await open();
+    expect(screen.getAllByTestId('record-warning').map((w) => w.props.accessibilityLabel)).toEqual([whole, 'Warning. Gaps.']);
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.indexOf('record-signal-unread')).toBeGreaterThan(drawn.lastIndexOf('"record-warning"'));
+    expect(drawn.lastIndexOf('"record-warning"')).toBeGreaterThan(0);
+    expect(summary()).toBe(false);
+  });
+
+  it('it goes by itself once the Signal is read in full, and the summary comes back', async () => {
+    signal([null]);
+    await open();
+    expect(line()).toBe(NYXS);
+    signal([]);
+    await reopen();
+    expect(line()).toBeNull();
+    expect(summary()).toBe(true);
+  });
+
+  it('no connection, and no row, leave it standing', async () => {
+    signal([null]);
+    await open();
+    for (const then of [offline, noRow]) {
+      then();
+      await reopen();
+      expect(line()).toBe(NYXS);
+    }
+  });
+
+  it('a rebuild that failed can bring it, and the next whole read takes it away', async () => {
+    signal([cached(chronic)]);
+    await open();
+    expect(line()).toBeNull();
+    signal([null], { generated_at: new Date(Date.now() + 1000).toISOString() });
+    await act(async () => { await regenerateSignal(PET, 'log'); });
+    await settle();
+    expect(line()).toBe(NYXS);
+    expect(screen.getByTestId('record-warning')).toBeTruthy();
+    signal([cached(chronic)], { generated_at: new Date(Date.now() + 2000).toISOString() });
+    await reopen();
+    expect(line()).toBeNull();
+    expect(screen.getByTestId('record-warning')).toBeTruthy();
+  });
+
+  it('it never shows for another pet, and each pet’s is under its own name', async () => {
+    usePetStore.setState({ pets: [NYX, MOCHI], activePet: NYX });
+    signal([null]);
+    const view = await open();
+    expect(line()).toBe(NYXS);
+    const to = async (pet: Pet) => {
+      await act(async () => usePetStore.setState({ activePet: pet }));
+      view.rerender(page(pet.id));
+    };
+    hangs();
+    await to(MOCHI);
+    expect(line()).toBeNull();
+    await settle();
+    expect(line()).toBeNull();
+    signal([null]);
+    await reopen();
+    expect(line()).toBe(NYXS.replace('Nyx', 'Mochi'));
+    hangs();
+    await to(NYX);
+    expect(line()).toBe(NYXS);
+  });
+
+  it.each<[string, () => void]>([
+    ['a whole Signal with a warning', () => signal([cached(chronic)])],
+    ['a whole Signal with none', () => signal([])],
+    ['a Signal never read: offline', offline],
+    ['a Signal never read: no row', noRow],
+    ['a Signal still being read', hangs],
+  ])('%s: no line', async (_name, given) => {
+    given();
+    await open();
+    expect(line()).toBeNull();
+  });
+
+  it('with a Signal never read, Home does not say it either', async () => {
+    offline();
+    render(<SignalZone />);
+    await settle();
+    expect(screen.queryByText(NYXS)).toBeNull();
+  });
+
+  it('it is text, not a door, and wraps at any size', async () => {
+    signal([null]);
+    await open();
+    const row = screen.getByTestId('record-signal-unread');
+    expect(row.props.onClick ?? row.props.onPress).toBeUndefined();
+    expect(screen.getByText(NYXS).props.numberOfLines).toBeUndefined();
+    expect(screen.queryAllByRole('button')).toEqual([]);
   });
 });
 
