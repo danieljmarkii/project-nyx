@@ -876,6 +876,16 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(said(out)).not.toContain(BEFORE);
   });
 
+  it('a raw fall says nothing under a decline only the pet’s own check found', async () => {
+    seed('all');
+    signalQuiet();
+    const found = { status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] };
+    (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked')).mockResolvedValueOnce(found);
+    const out = await build();
+    expect(out.rows.map((r) => r.source)).toEqual(['intake', 'trial']);
+    expect(said(out)).not.toContain('Vomiting');
+  });
+
   it('more in all, fewer a day: a refusal held while the meals fail says its dated count once', async () => {
     long('refused');
     const before = await build();
@@ -902,6 +912,7 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(said(out)).toContain("Vomiting logged: 9 in the trial's 84 days");
     expect(said(out)).not.toContain(BEFORE);
     expect(said(out)).not.toContain('Vomiting logged: 8');
+    expect(said(out).split("9 in the trial's 84 days")).toHaveLength(2);
   });
 
   describe('a count another row said for one rebuild (CUL-3686)', () => {
@@ -1002,11 +1013,45 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     }
   });
 
+  it.each([['more than before', 7], ['fewer than before', 1]])('a refusal whose vomits alone fail to read says the count this phone has, dated: %s', async (_n, n) => {
+    rise('refused');
+if (n === 1) mockDb.events = mockEvents;
+    let out = await build();
+    const line = n === 1 ? "Vomiting logged: 1 in the trial's 10 days, on Jul 5" : DATED;
+    expect(said(out)).toContain(line);
+    for (const part of ['SELECT event_type, occurred_at FROM events', 'FROM diet_trials', 'SELECT event_type, occurred_at FROM events']) {
+      mockDb.fails = [part];
+      out = carryUnanswered(out, await build(), clock);
+      expect(said(out)).toContain(CALL);
+      expect(said(out).split(`${line} (read earlier)`)).toHaveLength(2);
+      expect(said(out)).not.toContain('49 days before.');
+    }
+  });
+
+  it('two rows kept from earlier say one dated count once, and the second takes it back when the first goes', async () => {
+    rise('refused');
+    const whole = await build();
+    const [row] = trialRows(whole);
+    rowFails();
+    const next: WorthRaising = { ...(await build()), rows: [] };
+    // The second row's count was itself added from an earlier read, so it says so.
+    const other = { ...(JSON.parse(JSON.stringify(row).replace(DATED, `${DATED} (read earlier)`)) as typeof row), id: 'other' };
+    const both = carryUnanswered({ ...whole, rows: [row, other] }, next, clock);
+    expect(trialRows(both)).toHaveLength(2);
+    expect(said(both).split(DATED)).toHaveLength(2);
+    const again = carryUnanswered(both, next, clock);
+    expect(said(again).split(DATED)).toHaveLength(2);
+    const second = again.rows.filter((r) => !JSON.stringify(r).includes(DATED));
+    expect(second).toHaveLength(1);
+    expect(said(carryUnanswered({ ...again, rows: second }, next, clock))).toContain(DATED);
+  });
+
   // The three together: every order of two rebuilds after a refusal with a dated count.
   it('no order of rebuilds loses the date or the newer count, or prints a fall beside the warning', async () => {
     const steps: Record<string, () => void> = {
       row: rowFails,
       meals: () => { mockDb.fails = ['FROM meals m']; },
+      counts: () => { mockDb.fails = ['SELECT event_type, occurred_at FROM events']; },
       check: () => { rowFails(); (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked')); },
       declineRow: () => { decline(); rowFails(); },
       declineMeals: () => { decline(); mockDb.fails = ['FROM meals m']; },

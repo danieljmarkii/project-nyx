@@ -83,7 +83,7 @@ function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readon
 /**
  * A carried trial row brought up to what the phone last found about the food and the vomiting (CUL-3637).
  * Another screen can have read either since this row was built, and this row would say the older one. A
- * newer count replaces its vomiting answer, as the rise where it is one, and a rise is added where a
+ * newer count replaces its vomiting answer, as the rise where the counts prove one and else dated, and one is added where a
  * decline had left the answer out; a newer note replaces its note. Where the newer read found none, or
  * the trial is over, the old one goes. A row of `next` saying the count itself takes it off this one,
  * but for the count with its last date, which goes only where that row says it too (T-4, CUL-3660), and
@@ -151,21 +151,24 @@ function withLatestFindings(row: WorthRaisingRow, next: WorthRaising, dropped: R
   return { ...row, trialSaid, recheck: { ...row.recheck, questions } };
 }
 
-/** Two carried rows of one trial say a proven rise once, the first of them (CUL-3681). Only that: it
- *  comes back by itself when the row saying it goes, and a dated count might not. */
-function riseSaidOnce(rows: readonly WorthRaisingRow[], next: WorthRaising): WorthRaisingRow[] {
-  if (!vomitingProvenRise(next.trialLatest?.counts)) return [...rows];
-  const bare = (text: string) => text.replace(` ${FROM_LAST_CHECK}`, '');
+/** Two carried rows of one trial say a proven rise once, and one dated count once: the first of them. The
+ *  rise comes back by itself when the row saying it goes; the count is marked as left, so it does too. */
+function vomitingSaidOnce(rows: readonly WorthRaisingRow[], next: WorthRaising): WorthRaisingRow[] {
+  const proven = vomitingProvenRise(next.trialLatest?.counts);
   const seen = new Set<string>();
   return rows.map((row) => {
     if (row.source !== 'trial' || !row.recheck) return row;
-    const questions = row.recheck.questions.flatMap((q) => {
-      if (q.key !== 'symptoms') return [q];
-      const answers = q.answers.filter((a) => a.dated || !seen.has(`${row.trialId}|${bare(a.text)}`));
-      for (const a of q.answers) if (!a.dated) seen.add(`${row.trialId}|${bare(a.text)}`);
-      return answers.length > 0 ? [{ ...q, answers }] : [];
-    });
-    return { ...row, recheck: { ...row.recheck, questions } };
+    const keyOf = (a: RecheckAnswer) => `${row.trialId}|${a.text.replace(` ${FROM_LAST_CHECK}`, '').replace(' (read earlier)', '')}`;
+    const symptoms = row.recheck.questions.find((q) => q.key === 'symptoms')?.answers ?? [];
+    const answers = symptoms.filter((a) => !seen.has(keyOf(a)) || !(a.dated ? row.trialSaid : proven));
+    for (const a of symptoms) seen.add(keyOf(a));
+    if (answers.length === symptoms.length) return row;
+    const left = symptoms.some((a) => a.dated && !answers.includes(a));
+    const questions = row.recheck.questions.flatMap((q) => (q.key !== 'symptoms' ? [q] : answers.length > 0 ? [{ ...q, answers }] : []));
+    return {
+      ...row, recheck: { ...row.recheck, questions },
+      ...(left ? { trialSaid: { ...row.trialSaid, leftDated: true as const } } : {}),
+    };
   });
 }
 
@@ -346,7 +349,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const over = new Set(signal.filter((n) => n.fromBefore && stays.some((r) => r.source === 'signal' && !saidOf(r, n, clock).now)));
   if (stays.length === 0) return next;
   for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, next, stays)) over.add(r);
-  const carriedRows = riseSaidOnce(stays.map((r) => withLatestFindings(withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]), next, over, clock?.petName ?? 'your pet')), next);
+  const carriedRows = vomitingSaidOnce(stays.map((r) => withLatestFindings(withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]), next, over, clock?.petName ?? 'your pet')), next);
   return {
     ...next,
     rows: withOwnIds(placedAgain([...next.rows.filter((r) => !over.has(r)), ...carriedRows], clock)),

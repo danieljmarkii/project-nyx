@@ -357,7 +357,7 @@ async function drawPage(
   // only on the TRIAL input's declines — `[]` when that read threw. So a fall printed
   // beside "couldn't check how Mochi has been eating" (or beside the pet read's decline)
   // while the Signal's own falling pair was withheld (the adversarial pass, CUL-1972 #6).
-  // The fall only: a rise or the trial-so-far count stays, as on Home.
+  // A proven rise or the trial-so-far count stays, as on Home.
   // CUL-3545, CUL-3554: where eating is only UNKNOWN (a failed check, or the trial's own record
   // unread), the comparison goes and the trial's COUNT stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
   // in the 49 before is a rise in rate that a raw comparison calls a fall. A line already withheld
@@ -369,10 +369,21 @@ async function drawPage(
     shownLine !== null && counts !== null && trialResponseLineCompares(counts) && !vomitingProvenRise(counts) &&
     (intakeDecline.length > 0 || trialUnread || intakeUnavailable);
   const countAlone = mayFall && !(intakeDecline.length > 0 && vomitLineMayReassure(counts)) ? trialResponseSoFarLine(counts) : null;
-  const trialScreen =
+  // Asked of the memory, not of this build's row: a decline found today leaves all but a rise off that row, and
+  // an earlier row the carry keeps would go on saying an older one (CUL-3637).
+  const latest = pet ? latestFindings(pet.id) : null;
+  const countLine = latest ? vomitingLine({ trialResponse: latest.counts, nowMs, keptRise: true }) : null;
+  const lined =
     mayFall && maskedScreen
       ? { ...maskedScreen, vomiting: countAlone && trialInput?.keptRise ? `${countAlone} ${FROM_LAST_CHECK}` : countAlone }
       : maskedScreen;
+  // CUL-3678: a refusal whose vomits alone could not be read says the last count this phone has, with its date.
+  const countOwed =
+    trialInput?.unreadParts?.includes('vomiting') === true && latest !== null && latest.trialId === trialInput.trial?.id;
+  const trialScreen =
+    countOwed && countLine && lined?.kind === 'trial' && lined.forTheCall && !lined.forTheCall.vomiting
+      ? { ...lined, forTheCall: { ...lined.forTheCall, vomiting: countLine } }
+      : lined;
   // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
   // span touches (a trial pair, a falling reflection, a stood-down line) is dropped rather than
   // rewritten (the adversarial pass, findings 1 and 2). Dropping can only empty the list, never
@@ -459,16 +470,13 @@ async function drawPage(
           : r,
       )
     : raised.rows;
-  // Asked of the memory, not of this build's row: a decline found today leaves all but a rise off that row, and
-  // an earlier row the carry keeps would go on saying an older one (CUL-3637).
-  const latest = pet ? latestFindings(pet.id) : null;
   // It is only ever added beside a warning, so a rise the counts do not prove is said as its count (CUL-3681).
   const rose = latest?.counts && vomitingRose(latest.counts)
     ? vomitingProvenRise(latest.counts) ? latest.counts : withoutComparison(latest.counts)
     : null;
   const roseLine = rose ? trialResponseStandingLine(rose) : null;
   const riseLine = rose && roseLine ? maskedTrialSentence(vomitMasking, rose, `${roseLine} ${FROM_LAST_CHECK}`, today) : null;
-  const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine, countLine: vomitingLine({ trialResponse: latest.counts, nowMs, keptRise: true }) } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+  const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine, countLine } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
   if (!beyond) return { page, sentences };
   // CUL-3537, CUL-3560: the page above is one build's, whole. The other warnings are added to it the way a
   // rebuild keeps an earlier warning, marked and placed by its ask, so none takes the place of a row the
