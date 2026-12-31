@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LayoutChangeEvent,
   type ScrollViewInstance,
@@ -161,6 +161,8 @@ export default function AskScreen() {
     scrollRef.current?.scrollTo({ y, animated: !reducedMotionNow() });
   }, []);
   const lastMessage = messages[messages.length - 1];
+  // A warning is a symptom on the screen, so no Premium line may sit beside one, this reply's or an earlier one's (§16.1 #3).
+  const warned = !!capped?.safetyLead || messages.some((m) => (m.role === 'user' ? m.limitLead : m.body.safetyLead));
   const answered = !thinking && (lastMessage?.role === 'assistant' || !!capped?.safetyLead);
   useEffect(() => {
     if (!answered && (messages.length > 0 || thinking)) {
@@ -300,6 +302,7 @@ export default function AskScreen() {
               onAsk={send}
               onTapThrough={goTapThrough}
               thinking={thinking}
+              limitNote={!!capped}
               onAnswerLayout={placeAnswer}
             />
           )}
@@ -311,8 +314,7 @@ export default function AskScreen() {
               cap={capped.cap}
               resetsAt={capped.resets_at}
               safetyLead={capped.safetyLead}
-              // A warning is a symptom on the screen, so no Premium line may sit beside it (§16.1 #3).
-              symptomShaped={!!capped.safetyLead || isSymptomShapedQuestion(lastQuestion ?? '')}
+              symptomShaped={warned || isSymptomShapedQuestion(lastQuestion ?? '')}
               onLayout={capped.safetyLead ? (e) => placeAnswer(`limit:${lastMessage?.id ?? ''}`, e.nativeEvent.layout.y) : undefined}
               onNavigate={goTapThrough}
             />
@@ -442,12 +444,15 @@ function Conversation({
   onAsk,
   onTapThrough,
   thinking,
+  limitNote,
   onAnswerLayout,
 }: {
   petName: string;
   onAsk: (q: string, mayQuoteNotes: boolean) => void;
   onTapThrough: (nav: AskNav) => void;
   thinking: boolean;
+  /** The limit note is up, and draws the newest question's warning itself. */
+  limitNote: boolean;
   /** Where the newest message landed, when it is an answer. */
   onAnswerLayout: (id: string, y: number) => void;
 }) {
@@ -457,9 +462,12 @@ function Conversation({
     <View style={styles.convo}>
       {messages.map((m) =>
         m.role === 'user' ? (
-          <View key={m.id} style={styles.qPill}>
-            <Text style={styles.qText}>{m.text}</Text>
-          </View>
+          <Fragment key={m.id}>
+            <View style={styles.qPill}>
+              <Text style={styles.qText}>{m.text}</Text>
+            </View>
+            {m.limitLead && !(limitNote && m === last) ? <AskSafetyLead text={m.limitLead} /> : null}
+          </Fragment>
         ) : (
           <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} onOpenVisitPage={openVisitPage} onLayout={m === last ? (e) => onAnswerLayout(m.id, e.nativeEvent.layout.y) : undefined} />
         ),

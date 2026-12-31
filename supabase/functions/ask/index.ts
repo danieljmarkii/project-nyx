@@ -291,17 +291,18 @@ async function recordUsage(client: SupabaseClient, functionKey: string): Promise
     : null
 }
 
-// The credit for a conversation (D9), waited for only so long (CUL-3673). It is sent once and never
-// cancelled or retried: a cut-off save may already have counted, so a second one could charge twice. Past the
-// limit the runtime is asked to stay up until it lands, so a slow database does not leave use uncounted.
-async function saveCredit(client: SupabaseClient): Promise<void> {
-  const save = recordUsage(client, CONVERSATION_KEY).catch((err) => {
-    console.warn('ask: the credit could not be saved:', err instanceof Error ? err.message : String(err))
+// A use saved and counted, waited for only so long (CUL-3673). It is sent once and never cancelled or
+// retried: a cut-off save may already have counted, so a second one could charge twice. Past the limit the
+// runtime is asked to stay up until it lands, so a slow database does not leave use uncounted. A count that is
+// late reads as one that failed: this question goes through, and the next one meets the limit.
+async function saveUsage(client: SupabaseClient, functionKey: string, ms: number): Promise<number | null> {
+  const save = recordUsage(client, functionKey).catch((err) => {
+    console.warn(`ask: ${functionKey} could not be saved:`, err instanceof Error ? err.message : String(err))
     return null
   })
   const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (work: Promise<unknown>) => void } }).EdgeRuntime
   runtime?.waitUntil?.(save)
-  await inTime(save, CREDIT_SAVE_MS, 'saving the credit')
+  return await inTime(save, ms, `saving ${functionKey}`)
 }
 
 // Read (WITHOUT incrementing) the caller's ask_conversation total for the current UTC
@@ -1566,7 +1567,7 @@ export const handler = async (req: Request): Promise<Response> => {
     const priorTurns = priorAssistantTurns(conversation)
     // Only read the monthly total when a conversation cap is actually set (default: uncapped
     // experiment tier → skip the read entirely).
-    const convMonthCount = !alreadyCredited && caps.conversationMonthly != null ? await readConversationMonthCount(client, nowMs) : null
+    const convMonthCount = !alreadyCredited && caps.conversationMonthly != null ? await inTime(readConversationMonthCount(client, nowMs), ONLY_READ_MS, 'the count for the month') : null
     const preGate = resolvePreModelGate({ flagEnabled: askEnabled, alreadyCredited, priorAssistantTurns: priorTurns, conversationMonthCount: convMonthCount, caps })
     if (!preGate.allow) {
       if (preGate.reason === 'feature_disabled') return featureDisabledResponse()
@@ -1575,7 +1576,7 @@ export const handler = async (req: Request): Promise<Response> => {
 
     // 4. Increment ask_message — the COST grain, every model-answering turn (D9). Over the
     //    daily backstop ⇒ typed cap body (the unit is already burned — abuse-safe direction).
-    const messageDayCount = await recordUsage(client, MESSAGE_KEY)
+    const messageDayCount = await saveUsage(client, MESSAGE_KEY, ONLY_READ_MS)
     const msgGate = resolveMessageCap(messageDayCount, caps)
     if (!msgGate.allow && msgGate.reason === 'cap_reached') {
       return capReachedResponse(msgGate.grain, msgGate.cap, nowMs, await cachedSafetyLead(client, petId, pet.name || 'your pet'))
@@ -1660,7 +1661,7 @@ export const handler = async (req: Request): Promise<Response> => {
       // the conversation credited so the client's follow-ups in THIS conversation don't attempt
       // a re-commit (abuse-safe: an uncounted conversation is still bounded by the ask_message
       // daily backstop, so a lost increment can't be farmed for unlimited value).
-      await saveCredit(client)
+      await saveUsage(client, CONVERSATION_KEY, CREDIT_SAVE_MS)
       conversationCredited = true
     }
     return answerResponse({ ...answerBody, conversationCredited, notesReadable: wordsAllowed })

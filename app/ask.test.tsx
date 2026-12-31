@@ -300,6 +300,25 @@ describe('Ask at its limit: the saved warning', () => {
     expect(said.join(' ')).not.toMatch(/Premium|free, always/);
   });
 
+  // An old suggestion still sends at the limit. Whatever comes back, or while it is out, the warning stays.
+  it.each([
+    ['still out', () => {}],
+    ['a limit reply whose read failed', () => useAskStore.getState().resolveCapped(limit(null, 'conversation'))],
+    ['no network', () => useAskStore.getState().resolveAnswer({ outcome: 'llm_unavailable', headline: 'Not now.', detail: '', substantive: false, component: null, provenance: null, safetyLead: null, readLine: null, followups: [], conversationCredited: false, generalMode: false })],
+  ])('stays on screen, once, when the next question is %s', (_name, next) => {
+    render(<AskScreen />);
+    act(() => useAskStore.getState().pushQuestion('What does Nyx eat?'));
+    act(() => useAskStore.getState().resolveCapped(limit(WARNING)));
+    expect(screen.getAllByText(WARNING)).toHaveLength(1);
+    act(() => useAskStore.getState().pushQuestion('And how often?'));
+    act(next);
+    expect(screen.getAllByText(WARNING)).toHaveLength(1);
+    expect(words().join(' ')).not.toMatch(/Premium|free, always/);
+    expect(useAskStore.getState().askTurns().some((t) => t.content.includes(WARNING))).toBe(false);
+    act(() => useAskStore.getState().startNew());
+    expect(screen.queryByText(WARNING)).toBeNull();
+  });
+
   it('with none, the note is as it was', () => {
     useAskStore.setState({ petId: 'p1', capped: limit(null, 'conversation'), lastQuestion: 'What does Nyx eat?' });
     render(<AskScreen />);

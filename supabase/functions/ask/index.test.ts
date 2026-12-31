@@ -101,10 +101,12 @@ Deno.test('CUL-552 wiring — the consent gate runs for the verified uid before 
     assert.ok(at > 0 && at < gate, `${before} no longer precedes the consent gate`)
   }
   // Nothing that spends a unit, reads the record or calls a model runs before it.
-  for (const after of ['readConversationMonthCount(', 'recordUsage(', 'ANTHROPIC_API_KEY', 'fetchContext(', 'runAskLoop(']) {
+  for (const after of ['readConversationMonthCount(', 'saveUsage(', 'ANTHROPIC_API_KEY', 'fetchContext(', 'runAskLoop(']) {
     const at = handler.indexOf(after)
     assert.ok(at > gate, `${after} runs before the consent gate`)
   }
+  // Every use is spent through the one bounded save (CUL-3673).
+  assert.doesNotMatch(handler, /recordUsage\(/)
   // The one other read is the check before each request (CUL-3456), which can only stop a question.
   assert.match(handler, /const mayStillSend = async \(visitRead: boolean\) =>\s*\(wordsAllowed \? await readNotesYes\(\) : await readAiBoundaryConsent\(serviceClient\(\), user\.id\)\) &&\s*\(!visitRead \|\| \(await readVisitSummaryConsent\(serviceClient\(\), user\.id\)\)\)/)
   assert.equal(handler.split('readAiBoundaryConsent(').length - 1, 2, 'another consent read in the handler')
@@ -136,7 +138,7 @@ Deno.test('CUL-1982 wiring — the client flag joins recordIncomplete before the
   assert.match(body, /warningsSince\(ctx\.engineFindingsRaw, ctx\.nowMs, await readOnceMore\(\), ctx\.petName, Date\.now\(\)\)/)
   assert.match(body, /safetyLead: changed \? every : lead/)
   assert.match(body, /conversationCredited: alreadyCredited/)
-  assert.doesNotMatch(body, /recordUsage\(/)
+  assert.doesNotMatch(body, /(?:record|save)Usage\(/)
   // No second reading of the record's completeness skips the merged list.
   assert.equal(handler.split('fetched.recordIncomplete').length - 1, 1)
 })
@@ -192,7 +194,7 @@ Deno.test('CUL-2004 wiring — a refused entry declines after consent and before
   }
   // Nothing that reads or spends a unit, reads the record or calls a model runs before it, so a
   // closed Ask costs the owner nothing however often they retry.
-  for (const after of ['resolveAskCaps(', 'readConversationMonthCount(', 'recordUsage(', 'ANTHROPIC_API_KEY', 'fetchContext(', 'runAskLoop(']) {
+  for (const after of ['resolveAskCaps(', 'readConversationMonthCount(', 'saveUsage(', 'ANTHROPIC_API_KEY', 'fetchContext(', 'runAskLoop(']) {
     const at = handler.indexOf(after)
     assert.ok(at > gate, `${after} runs before the refused-rows gate`)
   }

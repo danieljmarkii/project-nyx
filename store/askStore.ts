@@ -26,7 +26,9 @@ import type { AskAnswerBody, AskCapReached, AskTurn } from '../lib/ask';
 // A rendered message. A user turn is the owner's question; an assistant turn is the
 // full typed answer body (or a client-built offline deflection), which the card renders.
 export type AskMessage =
-  | { id: string; role: 'user'; text: string; mayQuoteNotes?: boolean }
+  // `limitLead`: the warning its limit reply carried. Kept here because `capped` is replaced by the next
+  // question, and a warning once shown stays in the conversation as an answer's does (CUL-3672).
+  | { id: string; role: 'user'; text: string; mayQuoteNotes?: boolean; limitLead?: string }
   | { id: string; role: 'assistant'; body: AskAnswerBody };
 
 // Idle end-trigger (S7 provisional lean: ~30-min idle OR app background). Checked on
@@ -123,7 +125,12 @@ export const useAskStore = create<AskState>((set, get) => ({
   // The optimistic user bubble stays (they DID ask); the cap band renders beneath it
   // and the input degrades to navigation. Honest: "you asked this, and here's why
   // there's no answer right now", never a silent drop.
-  resolveCapped: (cap) => set({ thinking: false, capped: cap, lastActivityMs: Date.now() }),
+  resolveCapped: (cap) =>
+    set((s) => {
+      const last = s.messages[s.messages.length - 1];
+      const messages = cap.safetyLead && last?.role === 'user' ? [...s.messages.slice(0, -1), { ...last, limitLead: cap.safetyLead }] : s.messages;
+      return { messages, thinking: false, capped: cap, lastActivityMs: Date.now() };
+    }),
 
   resolveDisabled: () => set({ thinking: false, disabled: true, lastActivityMs: Date.now() }),
 

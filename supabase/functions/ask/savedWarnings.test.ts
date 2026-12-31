@@ -423,7 +423,7 @@ const ANSWER: Said = { name: 'provide_answer', input: { headline: `${NAME} had a
 
 /** The real handler over a stubbed network. The clock is START, moved on by `writesFor` hours once the
  *  model's last request is in: the time it spends writing. */
-async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean; breaks?: 'trial' | 'key' | 'events'; again?: Again; firstAfterMs?: number; caps?: Row; dayCount?: number; monthCount?: number; credit?: Again } = {}): Promise<Run> {
+async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean; breaks?: 'trial' | 'key' | 'events'; again?: Again; firstAfterMs?: number; caps?: Row; dayCount?: number; monthCount?: number; credit?: Again; stuck?: 'ai_usage' | 'ask_message' } = {}): Promise<Run> {
   const run: Run = { sent: [], body: {}, rpcs: [], selects: [] }
   const script = [opts.open ?? [{ name: 'engine_findings', input: {} }], [opts.say ?? ANSWER]]
   let clock = START
@@ -453,6 +453,7 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
     if (url.pathname.includes('/rpc/')) {
       const sent = String(init?.body)
       run.rpcs.push(sent)
+      if (opts.stuck && sent.includes(opts.stuck)) return await new Promise<Response>(() => {})
       if (sent.includes('ask_conversation') && opts.credit !== undefined) {
         if (opts.credit === 'never') return await new Promise<Response>(() => {})
         if (opts.credit === 'throws') throw new TypeError('network')
@@ -464,6 +465,7 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
     }
     const table = url.pathname.split('/').pop()!
     run.selects.push(table)
+    if (table === opts.stuck) return await new Promise<Response>(() => {})
     if (table === 'diet_trials' && opts.breaks === 'trial') return Response.json({ message: 'unreachable' }, { status: 500 })
     const nth = run.selects.filter((t) => t === 'ai_signals').length
     if (table === 'ai_signals' && nth > 1 && opts.again !== undefined) {
@@ -818,15 +820,25 @@ Deno.test('CUL-3673 — a stuck, failed or slow credit save never holds or chang
   assert.equal(credits(await ask({ findings: [] }, { asked: { conversation: turns(1) }, credit: 'never' })), 0)
 })
 
+Deno.test('CUL-3673 — a count that never comes back holds no reply, and is asked for once', noTimers, async () => {
+  for (const stuck of ['ai_usage', 'ask_message'] as const) {
+    const from = performance.now()
+    const run = await ask({ findings: [NOW_CARD] }, { stuck, caps: { conversation_monthly: 3 } })
+    assert.ok(performance.now() - from < ONLY_READ_MS + 1_500)
+    assert.equal(run.body.safetyLead, NOW_WORDS, stuck)
+    assert.equal(run.rpcs.filter((b) => b.includes('ask_message')).length, 1)
+  }
+})
+
 Deno.test('CUL-3673 — a save past its limit is left to land, and the runtime is asked to wait for it', noTimers, async () => {
   const kept: Promise<unknown>[] = []
   const g = globalThis as { EdgeRuntime?: unknown }
   g.EdgeRuntime = { waitUntil: (p: Promise<unknown>) => { kept.push(p) } }
   try {
     const run = await ask({ findings: [] }, { credit: { findings: [], afterMs: CREDIT_SAVE_MS + 300 } })
-    assert.deepEqual([credits(run), run.landed ?? 0, kept.length], [1, 0, 1]) // the reply is out before it lands
+    assert.deepEqual([credits(run), run.landed ?? 0, kept.length], [1, 0, 2]) // the question's count and the credit; the reply is out before it lands
     const held = setTimeout(() => {}, 5_000) // the stub's own timer does not keep the test alive
-    await kept[0]
+    await Promise.all(kept)
     clearTimeout(held)
     assert.equal(run.landed, 1)
   } finally { delete g.EdgeRuntime }
