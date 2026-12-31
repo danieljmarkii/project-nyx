@@ -1,4 +1,4 @@
-import { isAnimalNotEating, keepTrialWarnings, trialRowUnread, type TrialCardInput } from './dietTrialCard';
+import { keepTrialWarnings, resolveTrialCard, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { currentSignOutEpoch } from './signOutEpoch';
 
 // The last trial read per pet, for one purpose (CUL-3554): when a later read fails in part, the
@@ -44,7 +44,8 @@ export function rememberNoTrial(petId: string, began: TrialReadStart): void {
 
 /**
  * What to draw when the trial's own row could not be read (CUL-3574): the last trial known, with
- * every part of it unread, or null unless a not-eating warning is known. `today` is that read's
+ * every part of it unread, or null unless its card then says a warning. A refusal the pet has eaten
+ * past is held but says none, and a calm trial is never drawn from memory. `today` is that read's
  * base input with what the eating check said, asked by itself. Callers lay the held warnings over
  * it as over any read in part, so it carries nothing else from before.
  */
@@ -52,7 +53,8 @@ export function knownOverUnreadTrial(petId: string, today: TrialCardInput): Tria
   const held = lastRead.get(petId);
   if (!held || !held.input.trial || (noTrialAt.get(petId) ?? 0) > held.order) return null;
   const unread: TrialCardInput = { ...today, trial: held.input.trial, unreadParts: ['trial'] };
-  return isAnimalNotEating(withEveryKnownTrialWarning(petId, unread)) ? unread : null;
+  const card = resolveTrialCard(withEveryKnownTrialWarning(petId, unread));
+  return card.lines.some((l) => l.role === 'flag') ? unread : null;
 }
 
 /**

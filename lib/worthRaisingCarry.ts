@@ -3,6 +3,7 @@ import { intakeSentenceAt, isStoodDown, safetyAskLevel, stoodDownExpired, warnin
 import { sameWarning } from './sameDecline';
 import { withWarningsBeside } from './signalKept';
 import type { SignalFinding } from './signal';
+import type { RecheckQuestion } from './trialRecheck';
 import { worthRaisingChangesAtMs } from './visitClock';
 
 // What a rebuild may NOT take off the page (CUL-2952). The list is rebuilt whenever the
@@ -73,15 +74,28 @@ function trialRowStays(row: WorthRaisingRow, next: WorthRaising): boolean {
 function heldAlreadySaid(now: WorthRaisingRow, next: WorthRaising, stays: readonly WorthRaisingRow[]): boolean {
   if (!now.trialRowUnread) return false;
   if (!now.fromBefore && !next.rows.some((r) => r.source === 'intake' && r.isSafety && !r.fromBefore)) return false;
-  const said = new Set(stays.filter((r) => r.source === 'trial' && r.trialId === now.trialId).flatMap(flagLines));
-  return flagLines(now).every((l) => said.has(l));
+  const same = stays.filter((r) => r.source === 'trial' && r.trialId === now.trialId);
+  const said = new Set(same.flatMap(flagLines));
+  return same.length > 0 && flagLines(now).every((l) => said.has(l));
+}
+
+const fromRundown = (q: RecheckQuestion): boolean => q.key === 'other_meds' || q.key === 'weight';
+
+/** A carried trial row with the meds and weight answers of the new row it stands in for: the rundown
+ *  gave them now, and an overdue weigh-in is said nowhere else once the trial's row holds it. */
+function withRundownAnswersOf(row: WorthRaisingRow, dropped: readonly WorthRaisingRow[]): WorthRaisingRow {
+  const now = row.source === 'trial' && row.recheck ? dropped.find((r) => r.source === 'trial' && r.trialId === row.trialId) : undefined;
+  const answers = now?.recheck?.questions.filter(fromRundown) ?? [];
+  if (!row.recheck || answers.length === 0) return row;
+  // Both are last in the vet's order, so they go after what the row kept.
+  return { ...row, recheck: { ...row.recheck, questions: [...row.recheck.questions, ...answers] } };
 }
 
 /** The meds and weight answers are quoted from the rundown, which answered this time: an earlier
  *  copy of them could contradict the page's own, so a carried trial row leaves them out. */
 function withoutRundownAnswers(row: WorthRaisingRow): WorthRaisingRow {
   if (row.source !== 'trial' || !row.recheck) return row;
-  const questions = row.recheck.questions.filter((q) => q.key !== 'other_meds' && q.key !== 'weight');
+  const questions = row.recheck.questions.filter((q) => !fromRundown(q));
   return { ...row, recheck: { ...row.recheck, questions } };
 }
 
@@ -242,7 +256,7 @@ export function carryUnanswered(previous: WorthRaising | null, next: WorthRaisin
   const over = new Set(signal.filter((n) => n.fromBefore && stays.some((r) => r.source === 'signal' && !saidOf(r, n, clock).now)));
   if (stays.length === 0) return next;
   for (const r of next.rows) if (r.source === 'trial' && heldAlreadySaid(r, next, stays)) over.add(r);
-  const carriedRows = stays.map((r) => withoutRundownAnswers(carried(r, clock)));
+  const carriedRows = stays.map((r) => withRundownAnswersOf(withoutRundownAnswers(carried(r, clock)), [...over]));
   return {
     ...next,
     rows: withOwnIds(placedAgain([...next.rows.filter((r) => !over.has(r)), ...carriedRows], clock)),

@@ -131,9 +131,10 @@ describe('the trial itself could not be read', () => {
     expect(out.rows).toHaveLength(1);
     expect(out.rows[0]).toMatchObject({ sourceLabel: EARLIER, fromBefore: true, isSafety: true, recheck: { ask: 'call' } });
     expect(said(out)).toContain(CALL);
-    // The rundown answered this time, so its earlier answers are not carried with the row.
+    // The rundown answered this time, so the weight is today's answer, never the earlier copy.
     expect(before.rows[0].recheck!.questions.map((q) => q.key)).toEqual(['eating', 'symptoms', 'weight']);
-    expect(out.rows[0].recheck!.questions.map((q) => q.key)).toEqual(['eating', 'symptoms']);
+    expect(out.rows[0].recheck!.questions.map((q) => q.key)).toEqual(['eating', 'symptoms', 'weight']);
+    expect(out.rows[0].recheck!.questions[2]).toBe(next.rows[0].recheck!.questions.find((q) => q.key === 'weight'));
     // It stays through a second failure, marked once.
     expect(carryUnanswered(out, await build(), clock).rows).toEqual(out.rows);
     const text = rundownToPlainText(rundown, [], out);
@@ -365,6 +366,44 @@ describe('the trial’s own row could not be read, and a warning is known', () =
     watch();
     const both = carryUnanswered(before, await build(), clock);
     expect(both.rows.filter((r) => r.source === 'trial')).toHaveLength(2);
+  });
+
+  it('a refusal the pet has since eaten past draws no trial, and takes no other row’s place', async () => {
+    seed('refused');
+    mockDb.trial = { ...mockDb.trial, started_at: '2026-06-03' };
+    mockDb.feedings = Array.from({ length: 40 }, (_, i) => ({ ...mockDb.feedings[0], event_id: `m${i}`,
+      occurred_at: new Date(2026, 5, 3 + i, 8).toISOString(), intake_rating: i < 26 ? 'refused' : 'all' }));
+    mockAllowed.allowed_from = '2026-06-03';
+    const held = await elsewhere();
+    mockAllowed.allowed_from = '2026-07-03';
+    expect(held.rangeRefusal).toBeTruthy();
+    mockDb.fails = ['FROM diet_trials'];
+    expect(await build()).toMatchObject({ rows: [], trialUnavailable: true });
+  });
+
+  it('an overdue weigh-in is still said after a rebuild', async () => {
+    seed('refused');
+    const overdue = { ...rundown, facts: { ...rundown.facts, lastVisitAt: '2026-07-01', weighIns: [{ weightKg: 4.1, occurredAt: '2026-06-01T12:00:00Z' }] } } as unknown as Rundown;
+    const page = () => buildForAppointment(overdue, 'pet-1', 1, { current: 1 });
+    const before = await page();
+    const LAST = 'Last weighed Jun 1';
+    expect(JSON.stringify(before)).toContain(LAST);
+    mockDb.fails = ['FROM diet_trials'];
+    const out = carryUnanswered(before, await page(), clock);
+    expect(out.rows.filter((r) => r.source === 'trial')).toHaveLength(1);
+    expect(JSON.stringify(out)).toContain(LAST);
+    expect(JSON.stringify(carryUnanswered(out, await page(), clock))).toContain(LAST);
+  });
+
+  it('an earlier Signal warning never takes the new trial row off the page', async () => {
+    seed('refused');
+    await elsewhere();
+    mockDb.fails = ['FROM diet_trials'];
+    const next = await build();
+    const bare = { ...next, signalUnavailable: true, rows: next.rows.map((r) => ({ ...r, recheck: undefined })) } as WorthRaising;
+    const signal = { ...next.rows[0], id: 's', source: 'signal', text: 'SIGNAL', trialId: undefined, trialRowUnread: undefined, recheck: undefined } as WorthRaising['rows'][number];
+    const out = carryUnanswered({ ...next, rows: [signal] }, bare, clock);
+    expect(out.rows.map((r) => r.source).sort()).toEqual(['signal', 'trial']);
   });
 
   it('a calm trial read before is never drawn from memory', async () => {
