@@ -133,6 +133,27 @@ describe('what the read after a failed rebuild brings', () => {
     expect(lastAnsweredSignal('nyx')).toMatchObject({ lastWord: false, row: { findingsUnreadable: true } });
   });
 
+  it('the line coming off is not itself news, which a screen would take for a new answer: it goes with the next row kept (CUL-3650)', async () => {
+    const replies: ((row: unknown) => void)[] = [];
+    saved = () => new Promise((resolve) => { replies.push((data) => resolve({ data, error: null })); });
+    await regenerateSignal('nyx', 'log');
+    await settle();
+    void readSignalCache('nyx');
+    replies[0](built(1, [null]));
+    await settle();
+    void readSignalCache('nyx');
+    replies[1](built(1, [steady]));
+    await settle();
+    const inHand = lastAnsweredSignal('nyx');
+    expect(inHand).toMatchObject({ lastWord: true, row: { findingsUnreadable: true } });
+    replies[2](built(5, []));
+    await settle();
+    expect(lastAnsweredSignal('nyx')).toBe(inHand);
+    holds(built(1, [steady]));
+    await readSignalCache('nyx');
+    expect([lastAnsweredSignal('nyx')?.row?.findingsUnreadable, types()]).toEqual([undefined, ['reflection']]);
+  });
+
   it('a part unread before a sign-out is not said of what is read after it (CUL-3650)', async () => {
     holds(built(1, [null]));
     await readSignalCache('nyx');

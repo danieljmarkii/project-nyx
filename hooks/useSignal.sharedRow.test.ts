@@ -192,6 +192,29 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: false });
   });
 
+  it('the line up over a whole row makes nothing new of it: a calm line Home could not confirm stays away when a failed rebuild reads the same (CUL-3650)', async () => {
+    (supabase.functions.invoke as jest.Mock).mockImplementation(fails);
+    const warned = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const whole = built(1, [stoodDown]);
+    const replies: ((v: Reply) => void)[] = [];
+    server[PET_A.id] = () => new Promise<Reply>((r) => { replies.push(r); });
+    await regenerateSignal(PET_A.id, 'log');
+    void readSignalCache(PET_A.id);
+    await settle();
+    for (const [i, row] of [{ ...whole, findings: [null] }, whole].entries()) {
+      replies[i]({ data: row, error: null });
+      await settle();
+    }
+    server[PET_A.id] = fails;
+    const { result } = await mount(useSignal);
+    expect(result.current).toMatchObject({ findings: [], findingsUnreadable: true });
+    server[PET_A.id] = says(whole);
+    await act(async () => { await regenerateSignal(PET_A.id, 'log'); });
+    await settle();
+    expect(result.current).toMatchObject({ findings: [], findingsUnreadable: true });
+    warned.mockRestore();
+  });
+
   it('a rise that is not safety class is drawn for a pet Home has not drawn', async () => {
     await anotherScreenReads(PET_A.id, built(1, [rising, steady]));
     const { result } = await mount(useSignal);

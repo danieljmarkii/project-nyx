@@ -702,6 +702,16 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
         expect([unread(), held()]).toEqual([false, [other]]);
       });
 
+      it('goes up over a row that does not itself change, and the read that settles it takes it down', async () => {
+        const slow = ask();
+        await together(built(1, [safetyFinding()]), built(3, [other]));
+        const cards = held();
+        await slow(built(2, [null]));
+        expect([unread(), held()]).toEqual([true, cards]);
+        await ask()(built(3, [other]));
+        expect([unread(), held()]).toEqual([false, [other]]);
+      });
+
       it('is one pet’s, and a sign-out ends it', async () => {
         const early = ask();
         await ask()(built(2, [null]));

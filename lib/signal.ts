@@ -911,6 +911,8 @@ const lastAnsweredRows = new Map<string, SignalInHand>();
  *  after a failed rebuild brought since (CUL-3534). `lastAnsweredRows` is the first with the second on it. */
 const ordinaryRows = new Map<string, SignalInHand>();
 const addedRows = new Map<string, { row: SignalCacheRow; asked: number }[]>();
+/** The row the one on the screens was made from, before `publish` marked it. */
+const drawnFrom = new Map<string, SignalInHand>();
 /** The latest-asked ordinary read that brought a row it could read in full. */
 const answeredAt = new Map<string, number>();
 /** The kept row as the server sent it, before any warning was put beside it: how the same build is known
@@ -1149,11 +1151,14 @@ function keep(petId: string, next: SignalInHand): void {
 const partUnread = (petId: string): boolean => (answeredAt.get(petId) ?? 0) <= (unreadAt.get(petId) ?? -1);
 
 /** What every screen draws: the ordinary reads' row, with what was added on it, marked while a part of
- *  the Signal is still unread. */
+ *  the Signal is still unread. The mark coming off is no news by itself: a screen takes a new object here
+ *  for a new answer and would draw a calm line it holds back, so it goes with the next row kept. */
 function publish(petId: string): void {
-  let next = (addedRows.get(petId) ?? []).reduce(withAdded, ordinaryRows.get(petId));
-  if (next?.row && !next.row.findingsUnreadable && partUnread(petId)) next = { ...next, row: { ...next.row, findingsUnreadable: true } };
-  if (next === undefined || next === lastAnsweredRows.get(petId)) return;
+  const from = (addedRows.get(petId) ?? []).reduce(withAdded, ordinaryRows.get(petId));
+  const mark = from?.row != null && !from.row.findingsUnreadable && partUnread(petId);
+  if (from === undefined || (from === drawnFrom.get(petId) && (!mark || lastAnsweredRows.get(petId)?.row?.findingsUnreadable))) return;
+  drawnFrom.set(petId, from);
+  const next = mark && from.row ? { ...from, row: { ...from.row, findingsUnreadable: true as const } } : from;
   lastAnsweredRows.set(petId, next);
   answerListeners.forEach((heard) => heard());
 }
@@ -1583,6 +1588,7 @@ export function cancelPendingSignalRegens(): void {
   lastAnsweredRows.clear();
   ordinaryRows.clear();
   addedRows.clear();
+  drawnFrom.clear();
   answeredAt.clear();
   sentRows.clear();
   landedAt.clear();
