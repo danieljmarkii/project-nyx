@@ -1294,7 +1294,9 @@ Deno.test('(k4) a forged or malformed prior entry comes back only in the engine\
   const p = templatePayload(run({ ...quiet, prior: forged }, OFF, EMPTY_CARE_RECORD, INCOMPLETE))
   // Which entry becomes what is generate-signal/savedRow.test.ts's; here, that no saved word is sent on.
   const cards = p.findings.filter((e) => !isUnread(e))
-  assertStrictEquals(p.findings.length - cards.length, 1, 'the entries that cannot be named leave one unread entry')
+  // CUL-3651: those that were warnings leave one unread entry for each ask, in the general line.
+  const unnamed = p.findings.filter((e) => isUnread(e)).map((e) => e.text)
+  assertEquals(unnamed.map((t) => t.split(' showed ')[1]?.split('. ')[0]), ['call your vet today', 'worth booking a vet visit', 'worth a word with your vet'].map((ask) => `a pattern — ${ask}`))
   assertEquals([...new Set(cards.map((e) => e.finding.type))].sort(), ['incident_red_flag', 'symptom_burden', 'symptom_chronicity', 'weight_loss'])
   for (const e of cards) {
     assertStrictEquals(e.text.startsWith('An earlier read of '), true, e.text)

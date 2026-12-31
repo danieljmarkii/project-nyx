@@ -236,11 +236,83 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3651: a warning nobody can name is said to be unread on Home, and a rebuild keeps its ask for Ask', () => {
+    const lost: [string, Row, string | null][] = [
+      ...['zzz', 'reflection', undefined].flatMap((type): [string, Row, string | null][] => [
+        ['chronicity', { type, tier: 'firm' }, 'worth booking a vet visit'], ['worsening', { type }, 'worth a word with your vet'],
+        ['burden', { type, tier: 'today' }, 'call your vet today'], ['burden', { type }, 'worth booking a vet visit'], ['weight', { type, tier: 'firm' }, 'worth booking a vet visit'],
+      ]),
+      ...['zzz', undefined, null, 7].flatMap((v): [string, Row, string | null][] => [
+        // Home still draws these, so it has no need to say it could not read them.
+        ['chronicity', { symptomType: v }, null], ['burden', { symptomType: v, tier: 'today' }, null], ['photoNow', { incidentType: v }, null], ['photo', { incidentType: v }, null],
+      ]),
+    ];
+    for (const [name, over, ask] of lost) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY[name], ...over } }];
+      if (ask !== null) expect([name, over, phoneSees(saved).unreadable]).toEqual([name, over, true]);
+      else expect(phoneSees(saved).warnings).toHaveLength(1);
+      const written = rebuilt(saved);
+      const said = ask ?? { chronicity: 'worth a word with your vet', burden: 'call your vet today', photoNow: 'call your vet now', photo: 'call your vet today' }[name];
+      expect([name, over, written.map((e) => e.text)]).toEqual([name, over, [expect.stringContaining(`showed a pattern — ${said}. Part of`)]]);
+      expect([phoneSees(written).unreadable, leadingSafetyText([{ type: undefined, priorityClass: 'safety', payload: { ...(written[0].finding as unknown as Row), text: written[0].text } }], 'Rex', NOW)]).toEqual([true, written[0].text]);
+    }
+  });
+
+  it('CUL-3651: under a name nobody knows, a card whose own fields say what it is comes back as that', () => {
+    for (const type of ['zzz', undefined]) for (const [name, over] of [['intake', { species: 'cat', lastGoodMealIso: ago(30) }], ['photoNow', {}], ['callOnly', {}]] as const) {
+      const after = phoneSees(rebuilt([{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY[name], ...over, type } }]));
+      expect([name, after.warnings[0]?.finding.type, after.urgency, after.unreadable]).toEqual([name, HEALTHY[name].type, 0, true]);
+    }
+  });
+
+  it('CUL-3651: under a name nobody knows, an eating card’s stray field never takes a photo’s call off Home', () => {
+    for (const over of [{ lastGoodMealIso: null }, { noGoodMeal24h: false }, { trigger: 'refused_normal_food', species: 'dog' }]) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.photoNow, ...over, type: 'zzz' } }];
+      for (const seen of [phoneSees(saved), phoneSees(rebuilt(saved))]) {
+        expect([seen.unreadable, seen.warnings.map((w) => signalHomeLine(w.finding, null, NOW)?.ask)]).toEqual([true, ['call your vet now']]);
+      }
+    }
+  });
+
+  it('CUL-3651: nor does a photo’s stray field, or a call’s tier, take an eating card nobody named off Home or a rebuild', () => {
+    for (const over of [{ tier: 'call_today' }, { tier: 'call_now' }, { incidentType: null }, { incidentType: 'vomit' }, { flags: [] }, { mostRecentFlaggedIso: null }]) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species: 'cat', lastGoodMealIso: ago(30), ...over, type: 'zzz' } }];
+      const written = rebuilt(saved);
+      for (const seen of [phoneSees(saved), phoneSees(written)]) expect([over, seen.warnings.map((w) => w.finding.type), seen.urgency, seen.unreadable]).toEqual([over, ['intake_decline'], 0, true]);
+      if ('tier' in over) expect(written[1].text).toContain(over.tier === 'call_now' ? 'call your vet now' : 'call your vet today');
+    }
+  });
+
+  it('CUL-3651: Ask leads with the ask of a weight card nobody can name, not the softer one it holds', () => {
+    for (const type of ['zzz', undefined, 'reflection', 'symptom_chronicity', 'incident_red_flag']) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.weight, type, tier: 'firm', carriedFrom: ago(72) }, memory: { ownCard: { finding: HEALTHY.weight, from: ago(24) } } }];
+      const raw = rebuilt(saved).map((e) => ({ type: e.finding.type, priorityClass: 'safety', payload: { ...(e.finding as unknown as Row), text: e.text } }));
+      expect([type, leadingSafetyText(raw, 'Rex', NOW)]).toEqual([type, expect.stringMatching(/booking a vet visit|call your vet today/)]);
+    }
+  });
+
+  it('CUL-3651: a photo’s kind and flags on a card with a real name never rename it', () => {
+    const { warnings } = phoneSees([{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.chronicity, incidentType: 'vomit', flags: ['blood'] } }]);
+    expect(warnings.map((w) => w.finding.type)).toEqual(['symptom_chronicity']);
+  });
+
+  it('CUL-3651: Ask leads with a card it can name over a general line that asks for the same', () => {
+    const [entry] = rebuilt([{ rank: 0, text: 'Saved words.', finding: { type: 'zzz', priorityClass: 'safety', symptomType: 'vomit', tier: 'today' } }]);
+    const refused = 'Rex has refused every meal you rated: call your vet today.';
+    const raw = [
+      { type: undefined, priorityClass: 'safety', payload: { ...(entry.finding as unknown as Row), text: entry.text } },
+      { type: 'intake_decline', priorityClass: 'safety', payload: { ...HEALTHY.intake, text: refused } },
+    ];
+    expect([entry.text.includes('call your vet today'), leadingSafetyText(raw, 'Rex', NOW)]).toEqual([true, refused]);
+  });
+
   it('CUL-3625: a warning’s field beside any calm name, or on one nobody knows, is one to all three', () => {
     for (const saved of [
       ...[{ careState: null }, { lastGoodMealIso: ago(5) }].map((memory) => [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }]),
-      [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species: 'cat', type: 'zzz', priorityClass: 'insight' } }],
     ]) expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([true, 1, true]);
+    // Under a name nobody knows, a rebuild says what it is as well (CUL-3651).
+    const cat = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species: 'cat', type: 'zzz', priorityClass: 'insight' } }];
+    expect([askSees(cat), rebuilt(cat).map((e) => e.finding.type), phoneSees(cat).unreadable]).toEqual([true, ['intake_decline', undefined], true]);
     expect(phoneSees([{ rank: 0, text: 'A new insight.', finding: { type: 'zzz', priorityClass: 'insight' } }]).unreadable).toBe(false);
   });
 

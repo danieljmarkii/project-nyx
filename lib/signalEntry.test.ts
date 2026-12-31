@@ -46,8 +46,17 @@ it.each([['a rise in the trial', rise], ['a shortening gap', { type: 'gap_shorte
   expect(read(at(finding))).toEqual({ entry: at({ ...finding, priorityClass: 'insight' }), unreadable: true });
 });
 
-it('a lane a later server adds is no damage', () => {
-  for (const priorityClass of ['safety', 'insight']) expect(read(at({ type: 'new_lane', priorityClass }))).toMatchObject({ unreadable: false });
+it('an insight a later server adds is no damage', () => {
+  expect(read(at({ type: 'new_lane', priorityClass: 'insight' }))).toMatchObject({ unreadable: false });
+});
+
+it('CUL-3651: a warning under a name no warning has is kept, and said to be unread', () => {
+  for (const type of ['new_lane', 'reflection', 'gap_shortening', 'stood_down', 'toString']) {
+    for (const own of [{}, SAFETY.symptom_burden, SAFETY.symptom_chronicity, SAFETY.symptom_worsening, SAFETY.weight_loss]) {
+      const whole = at({ currentCount: 5, priorCount: 2, ...own, type, priorityClass: 'safety' });
+      expect(read(whole)).toEqual({ entry: whole, unreadable: true });
+    }
+  }
 });
 
 it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a type named %s never throws, nor takes the list with it', (type) => {

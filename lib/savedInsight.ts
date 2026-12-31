@@ -84,6 +84,9 @@ const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_
 
 /** The kind of warning a card's own fields say it is, or null. */
 function kindOfFields(fields: WarningFields, known: boolean): string | null {
+  // With no name to weigh against, a photo's kind and its flags settle it (CUL-3651): that card always asks for a
+  // call, so one stray field of an eating card's cannot soften it. One stray field of a photo's settles nothing.
+  if (!known && ['vomit', 'stool'].includes((fields as { incidentType?: string }).incidentType ?? '') && 'flags' in fields) return 'incident_red_flag';
   // A named card with its own sign or weight is one: a stray field on it is the damage, not the name.
   if (!known || !('symptomType' in fields || 'highBefore' in fields)) {
     if ('lastGoodMealIso' in fields || 'noGoodMeal24h' in fields || INTAKE_TRIGGERS.includes(fields.trigger)) return 'intake_decline';
