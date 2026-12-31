@@ -1489,6 +1489,13 @@ describe('scripts/steward/merge-check.sh', () => {
         t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
         expect(t.run(from, one)).toContain(failed(from));
       });
+      it('but a like line another file had all along is not it', () => {
+        const t = start('along', file('BUG', 'b', 'c', 'd', 'e'));
+        const from = t.put("export const v0 = 'BUG';\n", 'lib/moved.ts');
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.run(from, one)).toContain('self-merge: open');
+      });
       it('and a comment, or a space, is no fix to read again', () => {
         const t = start('comment', file('BUG', 'b', 'c', 'd', 'e'));
         const one = t.put(file('STILL BAD', 'b', 'c', 'd', 'e'));
