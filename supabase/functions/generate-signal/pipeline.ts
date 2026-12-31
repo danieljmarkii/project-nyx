@@ -1433,18 +1433,23 @@ interface UnnamedWarning {
  * How soon a warning nobody can name asked for the vet, or null when nothing in the entry says it was one
  * (CUL-3651). Only its tier is read, never its words, since the owner can write the row. A tier that is not
  * there or cannot be read asks for today, as a lane's own lost tier asks at its loudest (`mendCarried`), but
- * not under an insight's name: there the class may be all that is damaged, and the card a calm one.
+ * not under an insight's name with nothing of a warning's on it: there the class may be all that is damaged,
+ * and the card a calm one.
  */
-function unnamedTierOf(saved: Record<string, unknown>, mended: Record<string, unknown>, named: string): UnnamedTier | null {
-  const { tier } = mended
+function unnamedTierOf(saved: Record<string, unknown>, tier: unknown, named: string): UnnamedTier | null {
   const calls = tier === 'call_now' || tier === 'call_today' || tier === 'today'
   // An entry with a class and a date alone is the one `unreadEntry` leaves for what had no words at all.
   const blank = Object.keys(saved).every((k) => k === 'priorityClass' || k === 'carriedFrom')
-  if (blank || !(calls || saved.priorityClass === 'safety' || CARRYABLE.has(named))) return null
+  if (blank || !(calls || CARRYABLE.has(named) || isUnnamedWarning(saved, named))) return null
   if (calls) return tier === 'call_now' ? 'call_now' : 'call_today'
   if (tier === 'firm' || tier === 'soon') return 'firm'
-  return tier === 'standard' || tier === 'soft' || INSIGHT_TYPES.has(named) ? 'standard' : 'call_today'
+  return tier === 'standard' || tier === 'soft' || (INSIGHT_TYPES.has(named) && !hasWarningField(saved)) ? 'standard' : 'call_today'
 }
+
+/** Whether an entry under no lane's name is a warning all the same: its class says so, or, under a name nobody
+ *  knows, a field only a warning has. The engine's own insights are left to `isInsight`. */
+const isUnnamedWarning = (saved: Record<string, unknown>, named: string): boolean =>
+  saved.priorityClass === 'safety' || (!INSIGHT_TYPES.has(named) && hasWarningField(saved))
 
 /**
  * The read that computed a saved card. A carried card says its own date; a computed one takes its
@@ -1491,24 +1496,26 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
     const whole = withMemory(saved, memory)
     const named = typeof whole.type === 'string' ? whole.type : ''
     // A warning under another's name is carried as what it is (CUL-3598), or as the one of the two that can
-    // be said. So is one classed a warning under a name no lane has, where its own fields say what it is (CUL-3651).
-    const readings = CARRYABLE.has(named) || whole.priorityClass === 'safety' ? keptReadings(named, whole, text, nowMs) : [{ type: named, fields: whole }]
+    // be said. So is a warning under a name no lane has, where its own fields say what it is (CUL-3651).
+    const readings = CARRYABLE.has(named) || isUnnamedWarning(saved, named) ? keptReadings(named, whole, text, nowMs) : [{ type: named, fields: whole }]
     const { type, fields: f } = readings.find((r) => canRenderCarried(mendCarried({ ...r.fields, type: r.type }).finding)) ?? readings[0]
     // Asked of the card as saved too: a memory field on the card itself is taken off `f`, and it is a warning's.
     // So is any other kept beside it, which `withMemory` leaves behind.
     if (!hasWarningField(memory) && isPlainInsight({ ...saved, ...f }, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
-    if (!CARRYABLE.has(type)) return lostWarning(originMs, unnamedTierOf(saved, f, named))
     // A carried weight or eating card past its days gives way to the softer one it stood in for.
     const own = f.ownCard as { finding?: unknown; from?: unknown } | null | undefined
     if (!recent(originMs) && own && typeof own === 'object' && own.finding && typeof own.finding === 'object') {
       const { ownCard: _spent, ...softer } = own.finding as Record<string, unknown>
-      return visit({ rank, finding: { ...softer, type, carriedFrom: own.from } }, i)
+      return visit({ rank, finding: { ...softer, ...(CARRYABLE.has(type) ? { type } : {}), carriedFrom: own.from } }, i)
     }
+    if (!CARRYABLE.has(type)) return lostWarning(originMs, unnamedTierOf(saved, f.tier, named))
     const { finding: mended, lostSome: lostField } = mendCarried({ ...f, type })
     const lostSome = lostField || type !== readings[0].type || !CARRYABLE.has(named)
-    if (!canRenderCarried(mended)) return lostWarning(originMs, unnamedTierOf(saved, mended, named))
-    if (lostSome) lost(originMs)
+    if (!canRenderCarried(mended)) return lostWarning(originMs, unnamedTierOf(saved, mended.tier, named))
+    // An eating card has no tier, so one on it under no lane's name may be another warning's: its ask is kept too.
+    if (!CARRYABLE.has(named) && type === 'intake_decline' && f.tier != null) lostWarning(originMs, unnamedTierOf(saved, f.tier, named))
+    else if (lostSome) lost(originMs)
     if (!recent(originMs)) return
     const isoOf = (at: number) => new Date(at).toISOString()
     const fromOf = (from: unknown) => isoOf(originOf(from, generatedMs, nowMs))

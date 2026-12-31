@@ -93,6 +93,15 @@ const CASES: { name: string; findings: unknown; text: string | null; asks?: stri
   { name: 'an unknown type, an odd tier', findings: saved({ ...chronic, type: 'zz', tier: 'zz' }), text: null, asks: 'call_today' },
   { name: 'an unknown type, no tier', findings: saved({ ...without(chronic, 'tier'), type: 'zz' }), text: null, asks: 'call_today' },
   { name: 'a class and nothing else', findings: saved({ priorityClass: 'safety' }), text: null },
+  // Under an insight's name too, once a warning's own field is on it.
+  { name: 'a photo under an insight name, its kind and its tier lost', findings: saved({ ...without(flag, 'incidentType'), type: 'reflection' }), text: null, asks: 'call_today' },
+  { name: 'a cat’s eating card under an insight name, its trigger lost', findings: saved({ type: 'reflection', priorityClass: 'safety', species: 'cat', daysBelowBaseline: 3, allRefused: true }), text: null, asks: 'call_today' },
+  { name: 'several days under an insight name, no tier', findings: saved({ ...without(burden, 'tier'), type: 'reflection', count: 5 }), text: null, asks: 'call_today' },
+  // With no class either, a warning's own field says it is one.
+  { name: 'a photo with no name and no class', findings: saved({ incidentType: 'vomit', flags: ['blood'] }), text: BLOOD, alsoUnread: true },
+  { name: 'several days with no name and no class', findings: saved({ symptomType: 'vomit', tier: 'today', count: 5 }), text: null, asks: 'call_today' },
+  // An eating card's stray field never softens a photo's call.
+  ...[{ lastGoodMealIso: null }, { noGoodMeal24h: false }, { trigger: 'refused_normal_food', species: 'dog' }].map((over) => ({ name: `a photo's call now under a name nobody knows, with ${JSON.stringify(over)}`, findings: saved({ ...flag, ...over, type: 'zz', tier: 'call_now' }), text: line('a photo of vomiting showing possible blood', 'call your vet now'), alsoUnread: true as const })),
   // One whose own fields say what it is, is carried as that, and said to be unread.
   { name: 'an eating card under a name nobody knows', findings: saved({ ...intake, species: 'cat', noGoodMeal24h: true, type: 'zz' }), text: line('turning down a food they usually eat', 'call your vet today'), alsoUnread: true },
   { name: 'a photo under no name, a call now', findings: saved({ ...without(flag, 'type'), tier: 'call_now' }), text: line('a photo of vomiting showing possible blood', 'call your vet now'), alsoUnread: true },
@@ -169,6 +178,19 @@ Deno.test('CUL-3651: each general warning keeps its own day, the most urgent fir
   assertEquals(from([...lost('firm', 28), null]), [['firm', on(28), 0], [undefined, GEN, 1]])
   // One past its days says nothing more.
   assertEquals(from(saved({ ...chronic, type: 'zz', carriedFrom: '2026-12-15T13:00:00.000Z' })), [])
+})
+
+Deno.test('CUL-3651: a tier beside an eating card nobody named keeps its own ask', () => {
+  const p = runOver(saved({ ...chronic, type: 'zz', trigger: 'refused_normal_food', species: 'dog' }))
+  assertEquals(p.findings.map((e) => e.text), [line('turning down a food they usually eat', 'worth a word with your vet'), general('firm').text])
+})
+
+Deno.test('CUL-3651: past its days, a weight card under a name nobody knows gives way to the one it stood in for', () => {
+  const from = '2026-12-28T09:00:00.000Z'
+  for (const type of ['weight_loss', 'zz']) {
+    const p = runOver([{ rank: 0, text: SAVED, finding: { ...weight, type, tier: 'firm', carriedFrom: '2026-12-16T00:00:00.000Z' }, memory: { ownCard: { finding: weight, from } } }], GEN)
+    assertEquals(p.findings.map((e) => { const f = e.finding as unknown as Row; return [f.type, f.carriedFrom] }), [['weight_loss', from]])
+  }
 })
 
 Deno.test('CUL-3651: nothing the owner can write on a lost warning is sent on', () => {

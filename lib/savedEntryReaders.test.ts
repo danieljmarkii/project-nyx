@@ -264,11 +264,22 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3651: under a name nobody knows, an eating card’s stray field never takes a photo’s call off Home', () => {
+    for (const over of [{ lastGoodMealIso: null }, { noGoodMeal24h: false }, { trigger: 'refused_normal_food', species: 'dog' }]) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.photoNow, ...over, type: 'zzz' } }];
+      for (const seen of [phoneSees(saved), phoneSees(rebuilt(saved))]) {
+        expect([seen.unreadable, seen.warnings.map((w) => signalHomeLine(w.finding, null, NOW)?.ask)]).toEqual([true, ['call your vet now']]);
+      }
+    }
+  });
+
   it('CUL-3625: a warning’s field beside any calm name, or on one nobody knows, is one to all three', () => {
     for (const saved of [
       ...[{ careState: null }, { lastGoodMealIso: ago(5) }].map((memory) => [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }]),
-      [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species: 'cat', type: 'zzz', priorityClass: 'insight' } }],
     ]) expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([true, 1, true]);
+    // Under a name nobody knows, a rebuild says what it is as well (CUL-3651).
+    const cat = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species: 'cat', type: 'zzz', priorityClass: 'insight' } }];
+    expect([askSees(cat), rebuilt(cat).map((e) => e.finding.type), phoneSees(cat).unreadable]).toEqual([true, ['intake_decline', undefined], true]);
     expect(phoneSees([{ rank: 0, text: 'A new insight.', finding: { type: 'zzz', priorityClass: 'insight' } }]).unreadable).toBe(false);
   });
 
