@@ -211,8 +211,8 @@ Never in it: a food's, medicine's or protein's name, a photo, a Noticed answer (
 | `intake_summary`, `intake_trend`, `top_foods`, `top_proteins`, `free_fed` | "meals: food names, types and proteins ..." |
 | `medications`: name, dose amount, active, counts, last given | "medicines: their names, the dose amount you typed ..." |
 | `weight_summary`, `diet_trial_status`, and a weight finding's source and entry day | "weights, their dates and where each was taken, and how far along a current diet trial is" |
-| `engine_findings`: type, the whole cached payload, the care state word. The payload can hold a visit's or a booking's date (`careContext`, `careState` text), the owner's answer about their vet, and the time zone (`timeofday_clustering.timezone`) | "Culprit's own pattern findings and warnings ... the dates of past and booked vet visits, your time zone, and what you told the app about your vet" |
-| `id`, `eventIds`, `foodItemId`, `medicationId`, and a finding's `bookedVisit.appointmentId` | "the internal codes our database uses" |
+| `engine_findings`: type, the whole cached payload, the care state word. The payload can hold a visit's or a booking's date (`careContext`, `careState` text) and the owner's answer about their vet | "Culprit's own pattern findings and warnings ... the dates of past and booked vet visits, and what you told the app about your vet" |
+| `id`, `eventIds`, `foodItemId`, `medicationId` | "the internal codes our database uses" |
 | **Only with `record_reading`:** `note`, `description`, `foreignMaterialNote`, and earlier answers in full | "Ask, reading what you've written" |
 | `visit_summary` (its own flag and its own yes): the date, lines from the notes and questions, other visits' dates, whether the paperwork holds a call instruction | "If visit summaries are also available on your account ..." |
 

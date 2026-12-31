@@ -77,8 +77,8 @@ Some features send specific data to **Anthropic**, the AI provider whose Claude 
   - medicines: their names, the dose amount you typed, whether each is current, how many doses were given, missed, not fully taken or unconfirmed, and when the last was given;
   - weights, their dates and where each was taken, and how far along a current diet trial is;
   - what earlier AI reads of vomit and stool photos found, and whether you edited them;
-  - Culprit's own pattern findings and warnings about your pet, with the counts, dates and details behind them. These can include the dates of past and booked vet visits, your time zone, and what you told the app about your vet: that they know about a symptom, that you talked about it at a visit, or that they started a trial or a medicine for it;
-  - the internal codes our database uses for those entries, foods, medicines and booked visits.
+  - Culprit's own pattern findings and warnings about your pet, with the counts, dates and details behind them. These can include the dates of past and booked vet visits, and what you told the app about your vet: that they know about a symptom, that you talked about it at a visit, or that they started a trial or a medicine for it;
+  - the internal codes our database uses for those entries, foods and medicines.
 
   If a question is about a vomit or stool photo that has not been read yet, that entry's photos can be sent as described above. Ask looks up what a question calls for, not your whole record. We do not store your questions or the answers on our servers; the conversation is held only in the app's memory, never saved on your phone.
 
