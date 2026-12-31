@@ -78,6 +78,7 @@ export type SessionRecord = {
   whole: boolean; // it begins where the session did
   from?: string; // its first line's time
   shown?: string;
+  given?: string; // of `shown`, the commands the platform gave back: what this session was started to do
   events: Map<string, RawEvent>; // `${session} ${uuid}`
   missing: Set<string>; // the same key, for a read the platform answered with nothing
   listed: Map<string, Listing>; // its user messages
@@ -168,6 +169,24 @@ function shownIn(raw: string): string[] {
   if (l.attachment?.type === 'invoked_skills') return (l.attachment.skills ?? []).map((s) => s.content ?? '');
   const results = ((Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]).filter((b) => b?.type === 'tool_result');
   return results.length ? results.map((r) => textOf(r.content)) : l.isMeta ? [textOf(l.message?.content)] : [];
+}
+
+// What a shortened session has yet to read again of the command it runs, in words, or nothing. A file it
+// only looked into is not one it runs. STATED BLIND SPOT: one whose command did not come back at all.
+export const READ_AGAIN = (gaps: string[]) => `this chat was shortened, and its rules did not all come back. Read ${gaps.join(', and ')} before you do anything else.`;
+export const gapOf = (shown: string, name: string, file: string): string[] => {
+  const from = unreadFrom(shown, file);
+  return from ? [`.claude/commands/${name} from line ${from} to its end`] : [];
+};
+export function rulesUnread(rec: Pick<SessionRecord, 'shown' | 'given'>, read: (name: string) => string): string | undefined {
+  const { shown, given } = rec;
+  if (shown === undefined || !given) return undefined;
+  const gaps = ['dispatch.md', 'sweep.md'].flatMap((name) => {
+    const file = read(name);
+    const title = file.split('\n').find((l) => l.startsWith('# '));
+    return title && given.split('\n').includes(title) ? gapOf(shown, name, file) : [];
+  });
+  return gaps.length ? READ_AGAIN(gaps) : undefined;
 }
 
 // The first line of a rule file that `shown` does not hold whole, so where to read on from: the
@@ -281,7 +300,10 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     }
   }
   rec.sent = [...sends.values()];
-  if (since) rec.shown = since.flatMap(shownIn).join('\n');
+  if (since) {
+    rec.shown = since.flatMap(shownIn).join('\n');
+    rec.given = since.filter((l) => l.includes('"invoked_skills"')).flatMap(shownIn).join('\n');
+  }
   return rec;
 }
 

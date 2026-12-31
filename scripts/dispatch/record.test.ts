@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { FIRST, MIDDLE, OLD, SELF, callLines, fileLine, givenBackLine, id, meterEvent, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, shortenedLine, summaryLine, typedLine, webEvent } from './fixtures/record.ts';
-import { eventKey, ownRecordFile, ownSession, parseRecord, readOwnRecord, textOf, unreadFrom, utc } from './record.ts';
+import { eventKey, ownRecordFile, ownSession, parseRecord, READ_AGAIN, readOwnRecord, rulesUnread, textOf, unreadFrom, utc } from './record.ts';
 
 const AT = '2026-12-24T15:00:00Z';
 const turns = (...lines: string[]) => parseRecord(lines).turns.map((t) => `${t.who}: ${t.text}`);
@@ -186,6 +186,17 @@ describe('what a shortening left out of the rules', () => {
   it('is what is not there, on a machine that was given the record from the middle on', () => {
     expect(from(typedLine(1, AT, 'go 03', MIDDLE))).toBe(4);
     expect(from(typedLine(1, AT, FILE, { ...MIDDLE, isMeta: true }))).toBe(undefined);
+  });
+
+  // CUL-3703: what holds a session's writes asks only the one that runs the command.
+  it('is asked of a session that runs the command, and of no other', () => {
+    const left = (...lines: string[]) => rulesUnread(parseRecord(lines), (name) => (name === 'dispatch.md' ? FILE : '# Another command\n'));
+    expect(left(...SHORTENED)).toBe(READ_AGAIN(['.claude/commands/dispatch.md from line 7 to its end']));
+    expect(left(...SHORTENED, fileLine(AT, REST))).toBe(undefined);
+    expect(left(FRESH, fileLine(AT, read(4, 6)))).toBe(undefined);
+    // One that looked into the file, and one that runs something else.
+    expect(left(FRESH, shortenedLine(AT), fileLine(AT, FILE.slice(0, 200)))).toBe(undefined);
+    expect(left(FRESH, shortenedLine(AT), givenBackLine(AT, 'Another command.'), fileLine(AT, FILE.slice(0, 200)))).toBe(undefined);
   });
 
   it('never waits for a line too short to say anything', () => {

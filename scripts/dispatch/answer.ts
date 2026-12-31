@@ -191,6 +191,28 @@ export function asksRead(rec: Pick<SessionRecord, 'events'>, self: string): Aske
   return [...newest.values()];
 }
 
+// An ask a session made and never said (CUL-3703): `answerCli.ts ask` prints the block for it to say, and
+// four times on Record it stayed in the command's output, which the PM is not shown and nobody can answer.
+// The platform keeps the command, so it is found by that. `at`: when the command ran.
+const ASK_RUN = /\banswerCli\.ts["']?\s+ask\s+(?:plan|ruling)\s+(?:"[^"]*"|'[^']*'|\S+)\s+["']?(PR-\d{2}[a-z]?|CUL-\d+)?/;
+export type Unsaid = { session: string; at: string; row?: string };
+export function asksUnsaid(rec: Pick<SessionRecord, 'events'>, self: string): Unsaid[] {
+  const newest = new Map<string, Unsaid>();
+  for (const [key, ev] of rec.events) {
+    const session = key.split(' ')[0];
+    const said = ev.assistant?.internal_anthropic_catchall;
+    if (session === self || !said || said.parent_tool_use_id || !ev.created_at || !Array.isArray(said.message?.content)) continue;
+    for (const b of said.message.content as { type?: string; name?: string; input?: { command?: unknown } }[]) {
+      const m = b?.type === 'tool_use' && b.name === 'Bash' ? ASK_RUN.exec(String(b.input?.command ?? '')) : null;
+      if (m && !(ms(newest.get(session)?.at) > ms(ev.created_at))) newest.set(session, { session, at: ev.created_at, ...(m[1] ? { row: m[1] } : {}) });
+    }
+  }
+  const asked = asksRead(rec, self);
+  return [...newest.values()].filter((u) => !asked.some((a) => a.session === u.session && ms(a.at) >= ms(u.at)));
+}
+// Facts only: the relay form refuses any word that could be an answer (guards/productionGate.test.ts).
+export const unsaidNote = (row: string) => `/dispatch note · ${row} · answerCli.ts printed a question here and this chat never showed it, so nobody can see or answer it`;
+
 export const noteOf = (row: string, code: string, p?: Pointer) => `/dispatch note · ${row} · answer ${code}: ${p ? `${p.session} ${p.shown} ${p.answer}` : ''}`;
 
 export type ToPass = Asked & { state: 'shared' | 'show' | 'waits' | 'unclear' | 'read' | 'lost' | 'send' | 'sent'; answer?: string; why?: string; words?: string; note?: string; since?: string[]; again?: true; out?: 'yes' | 'maybe'; slip?: true };

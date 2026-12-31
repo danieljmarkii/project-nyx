@@ -17,8 +17,8 @@
 
 import * as fs from 'node:fs';
 
-import { blockOf, makeAsk, prove, toPass } from './answer.ts';
-import { eventKey, ownSession, readOwnRecord, type Listing, type SessionRecord } from './record.ts';
+import { asksUnsaid, blockOf, makeAsk, prove, toPass, unsaidNote } from './answer.ts';
+import { eventKey, ownSession, readOwnRecord, rulesUnread, type Listing, type SessionRecord } from './record.ts';
 
 // The page of a session's own words to read before its ask is known, or nothing. What it asks now,
 // never what it asked when somebody last looked: the list is made for this run, and it goes back to the
@@ -56,12 +56,17 @@ if (command === 'ask' && args.length === 4) {
   const [kind, alias, row, file] = args;
   const made = makeAsk({ kind, alias, row, body: fs.readFileSync(file, 'utf8') });
   if ('why' in made) end(1, `REFUSED: ${made.why}`);
+  // Beside the block and not in it: what is said is the block alone.
+  process.stderr.write("The PM is not shown this output. Put the block in your next message, whole and unchanged, before you send your stop.\n");
   end(0, made.block);
 }
 
 if (command === 'show' && args.length) {
   const { rec, self } = record();
+  const left = rulesUnread(rec, (name) => fs.readFileSync(new URL(`../../.claude/commands/${name}`, import.meta.url), 'utf8'));
+  if (left) end(3, `Read again: ${left} Then run this again: until then it prints no note to send.`);
   const all = toPass(rec, self);
+  const unsaid = asksUnsaid(rec, self);
   const lines: string[] = [];
   let reads = 0;
   for (const session of args) {
@@ -73,6 +78,12 @@ if (command === 'show' && args.length) {
     if (page && page !== 'too large') {
       reads++;
       lines.push(`${session}: list_events · session_id ${session} · kinds ["assistant"] · limit ${page.limit}${page.before ? ` · before_id ${page.before}` : ''}, then run this again at once`);
+    } else if (unsaid.some((u) => u.session === session)) {
+      const { row, at } = unsaid.find((u) => u.session === session)!;
+      const told = row && rec.sent.some((s) => s.session === session && s.message.trim() === unsaidNote(row));
+      if (!row) lines.push(`${session}: it made an ask at ${at} and never showed it, and its command names no row. Tell the PM to answer it in that session`);
+      else if (told) lines.push(`${session}: it made an ask at ${at} and has not shown it since the note. Tell the PM to answer it in that session`);
+      else lines.push(`${session}: it made an ask at ${at} and never showed it, so nobody can answer it. send_message to it, this and nothing else:`, `  ${unsaidNote(row)}`);
     } else if (!x) lines.push(`${session}: it prints no ask, so what it asks is answered in that session`);
     else if (x.state === 'shared') lines.push(`${session}: its ask shares the number ${x.ask.code} with another session's, so neither is answered here. Tell the PM to answer both in their own sessions`);
     else if (x.slip) lines.push(`${session}: ask ${x.ask.code} waits, and the PM answered a number no ask here has ("${x.why}"). Give them the number`);

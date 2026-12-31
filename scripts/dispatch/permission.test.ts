@@ -2,7 +2,7 @@
 // 2026-11-22 shape: `blocked`, `needs_action: "Approve or deny Bash"`, no wake sent.
 
 import type { Launch } from './plan.ts';
-import { askedAfter, findPrompts, promptLine, unread, type PromptInput } from './permission.ts';
+import { askedAfter, findPrompts, isPast, promptLine, unread, type PromptInput } from './permission.ts';
 
 const S = 'session_01PR15';
 const LAUNCH: Launch = { project: 'Workflow v2', row: '15', issue: 'CUL-2880', session: S, branch: 'claude/workflow-v2-pr15-11221500', at: '2026-11-22T15:00:00Z' };
@@ -154,6 +154,40 @@ describe('a question asked after its row merged', () => {
     expect(asked({ launches: [LAUNCH, LAUNCH] }).asked).toHaveLength(1);
     // Its own row has merged, so a merge it waits for is another one.
     expect(asked({ needsAction: { [S]: 'waiting for your merge' } }).asked).toHaveLength(1);
+  });
+
+  // CUL-3703: "type `apply 140` in dispatch" stood on the Board a day after 140 was applied.
+  it.each<[string, boolean]>([
+    ['merge #1955', true], ['Type `merge 1955`', true], ['waiting on your merge 1955 once its checks are green', true], ['type `apply 140` in dispatch', true],
+    ['type `apply 140`, then merge', true], ['type `apply 140` and pick A or B', false],
+    ['merge #1956', false], ['type `apply 141` in dispatch', false], ['waiting for your merge', false], ['', false],
+    ['merge #1955, and should the label be shorter?', false], ['#1955 merged. A or B?', false], ['do not merge 1955 yet', false],
+  ])('%j is over once that merge and that apply are done: %s', (words, over) => {
+    expect(isPast(words, { merged: [1955], applied: ['140'] })).toBe(over);
+    expect(isPast(words)).toBe(false);
+  });
+
+  it('what is over is asked by nobody, in its words, in its title or as a prompt', () => {
+    const since = { merged: [1955] };
+    const old = { needsAction: { [S]: null }, titles: { [S]: 'Needs you · merge #1955 · Fixture PR-15' } };
+    expect(asked({ ...old, since })).toEqual({ asked: [], unread: [] });
+    expect(asked(old).asked).toHaveLength(1);
+    expect(asked({ ...old, needsAction: { [S]: 'merge #1955' }, since })).toEqual({ asked: [], unread: [] });
+    // Its own words are read whatever the title says, and one nobody read is still said.
+    expect(asked({ ...old, needsAction: { [S]: 'A or B?' }, since }).asked).toMatchObject([{ asks: 'A or B?' }]);
+    expect(asked({ ...old, needsAction: {}, since })).toEqual({ asked: [], unread: [S] });
+    expect(findPrompts(base({ needsAction: { [S]: 'merge #1955' }, since }))).toEqual([]);
+    expect(findPrompts(base({ needsAction: { [S]: 'merge #1955' } }))).toHaveLength(1);
+  });
+
+  it('a title with no words under it is over once the session has sent its last wake', () => {
+    const wake = (kind: 'stopped' | 'merged' | 'done', at = '2026-11-22T16:00:00Z') => ({ session: S, kind, at });
+    const old = { needsAction: { [S]: null }, titles: { [S]: 'Needs you · ruling · Fixture PR-15' } };
+    for (const kind of ['merged', 'done'] as const) expect(asked({ ...old, wakes: [wake(kind)] })).toEqual({ asked: [], unread: [] });
+    for (const wakes of [[wake('stopped')], [wake('merged'), wake('stopped', '2026-11-22T17:00:00Z')], [{ ...wake('done'), session: 'session_01Other' }]]) expect(asked({ ...old, wakes }).asked).toHaveLength(1);
+    expect(asked({ ...old, sessions: { [S]: 'blocked' }, wakes: [wake('merged')] }).asked).toHaveLength(1);
+    expect(asked({ ...old, needsAction: {}, wakes: [wake('merged')] }).asked).toHaveLength(1);
+    expect(asked({ needsAction: { [S]: 'A or B?' }, wakes: [wake('merged')] }).asked).toHaveLength(1);
   });
 
   it('one that asks nothing, is at work or is gone is not', () => {
