@@ -352,7 +352,7 @@ describe('the doors under what was found', () => {
   const symptomTypes = [...SYMPTOM_TYPES];
   const FILTERS: HistoryFilter[] = [
     { kind: 'all' }, { kind: 'symptoms' }, { kind: 'noticed' }, { kind: 'photographed' }, { kind: 'noted' }, { kind: 'linked' },
-    ...['meal', 'medication', 'weight_check', ...symptomTypes].map((type) => ({ kind: 'type', type }) as HistoryFilter),
+    ...['meal', 'medication', 'weight_check', 'stool_normal', ...symptomTypes].map((type) => ({ kind: 'type', type }) as HistoryFilter),
   ];
   const WINDOWS: HistoryWindowKey[] = [ALL_TIME, { kind: 'last', days: 30 }, { kind: 'trial' }];
   const pathname = () => (screen as unknown as { getPathname: () => string }).getPathname();
@@ -408,6 +408,18 @@ describe('the doors under what was found', () => {
     const row = PATTERNS_DOORS.find((d) => d.id === 'history-count-line');
     expect({ drawnWithRecordOpen: toPatterns > 0 }).toEqual({ drawnWithRecordOpen: row?.closedOnly !== true });
   }, 120000);
+
+  it('with words typed the line draws no door, and the words stay', async () => {
+    await openApp();
+    await go(ofRoute('/(tabs)/history'));
+    for (const filter of [{ kind: 'all' }, { kind: 'symptoms' }, { kind: 'type', type: 'vomit' }] as HistoryFilter[]) {
+      act(() => useHistoryScopeStore.getState().setSearchText(NYX.id, 'rabbit'));
+      await openSearch(filter, ALL_TIME);
+      expect(screen.getByText(/Searching for/)).toBeTruthy();
+      expect(screen.queryAllByTestId(/^history-door-/)).toHaveLength(0);
+      expect(asked()).toMatchObject({ filter, searchOpen: true, searchText: 'rabbit' });
+    }
+  });
 
   it('All symptoms keeps its count, with no door under it outside a trial', async () => {
     mockRaw.exec('DELETE FROM diet_trials');
