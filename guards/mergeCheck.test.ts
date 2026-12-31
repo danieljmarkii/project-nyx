@@ -1420,6 +1420,8 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run()).toContain(`is as it was at ${from}, which failed`);
       put(file('Call your vet today', 'b', 'from main', 'd', 'mine'), 'a real fix');
       expect(run()).toContain('self-merge: open');
+      put(`${file('Monitor', 'b', 'from main', 'd', 'mine')}export const also = 'Call your vet';\n`, 'a real fix that only adds');
+      expect(run()).toContain('self-merge: open');
     });
 
     // CUL-3706, adversarial pass 1: "the same as main" stops being true when main is fixed.
