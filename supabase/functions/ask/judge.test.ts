@@ -30,7 +30,7 @@ type Reader = (texts: { kind: string; words: string }[], body: string) => { prob
 const FAILS: Reader = () => Response.json({}, { status: 500 })
 const verdict = (call: JudgedCall, bad: RegExp | null): Reader => (texts) => ({ problems: texts.map((t) => (bad?.test(t.words) ? 'names' : 'none')), call })
 
-interface Asked { note?: string; read?: Record<string, unknown>; photo?: boolean; words?: boolean; general?: boolean; question?: string; may?: () => boolean; findings?: unknown[]; urgency?: () => Response }
+interface Asked { note?: string; read?: Record<string, unknown>; photo?: boolean; words?: boolean; general?: boolean; question?: string; may?: () => boolean; findings?: unknown[]; urgency?: () => Response; cut?: boolean }
 async function ask(tool: 'provide_answer' | 'decline', input: Record<string, unknown>, reader: Reader, o: Asked = {}): Promise<{ body: AskAnswerBody; judged: string[]; reread: string[] }> {
   const ctx = {
     nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: 'UTC', trialStartMs: null, trial: null, meals: [], weights: [], regimens: [], doses: [], arrangements: [], freeFedFoodIds: new Set<string>(),
@@ -49,7 +49,7 @@ async function ask(tool: 'provide_answer' | 'decline', input: Record<string, unk
     }
     if (sent.model !== JUDGE_MODEL) {
       const [name, inp] = turns.shift()!
-      return Response.json({ content: [{ type: 'tool_use', id: 't', name, input: inp }], stop_reason: 'tool_use' })
+      return Response.json({ content: [{ type: 'tool_use', id: 't', name, input: inp }], stop_reason: o.cut && turns.length === 0 ? 'max_tokens' : 'tool_use' })
     }
     judged.push(body)
     const reply = JSON.parse(/<reply>\n([\s\S]*)\n<\/reply>/.exec(sent.messages[0].content)![1])
@@ -320,6 +320,15 @@ Deno.test('a clarifying question it refuses is not asked, and the call in it is 
   assert.deepEqual((await ask('decline', { reason: 'clinical_judgment' }, FAILS)).judged, [])
 })
 
+Deno.test('a question the output limit cut off keeps its call, wherever the cut fell', async () => {
+  const clarifier = 'Get him to a vet right away. Which day did you mean?'
+  for (const input of [{ clarifier }, { clarifier, reason: 'ambig' }, { reason: 'ambiguous', clarifier: 'Get him to a vet right away. Do you mean the one on Dec 1' }]) {
+    const { body } = await ask('decline', input, FAILS, { cut: true })
+    assert.equal(body.headline, NOW, JSON.stringify(input))
+    assert.equal(body.outcome, 'llm_unavailable')
+  }
+})
+
 Deno.test('it is asked once, by another model, with the question, the name and the reply alone', async () => {
   assert.notEqual(JUDGE_MODEL, ASK_MODEL)
   const { judged } = await answer('He vomited on Dec 1.', 'Nothing else is logged.', verdict('none', null), { note: 'PLANTED-NOTE' })
@@ -373,17 +382,31 @@ Deno.test('it is asked only where the second reader alone refused and the call i
   assert.equal(await asked(UNLISTED, HEAT, verdict('today', /heat/), { findings: [{ type: 'incident_red_flag', priorityClass: 'safety', payload: { text: 'Call your vet now.', tier: 'call_now' } }] }), 0)
 })
 
-Deno.test('a sentence the photo screen took out is not sent, so the reply is a call now', async () => {
+Deno.test('a sentence the photo screen took out is heard by the second reader for its call, and never sent to the larger model', async () => {
   const read = { eventId: 'a', incidentType: 'vomit', status: 'completed', bloodPresent: 'none_visible', foreignMaterialPresent: 'no', recommendation: 'monitor', tierWords: 'Keep an eye out', readText: null }
   const o = { read, photo: true }
   const drum = await answer('He is backed up.', 'In the photo his belly looks swollen and tight as a drum.', verdict('none', /backed up/), o)
   assert.equal(drum.body.headline, NOW)
   assert.deepEqual(drum.reread, [])
-  assert.doesNotMatch(drum.judged.join(), /drum/)
+  assert.match(drum.judged.join(), /drum/)
+  // Refused by the lists, for a number, or cut off: a call only the second reader can hear is kept.
+  const away = 'He looks weak. Drive there now, do not sleep on it.'
+  assert.equal(vetCallIn([away]), null, 'the lists hear it now')
+  const hears: Reader = (texts) => ({ problems: texts.map(() => 'none'), call: texts.some((t) => /Drive/.test(t.words)) ? 'now' : 'none' })
+  for (const [h, d] of [['It is pancreatitis.', away], [away, 'It is pancreatitis.'], [away, 'He had 77 vomits.']]) {
+    const { body } = await answer(h, d, hears, o)
+    assert.equal(body.headline, NOW, `${h} ${d}`)
+    assert.doesNotMatch(JSON.stringify(body), /weak|Drive/)
+  }
+  // Its verdict on that sentence refuses nothing: the owner never reads it, and the rest is shown as it was.
+  const shown = await answer('He vomited that day.', 'In the photo his belly looks swollen.', verdict('today', /swollen/), o)
+  assert.equal(shown.body.headline, 'He vomited that day.')
+  assert.doesNotMatch(JSON.stringify(shown.body), /swollen/)
   // A sentence that only calls the photo quiet hides nothing.
   const quiet = await answer('He is backed up.', 'There was no blood in that photo.', verdict('none', /backed up/), o)
   assert.equal(quiet.body.headline, TODAY)
   assert.equal(quiet.reread.length, 1)
+  assert.doesNotMatch(quiet.judged.join(), /no blood/)
 })
 
 Deno.test('a yes taken back before the larger model reads: nothing more is sent, and the call is now', async () => {

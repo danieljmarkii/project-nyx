@@ -37,7 +37,7 @@ const BESIDE: [string, Level][] = [
 const READS: (JudgedCall | null)[] = [null, 'none', 'today', 'now']
 const LARGER = ['now', 'not_now', null] as const
 /** 'cut' ones hit the model's output limit on a number, so they are a failed reply whoever passes them. */
-type Way = 'answer' | 'answer, other way round' | 'question' | 'general' | 'cut answer' | 'cut question'
+type Way = 'answer' | 'answer, other way round' | 'question' | 'general' | 'cut answer' | 'cut question' | 'quiet photo'
 const isCut = (way: Way) => way.startsWith('cut')
 
 interface Case { saved: typeof SAVED[number]; photos: string[]; named: keyof typeof NAMED; beside: [string, Level]; read: JudgedCall | null; larger: (typeof LARGER)[number]; way: Way; words: boolean }
@@ -48,15 +48,18 @@ async function run(c: Case, askedHoursAgo = 0): Promise<{ body: AskAnswerBody; l
   const ids = [...c.photos.map((_, i) => `e${i}`), 'plain']
   const ctx = {
     nowMs: Date.now() - askedHoursAgo * 3_600_000, petName: 'Biscuit', species: 'dog', timezone: 'UTC', trialStartMs: null, trial: null, meals: [], weights: [], regimens: [], doses: [], arrangements: [], freeFedFoodIds: new Set<string>(),
-    events: ids.map((id, i) => ({ id, type: 'vomit', occurredAt: `2026-12-0${ids.length - i}T17:00:00.000Z`, occurredAtConfidence: 'witnessed', occurredAtEarliest: null, occurredAtLatest: null, note: null, hasPhoto: id !== 'plain', deletedAt: null })),
+    events: ids.map((id, i) => ({ id, type: 'vomit', occurredAt: `2026-12-0${ids.length - i}T17:00:00.000Z`, occurredAtConfidence: 'witnessed', occurredAtEarliest: null, occurredAtLatest: null, note: null, hasPhoto: id !== 'plain' || c.way === 'quiet photo', deletedAt: null })),
     reads: c.photos.map((tierWords, i) => ({ eventId: ids[i], incidentType: 'vomit', status: 'completed', bloodPresent: 'fresh_red', recommendation: 'worth_a_call', tierWords, readText: null })),
     engineFindingsRaw: c.saved, wordsAllowed: c.words,
   } as unknown as AskDataContext
   const [headline, detail] = c.way === 'answer, other way round' ? [c.beside[0], NAMED[c.named]] : [NAMED[c.named], c.beside[0]]
-  const opens = c.way === 'general' ? [] : ids.map((event_id) => ['recall_event', { event_id }])
+  // A look at a photo with nothing flagged drops the field that says how he looks, whatever else it says.
+  const looks = c.way === 'quiet photo' ? 'He looks weak. ' : ''
+  if (looks) ctx.reads = [...ctx.reads, { eventId: 'plain', incidentType: 'vomit', status: 'completed', bloodPresent: 'none_visible', foreignMaterialPresent: 'no', recommendation: 'monitor', tierWords: 'Keep an eye out', readText: null }] as unknown as typeof ctx.reads
+  const opens = c.way === 'general' ? [] : ids.map((event_id) => [looks && event_id === 'plain' ? 'read_photo' : 'recall_event', { event_id }])
   const last = c.way === 'question' ? ['decline', { reason: 'ambiguous', clarifier: `${headline} ${detail} Which day did you mean?` }]
     : c.way === 'cut question' ? ['decline', { reason: 'ambiguous', clarifier: `${headline} ${detail} Do you mean the one on Dec 1` }]
-    : ['provide_answer', { headline, detail: c.way === 'cut answer' ? `${detail} He vomited on Dec 1` : detail }]
+    : ['provide_answer', { headline, detail: c.way === 'cut answer' ? `${detail} He vomited on Dec 1` : `${looks}${detail}` }]
   const turns = [...opens, last]
   let larger = 0
   const real = { fetch: globalThis.fetch, warn: console.warn }
@@ -84,8 +87,8 @@ async function run(c: Case, askedHoursAgo = 0): Promise<{ body: AskAnswerBody; l
 Deno.test('what stands in for a refused reply never asks for less than the reply, a saved warning or a photo did', async () => {
   let refused = 0
   let n = 0
-  const ways: Way[] = ['answer', 'answer, other way round', 'question', 'general', 'cut answer', 'cut question']
-  for (const way of ways) for (const saved of SAVED) for (const photos of way === 'general' || isCut(way) ? [[], PHOTOS[3]].slice(0, way === 'general' ? 1 : 2) : PHOTOS) for (const named of ['listed', 'unlisted'] as const) {
+  const ways: Way[] = ['answer', 'answer, other way round', 'question', 'general', 'cut answer', 'cut question', 'quiet photo']
+  for (const way of ways) for (const saved of SAVED) for (const photos of way === 'general' || way === 'quiet photo' || isCut(way) ? [[], PHOTOS[3]].slice(0, isCut(way) ? 2 : 1) : PHOTOS) for (const named of ['listed', 'unlisted'] as const) {
     for (const beside of BESIDE) for (const read of READS) for (const larger of named === 'unlisted' && read !== null && way !== 'cut question' ? LARGER : [null]) {
       // The larger model is never reached in the rest, and notes read or unread take turns.
       const words = ++n % 2 === 0
@@ -117,6 +120,7 @@ Deno.test('what stands in for a refused reply never asks for less than the reply
       if (call > 0) assert.ok(call >= beside_, `softer than a warning beside it: ${id} ${body.headline}`)
       // The larger model only raises, is asked at most once, and is heard as now when it can't be read.
       if (asked > 0) {
+        assert.notEqual(way, 'quiet photo', id)
         assert.ok(asked === 1 && readerOnly && Math.max(owed, beside_) < 2, id)
         assert.equal(call, larger === 'not_now' ? 1 : 2, id)
       } else if (readerOnly) assert.equal(call, 2, id)

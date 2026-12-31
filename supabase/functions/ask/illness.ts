@@ -291,7 +291,7 @@ const ALREADY_SEEN = new RegExp(
   'i',
 )
 // Anything still to be done, or with a clock on it, is not only a past visit.
-const STILL_TO_DO = /\b(?:should|must|needs?|have to|has to|ought|please|get|take|bring|go|see|book|rush|bring|come (?:back|in)|return|ring|phone|contact|have (?:him|her|them|he|your|a|the)|(?<!a )(?<!the )call|today|tonight|now|immediate\w*|asap|hours?|right away|straight ?away|at once|as soon as)\b/i
+const STILL_TO_DO = /\b(?:should|must|needs?|have to|has to|ought|please|get|take|bring|go|see|book|rush|come (?:back|in)|return|ring|phone|contact|have (?:him|her|them|he|your|a|the)|(?<!a )(?<!the )call|today|tonight|now|immediate\w*|asap|hours?|right away|straight ?away|at once|as soon as)\b/i
 // What a vet said about now, not only a visit: "your vet said this is urgent" (CUL-3595). Where the pet was
 // seen comes out first, so "he went to the emergency vet" stays a past visit, and "the vet said the emergency
 // room" does not.
@@ -299,7 +299,7 @@ const SAID_URGENT = new RegExp(String.raw`\b(?:emergency|urgent\w*|urgency|asap|
 const PLACE = '(?:emergency|urgent care) (?:vets?|clinics?|hospitals?|room|visits?|appointments?)'
 const HIM = '(?: (?:him|her|them|it|he))?'
 const SEEN_THERE = new RegExp(
-  String.raw`\b(?:from|after|since|before|visited|called|(?:saw|seen|checked|treated|was|were)${HIM} (?:at|by)|(?:went|been|taken|(?:took|brought|rushed)${HIM}|visit|call) to) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran|was|were|had)\b)`,
+  String.raw`\b(?:from|after|since|before|visited|called|(?:saw|seen|checked|treated|was|were)${HIM} (?:at|by)|(?:went|been|taken|(?:took|brought|rushed)${HIM}) to) (?:(?:the|an?|your|his|her|their|that|last) )?${PLACE}\b|\b${PLACE} (?=(?:saw|checked|treated|gave|did|ran|was|were|had)\b)`,
   'gi',
 )
 const onlyPastVisit = (s: string): boolean =>
@@ -342,8 +342,9 @@ export function vetCallIn(parts: readonly string[]): string | null {
 
 const SIGN_NOW = /(?:\b(?:not|never|cannot|nothing|no|unable to|stopped|without)|n't) (?:\w+ ){0,5}(?:pee\w*|urin\w*)\b|\b(?:strain\w*|retch\w*|bloat\w*|drag\w*|trembl\w*|litter ?(?:box|tray)|seizures?|collaps\w*|breath\w*|chok(?:ed|es|ing)|(?:white|blue|pale|gr[ae]y) gums|gums (?:\w+ ){0,2}(?:white|blue|pale|gr[ae]y)|passed out|unconscious|unresponsive|(?:can't|cannot|can not|unable to|won't|not able to) (?:stand|walk|get up|use)|hit by)\b/i
 
-/** The call in words that would have been shown and are not, whoever took them down: a sign that is urgent on its
- *  own is a call now, as it is in `refusedCall`, and with neither a call nor such a sign there is none. */
+/** The call in a reply both readers passed, for when it is taken down all the same (a warning moved): the owner
+ *  would have read any sign in it, so one that is urgent on its own is a call now, as in `refusedCall`. With
+ *  neither a call nor such a sign there is none. */
 export function callInShown(parts: readonly string[]): string | null {
   return refusedCall(parts) === CALL_NOW ? CALL_NOW : vetCallIn(parts)
 }

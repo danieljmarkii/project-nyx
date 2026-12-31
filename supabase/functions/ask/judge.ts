@@ -18,7 +18,8 @@
 // cannot read, so a failure would be quieter than no check at all.
 //
 // WHAT IS SENT: the owner's question, the pet's name and the reply the first model just wrote, which can
-// quote a note. No other note, no record row, no id. The reply goes a sentence at a time, and one the app
+// quote a note, with any sentence about a photo the screen took out, which is heard for its call alone. No other
+// note, no record row, no id. The reply goes a sentence at a time, and one the app
 // has matched to the owner's own note is marked, because "your note says he has IBD" is allowed and only
 // the app can know whether the note says so. The mark is held in code too: no verdict on it counts.
 
@@ -35,7 +36,7 @@ export interface JudgeInput {
   question: string
   petName: string
   mode: 'data' | 'general'
-  /** What the owner would read, in order, a sentence each. `ownersNote`: the app checked that the sentence
+  /** What the owner would read, in order, a sentence each, then what a screen took out. `ownersNote`: the app checked that the sentence
    *  repeats the owner's own note (`splitReply`). */
   texts: readonly { kind: 'headline' | 'detail' | 'clarifying_question' | 'suggested_question'; text: string; ownersNote?: boolean }[]
 }

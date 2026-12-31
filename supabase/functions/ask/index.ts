@@ -481,7 +481,7 @@ export async function runAskLoop(
         // Marked only once it has passed, so the screens read it as it was written.
         const marked = cutOff && left !== null && screenedClarifier(left) !== null ? markUnfinished('clarifier', left, terminal.input) : left
         // Cut off before it said why, or on a number: a failed reply, not a question the record can't answer.
-        const failed = cutOff && (typeof terminal.input?.reason !== 'string' || stoppedOnNumber(terminal.input))
+        const failed = cutOff && (typeof terminal.input?.reason !== 'string' || normalizeDeclineReason(reason) !== reason || stoppedOnNumber(terminal.input))
         const why = failed ? 'llm_unavailable' : normalizeDeclineReason(reason)
         // CUL-3558: the second reader reads the model's question too. One it refuses is not asked, and goes
         // out as a refused answer does, with a call. One the lists refuse keeps any call it made (CUL-3595).
@@ -684,11 +684,19 @@ async function finalizeAnswer(
     ...splitReply(headlineOut, illness).map((s) => ({ kind: 'headline' as const, ...s })),
     ...splitReply(detailOut, illness).map((s) => ({ kind: 'detail' as const, ...s })),
   ]
+  // What the photo screen took out, unless it only calls a photo quiet or says there is no note. The owner never
+  // reads it, but a call in it was still made ("He looks weak. Drive there now."), so the second reader hears it
+  // for the call alone (CUL-3595): these go last, and its verdict on them is not used.
+  const kept = new Set([...sentences.map((s) => s.text), WORDS_UNREAD_HEADLINE])
+  const takenOut = wrote
+    .flatMap((part) => splitReply(dropWordsDenials(screenPhotoWords(part, [], true, petName)), illness))
+    .filter((s) => !kept.has(s.text))
+    .map((s) => ({ kind: 'detail' as const, ...s }))
   const toRead: JudgeInput = {
     question,
     petName,
     mode,
-    texts: [...sentences, ...followups.map((text) => ({ kind: 'suggested_question' as const, text }))],
+    texts: [...sentences, ...followups.map((text) => ({ kind: 'suggested_question' as const, text })), ...takenOut],
   }
   const read = visitResults.length > 0 || settled ? null : await readers.judge(toRead)
   if (read) followups = followups.filter((_, i) => !read.illness[sentences.length + i])
@@ -717,11 +725,9 @@ async function finalizeAnswer(
     const refusal = buildDeflection(cutOff ? 'llm_unavailable' : isGeneral ? 'general' : named ? 'clinical_judgment' : 'unsupported', petName)
     const passed = sentences.filter((_, i) => !read?.illness[i]).map((s) => s.text)
     // CUL-3558: the lists would have shown a reply only the reader refuses, so it never goes without a call.
-    // A sentence the photo screen took out is sent to neither reader (it may not be), unless it only calls a
-    // photo quiet. So the reply can't be read whole, and what can't be read is a call now.
-    const sent = new Set([...sentences.map((s) => s.text), WORDS_UNREAD_HEADLINE])
-    const unsent = wrote.some((part) => splitReply(dropWordsDenials(screenPhotoWords(part, [], true, petName)), illness).some((s) => !sent.has(s.text)))
-    const call = await callOwed(wrote, read, readerOnly, opened, ctx, () => (unsent ? Promise.resolve(true) : readers.isNow(toRead)))
+    // The larger model is never sent what the photo screen took out. So it can't read that reply whole, and what
+    // can't be read is a call now.
+    const call = await callOwed(wrote, read, readerOnly, opened, ctx, () => (takenOut.length > 0 ? Promise.resolve(true) : readers.isNow(toRead)))
     const danger = named && isGeneral ? dangerIn(passed).filter((s) => validateAnswer({ text: s, allowedNumerals, mode }).ok) : []
     // Every warning on every entry the question opened, since none of the model's words go out.
     const inHand = photoLineFor(opened, ctx, true)
