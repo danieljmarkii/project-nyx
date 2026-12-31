@@ -15,7 +15,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { cardSaysWarning, FROM_LAST_CHECK, heldRiseCounts, trialResponseStandingLine, vomitingRose, isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
+import { cardSaysWarning, FROM_LAST_CHECK, trialResponseLineCompares, trialResponseStandingLine, vomitingProvenRise, vomitingRose, withoutComparison, isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { lastAnsweredSignal, readSignalCache, signalThatCounts, type CachedFinding, type SignalCacheRow, type SignalInHand } from './signal';
 import { raises } from './signalEntry';
 import { withWarningsBeside } from './signalKept';
@@ -362,13 +362,17 @@ async function drawPage(
   // unread), the comparison goes and the trial's COUNT stays. That count was read, and the two windows differ in length, so 9 in 10 days against 10
   // in the 49 before is a rise in rate that a raw comparison calls a fall. A line already withheld
   // (masking, the strip) stays withheld.
-  const mayFall = maskedScreen && maskedScreen.kind === 'trial' && maskedScreen.vomiting !== null && vomitLineMayReassure(counts);
+  // CUL-3681: past day 49 more in all can be fewer a day, so there only a proven rise keeps its
+  // comparison. Any other keeps its count, and a raw fall under a decline says nothing, as before.
+  const shownLine = maskedScreen && maskedScreen.kind === 'trial' ? maskedScreen.vomiting : null;
+  const mayFall =
+    shownLine !== null && counts !== null && trialResponseLineCompares(counts) && !vomitingProvenRise(counts) &&
+    (intakeDecline.length > 0 || trialUnread || intakeUnavailable);
+  const countAlone = mayFall && !(intakeDecline.length > 0 && vomitLineMayReassure(counts)) ? trialResponseSoFarLine(counts) : null;
   const trialScreen =
-    mayFall && intakeDecline.length > 0
-      ? { ...maskedScreen, vomiting: null }
-      : mayFall && (trialUnread || intakeUnavailable)
-        ? { ...maskedScreen, vomiting: counts ? trialResponseSoFarLine(counts) : null }
-        : maskedScreen;
+    mayFall && maskedScreen
+      ? { ...maskedScreen, vomiting: countAlone && trialInput?.keptRise ? `${countAlone} ${FROM_LAST_CHECK}` : countAlone }
+      : maskedScreen;
   // The Signal rows are quoted VERBATIM, so a row whose own sentence compares a window a masking
   // span touches (a trial pair, a falling reflection, a stood-down line) is dropped rather than
   // rewritten (the adversarial pass, findings 1 and 2). Dropping can only empty the list, never
@@ -458,7 +462,10 @@ async function drawPage(
   // Asked of the memory, not of this build's row: a decline found today leaves all but a rise off that row, and
   // an earlier row the carry keeps would go on saying an older one (CUL-3637).
   const latest = pet ? latestFindings(pet.id) : null;
-  const rose = latest?.counts && vomitingRose(latest.counts) ? heldRiseCounts(latest.counts) : null;
+  // It is only ever added beside a warning, so a rise the counts do not prove is said as its count (CUL-3681).
+  const rose = latest?.counts && vomitingRose(latest.counts)
+    ? vomitingProvenRise(latest.counts) ? latest.counts : withoutComparison(latest.counts)
+    : null;
   const roseLine = rose ? trialResponseStandingLine(rose) : null;
   const riseLine = rose && roseLine ? maskedTrialSentence(vomitMasking, rose, `${roseLine} ${FROM_LAST_CHECK}`, today) : null;
   const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine, countLine: vomitingLine({ trialResponse: latest.counts, nowMs, keptRise: true }) } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };

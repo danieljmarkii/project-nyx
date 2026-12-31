@@ -392,11 +392,19 @@ function medAnswers(rundown: Rundown): RecheckAnswer[] {
 }
 
 /**
- * The same trial row with *What have {pet}'s symptoms done?* removed — for a page that
- * already prints the Signal's own trial-response sentence (see `buildWorthRaising`).
+ * The same trial row with its vomiting comparison removed, for a page that already prints the
+ * Signal's own trial-response sentence (see `buildWorthRaising`). The count with its last date stays:
+ * the Signal's sentence has no date (T-4, CUL-3678).
  */
-export function withoutSymptoms(recheck: TrialRecheck): TrialRecheck {
-  return { ...recheck, questions: recheck.questions.filter((q) => q.key !== 'symptoms') };
+export function withoutUndatedSymptoms(recheck: TrialRecheck): TrialRecheck {
+  return {
+    ...recheck,
+    questions: recheck.questions.flatMap((q) => {
+      if (q.key !== 'symptoms') return [q];
+      const answers = q.answers.filter((a) => a.dated);
+      return answers.length > 0 ? [{ ...q, answers }] : [];
+    }),
+  };
 }
 
 /**
