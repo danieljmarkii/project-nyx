@@ -52,15 +52,28 @@ export const NO_GOOD_MEAL_HOURS = 24;
 export const NO_GOOD_MEAL_CLAUSE = "hasn't eaten most of any meal you rated in the last 24 hours";
 
 /**
- * Whether anyone checked the 24 hours the clause above speaks of (CUL-3599): the engine at its run, or
- * the clock from a last good meal that can be read. A null beside the engine's own yes or no is its
- * answer too: no meal eaten well on the record. Otherwise the floor stands and its reason goes unsaid.
+ * True when a saved meal is dated past the clock, which is read as no time at all (CUL-3617): the engine
+ * never saves one, and counted from it a cat's 24 hours would not run out for as long as it stood. A
+ * phone whose clock is slow sees a real meal this way, so five minutes are allowed; past them the
+ * warning asks for the call until the clock gets there. Ask's own copy is `isFutureMeal`
+ * (`supabase/functions/ask/answer.ts`), with the same five minutes; `warningClock.test.ts` holds them together.
  */
-export function noGoodMealChecked(finding: WarningFields): boolean {
+const MEAL_SKEW_MS = 5 * 60_000;
+const mealIsAhead = (mealMs: number, nowMs: number): boolean => mealMs > nowMs + MEAL_SKEW_MS;
+
+/**
+ * Whether anyone checked the 24 hours the clause above speaks of (CUL-3599): the engine at its run, or
+ * the clock from a last good meal that can be read and that it has reached. A null beside the engine's
+ * own yes or no is its answer too: no meal eaten well on the record. Otherwise the floor stands and its
+ * reason goes unsaid.
+ */
+export function noGoodMealChecked(finding: WarningFields, nowMs: number = Date.now()): boolean {
   const { lastGoodMealIso: anchor, noGoodMeal24h: ran } = finding;
   if (ran === true || (anchor === null && ran === false)) return true;
   // The shape too: Node reads a date out of "meal 1".
-  return typeof anchor === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(anchor) && Number.isFinite(Date.parse(anchor));
+  if (typeof anchor !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(anchor)) return false;
+  const t = Date.parse(anchor);
+  return Number.isFinite(t) && !mealIsAhead(t, nowMs);
 }
 
 /**
@@ -81,7 +94,7 @@ export function intakeSentenceAt(finding: WarningFields, petName: string | null 
   // the server's template already words; only a card raised by the clock is re-phrased here.
   if (intakeAllRefusedCallsToday(finding) || finding.trigger === 'sustained_refusal') return serverText;
   if (serverText.toLowerCase().includes(FLOOR_ASK.inline)) return serverText;
-  const checked = noGoodMealChecked(finding);
+  const checked = noGoodMealChecked(finding, nowMs);
   const why = checked ? `, and ${NO_GOOD_MEAL_CLAUSE}` : '';
   if (finding.trigger === 'refused_normal_food') {
     const label = finding.refusedFoodLabel;
@@ -109,9 +122,9 @@ export function intakeSentenceAt(finding: WarningFields, petName: string | null 
  * run firms up without waiting for one. The mirror of detection.ts `intakeMeetsCatFloor`, plus
  * the clock.
  *
- * Fails toward the floor: a cache written before `lastGoodMealIso` counts as met until the engine
- * runs again. Its `lastFullMealIso` is no stand-in: it counts a free-fed bowl rated All, which D3
- * does not (adversarial pass 1, F5). `liveCheck` is a caller's own meal check (the strip's
+ * Fails toward the floor: a last good meal the clock has not reached counts as met (`mealIsAhead`), and
+ * so does a cache written before `lastGoodMealIso`, until the engine runs again. Its `lastFullMealIso`
+ * is no stand-in: it counts a free-fed bowl rated All, which D3 does not (adversarial pass 1, F5). `liveCheck` is a caller's own meal check (the strip's
  * `catNoGoodMeal24h`); it can only add the floor.
  */
 export function intakeMeetsCatFloor(finding: WarningFields, nowMs: number = Date.now(), liveCheck?: boolean): boolean {
@@ -120,7 +133,7 @@ export function intakeMeetsCatFloor(finding: WarningFields, nowMs: number = Date
   const anchor = finding.lastGoodMealIso;
   if (anchor === undefined || anchor === null) return true;
   const t = typeof anchor === 'string' ? Date.parse(anchor) : NaN;
-  return !Number.isFinite(t) || !Number.isFinite(nowMs) || nowMs - t >= NO_GOOD_MEAL_HOURS * 3_600_000;
+  return !Number.isFinite(t) || !Number.isFinite(nowMs) || mealIsAhead(t, nowMs) || nowMs - t >= NO_GOOD_MEAL_HOURS * 3_600_000;
 }
 
 /** How soon a safety card's own ask is, most urgent first (PM ruling A, CUL-3473 and CUL-3491). */

@@ -5,7 +5,7 @@ jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { FLOOR_ASK } from './incidentAskWords';
 import type { CachedFinding, SignalFinding } from './signal';
-import { intakeSentenceAt, WARNING_URGENCY, warningUrgency } from './signalCopy';
+import { evidenceText, intakeMeetsCatFloor, intakeSentenceAt, NO_GOOD_MEAL_CLAUSE, WARNING_URGENCY, warningUrgency } from './signalCopy';
 import { visibleFindings } from './signalVisible';
 
 // Required, not imported: Ask's files name their Supabase types by URL, which `tsc` cannot resolve.
@@ -66,4 +66,47 @@ it('a type not known with no sign: Ask adds the generic line, and nothing quiet 
   // Words that are not one of the engine's quiet sentences stand, with the line after them.
   expect(askLeads([bare, { ...booked, text: 'Booked.' }])).toMatch(/^Booked\. The Signal has a safety flag up for Luna/);
   expect(askLeads([bare, { text: 'worse.', finding: CARDS.worse }])).toBe('worse.');
+});
+
+// CUL-3617: counted from, a meal the clock has not reached held a cat's card soft for as long as it stood.
+describe('a last good meal dated ahead of the clock', () => {
+  const SOFT = 'Luna has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.';
+  const MIN = 60_000;
+  const ahead = (ms: number, over: object = {}) => ({ ...intake, priorityClass: 'safety', lastGoodMealIso: new Date(NOW + ms).toISOString(), ...over }) as unknown as SignalFinding;
+
+  it.each(['consecutive_low', 'refused_normal_food', 'refused_then_vomited'])('%s: every surface calls, and none says the 24 hours were checked', (trigger) => {
+    for (const ms of [5 * MIN + 1, 3 * HOUR, 200 * 24 * HOUR]) {
+      const card = ahead(ms, { trigger });
+      expect(warningUrgency(card, NOW)).toBe(WARNING_URGENCY.call);
+      for (const said of [intakeSentenceAt(card, 'Luna', SOFT, NOW), evidenceText(card, 'Luna', NOW)]) {
+        expect(said).toContain(FLOOR_ASK.inline);
+        expect(said).not.toContain(NO_GOOD_MEAL_CLAUSE);
+      }
+    }
+  });
+
+  it('the engine’s own yes is still a check, whatever the meal says', () => {
+    expect(intakeSentenceAt(ahead(3 * HOUR, { noGoodMeal24h: true }), 'Luna', SOFT, NOW)).toContain(NO_GOOD_MEAL_CLAUSE);
+  });
+
+  it('within five minutes it is believed, and once the clock gets there the 24 hours run from it', () => {
+    expect(intakeSentenceAt(ahead(5 * MIN), 'Luna', SOFT, NOW)).toBe(SOFT);
+    const card = ahead(3 * HOUR);
+    expect(intakeSentenceAt(card, 'Luna', SOFT, NOW + 3 * HOUR)).toBe(SOFT);
+    expect(intakeSentenceAt(card, 'Luna', SOFT, NOW + 27 * HOUR)).toContain(NO_GOOD_MEAL_CLAUSE);
+  });
+
+  it('a dog’s card never takes it', () => {
+    expect(intakeMeetsCatFloor(ahead(200 * 24 * HOUR, { species: 'dog' }), NOW)).toBe(false);
+    expect(intakeSentenceAt(ahead(200 * 24 * HOUR, { species: 'dog' }), 'Luna', SOFT, NOW)).toBe(SOFT);
+  });
+
+  // Ask keeps its own check (`isFutureMeal`), so its five minutes and these must stay one number. The call
+  // is compared, not the sentence: Ask still gives the 24 hours as its reason.
+  it.each([-MIN, 0, 5 * MIN, 5 * MIN + 1, 10 * MIN, 200 * 24 * HOUR])('Ask calls when the phone does, %d ms ahead', (ms) => {
+    const card = ahead(ms);
+    const asked = leadingSafetyText([{ type: 'intake_decline', priorityClass: 'safety', payload: { text: SOFT, ...card } }], 'Luna', NOW);
+    expect(asked?.includes(FLOOR_ASK.inline)).toBe(ms > 5 * MIN);
+    expect(intakeMeetsCatFloor(card as never, NOW)).toBe(ms > 5 * MIN);
+  });
 });

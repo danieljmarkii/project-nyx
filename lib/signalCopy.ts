@@ -1238,7 +1238,7 @@ export function evidenceText(
     // nights she refused and did not vomit: ratings are exception-only, so no rate is honest.
     const floorTail = !intakeMeetsCatFloor(finding, nowMs)
       ? ''
-      : noGoodMealChecked(finding) ? ` ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : ` Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.`;
+      : noGoodMealChecked(finding, nowMs) ? ` ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : ` Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.`;
     return i5
       ? `${i5} Only vomiting you saw is counted, each time measured from a meal you marked Refused.${floorTail}`
       : `${petName} vomited soon after turning down a meal. That's worth mentioning to your vet.${floorTail}`;
@@ -1247,7 +1247,7 @@ export function evidenceText(
     const food = finding.refusedFoodLabel ?? 'a food they normally finish';
     // CUL-2680: the mirror of phrasing.ts's floor sentence for this trigger.
     if (intakeMeetsCatFloor(finding, nowMs)) {
-      return `${petName} just turned down ${food}, which is normally eaten${noGoodMealChecked(finding) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`;
+      return `${petName} just turned down ${food}, which is normally eaten${noGoodMealChecked(finding, nowMs) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`;
     }
     return (
       `${petName} just turned down ${food}, which is normally eaten. Eating less can be an early sign ` +
@@ -1272,7 +1272,7 @@ export function evidenceText(
     // whatever the card's trigger. The mirror of phrasing.ts templateIntakeDecline.
     return (
       `${petName} has eaten less than usual for ${count(finding.daysBelowBaseline, 'day', 'days')}, ` +
-      `compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}${noGoodMealChecked(finding) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. ` +
+      `compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}${noGoodMealChecked(finding, nowMs) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. ` +
       `Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`
     );
   }

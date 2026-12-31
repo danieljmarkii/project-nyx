@@ -51,6 +51,12 @@ describe('worthRaisingChangesAtMs', () => {
     expect(worthRaisingChangesAtMs([intake(null)], NOW)).toBeNull();
   });
 
+  it('a last good meal ahead of the clock is on the floor already, never a mark a day after it (CUL-3617)', () => {
+    const f = intake(NOW + 200 * 24 * HOUR);
+    expect(intakeSentenceAt(f, 'Nyx', SOFT, NOW)).not.toBe(SOFT);
+    expect(worthRaisingChangesAtMs([f], NOW)).toBeNull();
+  });
+
   it('names a stood-down line’s expiry', () => {
     const minted = NOW - 2 * 86_400_000;
     const marker = { type: 'stood_down', stoodDownAt: new Date(minted).toISOString() } as unknown as SignalFinding;
