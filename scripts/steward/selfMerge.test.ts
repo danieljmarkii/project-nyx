@@ -589,8 +589,8 @@ describe('A12: product paths open on their reviews and plan', () => {
       });
       it('the same code is never read again until it passes', () => {
         for (const f of [[], ['lib/visitBooking.test.ts'], ['docs/sessions/x.md']]) {
-          holds([FAIL2, L1, pass(L2)], /the fix look 2 read changes no file of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'aaa1111..def5678': f } });
-          holds([FAIL2, L1, L2, pass(L3)], /the fix look 2 read changes no file of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'aaa1111..bbb2222': f } });
+          holds([FAIL2, L1, pass(L2)], /the fix look 2 read changes no code of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'aaa1111..def5678': f } });
+          holds([FAIL2, L1, L2, pass(L3)], /the fix look 2 read changes no code of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'aaa1111..bbb2222': f } });
           holds([FAIL2, L1, pass(L2)], /: its fix changes no file of this PR but tests/, { back: BACK, fixes: { ...FIXES, 'abc1234..aaa1111': f } });
         }
         holds([FAIL2, L1, pass(L2)], /the fix look 2 read was not read/, { back: BACK, fixes: { 'abc1234..aaa1111': [files[0]] } });

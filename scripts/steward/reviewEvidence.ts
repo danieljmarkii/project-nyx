@@ -45,8 +45,23 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
     afterReview[sha] = typeof at === 'string' ? at : moved(at.c, headSha);
   }
 
+  // Each file at each commit is read from git once.
+  const kept = new Map<string, string>();
+  const once = (key: string, get: () => string) => {
+    if (!kept.has(key)) kept.set(key, get());
+    return kept.get(key) as string;
+  };
+  const blob = (c: string, f: string) => once(`blob ${c} ${f}`, () => git(['ls-tree', c, '--', f]));
+  const text = (c: string, f: string) => once(`text ${c} ${f}`, () => /^\d+ blob /.test(blob(c, f)) ? execFileSync('git', ['show', `${c}:${f}`], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 }) : '');
+  // What a file says once its comments, blank lines and indents are gone: a comment is no fix.
+  const code = (c: string, f: string) => {
+    const t = text(c, f);
+    if (!/\.(m?[jt]sx?|cjs)$/.test(f)) return blob(c, f);
+    return t.replace(/^\s*\/\*[\s\S]*?\*\//gm, '').split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, '').trim()).filter(Boolean).join('\n');
+  };
+
   const fixes: Evidence['fixes'] = {};
-  for (const l of looks) {
+  for (const [i, l] of looks.entries()) {
     const from = place(l.from);
     const to = place(l.to);
     if (typeof from === 'string') fixes[lookKey(l)] = `starts at ${l.from}, which ${from}`;
@@ -55,20 +70,21 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
     else {
       // With no merge between the two, every change is the branch's own, a moved line included.
       const merged = git(['rev-list', '--merges', '--first-parent', `${from.c}..${to.c}`]) !== '';
-      fixes[lookKey(l)] = moved(from.c, to.c).filter((f) => !merged || own(from.c, f) !== own(to.c, f));
+      const changed = moved(from.c, to.c).filter((f) => !merged || own(from.c, f) !== own(to.c, f));
+      // A round (CUL-3707) takes a change of code; the first look reads as it always did.
+      fixes[lookKey(l)] = i ? changed.filter((f) => code(from.c, f) !== code(to.c, f)) : changed;
     }
   }
   // Per commit a reader failed: the files where the last look's end brings back what a later fix
   // took out (CUL-3707). Read loud, since each finer reading was got round in review: one line of
-  // it is enough, wherever in the file or in a new file it stands; so is a line of main's that a
-  // fix put back and the end lacks; and where main itself edited the file in between, nobody can
-  // say whose line is whose, so that counts as back too.
+  // it is enough, wherever in the file it stands, or as a new line in another file of the PR; so
+  // is a file that says the same again but for comments, and a line of main's that a fix put back
+  // and the end lacks; and where main itself edited the file in between, nobody can say whose line
+  // is whose, so that counts as back too.
   const back: Evidence['back'] = {};
   const end = looks[looks.length - 1];
   const failed = [...new Set([...reviewLines(body).lines.filter((l) => l.verdict !== 'PASS' && l.review === end?.review).map((l) => l.sha), ...looks.slice(0, -1).flatMap((l) => [l.from, l.to])])];
   if (looks.length > 1) {
-    const blob = (c: string, f: string) => git(['ls-tree', c, '--', f]);
-    const text = (c: string, f: string) => (blob(c, f) ? execFileSync('git', ['show', `${c}:${f}`], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 }) : '');
     const lines = (t: string) => new Set(t.split('\n').map((l) => l.trim()).filter((l) => /\w/.test(l)));
     const at = failed.map((sha) => ({ sha, c: place(sha) }));
     const to = place(end.to);
@@ -81,10 +97,15 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
       const z = to.c;
       const later = [...new Set(at.map((x) => (x.c as { c: string }).c))].filter((c) => c !== s && ok(['merge-base', '--is-ancestor', s, c]));
       const fork = (c: string) => git(['merge-base', base, c]);
-      const made = moved(s, z).filter((f) => !blob(s, f) && blob(z, f));
-      back[sha] = [...new Set(later.flatMap((c) => moved(s, c)))].filter((f) => {
-        if (blob(s, f) === blob(z, f) || blob(fork(s), f) !== blob(fork(z), f)) return true;
-        const [was, now, main] = [lines(text(s, f)), lines([f, ...made].map((x) => text(z, x)).join('\n')), lines(text(fork(s), f))];
+      // Every file the branch had changed at any of them: a fix can be the first to touch one.
+      const mine = [...new Set([s, ...later, z].flatMap((c) => git(['diff', '--name-only', '--no-renames', fork(c), c]).split('\n').filter(Boolean)))];
+      const elsewhere = new Map(mine.map((x) => {
+        const before = lines(text(s, x));
+        return [x, [...lines(text(z, x))].filter((l) => !before.has(l))];
+      }));
+      back[sha] = mine.filter((f) => later.some((c) => blob(s, f) !== blob(c, f))).filter((f) => {
+        if (code(s, f) === code(z, f) || blob(fork(s), f) !== blob(fork(z), f)) return true;
+        const [was, now, main] = [lines(text(s, f)), new Set([...lines(text(z, f)), ...mine.filter((x) => x !== f).flatMap((x) => elsewhere.get(x) ?? [])]), lines(text(fork(s), f))];
         return later.some((c) => {
           const then = lines(text(c, f));
           return [...was].some((l) => !then.has(l) && now.has(l)) || [...then].some((l) => !was.has(l) && main.has(l) && !now.has(l));

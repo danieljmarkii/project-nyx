@@ -68,7 +68,7 @@
 //       link's fix changed a file that is no test, nor prose when the PR has product code; and
 //       nothing a fix took out since a commit this reviewer failed, at a pass or a look, is back
 //       at the end, one line of a file counting, and main edited no such file in between
-//       (reviewEvidence.ts; four ways round a finer reading were found in review). Once product code lands on main after a
+//       (reviewEvidence.ts, read loud: finer readings were got round in review). A comment is no fix. Once product code lands on main after a
 //       look that left anything louder or the same, that look's list is stale and the chain
 //       holds, whatever the last one counts: no count says it is the same things. Only a look that failed earns another, all are at one agent's fix,
 //       and the last alone decides. One that passed and went stale (main moved, a push) does not.
@@ -105,7 +105,8 @@
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
 //     it was handed (what earlier looks left included), that each thing left was placed right
-//     against main, that a fix between two looks is more than a token one (a comment, or a word added to the very line that failed), and that no look was
+//     against main, that a fix between two looks is more than a token one, that a bad line is not back reworded, or a guard a fix added not gone
+//     again beside another change in its file (the reader is given every case; no text shows it), and that no look was
 //     deleted with the next one's start rewritten are unread, and so is a `main` sha later than the one
 //     the reviewer was given. A fix that landed on main outside the product folders is not seen
 //     (a guard, a doc, a script, modules/, plugins/, patches/, a root file). On
@@ -398,7 +399,7 @@ function lookGap(looks: LookLine[], failed: ReviewLine, lines: ReviewLine[], inp
     const fix = input.fixes?.[lookKey(l)];
     if (fix === undefined) return `${its} was not read`;
     if (typeof fix === 'string') return `${its} ${fix}`;
-    if (fix.every(noFix)) return `${its} changes no file of this PR but tests and session records`;
+    if (fix.every(noFix)) return `${its} changes no ${i ? 'code' : 'file'} of this PR but tests and session records`;
     if (i && input.files.some((f) => PRODUCT.test(f)) && fix.every((f) => noFix(f) || PROSE.test(f))) return `${its} changes no code, only prose and tests`;
   }
   // A fix backed out later leaves the code that reader failed. One look alone reads as it always did.

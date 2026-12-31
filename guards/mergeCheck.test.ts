@@ -1376,7 +1376,7 @@ describe('scripts/steward/merge-check.sh', () => {
         return check(s, r.args, r.env).out;
       };
       expect(run(look('FAIL', from, one))).toContain('ended FAIL (look 1 of 3)');
-      expect(run(look('FAIL', from, one), look('PASS', one, one))).toContain('the fix look 2 read changes no file of this PR but tests and session records');
+      expect(run(look('FAIL', from, one), look('PASS', one, one))).toContain('the fix look 2 read changes no code of this PR but tests and session records');
       const two = step('Call your vet today');
       expect(run(look('FAIL', from, one), look('PASS', one, two))).toContain('self-merge: open');
       // Adversarial pass 1: the fix backed out is the code that failed, whatever each step changed.
@@ -1461,6 +1461,41 @@ describe('scripts/steward/merge-check.sh', () => {
         t.put(file('main BUG', 'b', 'c', 'd', 'e'));
         expect(t.merges()).toBe('1');
         expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      // The PR first touches lib/fixed.ts in a fix, and the next one puts it back.
+      it('in a file the fix was the first to touch', () => {
+        const t = start('new', file('BUG', 'b', 'c', 'd', 'e'));
+        t.main({ 'lib/fixed.ts': 'export const check = false;\n' });
+        const from = t.put(file('BUG', 'b', 'c', 'd', 'e2'));
+        write(t.s, 'lib/fixed.ts', 'export const check = true;\n');
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e2'));
+        t.put('export const check = false;\n', 'lib/fixed.ts');
+        expect(t.run(from, one)).toContain(`lib/fixed.ts at ${at(t.s)} ${failed(from)}`);
+      });
+      it('by dropping what a fix added, or its order, with only a comment beside it', () => {
+        const guard = "if (v0) throw v1;\n";
+        const t = start('guard', file('a1', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('a1', 'b', 'c', 'd', 'e') + guard);
+        t.put(`${file('a1', 'b', 'c', 'd', 'e')}// x\n`);
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(`${file('a1', 'b', 'c', 'd', 'e')}if (v0) throw v2;\n`);
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+      });
+      it('in another file that was there already', () => {
+        const t = start('there', file('BUG', 'b', 'c', 'd', 'e'));
+        const from = t.put('export const m = 1;\n', 'lib/moved.ts');
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        write(t.s, 'lib/moved.ts', "export const m = 1;\nexport const v0 = 'BUG';\n");
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.run(from, one)).toContain(failed(from));
+      });
+      it('and a comment, or a space, is no fix to read again', () => {
+        const t = start('comment', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('STILL BAD', 'b', 'c', 'd', 'e'));
+        for (const x of ['// x\n', '/* x\n y */\n', '\n\n']) {
+          t.put(`${file('STILL BAD', 'b', 'c', 'd', 'e')}${x}`);
+          expect(t.run(t.from, one)).toContain('the fix look 2 read changes no code of this PR but tests and session records');
+        }
       });
       it('and a real fix over a merge of main that left the file alone is none of these', () => {
         const t = start('clean', file('BUG', 'b', 'c', 'd', 'e'));
