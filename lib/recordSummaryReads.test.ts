@@ -117,7 +117,7 @@ it('every entry reads the same on both sides, but for a food’s name, which onl
   expect(ours.find((e) => e.id === 'bowl')?.meal?.freeFed).toBe(true);
   expect(ours.find((e) => e.id === 'mix')?.meal).toMatchObject({ treat: false, foods: ['f1', 't1'] });
   expect(ours.find((e) => e.id === 'treatmix')?.meal?.treat).toBe(true);
-  expect(ours.find((e) => e.id === 'course')?.dose).toMatchObject({ drugKey: 'motozol', items: ['i9'] });
+  expect(ours.find((e) => e.id === 'course')?.dose).toMatchObject({ drugKey: 'motozol' });
 });
 
 describe('the visits and trials (CUL-3504)', () => {

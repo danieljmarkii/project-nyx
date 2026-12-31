@@ -47,7 +47,6 @@ interface Row {
   medication_item_id: string | null;
   adherence: string | null;
   drug_name: string | null;
-  course_item_id: string | null;
   generic_name: string | null;
   weight_kg: number | null;
 }
@@ -57,7 +56,7 @@ export const SUMMARY_ENTRIES_SQL = `
   SELECT e.id, e.event_type, e.occurred_at, e.created_at, e.updated_at, m.updated_at AS meal_updated_at, ma.updated_at AS dose_updated_at, e.notes,
          m.id AS meal_row_id, m.food_item_id, f.id AS food_row_id, f.food_type, f.brand, f.product_name, m.intake_rating,
          ma.medication_id, ma.medication_item_id, ma.adherence,
-         c.drug_name, c.medication_item_id AS course_item_id, i.generic_name, w.weight_kg
+         c.drug_name, i.generic_name, w.weight_kg
     FROM events e
     LEFT JOIN meals m ON m.event_id = e.id
     LEFT JOIN food_items_cache f ON f.id = m.food_item_id
@@ -114,7 +113,7 @@ export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]>
       if (!sure && !e.meal.treat) e.mealUnsure = true;
     } else if (r.event_type === 'medication') {
       const drug = r.drug_name ?? r.generic_name ?? null;
-      e.dose = { drugKey: drugKeyOf(drug, r.medication_id ?? r.medication_item_id ?? r.id), drug, adherence: r.adherence, items: [r.medication_item_id, r.course_item_id].filter((i) => i !== null) };
+      e.dose = { drugKey: drugKeyOf(drug, r.medication_id ?? r.medication_item_id ?? r.id), drug, adherence: r.adherence };
     } else if (r.event_type === 'weight_check') {
       const kg = Number(r.weight_kg);
       if (Number.isFinite(kg) && kg > 0) e.kg = kg;

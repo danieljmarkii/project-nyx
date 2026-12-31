@@ -528,7 +528,7 @@ Deno.test('CUL-3445: a medicine is told by its first day, and no dose missed goe
     ['medicine_1', 'medicine 1 of 2 first logged on Dec 9, 1 dose logged since then, 1 not given in full'],
     ['medicine_1_start', 'more than one medicine first logged on Dec 9'],
     ['medicine_2', 'medicine 2 of 2 first logged on Dec 9, 1 dose logged since then'],
-    ['medicine_3', 'a medicine first logged on Nov 21, 3 doses logged since then, the last on Nov 23, 1 not given in full, 1 unconfirmed'],
+    ['medicine_3', 'a medicine first logged on Nov 21, 3 doses logged, 1 not given in full, 1 unconfirmed'], // Others came after it (CUL-3629).
     ['medicine_3_start', 'a medicine first logged on Nov 21'],
   ])
   // Newer ones never crowd out an older one with a dose missed or unconfirmed. Doses with no medicine on
@@ -949,7 +949,7 @@ Deno.test('CUL-3600, 7: a note that is wholly "no blood", or a blood sugar, is n
 })
 
 Deno.test('CUL-3600, 2: on a photo, "no blood" is let go only where the field says none and the words do not turn', () => {
-  const row = { colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null }
+  const row = { colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null, edited_at: null }
   const blood = (description: string, over: object = {}) => markedOn({ ...row, description, ...over })?.blood ?? false
   assertEquals(['No blood visible.', 'Yellow liquid with foam. No visible blood.'].map((d) => blood(d)), [false, false])
   assertEquals(['No blood at first, now there is', 'no blood, then a streak', 'No blood until this morning', 'No blood. Later there was', 'No blood in vomit, some in stool', 'No blood today. Yesterday some', 'No blood. A little this evening', 'Streaks of blood - glucose 250'].map((d) => blood(d)), [true, true, true, true, true, true, true, true])
@@ -958,6 +958,18 @@ Deno.test('CUL-3600, 2: on a photo, "no blood" is let go only where the field sa
   // How a photo's read is worded: nothing after "no blood" turns it.
   assertEquals(['Yellow foam with some food, but no visible blood.', 'Undigested kibble, likely eaten shortly before. No blood.', 'No visible blood. No foreign material.', 'No blood seen in the vomit. Brown liquid with grass.'].map((d) => blood(d)), [false, false, false, false])
   assertEquals(blood('No blood', { blood_present: 'unsure' }), true)
+  // The photo read's own prose, whatever stands before it.
+  for (const d of ['Formed brown stool on grass with no visible blood.', 'Pale yellow liquid with small bubbles and no visible blood.', 'Unclear contents, no blood visible']) assertEquals(blood(d), false, d)
+})
+
+Deno.test('CUL-3629: once the owner has edited a photo’s details, "no blood" is let go only where nothing else is said but how it looked', () => {
+  const blood = (description: string, over: object = {}) => markedOn({ colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description, edited_at: '2026-12-20T00:00:00Z', ...over })?.blood ?? false
+  for (const d of ['Not sure there is no blood in it', 'Can’t say there is no blood', 'I doubt there is no blood', 'Hard to say no blood', 'Almost no blood', 'Little to no blood', 'First time there was no blood', 'Mostly no blood', 'Stool was mostly no blood', 'Partly no blood', 'Some or no blood',
+    'Can’t really tell, no blood visible', 'I can not tell, no blood', 'Hard for me to tell. No blood', 'Not clear, no blood', 'Not certain, no blood', 'Maybe, no blood', 'At first, no blood', 'No blood?', 'No blood. There is now', 'No blood there is', 'No blood\nthere was', 'No blood in vomit, a streak in stool']) assertEquals(blood(d), true, d)
+  for (const d of ['No blood', 'There is no blood.', 'there was no blood', 'Yellow foam, no blood', 'No visible blood. No foreign material.']) assertEquals(blood(d), false, d)
+  // Loud, on purpose: the photo read's own words, on a row the owner has edited.
+  assertEquals(blood('Soft brown stool on grass, no blood visible'), true)
+  assertEquals([blood('x', { description: null, foreign_material_note: 'almost no blood' }), blood('no blood', { blood_present: null, stool_blood_present: 'no' })], [true, false])
 })
 
 Deno.test('CUL-3604, 1: every sign inside the last four weeks, or the meals line’s own days, is owed', () => {
@@ -989,18 +1001,19 @@ Deno.test('CUL-3604, 2: under a cough warning new sneezes are said, and no count
   assertEquals(domainsOf([COUGH, { ...COUGH, symptomType: 'sneeze' }])!.get('sign:sneeze'), 'own')
 })
 
-Deno.test('CUL-3604, 3: a medicine’s day is of the doses counted beside it, whatever it has under another name', () => {
-  const line = (p: Pet, on: string, item = true) => {
-    if (item) for (const e of p.entries) if (e.dose) e.dose.items = ['item-1']
-    return build(p).facts.filter((f) => /^medicine_\d$/.test(f.id)).map(textOf).find((t) => t.includes(`first logged on ${on}`))!.replace(/^.*?, /, '')
-  }
+Deno.test('CUL-3629: a later dose that may be the same medicine leaves no last day to print, and no word that it goes on', () => {
+  const line = (p: Pet) => textOf(build(p).facts.find((f) => /^medicine_\d$/.test(f.id) && textOf(f).includes('first logged on Nov 11'))!)
   const daily = () => { const p = new Pet().meals(60, 0); for (let a = 40; a >= 30; a--) p.dose(a, 'Cerenia'); return p }
-  assertEquals(line(daily(), 'Nov 11'), '11 doses logged since then, the last on Nov 21')
-  // A later one under the other name, long past, daily since, refused, or today: these still stopped on Nov 21.
-  assertEquals(line(daily().dose(25, 'maropitant'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(25, 'maropitant', 'refused'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(0, 'maropitant'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(0, 'maropitant', 'refused'), 'Nov 11'), '11 doses logged since then, the last of those on Nov 21')
-  assertEquals(line(daily().dose(35, 'maropitant').dose(34, 'maropitant'), 'Nov 16'), '2 doses logged since then, the last of those on Nov 17')
-  assertEquals(line(daily().dose(0, 'maropitant'), 'Nov 11', false), '11 doses logged since then, the last on Nov 21')
+  const bare = 'a medicine first logged on Nov 11, 11 doses logged'
+  const dated = `${bare} since then, the last on Nov 21`
+  assertEquals(line(daily()), dated)
+  // Whatever became of it, and whether or not it has a name.
+  for (const how of ['given', 'refused', null] as const) assertEquals(line(daily().dose(25, 'maropitant', how)), bare)
+  const nameless = daily().dose(25, 'x')
+  Object.assign(nameless.entries[nameless.entries.length - 1].dose!, { drug: null, drugKey: 'dose:x' })
+  assertEquals(line(nameless), bare)
+  // On that last day or before it, the day is true whichever medicine it was.
+  assertEquals([line(daily().dose(30, 'maropitant')), line(daily().dose(35, 'maropitant'))], [dated, dated])
+  // What was missed is still said beside it.
+  assertEquals(line(daily().dose(31, 'Cerenia', 'refused').dose(25, 'maropitant')), 'a medicine first logged on Nov 11, 12 doses logged, 1 not given in full')
 })

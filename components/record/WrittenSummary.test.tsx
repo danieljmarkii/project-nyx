@@ -127,6 +127,7 @@ import { useEventStore } from '../../store/eventStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useRecordReadingStore } from '../../store/recordReadingStore';
+import { usePhotoMarkStore, type PhotoSave } from '../../store/photoMarkStore';
 import { useRecordSummaryStore } from '../../store/recordSummaryStore';
 import { useRecordWarningStore } from '../../store/recordWarningStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
@@ -237,6 +238,7 @@ beforeEach(async () => {
   useAuthStore.setState({ user: { id: 'u' } } as never);
   useAiConsentStore.getState().reset();
   useRecordReadingStore.getState().reset();
+  usePhotoMarkStore.getState().reset();
   useRecordSummaryStore.getState().reset();
   useRecordWarningStore.setState({ knownFor: null });
   useReducedMotionStore.setState({ reducedMotion: true } as never);
@@ -877,6 +879,50 @@ describe('when it is read, and when it goes', () => {
     act(() => useAiConsentStore.getState().setRow('u', { granted: true, copyVersion: '', source: 'settings', decidedAt: '' }));
     await settle();
     expect(has('record-summary')).toBe(false);
+  });
+
+  it('details marked on a photo take the words, the names and the notes down, and an answer asked for before then can’t bring them back (CUL-3630)', async () => {
+    await open();
+    expect([has('record-summary'), has('record-chart-pin')]).toEqual([true, true]);
+    // A read on its way, from before the mark.
+    let answer!: (v: unknown) => void;
+    mockRead = () => new Promise((r) => { answer = r; });
+    await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
+    await settle();
+    const before = calls().length;
+    let save!: PhotoSave;
+    act(() => { save = usePhotoMarkStore.getState().marked('ev-1'); });
+    expect([has('record-summary'), has('record-chart-pin'), anyAi()]).toEqual([false, false, false]);
+    answer(await served()());
+    await settle();
+    expect(useRecordSummaryStore.getState().slot).toBeNull();
+    // Not saved, so the server's copy is short of it: nothing is asked, whatever else moves.
+    mockRead = served();
+    await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
+    await settle();
+    expect([calls().length, has('record-summary')]).toEqual([before, false]);
+    // Saved: asked again at once, and what the server still stands by is drawn.
+    await act(async () => { usePhotoMarkStore.getState().saved(save); });
+    await settle();
+    expect([calls().slice(before)[0], has('record-summary')]).toEqual(['read', true]);
+  });
+
+  it('nor can one asked for with the page away, as a read of a photo lands (CUL-3630)', async () => {
+    await open();
+    let answer!: (v: unknown) => void;
+    mockRead = () => new Promise((r) => { answer = r; });
+    await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
+    await settle();
+    mockFocused = false;
+    act(() => usePhotoMarkStore.getState().read());
+    answer(await served()());
+    await settle();
+    expect(useRecordSummaryStore.getState().slot).toBeNull();
+    mockFocused = true;
+    mockRead = served();
+    await act(async () => { mockFocus?.(); });
+    await settle();
+    expect(has('record-summary')).toBe(true);
   });
 
   it('a removed pet and a sign out leave nothing in memory', async () => {

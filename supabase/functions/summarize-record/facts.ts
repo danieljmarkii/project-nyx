@@ -37,7 +37,7 @@ import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/ut
 import { kgToLbs } from '../../../lib/weightUnits.ts'
 import { latestVisitBefore } from '../../../lib/visitWindow.ts'
 import { collapseSameMinute } from '../../../lib/sameMinuteDuplicates.ts'
-import { bloodNamed, contextOf, dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastDays, lastMealOwed, bloodIn, type BloodSign, isShort, type Last, matching, MIN_DAYS, MIN_ENTRIES, type NoteOf, noteOf, type RecordContext, type Span, type Src, takesDown, type Trial, type TrialDays, trialDays, visitedOn } from '../../../lib/recordSummaryEntries.ts'
+import { bloodNamed, contextOf, dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastSaid, lastMealOwed, bloodIn, type BloodSign, isShort, type Last, matching, MIN_DAYS, MIN_ENTRIES, type NoteOf, noteOf, type RecordContext, type Span, type Src, takesDown, type Trial, type TrialDays, trialDays, visitedOn } from '../../../lib/recordSummaryEntries.ts'
 import { petNameOf, quotable, type Sex } from './words.ts'
 
 // Which entries a count names is `lib/recordSummaryEntries.ts`: the phone runs the same rule before
@@ -455,20 +455,18 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     if (e.dose?.drugKey === drugKeyOf(null, e.id)) loose.push(e)
     else if (e.dose && !drugs.has(e.dose.drugKey)) drugs.set(e.dose.drugKey, dayOf(e))
   }
-  const doses = (drug: string, first: number, kind: 'logged' | 'short' | 'unmarked'): Src => ({ what: 'doses', drug, kind, ...span(first, todayIx) })
+  const doses = (drug: string, first: number, kind: 'logged' | 'short' | 'unmarked'): Extract<Src, { what: 'doses' }> => ({ what: 'doses', drug, kind, ...span(first, todayIx) })
   const missed = (k: string, first: number): Part[] => ([['short', 'not given in full'], ['unmarked', 'unconfirmed']] as const).flatMap(([kind, words]) => {
     const src = doses(k, first, kind)
     return n(src) > 0 ? [{ t: ', ' }, { t: `${count(n(src))} ${words}`, n: n(src), src }] : []
   })
-  /** When the last one was, once a day has none: "21 doses logged since then" reads as still going. */
-  const sinceThen = (k: string, first: number): Part => {
+  /** When the last one was, once a day has none: "21 doses logged since then" reads as still going. So where there
+   *  is no day to print (`lastSaid`), "since then" goes too: these may have stopped, and the line can't say when. */
+  const sinceThen = (k: string, first: number): Part[] => {
     const src = doses(k, first, 'logged')
-    const { own, any } = lastDays(src, entries, tz)
-    if (own === null || n(src) < 2 || own >= today) return { t: ' since then' }
-    // One count and one day, both of these doses. Where the same medicine has a later one under another name,
-    // "the last" alone would be untrue, and no day at all would say these are still going.
-    const day = recordDay(own, today) ?? own
-    return any === own ? { t: ` since then, the last on ${day}`, last: { src, day: own } } : { t: ` since then, the last of those on ${day}`, last: { src, day: own, own: true } }
+    if (n(src) < 2 || matching({ ...src, from: today }, entries, tz).length > 0) return [{ t: ' since then' }]
+    const said = lastSaid(src, entries, tz)
+    return said === null ? [] : [{ t: ` since then, the last on ${recordDay(said, today) ?? said}`, last: { src, day: said } }]
   }
   const seen = new Map<number, number>()
   const shown = [...drugs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).filter(([k, d], i) => i < MAX_MEDICINES || missed(k, d).length > 0)
@@ -479,7 +477,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // Two on one day are told apart, each by itself, or the second would read as the first said again.
     const sameDay = [...drugs.values()].filter((d) => d === first).length
     const which = sameDay === 1 ? 'a medicine' : `medicine ${nth + 1} of ${sameDay}`
-    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts: [{ t: `${which} first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, sinceThen(k, first), ...missed(k, first)] })
+    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts: [{ t: `${which} first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, ...sinceThen(k, first), ...missed(k, first)] })
     // One there from the first days is not a start, as with foods: only the log is.
     if (nth > 0 || first < startIx + RECENT_DAYS) return
     const one = sameDay === 1

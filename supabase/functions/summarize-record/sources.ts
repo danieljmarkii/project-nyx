@@ -47,7 +47,7 @@ export interface EntryRow {
 }
 /** What a photo of a vomit or stool showed, as it stands after the owner's edits (clinical-guardrails
  *  Pattern 9: the fields, never the cached read). */
-interface PhotoRow { event_id: string; colour: string | null; stool_colour: string | null; stool_blood_type: string | null; blood_present: string | null; stool_blood_present: string | null; foreign_material_present: string | null; foreign_material_note: string | null; description: string | null }
+interface PhotoRow { event_id: string; colour: string | null; stool_colour: string | null; stool_blood_type: string | null; blood_present: string | null; stool_blood_present: string | null; foreign_material_present: string | null; foreign_material_note: string | null; description: string | null; /** Set once the owner has edited any of these. */ edited_at: string | null }
 interface CourseRow { id: string; medication_item_id: string | null; drug_name: string | null }
 interface BowlRow { id: string; food_item_id: string | null; active_from: string | null; active_until: string | null; created_at: string | null; ended_at: string | null }
 interface VisitRow { id: string; visited_at: string }
@@ -83,8 +83,7 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
     const course = a?.medication_id ? courses.get(a.medication_id) : undefined
     const item = first(a?.medication_items)
     const drug = course?.drug_name ?? (item?.created_by_user_id === who.uid ? item.generic_name : null) ?? null
-    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null, // Compared within this pet's own doses, and never looked up or sent.
-      items: [a?.medication_item_id, course?.medication_item_id].filter((i) => typeof i === 'string') }
+    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null }
   } else if (r.event_type === 'weight_check') {
     const kg = Number(mine(r.weight_checks)?.weight_kg)
     if (Number.isFinite(kg) && kg > 0) e.kg = kg
@@ -108,12 +107,24 @@ function denied(note: string): string {
   return after.every((w) => LOOKED.has(w)) ? note.replace(NO_BLOOD, ' ') : note
 }
 
+/** Those that can also say how sure, or how much: "Mostly no blood", "Some or no blood". */
+const HOW_MUCH: ReadonlySet<string> = new Set(['mostly', 'partly', 'partially', 'or'])
+/** The same once the owner has edited the photo's details, when the words can be theirs (CUL-3629): let go only where
+ *  EVERY other word, before it too, is how the rest looked (or it opens "There is no"). A list of what doubts it missed one each time it was
+ *  read ("Almost no blood", "Can't really tell, no blood"). One word more, and it is said: loud, where the words
+ *  are still the photo read's own, and never silent. */
+function deniedByOwner(note: string): string {
+  const rest = note.replace(/^\s*there (?:is|was) (?=(?:no|without)\b)/i, '').replace(NO_BLOOD, ' ')
+  const words = rest.toLowerCase().match(/[^\s.,;:]+/g) ?? []
+  return words.every((w) => LOOKED.has(w) && !HOW_MUCH.has(w)) ? rest : note
+}
+
 /** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
  *  The words are the photo read's own until the owner edits them. "No blood seen" is let go only where the
  *  blood field beside it says none too. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
-  const said = (note: string | null) => (none && note !== null ? denied(note) : note)
+  const said = (note: string | null) => (!none || note === null ? note : r.edited_at ? deniedByOwner(note) : denied(note))
   const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodNamed({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
@@ -160,7 +171,7 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
       fetchAll<TrialRow>('diet_trials', (r) => r.id, (from, to) => admin.from('diet_trials').select('id, started_at, ended_at, completed_at, target_duration_days', { count: 'exact' })
         .eq('pet_id', petId).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       // Tested here and never sent, the typed words included (`Sheet.told`).
-      fetchAll<PhotoRow>('event_ai_analysis', (r) => r.event_id, (from, to) => admin.from('event_ai_analysis').select('event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description', { count: 'exact' })
+      fetchAll<PhotoRow>('event_ai_analysis', (r) => r.event_id, (from, to) => admin.from('event_ai_analysis').select('event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description, edited_at', { count: 'exact' })
         .eq('pet_id', petId).order('event_id', { ascending: false }).range(from, to)),
     ])
     if (![events, courses, bowls, visits, trials, photos].every((p) => p.complete)) return null

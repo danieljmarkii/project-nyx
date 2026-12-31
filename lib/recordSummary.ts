@@ -105,7 +105,7 @@ function segOf(v: unknown): Seg | null {
   if (v.later !== undefined) return isObject(v.later) && v.later.n !== undefined && v.src === undefined && v.n === undefined ? segOf({ t: v.t, n: v.later.n, src: v.later.src }) : null;
   if (v.last !== undefined) {
     const of = isObject(v.last) ? srcOf(v.last.src) : null;
-    return of !== null && isObject(v.last) && isDay(v.last.day) && (v.last.own === undefined || v.last.own === true) && v.src === undefined && v.n === undefined ? { t: v.t, last: { src: of, day: v.last.day, ...(v.last.own === true ? { own: true as const } : {}) } } : null;
+    return of !== null && isObject(v.last) && isDay(v.last.day) && v.src === undefined && v.n === undefined ? { t: v.t, last: { src: of, day: v.last.day } } : null;
   }
   if (v.src === undefined) return v.n === undefined ? { t: v.t } : null;
   const src = srcOf(v.src);
@@ -308,7 +308,7 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
   let holds = true;
   const line = (segs: readonly Seg[]): DrawnSeg[] =>
     segs.map((seg): DrawnSeg => {
-      if (seg.last !== undefined && !lastStands(seg.last, entries, { asOfMs, nowMs: at.nowMs, tz: at.tz })) holds = false;
+      if (seg.last !== undefined && !lastStands(seg.last, entries, { nowMs: at.nowMs, tz: at.tz })) holds = false;
       if (seg.src === undefined) return { t: seg.t };
       const found = matching(seg.src, then, at.tz);
       if (seg.src.what === 'entry' ? found.length !== 1 || !stillSays(seg, found[0]) : seg.n === undefined || found.length !== seg.n) holds = false;

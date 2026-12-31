@@ -275,7 +275,7 @@ Deno.test('the exact columns read, so a new one is argued here', async () => {
     'id, notes',
   ])
   // Tested here and never sent (CUL-3585).
-  assertEquals(cols('event_ai_analysis'), ['event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description'])
+  assertEquals(cols('event_ai_analysis'), ['event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description, edited_at'])
   assertEquals(['medications', 'feeding_arrangements', 'vet_visits', 'diet_trials', 'ai_signals', 'pets'].map(cols), [
     ['id, medication_item_id, drug_name'], ['id, food_item_id, active_from, active_until, created_at, ended_at'], ['id, visited_at'],
     ['id, started_at, ended_at, completed_at, target_duration_days'], ['findings, expires_at, generated_at'], ['id, user_id, name, sex'],
@@ -740,9 +740,10 @@ Deno.test('CUL-3604, 3: an answer that prints when the last meal or dose was goe
   const meals = 'The record also lists {meals}.', dose = 'The record also lists {medicine_1}.'
   const gone = { ok: false, reason: 'out_of_date' }
   assertEquals([await at(meals, (p) => p.meal(0)), await at(dose, (p) => p.dose(0))], [gone, gone])
-  // One with no medicine on record may be this one.
+  // One with no medicine on record may be this one, and so may one under another name (CUL-3629).
+  assertEquals(await at(dose, (p) => p.dose(0, 'Other')), gone)
   assertEquals(await at(dose, (p) => { p.dose(0); p.entries[0].dose!.drug = null; return p }), gone)
-  for (const [line, add] of [[meals, (p: Pet) => p.dose(0)], [meals, (p: Pet) => p.meal(0, 'x', { treat: true })], [dose, (p: Pet) => p.meal(0)], [dose, (p: Pet) => p.dose(0, 'Other')]] as const) assertEquals((await at(line, add)).ok, true)
+  for (const [line, add] of [[meals, (p: Pet) => p.dose(0)], [meals, (p: Pet) => p.meal(0, 'x', { treat: true })], [dose, (p: Pet) => p.meal(0)]] as const) assertEquals((await at(line, add)).ok, true)
 })
 
 Deno.test('under a weight warning the last meal is owed too, and under one about eating nothing is (CUL-3475)', async () => {
