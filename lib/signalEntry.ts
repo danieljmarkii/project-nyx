@@ -105,6 +105,9 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   // Stored as calm, it is a warning here and calm to anything on the server that reads the class: the
   // written summary would not have been told of it. Nor would it, of what a wrong name hid.
   const miscast = (given === 'insight' && priorityClass === 'safety') || kind !== type;
+  // Classed a warning under a name no warning has (CUL-3651): no screen has a row that says what it asks, so
+  // the page says it could not read everything. An insight a later server adds is classed one, and stays calm.
+  const unnamed = priorityClass === 'safety' && !Object.hasOwn(SAFETY_TYPES, kind);
 
   try {
     const { finding, partly } = mended(classed);
@@ -122,7 +125,7 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
     const text = typeof stored.text === 'string' ? stored.text : line === null ? '' : signalHomeLabel(line);
     if (text === '' && finding.type === 'stood_down') return LOST;
     const same = finding === stored.finding && rank === stored.rank && text === stored.text;
-    return { entry: same ? (raw as CachedFinding) : { ...(raw as CachedFinding), rank, text, finding }, unreadable: classless || misnamed || partly || miscast };
+    return { entry: same ? (raw as CachedFinding) : { ...(raw as CachedFinding), rank, text, finding }, unreadable: classless || misnamed || partly || miscast || unnamed };
   } catch (e) {
     console.warn('[signal-entry] a saved finding could not be read:', e);
     return LOST;

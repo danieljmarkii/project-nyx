@@ -89,7 +89,8 @@ import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposi
 import { stampAskSince } from './askSince.ts'
 import { lastSeen, memoryApart, photoCardFrom, photoMemoryOf, withMemory, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
-import { hasWarningField, isInsight, keptReadings } from '../../../lib/savedInsight.ts'
+import { hasWarningField, INSIGHT_TYPES, isInsight, keptReadings } from '../../../lib/savedInsight.ts'
+import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
 import { isTieredRow, tierDisplayOf } from '../../../lib/incidentTierWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
@@ -101,6 +102,7 @@ import {
   buildBuildingText,
   canRenderCarried,
   curateFindings,
+  incidentRedFlagAsk,
   intakeMeetsCatFloor,
   mendCarried,
   templateCarried,
@@ -707,6 +709,8 @@ export interface SignalPipelineResult {
   // CUL-3538: over an incomplete read, the date of the previous row that held something this run could
   // not read, so it may have been a warning. Null when nothing was lost, and on a complete read.
   priorLostFromIso: string | null
+  // CUL-3651: the warnings among them, which cannot be named but still ask for something. The most urgent first.
+  priorUnnamed: UnnamedWarning[]
   // CUL-989 — over an incomplete read, the summary slot's deterministic disclosure (the owner-
   // visible "says so"), replacing the summary. Null on a complete read.
   incompleteDisclosure: CachedSummary | null
@@ -913,10 +917,10 @@ export function runSignalPipeline(
   // existed; once engines_v3_en11 became one, a failed flag read during an incomplete read dropped
   // 7 of 8 carried safety cards for EVERY account, flag off included. The gate belongs to the one
   // sentence that says a finding went away (the stand-down mint below), and only there.
-  const { entries: priorEntries, lostFromIso: priorLostFromIso }: PriorSafetyRead =
+  const { entries: priorEntries, lostFromIso: priorLostFromIso, unnamed: priorUnnamed }: PriorSafetyRead =
     readIncomplete && priorSignal
       ? readPriorSafetyEntries(priorSignal.findings, priorSignal.generatedAt, nowMs)
-      : { entries: [], lostFromIso: null }
+      : { entries: [], lostFromIso: null, unnamed: [] }
   const priorSafety = priorEntries.flatMap((p) => stillSaid(p, input, config))
   // CUL-3567: a card this run states more softly, whose louder ask cannot honestly sit on it, gives
   // its place to the previous one (`carriedInstead`, by card key).
@@ -1164,6 +1168,7 @@ export function runSignalPipeline(
     standDownError,
     carried,
     priorLostFromIso,
+    priorUnnamed,
     incompleteDisclosure: readIncomplete
       ? incompleteReadDisclosure(petName, decorated.some((r) => r.finding.priorityClass === 'safety') || carried.length > 0 || priorLostFromIso !== null)
       : null,
@@ -1405,6 +1410,40 @@ interface PriorSafetyRead {
   entries: PriorSafetyEntry[]
   /** The latest date of an entry that could not be read and may have been a warning, or null. */
   lostFromIso: string | null
+  /** What is left of each lost entry that was a warning (CUL-3651), the most urgent first. */
+  unnamed: UnnamedWarning[]
+}
+
+/** The asks a warning nobody can name may make, the most urgent first. */
+const UNNAMED_ASKS = {
+  call_now: incidentRedFlagAsk({ tier: 'call_now' }),
+  call_today: FLOOR_ASK.inline,
+  firm: 'worth booking a vet visit',
+  standard: 'worth a word with your vet',
+} as const
+type UnnamedTier = keyof typeof UNNAMED_ASKS
+
+/** A warning whose kind cannot be named: how soon it asked for the vet, and the read that said so. */
+interface UnnamedWarning {
+  tier: UnnamedTier
+  fromIso: string
+}
+
+/**
+ * How soon a warning nobody can name asked for the vet, or null when nothing in the entry says it was one
+ * (CUL-3651). Only its tier is read, never its words, since the owner can write the row. A tier that is not
+ * there or cannot be read asks for today, as a lane's own lost tier asks at its loudest (`mendCarried`), but
+ * not under an insight's name: there the class may be all that is damaged, and the card a calm one.
+ */
+function unnamedTierOf(saved: Record<string, unknown>, mended: Record<string, unknown>, named: string): UnnamedTier | null {
+  const { tier } = mended
+  const calls = tier === 'call_now' || tier === 'call_today' || tier === 'today'
+  // An entry with a class and a date alone is the one `unreadEntry` leaves for what had no words at all.
+  const blank = Object.keys(saved).every((k) => k === 'priorityClass' || k === 'carriedFrom')
+  if (blank || !(calls || saved.priorityClass === 'safety' || CARRYABLE.has(named))) return null
+  if (calls) return tier === 'call_now' ? 'call_now' : 'call_today'
+  if (tier === 'firm' || tier === 'soon') return 'firm'
+  return tier === 'standard' || tier === 'soft' || INSIGHT_TYPES.has(named) ? 'standard' : 'call_today'
 }
 
 /**
@@ -1428,7 +1467,8 @@ function originOf(carriedFrom: unknown, generatedMs: number, nowMs: number): num
  * lib/signalEntry.ts) and in Ask (`safetyCardsAt`): the TYPE settles the class, and a field that
  * cannot be read is mended to its louder reading (`mendCarried`). What still cannot be named in the
  * engine's own words (no type, an unknown one, a sign or a photo's kind it does not know, a list that is
- * not a list) is never sent out again, since the owner can write this row; it is reported lost. Only a
+ * not a list) is never sent out again, since the owner can write this row; it is reported lost, and a
+ * warning among them leaves how soon it asked for the vet (`unnamed`, CUL-3651). Only a
  * card that is plainly one of the engine's insights is passed over (`isPlainInsight`). All three readings are held
  * together by lib/savedEntryReaders.test.ts.
  */
@@ -1440,20 +1480,25 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
   const lost = (originMs: number) => {
     if (recent(originMs)) lostMs = Math.max(lostMs, originMs)
   }
+  const unnamedMs = new Map<UnnamedTier, number>()
+  const lostWarning = (originMs: number, tier: UnnamedTier | null) => {
+    lost(originMs)
+    if (tier !== null && recent(originMs)) unnamedMs.set(tier, Math.max(unnamedMs.get(tier) ?? -Infinity, originMs))
+  }
   const visit = (e: unknown, i: number): void => {
     const { finding, rank, text, memory } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown; memory?: unknown }
     const saved = (finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>
     const whole = withMemory(saved, memory)
     const named = typeof whole.type === 'string' ? whole.type : ''
     // A warning under another's name is carried as what it is (CUL-3598), or as the one of the two that can
-    // be said. A name no lane has is still lost.
-    const readings = CARRYABLE.has(named) ? keptReadings(named, whole, text, nowMs) : [{ type: named, fields: whole }]
+    // be said. So is one classed a warning under a name no lane has, where its own fields say what it is (CUL-3651).
+    const readings = CARRYABLE.has(named) || whole.priorityClass === 'safety' ? keptReadings(named, whole, text, nowMs) : [{ type: named, fields: whole }]
     const { type, fields: f } = readings.find((r) => canRenderCarried(mendCarried({ ...r.fields, type: r.type }).finding)) ?? readings[0]
     // Asked of the card as saved too: a memory field on the card itself is taken off `f`, and it is a warning's.
     // So is any other kept beside it, which `withMemory` leaves behind.
     if (!hasWarningField(memory) && isPlainInsight({ ...saved, ...f }, text)) return
     const originMs = originOf(f.carriedFrom, generatedMs, nowMs)
-    if (!CARRYABLE.has(type)) return lost(originMs)
+    if (!CARRYABLE.has(type)) return lostWarning(originMs, unnamedTierOf(saved, f, named))
     // A carried weight or eating card past its days gives way to the softer one it stood in for.
     const own = f.ownCard as { finding?: unknown; from?: unknown } | null | undefined
     if (!recent(originMs) && own && typeof own === 'object' && own.finding && typeof own.finding === 'object') {
@@ -1461,10 +1506,10 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
       return visit({ rank, finding: { ...softer, type, carriedFrom: own.from } }, i)
     }
     const { finding: mended, lostSome: lostField } = mendCarried({ ...f, type })
-    const lostSome = lostField || type !== readings[0].type
-    const sayable = canRenderCarried(mended)
-    if (!sayable || lostSome) lost(originMs)
-    if (!sayable || !recent(originMs)) return
+    const lostSome = lostField || type !== readings[0].type || !CARRYABLE.has(named)
+    if (!canRenderCarried(mended)) return lostWarning(originMs, unnamedTierOf(saved, mended, named))
+    if (lostSome) lost(originMs)
+    if (!recent(originMs)) return
     const isoOf = (at: number) => new Date(at).toISOString()
     const fromOf = (from: unknown) => isoOf(originOf(from, generatedMs, nowMs))
     const card = mended as unknown as PhotoCard & { ownCard?: object }
@@ -1483,7 +1528,11 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
   }
   if (!Array.isArray(raw)) lost(originOf(undefined, generatedMs, nowMs))
   else raw.forEach(visit)
-  return { entries: entries.sort((a, b) => a.rank - b.rank), lostFromIso: lostMs === -Infinity ? null : new Date(lostMs).toISOString() }
+  const unnamed = (Object.keys(UNNAMED_ASKS) as UnnamedTier[]).flatMap((tier) => {
+    const ms = unnamedMs.get(tier)
+    return ms === undefined ? [] : [{ tier, fromIso: new Date(ms).toISOString() }]
+  })
+  return { entries: entries.sort((a, b) => a.rank - b.rank), lostFromIso: lostMs === -Infinity ? null : new Date(lostMs).toISOString(), unnamed }
 }
 
 /**
@@ -1495,6 +1544,19 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
  */
 function unreadEntry(lostFromIso: string, rank: number): CachedEntry {
   return { rank, text: '', finding: { priorityClass: 'safety', carriedFrom: lostFromIso } } as unknown as CachedEntry
+}
+
+/**
+ * The same entry for a warning nobody can name (CUL-3651), which keeps its ask: the carried card's own
+ * sentence for a lane it does not know, with the ask of the tier. Still no type, so every phone reads it as
+ * unread; Ask says the words. The tier goes on it for the next incomplete read, which says it all again.
+ */
+function unnamedEntry({ tier, fromIso }: UnnamedWarning, petName: string, rank: number): CachedEntry {
+  const said = templateCarried({} as Finding, petName, fromIso)
+  // The last one: a pet's name comes before it, and can be anything.
+  const at = said.lastIndexOf(UNNAMED_ASKS.standard)
+  const text = said.slice(0, at) + UNNAMED_ASKS[tier] + said.slice(at + UNNAMED_ASKS.standard.length)
+  return { rank, text, finding: { priorityClass: 'safety', tier, carriedFrom: fromIso } } as unknown as CachedEntry
 }
 
 /**
@@ -1685,7 +1747,11 @@ export function assembleSignal(
       standDownError = err instanceof Error ? err.message : String(err)
     }
   }
-  if (result.priorLostFromIso !== null) entries = [...entries, unreadEntry(result.priorLostFromIso, entries.length)]
+  for (const w of result.priorUnnamed) entries = [...entries, unnamedEntry(w, result.petName, entries.length)]
+  // One of those marks the loss too. Without words only when what was lost last has none.
+  if (result.priorLostFromIso !== null && !result.priorUnnamed.some((w) => w.fromIso === result.priorLostFromIso)) {
+    entries = [...entries, unreadEntry(result.priorLostFromIso, entries.length)]
+  }
   return { signalText, isBuilding: result.isBuilding, findings: entries.map(memoryApart), coverage: result.coverage, summary, standDownError }
 }
 

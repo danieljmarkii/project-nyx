@@ -49,13 +49,21 @@ const unread = (from = GEN) => ({ rank: 0, text: '', finding: { priorityClass: '
 const line = (what: string, ask: string, on = 'December 29') =>
   `An earlier read of Rex's record, on ${on}, showed ${what} — ${ask}. Part of the record didn't load for this update, so it hasn't been checked again yet.`
 
+/** What a warning nobody can name leaves (CUL-3651): the engine's own line, and the tier it asks at. */
+const general = (tier: string, from = GEN) => ({
+  rank: 0,
+  text: line('a pattern', { call_now: 'call your vet now', call_today: 'call your vet today', firm: 'worth booking a vet visit', standard: 'worth a word with your vet' }[tier]!, from === GEN ? 'December 29' : 'December 30'),
+  finding: { priorityClass: 'safety', tier, carriedFrom: from },
+})
+
 const CHRONIC = line('vomiting recurring over several weeks', 'worth booking a vet visit')
 const BLOOD = line('a photo of vomiting showing possible blood', 'call your vet today')
 const CALLED = line('a vomit read that called for your vet', 'call your vet today')
 const NOT_EATING = line('eating less than usual', 'call your vet today')
 
-/** `text` null: nothing can be said, so the row carries the unread entry alone. */
-const CASES: { name: string; findings: unknown; text: string | null; alsoUnread?: true }[] = [
+/** `text` null: nothing can be said, so the row carries the unread entry alone. `asks`: a warning nobody
+ *  can name, said in the general line at that tier (CUL-3651). */
+const CASES: { name: string; findings: unknown; text: string | null; asks?: string; alsoUnread?: true }[] = [
   // Nothing in it can be named.
   { name: 'the list is null', findings: null, text: null },
   { name: 'the list is an object', findings: { 0: saved(chronic)[0] }, text: null },
@@ -63,21 +71,31 @@ const CASES: { name: string; findings: unknown; text: string | null; alsoUnread?
   { name: 'the entry is null', findings: [null], text: null },
   { name: 'the entry is text', findings: ['zz'], text: null },
   { name: 'the finding is null', findings: saved(null), text: null },
-  { name: 'no type', findings: saved(without(chronic, 'type')), text: null },
-  { name: 'an unknown type', findings: saved({ ...chronic, type: 'zz' }), text: null },
-  { name: 'a type named like an object method', findings: saved({ ...chronic, type: 'toString' }), text: null },
+  { name: 'no type', findings: saved(without(chronic, 'type')), text: null, asks: 'firm' },
+  { name: 'an unknown type', findings: saved({ ...chronic, type: 'zz' }), text: null, asks: 'firm' },
+  { name: 'a type named like an object method', findings: saved({ ...chronic, type: 'toString' }), text: null, asks: 'firm' },
   { name: 'an unknown type stored as an insight', findings: saved({ ...chronic, type: 'zz', priorityClass: 'insight' }), text: null },
-  { name: 'an insight type stored as a warning', findings: saved({ type: 'reflection', priorityClass: 'safety' }), text: null },
+  { name: 'an insight type stored as a warning', findings: saved({ type: 'reflection', priorityClass: 'safety' }), text: null, asks: 'standard' },
   { name: 'an insight type with no class', findings: saved({ type: 'reflection' }), text: null },
-  { name: 'no sign', findings: saved(without(chronic, 'symptomType')), text: null },
-  { name: 'an unknown sign', findings: saved({ ...burden, symptomType: 'zz' }), text: null },
-  { name: 'an unknown photo kind', findings: saved({ ...flag, incidentType: 'zz' }), text: null },
-  { name: 'an insight with a call tier', findings: saved({ type: 'reflection', priorityClass: 'insight', tier: 'call_now' }), text: null },
+  { name: 'no sign', findings: saved(without(chronic, 'symptomType')), text: null, asks: 'firm' },
+  { name: 'an unknown sign', findings: saved({ ...burden, symptomType: 'zz' }), text: null, asks: 'firm' },
+  { name: 'an unknown photo kind', findings: saved({ ...flag, incidentType: 'zz' }), text: null, asks: 'call_today' },
+  { name: 'an insight with a call tier', findings: saved({ type: 'reflection', priorityClass: 'insight', tier: 'call_now' }), text: null, asks: 'call_now' },
   { name: 'an insight with a not-eating field', findings: saved({ type: 'timing_story', priorityClass: 'insight', noGoodMeal24h: false }), text: null },
   { name: 'an insight with an intake trigger', findings: saved({ type: 'timing_story', priorityClass: 'insight', trigger: 'sustained_refusal' }), text: null },
   { name: 'an insight whose saved words are a call', findings: [{ rank: 0, text: 'Rex has refused every meal: call your vet today.', finding: { type: 'reflection', priorityClass: 'insight' } }], text: null },
   { name: 'a week whose count cannot be read', findings: saved({ type: 'reflection', priorityClass: 'insight', currentCount: '1', priorCount: 2 }), text: null },
   { name: 'a stand-down with no sentence', findings: [{ rank: 0, text: '', finding: { type: 'stood_down', priorityClass: 'insight' } }], text: null },
+  // CUL-3651: a warning nobody can name keeps the call its tier states, and one that states none asks for today.
+  { name: 'several days, no sign, today', findings: saved({ ...without(burden, 'symptomType'), tier: 'today' }), text: null, asks: 'call_today' },
+  { name: 'getting worse, no sign', findings: saved(without(worse, 'symptomType')), text: null, asks: 'standard' },
+  { name: 'a photo with no kind, a call now', findings: saved({ ...without(flag, 'incidentType'), tier: 'call_now' }), text: null, asks: 'call_now' },
+  { name: 'an unknown type, an odd tier', findings: saved({ ...chronic, type: 'zz', tier: 'zz' }), text: null, asks: 'call_today' },
+  { name: 'an unknown type, no tier', findings: saved({ ...without(chronic, 'tier'), type: 'zz' }), text: null, asks: 'call_today' },
+  { name: 'a class and nothing else', findings: saved({ priorityClass: 'safety' }), text: null },
+  // One whose own fields say what it is, is carried as that, and said to be unread.
+  { name: 'an eating card under a name nobody knows', findings: saved({ ...intake, species: 'cat', noGoodMeal24h: true, type: 'zz' }), text: line('turning down a food they usually eat', 'call your vet today'), alsoUnread: true },
+  { name: 'a photo under no name, a call now', findings: saved({ ...without(flag, 'type'), tier: 'call_now' }), text: line('a photo of vomiting showing possible blood', 'call your vet now'), alsoUnread: true },
   // The type settles the class.
   { name: 'no class', findings: saved(without(chronic, 'priorityClass')), text: CHRONIC },
   { name: 'an odd class', findings: saved({ ...chronic, priorityClass: 7 }), text: CHRONIC },
@@ -110,7 +128,7 @@ const CASES: { name: string; findings: unknown; text: string | null; alsoUnread?
 for (const c of CASES) {
   Deno.test(`CUL-3538: ${c.name}`, () => {
     const p = runOver(c.findings)
-    if (c.text === null) return assertEquals(p.findings as unknown[], [unread()])
+    if (c.text === null) return assertEquals(p.findings as unknown[], [c.asks ? general(c.asks) : unread()])
     assertStrictEquals(p.findings.length, c.alsoUnread ? 2 : 1)
     assertStrictEquals(p.findings[0].text, c.text)
     assertStrictEquals((p.findings[0].finding as unknown as Row).priorityClass, 'safety')
@@ -139,6 +157,26 @@ Deno.test('CUL-3538: one damaged entry never costs the ones beside it', () => {
   const p = runOver([null, ...saved(flag), ...saved({ ...chronic, symptomType: 'zz' }), ...saved(without(weight, 'priorityClass'))])
   assertEquals(p.findings.map((e) => (e.finding as unknown as Row).type), ['incident_red_flag', 'weight_loss', undefined])
   assertEquals(p.findings.map((e) => e.rank), [0, 1, 2])
+  assertStrictEquals(p.findings[2].text, CHRONIC.replace('vomiting recurring over several weeks', 'a pattern'))
+})
+
+Deno.test('CUL-3651: each general warning keeps its own day, the most urgent first, and one a tier', () => {
+  const on = (day: number) => `2026-12-${day}T09:00:00.000Z`
+  const lost = (tier: string, day: number) => saved({ ...chronic, type: 'zz', tier, carriedFrom: on(day) })
+  const from = (raw: unknown) => runOver(raw).findings.map((e) => { const f = e.finding as unknown as Row; return [f.tier, f.carriedFrom, e.rank] })
+  assertEquals(from([...lost('firm', 28), ...lost('call_now', 20), ...lost('firm', 22), ...lost('soft', 25)]), [['call_now', on(20), 0], ['firm', on(28), 1], ['standard', on(25), 2]])
+  // Something with no words of its own, lost later than any of them, keeps the mark up for its own days.
+  assertEquals(from([...lost('firm', 28), null]), [['firm', on(28), 0], [undefined, GEN, 1]])
+  // One past its days says nothing more.
+  assertEquals(from(saved({ ...chronic, type: 'zz', carriedFrom: '2026-12-15T13:00:00.000Z' })), [])
+})
+
+Deno.test('CUL-3651: nothing the owner can write on a lost warning is sent on', () => {
+  const p = runOver(saved({ ...chronic, type: 'Call 555', symptomType: 'EVIL', trial: 'EVIL', note: 'EVIL' }))
+  assertEquals(p.findings as unknown[], [general('firm')])
+  // A pet's name is said as typed.
+  const named = runOver(saved({ ...chronic, type: 'zz', tier: 'call_now' }), GEN, { rows: rows({ pet: { name: '$& — worth a word with your vet', species: 'dog' } as SignalRows['pet'] }) })
+  assertStrictEquals(named.findings[0].text, general('call_now').text.replace('Rex', () => '$& — worth a word with your vet'))
 })
 
 Deno.test('CUL-3538: the row over a loss is never a clean one: unread, disclosed, still building', () => {
@@ -161,13 +199,15 @@ Deno.test('CUL-3538: a row whose date is unreadable, or ahead of the clock, is c
 })
 
 Deno.test('CUL-3538: a chain of incomplete reads ends a mended card and an unread entry on the same day, and never sooner', () => {
-  for (const first of [saved(without(chronic, 'priorityClass')), [null], saved({ ...flag, tier: 'zz' })]) {
+  for (const first of [saved(without(chronic, 'priorityClass')), [null], saved({ ...flag, tier: 'zz' }), ...['call_now', 'today', 'firm', 'soft', 'zz'].map((tier) => saved({ ...chronic, type: 'zz', tier }))]) {
+    const words = runOver(first).findings.map((e) => e.text)
     let row = runOver(first)
     const count = row.findings.length
     const start = Date.parse(GEN)
     for (let d = 2; d <= CARRY_MAX_DAYS; d++) {
       row = runOver(row.findings, new Date(start + (d - 1) * DAY).toISOString(), { nowMs: start + d * DAY })
       assertStrictEquals(row.findings.length, count, `day ${d}`)
+      assertEquals(row.findings.map((e) => e.text), words)
       for (const e of row.findings) assertStrictEquals((e.finding as unknown as Row).carriedFrom, GEN)
     }
     const after = start + (CARRY_MAX_DAYS + 1) * DAY

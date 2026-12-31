@@ -236,6 +236,34 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3651: a warning nobody can name is said to be unread on Home, and a rebuild keeps its ask for Ask', () => {
+    const lost: [string, Row, string | null][] = [
+      ...['zzz', 'reflection', undefined].flatMap((type): [string, Row, string | null][] => [
+        ['chronicity', { type, tier: 'firm' }, 'worth booking a vet visit'], ['worsening', { type }, 'worth a word with your vet'],
+        ['burden', { type, tier: 'today' }, 'call your vet today'], ['burden', { type }, 'worth booking a vet visit'], ['weight', { type, tier: 'firm' }, 'worth booking a vet visit'],
+      ]),
+      ...['zzz', undefined, null, 7].flatMap((v): [string, Row, string | null][] => [
+        // Home still draws these, so it has no need to say it could not read them.
+        ['chronicity', { symptomType: v }, null], ['burden', { symptomType: v, tier: 'today' }, null], ['photoNow', { incidentType: v }, null], ['photo', { incidentType: v }, null],
+      ]),
+    ];
+    for (const [name, over, ask] of lost) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY[name], ...over } }];
+      if (ask !== null) expect([name, over, phoneSees(saved).unreadable]).toEqual([name, over, true]);
+      const written = rebuilt(saved);
+      const said = ask ?? { chronicity: 'worth a word with your vet', burden: 'call your vet today', photoNow: 'call your vet now', photo: 'call your vet today' }[name];
+      expect([name, over, written.map((e) => e.text)]).toEqual([name, over, [expect.stringContaining(`showed a pattern — ${said}. Part of`)]]);
+      expect([phoneSees(written).unreadable, leadingSafetyText([{ type: undefined, priorityClass: 'safety', payload: { ...(written[0].finding as unknown as Row), text: written[0].text } }], 'Rex', NOW)]).toEqual([true, written[0].text]);
+    }
+  });
+
+  it('CUL-3651: under a name nobody knows, a card whose own fields say what it is comes back as that', () => {
+    for (const type of ['zzz', undefined]) for (const [name, over] of [['intake', { species: 'cat', lastGoodMealIso: ago(30) }], ['photoNow', {}], ['callOnly', {}]] as const) {
+      const after = phoneSees(rebuilt([{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY[name], ...over, type } }]));
+      expect([name, after.warnings[0]?.finding.type, after.urgency, after.unreadable]).toEqual([name, HEALTHY[name].type, 0, true]);
+    }
+  });
+
   it('CUL-3625: a warning’s field beside any calm name, or on one nobody knows, is one to all three', () => {
     for (const saved of [
       ...[{ careState: null }, { lastGoodMealIso: ago(5) }].map((memory) => [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }]),
