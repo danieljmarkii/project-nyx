@@ -5,7 +5,7 @@ import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
 import { readScreenSentences } from './getReadySignal';
-import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings } from './trialWarningMemory';
+import { withEveryKnownTrialWarning, withKnownTrialWarnings, withoutHeldFindings, latestFindings } from './trialWarningMemory';
 import { carryUnanswered, READ_EARLIER, soonerOverOtherCounts } from './worthRaisingCarry';
 import { readVisitIntakeDecline, visitDeclinesFor } from './getReadyIntake';
 import {
@@ -14,7 +14,7 @@ import {
   vomitLineMayReassure,
   type TrialPredicateFacts,
 } from './dietTrialFacts';
-import { cardSaysWarning, isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
+import { cardSaysWarning, FROM_LAST_CHECK, heldRiseCounts, trialResponseStandingLine, vomitingRose, isAnimalNotEating, resolveTrialStrip, shownWarningIsEarlier, trialEatingUnknown, trialReadGap, trialResponseSoFarLine, trialRowUnread, type TrialCardInput } from './dietTrialCard';
 import { lastAnsweredSignal, readSignalCache, signalThatCounts, type CachedFinding, type SignalCacheRow, type SignalInHand } from './signal';
 import { raises } from './signalEntry';
 import { withWarningsBeside } from './signalKept';
@@ -447,13 +447,20 @@ async function drawPage(
         r.source === 'trial'
           ? {
               ...r, trialId, trialSafetyRead: !trialPartlyRead,
+              trialSaid: { counts: trialInput?.trialResponse ?? null, note: trialInput?.standingNote ?? null },
               ...(trialInput && trialRowUnread(trialInput) ? { trialRowUnread: true as const } : {}),
               ...((earlier && r.isSafety) || (trialInput && trialRowUnread(trialInput) && !r.isSafety) ? marked(r) : {}),
             }
           : r,
       )
     : raised.rows;
-  const page: WorthRaising = { ...raised, rows, signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
+  // Asked of the memory, not of this build's row: a decline found today leaves the count off that row, and
+  // an earlier row the carry keeps would go on saying an older one (CUL-3637).
+  const latest = pet ? latestFindings(pet.id) : null;
+  const rose = latest?.counts && vomitingRose(latest.counts) ? heldRiseCounts(latest.counts) : null;
+  const roseLine = rose ? trialResponseStandingLine(rose) : null;
+  const riseLine = rose && roseLine ? maskedTrialSentence(vomitMasking, rose, `${roseLine} ${FROM_LAST_CHECK}`, today) : null;
+  const page: WorthRaising = { ...raised, rows, ...(latest ? { trialLatest: { ...latest, riseLine } } : {}), signalUnavailable, trialUnavailable, changesAtMs: worthRaisingChangesAtMs(signalRow ? signalRow.findings.map((c) => c.finding) : null, nowMs) };
   if (!beyond) return { page, sentences };
   // CUL-3537, CUL-3560: the page above is one build's, whole. The other warnings are added to it the way a
   // rebuild keeps an earlier warning, marked and placed by its ask, so none takes the place of a row the

@@ -417,6 +417,17 @@ describe('a safety finding leads, and is never capped away', () => {
     },
   );
 
+  it.each([['14 against 3', 14, 3, true], ['9 against 10, more a day', 9, 10, true], ['1 against 10', 1, 10, false], ['a lost count', undefined, 3, true]])(
+    'a trial pair whose direction was lost is judged by its counts: %s',
+    (_n, trialCount, baselineCount, kept) => {
+      const benign = Array.from({ length: 5 }, (_, i) => finding({ text: `Benign ${i}.`, rank: i + 1 }));
+      const pair = finding({ text: 'PAIR', rank: 9, finding: {
+        type: 'trial_response', priorityClass: 'insight', trialDayNumber: 10, baselineWindowDays: 49, pooledTrialCount: trialCount, pooledBaselineCount: baselineCount,
+      } as never });
+      expect(buildWorthRaising(input({ findings: [...benign, pair] })).rows.some((r) => r.text === 'PAIR')).toBe(kept);
+    },
+  );
+
   it('keeps the trial above a crowd of benign Signal findings', () => {
     // The case this ordering exists for: a wedge owner at a RECHECK for the trial,
     // whose Signal happens to carry four benign findings. Signal-first would render

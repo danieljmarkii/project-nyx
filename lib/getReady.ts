@@ -1,6 +1,7 @@
 import { raises } from './signalEntry';
 import { visibleFindings } from './signalVisible';
-import { damagedTrialWent } from './trialNumbers';
+import type { LatestFindings } from './trialWarningMemory';
+import { damagedTrialWent, trialNumbersOf } from './trialNumbers';
 import { countedAnotherTrial, signalTrialWindowFor, type SignalTrialAnchor } from './signalTrialAnchor';
 import { signalTitle } from './signalTitle';
 import { isStoodDown, WARNING_URGENCY, warningKind, warningUrgency } from './signalCopy';
@@ -23,7 +24,7 @@ import type { TrialCardInput, TrialStripModel } from './dietTrialCard';
 import type { MedicationCourse } from './medicationHistory';
 import type { MedItemName } from './rundown';
 import type { TrialScreenModel } from './trialScreenModel';
-import type { TrialResponseCounts } from './trialResponseCounts';
+import { TRIAL_RESPONSE_COUNTS_DEFAULTS, type TrialResponseCounts } from './trialResponseCounts';
 import { buildTrialRecheck, withoutSymptoms, type TrialRecheck } from './trialRecheck';
 import type { TrialFactsState } from '../hooks/useTrialFacts';
 
@@ -137,6 +138,9 @@ export interface WorthRaisingRow {
   /** CUL-3574: the trial's own row was not read, so this row holds its warning and no other answer.
    *  A fuller earlier row is kept over it (`lib/worthRaisingCarry.ts`). Never drawn. */
   trialRowUnread?: true;
+  /** CUL-3637: the vomiting counts and the food note this trial row was built on, so a carried row can
+   *  tell whether the phone has read either since (`lib/worthRaisingCarry.ts`). Never drawn. */
+  trialSaid?: Omit<LatestFindings, 'trialId'>;
 }
 
 export interface WorthRaising {
@@ -170,6 +174,9 @@ export interface WorthRaising {
    * (CUL-2954; `lib/visitClock.ts`). A page left open rebuilds then. Set by the build only.
    */
   changesAtMs?: number | null;
+  /** CUL-3637: what the phone last found about the trial, however this build's read of it went, and its
+   *  rise as a line where it is one. For the carry alone. Never drawn. */
+  trialLatest?: LatestFindings & { riseLine: string | null };
 }
 
 /** Jordan: "never more than four." Governs the optional rows; safety sits above it. */
@@ -555,9 +562,17 @@ function buildSignalRows(input: WorthRaisingInput): SignalEntry[] {
     }));
 }
 
-/** A finding that says something went up. A trial pair whose saved direction was lost is judged by its counts. */
+/** A finding that says something went up. A trial pair whose saved direction was lost is judged by its
+ *  counts a day, and one that lost a count as well may be a rise, so it is kept. */
 function isRise(finding: SignalFinding): boolean {
-  return raises({ finding } as CachedFinding) || (finding.type === 'trial_response' && damagedTrialWent(finding) === 'rise');
+  if (raises({ finding } as CachedFinding)) return true;
+  if (finding.type !== 'trial_response') return false;
+  const went = damagedTrialWent(finding);
+  if (went !== 'unknown') return went === 'rise';
+  const { day, baselineDays, trial, baseline } = trialNumbersOf(finding);
+  if (day === null || trial === null || baseline === null) return true;
+  // The stretch before a trial is one length unless the card says another.
+  return trial > baseline || trial / day > baseline / (baselineDays ?? TRIAL_RESPONSE_COUNTS_DEFAULTS.baselineDays);
 }
 
 /**

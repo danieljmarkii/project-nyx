@@ -577,9 +577,40 @@ describe('the trial’s own row could not be read: the food note and a rise in v
       expect(said(out)).toContain(CALL);
       expect(said(out)).toContain(`${RISE} ${MARK}`);
       expect(said(out)).not.toContain('1 in the trial');
-      expect(said(out).split(NOTE.title)).toHaveLength(2);
+      expect(JSON.stringify(out.rows[0].recheck).split(NOTE.title)).toHaveLength(2);
       out = carryUnanswered(out, await build(), clock);
     }
+  });
+
+  // The second adversarial pass: today's decline leaves the count off the new row, so the earlier one said it.
+  it('the page was showing 1 vomit, 7 have been counted since, and today’s check finds a decline', async () => {
+    rise('refused');
+    const all = mockDb.events;
+    mockDb.events = all.filter((e, i) => e.event_type === 'meal' || i === all.length - 7);
+    const before = await build();
+    mockDb.events = all;
+    await elsewhere();
+    rowFails();
+    (getIntakeDecline as jest.Mock).mockResolvedValue({ status: 'watch', flags: [{ trigger: 'consecutive_low', refusedFoodLabel: null, daysBelowBaseline: 1 }] });
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).toContain(`${RISE} ${MARK}`);
+    expect(said(out)).not.toContain('1 in the trial');
+  });
+
+  it('a carried row drops a rise and a note that a later read no longer found', async () => {
+    rise('refused');
+    (trialDietNote as jest.Mock).mockReturnValue(NOTE);
+    const before = await build();
+    expect(said(before)).toContain('7 in the trial');
+    mockDb.events = mockDb.events.filter((e) => e.event_type === 'meal');
+    (trialDietNote as jest.Mock).mockReturnValue(null);
+    await elsewhere();
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).not.toContain('7 in the trial');
+    expect(JSON.stringify(out.rows.map((r) => r.recheck))).not.toContain(NOTE.title);
   });
 
   it('an earlier decline’s row does not take the rise off the page', async () => {

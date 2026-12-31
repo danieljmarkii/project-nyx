@@ -1977,9 +1977,11 @@ export function resolveTrialCard(rawInput: TrialCardInput): TrialCardModel {
   const card = withWindowMovedLine(activeCard(input, ctx, state, register), input, ctx);
   // CUL-3636: a held trial with no warning to lead with would say "7 weeks to go", or that no meal
   // was logged, over a record nobody could read, and ask what to do with it.
-  return heldAlone(input) && !card.lines.some((l) => l.role === 'flag')
-    ? { ...card, lines: [], actions: card.actions.filter((a) => a.id === 'view_allowed_foods'), dayLineRole: 'meta' }
-    : card;
+  if (heldAlone(input) && !card.lines.some((l) => l.role === 'flag')) {
+    return { ...card, lines: [], actions: card.actions.filter((a) => a.id === 'view_allowed_foods'), dayLineRole: 'meta' };
+  }
+  // An open screen that could not refresh keeps its record, and looks no further ahead than that.
+  return trialRowUnread(input) ? { ...card, lines: card.lines.filter((l) => l.role !== 'forward') } : card;
 }
 
 /**

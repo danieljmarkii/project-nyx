@@ -618,6 +618,7 @@ describe('the trial’s own row could not be read: the food note and a rise in v
   const read = (id = pet.id) =>
     loadDietTrialFacts({ pet: { ...pet, id }, signalsV2: true, nowMs: NOW, rethrowUnreadable: true, knownWhenUnreadable: true });
   const rowFails = () => { mockDb.fails = ['FROM diet_trials']; };
+  const checkFailsNow = () => (getIntakeDecline as jest.Mock).mockRejectedValue(new Error('database is locked'));
   const model = (input: TrialCardInput, facts: object = { status: 'unreadable' }) =>
     buildTrialScreenModel({
       petId: pet.id, pet, petsLoaded: true, petName: pet.name,
@@ -798,6 +799,76 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     const input = shownAfterFailedRead(pet.id, shown, await read().catch((e: unknown) => e));
     expect(model(input)).toMatchObject({ kind: 'trial', standingNote: null, vomiting: null });
     expect(trialGapLine(input)).toContain('I couldn’t pull Mochi’s trial just now.');
+  });
+
+  // The second adversarial pass: a quick read that failed put a replaced trial back as the last one.
+  it.each([null, 'What Mochi ate'])('a replaced trial brought back by a quick failed read never takes the new one’s findings (eating: %s)', async (decline) => {
+    rising();
+    const t1 = (await draw()).input;
+    seed('refused', { id: 't2' });
+    mockDb.events = vomits(9, 2);
+    (trialDietNote as jest.Mock).mockReturnValue(NOTE);
+    const slow = beginTrialRead();
+    const t2 = await loadDietTrialFacts({ pet: { ...pet, id: 'elsewhere' }, signalsV2: true, nowMs: NOW });
+    const quick = beginTrialRead();
+    rememberTrialWarnings(pet.id, { petName: 'Mochi', nowMs: NOW, trial: t1.trial, unreadParts: ['trial'], intakeDeclineHeadline: decline }, quick);
+    rememberTrialWarnings(pet.id, t2, slow);
+    rowFails();
+    checkFailsNow();
+    for (const on of [t2, null]) {
+      const { screen } = await cold(undefined, on);
+      expect(screen.standingNote?.body).toBe(`${NOTE.body} ${MARK}`);
+      // The refusal read by the slow one, or the decline the quick one found: neither is lost.
+      expect(screen.safety).not.toBeNull();
+      if (decline) expect(screen.safety?.join(' ')).toContain(decline);
+      else expect(screen.vomiting).toBe(`Vomiting: 9 in the trial's 10 days · 2 in the 49 days before, a longer stretch. ${MARK}`);
+    }
+  });
+
+  it('a note that the checks are paused, read without the ingredients, stays on an open screen', async () => {
+    seed('all');
+    const PAUSED = { title: 'Protein checks are paused', body: 'For part of this trial.' };
+    const whole = (await draw()).input;
+    const part = { ...whole, standingNote: PAUSED, unreadParts: ['ingredients' as const] };
+    rememberTrialWarnings(pet.id, part, beginTrialRead());
+    // Today's own, so it is not called old, until the row fails too.
+    expect(withKnownTrialWarnings(pet.id, part).keptNote).toBeUndefined();
+    rowFails();
+    expect((await cold(undefined, part)).screen.standingNote).toEqual({ ...PAUSED, body: `${PAUSED.body} ${MARK}` });
+    // Never over something found about the food itself.
+    noted();
+    await draw();
+    rememberTrialWarnings(pet.id, part, beginTrialRead());
+    expect(withKnownTrialWarnings(pet.id, part).standingNote).toEqual(NOTE);
+  });
+
+  it('a slow answer of no trial is not lost to a quicker read that failed', async () => {
+    noted();
+    await draw();
+    const none = beginTrialRead();
+    rowFails();
+    await cold();
+    rememberNoTrial(pet.id, none);
+    await expect(read()).rejects.toThrow('database is locked');
+  });
+
+  it('the trial ended here while its first read was still out: that read brings nothing back', async () => {
+    noted();
+    const first = beginTrialRead();
+    const facts = await loadDietTrialFacts({ pet: { ...pet, id: 'elsewhere' }, signalsV2: true, nowMs: NOW });
+    forgetTrialFindings('t1');
+    rememberTrialWarnings(pet.id, facts, first);
+    rowFails();
+    await expect(read()).rejects.toThrow('database is locked');
+  });
+
+  it('an open screen that could not refresh does not count down to the end of the trial', async () => {
+    seed('all');
+    const shown = (await draw()).input;
+    expect(JSON.stringify((await draw()).screen.facts)).toContain('to go');
+    rowFails();
+    const input = shownAfterFailedRead(pet.id, shown, await read().catch((e: unknown) => e));
+    expect(JSON.stringify(model(input))).not.toContain('to go');
   });
 
   it('the owner ends the trial on this phone and the read after fails: its note and rise are gone', async () => {
