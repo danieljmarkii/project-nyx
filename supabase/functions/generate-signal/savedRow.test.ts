@@ -274,7 +274,7 @@ Deno.test('CUL-3675: an eating card whose own words called is not given up for t
   const cat = rows({ pet: { name: 'Rex', species: 'cat' } as SignalRows['pet'], meals: [220, 190, 160, 130, 100, 70, 44, 20, 9, 7, 5, 3].map((h) => meal(h, 'all')).concat([meal(1, 'refused')]) as unknown as SignalRows['meals'] })
   const own = (over: Row = {}): Row => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', daysBelowBaseline: 1, refusedFoodLabel: null, ratedMealsConsidered: 4, allRefused: true, lastGoodMealIso: at(40), noGoodMeal24h: false, ...over })
   const cards = (finding: Row, text: unknown) => runOver([{ rank: 0, text, finding }], GEN, { rows: cat }).findings
-  const soft = cards(own({ lastGoodMealIso: at(20) }), SAVED)
+  const soft = cards(own({ lastGoodMealIso: at(20), allRefused: undefined }), SAVED)
   assertEquals(soft.map((e) => [(e.finding as unknown as Row).trigger, e.text.includes('call your vet')]), [['refused_normal_food', false]])
   // The clock alone does not hold it; the card's own words do, and this run's card waits under it.
   assertEquals(cards(own({ allRefused: undefined }), SAVED), soft)
@@ -285,8 +285,16 @@ Deno.test('CUL-3675: an eating card whose own words called is not given up for t
   // It holds on the next partial read too, and so does one that lost its words as well.
   assertEquals(runOver(held, NOW_ISO, { rows: cat, nowMs: NOW_MS + 60_000 }).findings.some((e) => e.text === held[0].text), true)
   assertEquals(cards(own(), null).map((e) => e.text), held.map((e) => e.text))
-  // Where the clock does not call yet, the words are kept in the general line beside this run's card.
-  assertEquals(cards(own({ lastGoodMealIso: at(20) }), 'Call your vet today.').map((e) => e.text), [soft[0].text, general('call_today').text])
+  // So does one whose last good meal was hours ago: refusing everything called whatever the clock said, and so did the words.
+  for (const [over, text] of [[{}, null], [{}, 'Call your vet today.'], [{ allRefused: undefined }, 'Call your vet today.'], [{ allRefused: undefined, species: 'dog' }, 'Call your vet today.']] as const) {
+    const recent = cards(own({ lastGoodMealIso: at(20), ...over }), text)
+    assertEquals([recent[0].text.includes('call your vet today'), recent.some((e) => e.text === soft[0].text)], [true, false])
+  }
+  // A sound dog's card that calls for its own reason still gives way to this run's own.
+  const dog = rows({ meals: [90, 80, 70, 60, 48, 40, 30, 20, 10, 2].map((h) => meal(h, 'refused')) as unknown as SignalRows['meals'] })
+  const today = runOver([], GEN, { rows: dog }).findings
+  assertStrictEquals((today[0].finding as unknown as Row).trigger, 'sustained_refusal')
+  assertEquals(runOver(today, GEN, { rows: dog }).findings, today)
 })
 
 Deno.test('CUL-3675: a calm-named warning with one more core field lost leaves its ask in the general line', () => {
@@ -307,11 +315,10 @@ Deno.test('CUL-3675: a calm-named warning with one more core field lost leaves i
 })
 
 Deno.test('CUL-3675: an eating card under a name that calls is said as one that calls', () => {
-  // A cat's keeps its subject: its hours are taken as unread, so Home and Ask read the call off the clock.
   for (const trigger of ['consecutive_low', 'refused_normal_food', 'refused_then_vomited']) for (const species of ['dog', 'cat']) for (const type of ['incident_red_flag', 'symptom_burden']) {
     const f = { ...intake, type, trigger, species, daysBelowBaseline: 2, lastGoodMealIso: NOW_ISO, noGoodMeal24h: false }
     const first = runOver(saved(f))
-    assertEquals(first.findings.map((e) => e.text), [species === 'dog' ? NOT_EATING : line(trigger === 'consecutive_low' ? 'eating less than usual' : trigger === 'refused_normal_food' ? 'turning down a food they usually eat' : 'vomiting soon after turning down a meal', 'worth a word with your vet'), ''])
+    assertEquals(first.findings.map((e) => e.text), [NOT_EATING, ''])
     assertEquals(runOver(first.findings).findings.map((e) => e.text), first.findings.map((e) => e.text))
   }
   // It is still about what its own facts say, on every later partial read too.

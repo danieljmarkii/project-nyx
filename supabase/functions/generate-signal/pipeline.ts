@@ -1640,7 +1640,7 @@ const generalLine = (tier: UnnamedTier, petName: string, fromIso: string): strin
 
 /**
  * A carried card's sentence. An eating card whose trigger is lost asks for today (CUL-3538), and is still said to be
- * about what its own facts say (CUL-3675): vomiting after a refusal, or a food turned down, never just "eating less".
+ * about what its own facts say (CUL-3675): vomiting after a refusal, or a food turned down. With neither fact on it, it is "eating less".
  */
 function carriedLine(finding: Finding, petName: string, fromIso: string): string {
   const said = templateCarried(finding, petName, fromIso)
@@ -1696,13 +1696,15 @@ function asksForLess(f: Finding, p: PriorSafetyEntry, bowlsWhole: boolean, nowMs
   const prior = p.finding
   if (f.type === 'weight_loss' && prior.type === 'weight_loss') return TIER_RANK[prior.tier] > TIER_RANK[f.tier]
   if (f.type !== 'intake_decline' || prior.type !== 'intake_decline') return false
-  return intakeFloorAt(prior, bowlsWhole && !lostItsReason(p) ? Date.parse(p.carriedFromIso) : nowMs) && !intakeFloorAt(f, nowMs)
+  return (lostItsReason(p) || intakeFloorAt(prior, bowlsWhole ? Date.parse(p.carriedFromIso) : nowMs)) && !intakeFloorAt(f, nowMs)
 }
 
-/** Whether an eating card called when it was saved and no longer says why: at its own date nothing on it calls. */
+/** Whether an eating card called when it was saved and no longer says why: at its own date nothing on it calls, but
+ *  its words did, or it is all refused, which the engine says of no other trigger and calls on for all but a dog. */
 function lostItsReason(p: PriorSafetyEntry): boolean {
-  const { allRefused } = p.finding as { allRefused?: unknown }
-  return (p.saidCall === true || allRefused === true) && !intakeFloorAt(p.finding, Date.parse(p.carriedFromIso))
+  const { trigger, species, allRefused } = p.finding as { trigger?: unknown; species?: unknown; allRefused?: unknown }
+  const odd = allRefused === true && trigger !== 'consecutive_low' && species !== 'dog'
+  return (p.saidCall === true || odd) && urgencyOf(p.finding, false, Date.parse(p.carriedFromIso)) !== WARNING_URGENCY.call
 }
 
 /**

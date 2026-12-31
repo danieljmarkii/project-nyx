@@ -22,7 +22,7 @@
 // apart (CUL-1217 BRK-3). The ask stays out of the title (S1: a title that shouted would be
 // the opposite of plain); it is the Home row's second line and the sentence's.
 
-import { isNotEating } from './savedInsight';
+import { isEatingMisnamed, isNotEating } from './savedInsight';
 import type { SignalFinding } from './signal';
 import { chronicityWeeks, incidentFlagPhrase, isCallOnlyFinding, localHourBand, stripNameLine, symptomWord } from './signalCopy';
 import { trialNumbersOf } from './trialNumbers';
@@ -147,12 +147,13 @@ export function hasSignalTitleRule(finding: SignalFinding): boolean {
  * day, and the trial's own day lives on the trial strip.
  *
  * A claim whose number cannot be read is its sign alone (CUL-3615). A card that is another warning's under an
- * eating card's name is titled by what it is about (CUL-3675).
+ * eating card's name, or an eating card under another's, is titled by what it is about (CUL-3675).
  */
 export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | null): string {
   // Asked before the lost numbers are marked, which puts an eating card's fields on it.
   const own = finding.type === 'intake_decline' && isNotEating(finding) ? claimBehindEating(finding) : null;
   if (own !== null) return own;
+  if (isEatingMisnamed(finding)) return signalTitle({ ...finding, type: 'intake_decline' } as unknown as SignalFinding, null);
   const marked = withLostMarked(finding);
   const title = claimOf(withClaimWhole(marked), trial);
   return 'symptomType' in marked && saysLost(marked, title) ? symptomThing(marked.symptomType) : title;

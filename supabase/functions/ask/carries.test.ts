@@ -125,7 +125,7 @@ Deno.test('a reply about one of several never speaks for the others', () => {
     assert.equal(leftOut(['Call your vet now.', s], [entry('n', null, { at: '2026-12-04T17:00:00Z' }), calls[1]]), 'a', s)
   }
   // Or to some of them, a time or a stretch of days (CUL-3675).
-  for (const s of ['Biscuit had two vomits this week.', 'The vomits were this week.', 'The photo was yellow.', 'He vomited at 5 pm.', 'He vomited at 5:15.']) assert.equal(leftOut(['Call your vet now.', s], calls), 'b,a', s)
+  for (const s of ['Biscuit had two vomits this week.', 'The vomits were this week.', 'The photo was yellow.', 'He vomited at 5 pm.', 'He vomited at 5:15.', 'He vomited at 5.', 'He vomited once.']) assert.equal(leftOut(['Call your vet now.', s], calls), 'b,a', s)
   assert.equal(leftOut('Biscuit had two vomits this week. Call your vet now about them.', calls), 'b,a')
   assert.equal(leftOut('The vomits this week had blood. Call your vet now.', blood), 'b,a')
   // Told to the owner, it is the same call for both.

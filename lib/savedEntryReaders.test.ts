@@ -425,11 +425,22 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
+  it('CUL-3675: an eating card named a photo or several days is said as one on Home, and still calls', () => {
+    const titles = { consecutive_low: 'Eating less than usual', refused_normal_food: 'Refused the usual food', refused_then_vomited: 'Vomited after a refused meal' };
+    for (const type of ['incident_red_flag', 'symptom_burden']) for (const [trigger, headline] of Object.entries(titles)) for (const species of ['cat', 'dog']) {
+      const [{ finding }] = phoneSees(one({ ...HEALTHY.intake, trigger, species, type })).warnings;
+      const line = signalHomeLine(finding, null, NOW);
+      expect([line?.eyebrow, line?.headline, line?.ask]).toEqual([null, headline, expect.stringMatching(/call .*today/)]);
+    }
+    // A photo that lost its kind, and a sound one, are still photos.
+    for (const over of [{ incidentType: undefined }, {}]) expect(signalHomeLine({ ...HEALTHY.photo, ...over } as never, null, NOW)?.eyebrow).toMatch(/^Photo read/);
+  });
+
   it('CUL-3675: an eating card nobody can name, with a photo’s two marks, comes back as an eating card that calls', () => {
     for (const type of ['zz', undefined]) for (const flags of [null, [], 'zz']) for (const over of [{}, { species: 'cat' }, { species: 'cat', lastGoodMealIso: ago(30) }, { trigger: undefined }]) {
       const saved = one({ ...HEALTHY.intake, ...over, type, incidentType: 'vomit', flags });
       const written = rebuiltRows(saved);
-      expect(written.map((e) => e.text)).toEqual([expect.stringContaining('eating less than usual'), '']);
+      expect(written.map((e) => e.text)).toEqual([expect.stringContaining('eating less than usual — call your vet today'), '']);
       expect([askSays(saved), askSays(written)]).toEqual([expect.stringMatching(/call your vet today/i), expect.stringContaining('call your vet today')]);
       expect(homeRows(written)).toEqual([['intake_decline', 'call your vet today']]);
     }

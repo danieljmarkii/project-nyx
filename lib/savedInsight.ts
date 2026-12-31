@@ -101,6 +101,14 @@ export const mostlyPhoto = (fields: WarningFields): boolean => has(fields, PHOTO
 export const isPhotoMarked = (fields: WarningFields): boolean =>
   ['vomit', 'stool'].includes((fields as { incidentType?: string }).incidentType ?? '') && 'flags' in fields;
 
+/** Whether a card named a photo's or several days' is an eating card that lost its name (CUL-3675): the kind or sign
+ *  that name needs is not there, and an eating card's fields are. The name's own words would print what is missing. */
+export const isEatingMisnamed = (fields: WarningFields): boolean => {
+  const { incidentType, symptomType } = fields as { incidentType?: unknown; symptomType?: unknown };
+  const lost = fields.type === 'incident_red_flag' ? incidentType !== 'vomit' && incidentType !== 'stool' : fields.type === 'symptom_burden' && typeof symptomType !== 'string';
+  return lost && mostlyEating(fields);
+};
+
 /** Whether those two marks are strays on an eating card (CUL-3675): no flag can be read, nothing else of a photo's
  *  is there, and what is there is an eating card's. A tier may be a photo's "now", so one settles it for the photo. */
 function photoMarksAreStray(fields: WarningFields): boolean {
@@ -143,9 +151,9 @@ function callOf(type: string, fields: WarningFields, nowMs: number): number {
 }
 
 /** An eating card that must keep a call its own fields do not make (CUL-3675): with its trigger taken as unread it
- *  asks for today, as one that lost it does. */
+ *  asks for today, as one that lost it does. A call that needs the clock is not enough: a kept sentence has none. */
 const stillCalling = <T extends object>(fields: T, nowMs: number): T =>
-  callOf('intake_decline', fields, nowMs) > 0 ? fields : { ...fields, trigger: undefined };
+  callOf('intake_decline', { ...fields, lastGoodMealIso: new Date(nowMs).toISOString() }, nowMs) > 0 ? fields : { ...fields, trigger: undefined };
 
 /** `savedKind`, with the fields to read it by. An eating card with a photo's marks on it asked for a call as the
  *  photo, so it still does as itself. */

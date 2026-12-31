@@ -898,6 +898,9 @@ Deno.test('CUL-3675 — a warning nobody can name that asked for a visit and los
   const bare = card(`${NAME} has vomited most weeks since August.`, { type: 'zz', priorityClass: 'safety', symptomType: 'vomit', tier: 'firm' })
   assert.equal(lead(LIGHTER, bare), `${LIGHTER.text} ${GENERIC}`)
   assert.equal(lead(bare, FIRM), FIRM.text)
+  // Words that already have the generic line after them get it once.
+  const old = card(`${NAME} was off her food, worth a word with your vet.`, { priorityClass: 'safety' })
+  assert.equal(lead(old, card('', { priorityClass: 'safety', symptomType: 'vomit', tier: 'firm' })), `${old.text} ${GENERIC}`)
   // One that asked for a word, and one the engine can name, change nothing.
   for (const same of [card('', { priorityClass: 'safety', symptomType: 'vomit', tier: 'standard' }), safety('symptom_chronicity', '', { symptomType: 'vomit', tier: 'firm' })]) assert.equal(lead(LIGHTER, same), LIGHTER.text)
   // A stand-down that lost its name and class is not one that asked for a visit.
