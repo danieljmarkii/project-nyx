@@ -176,6 +176,45 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: false });
   });
 
+  it('the same when the damage took a card Home could read, and the read that settles it takes the line down (CUL-3650)', async () => {
+    const whole = built(1, [warning]);
+    let answer: (v: Reply) => void = () => undefined;
+    server[PET_A.id] = () => new Promise<Reply>((r) => { answer = r; });
+    const { result } = await mount(useSignal);
+    const late = answer;
+    let settling: (v: Reply) => void = () => undefined;
+    await anotherScreenReads(PET_A.id, { ...whole, findings: [null] }, () => new Promise<Reply>((r) => { settling = r; }));
+    await act(async () => { late({ data: whole, error: null }); });
+    await settle();
+    expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: true });
+    await act(async () => { settling({ data: whole, error: null }); });
+    await settle();
+    expect(result.current).toMatchObject({ findings: [warning], findingsUnreadable: false });
+  });
+
+  it('the line up over a whole row makes nothing new of it: a calm line Home could not confirm stays away when a failed rebuild reads the same (CUL-3650)', async () => {
+    (supabase.functions.invoke as jest.Mock).mockImplementation(fails);
+    const warned = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const whole = built(1, [stoodDown]);
+    const replies: ((v: Reply) => void)[] = [];
+    server[PET_A.id] = () => new Promise<Reply>((r) => { replies.push(r); });
+    await regenerateSignal(PET_A.id, 'log');
+    void readSignalCache(PET_A.id);
+    await settle();
+    for (const [i, row] of [{ ...whole, findings: [null] }, whole].entries()) {
+      replies[i]({ data: row, error: null });
+      await settle();
+    }
+    server[PET_A.id] = fails;
+    const { result } = await mount(useSignal);
+    expect(result.current).toMatchObject({ findings: [], findingsUnreadable: true });
+    server[PET_A.id] = says(whole);
+    await act(async () => { await regenerateSignal(PET_A.id, 'log'); });
+    await settle();
+    expect(result.current).toMatchObject({ findings: [], findingsUnreadable: true });
+    warned.mockRestore();
+  });
+
   it('a rise that is not safety class is drawn for a pet Home has not drawn', async () => {
     await anotherScreenReads(PET_A.id, built(1, [rising, steady]));
     const { result } = await mount(useSignal);

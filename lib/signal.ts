@@ -911,6 +911,8 @@ const lastAnsweredRows = new Map<string, SignalInHand>();
  *  after a failed rebuild brought since (CUL-3534). `lastAnsweredRows` is the first with the second on it. */
 const ordinaryRows = new Map<string, SignalInHand>();
 const addedRows = new Map<string, { row: SignalCacheRow; asked: number }[]>();
+/** The row the one on the screens was made from, before `publish` marked it. */
+const drawnFrom = new Map<string, SignalInHand>();
 /** The latest-asked ordinary read that brought a row it could read in full. */
 const answeredAt = new Map<string, number>();
 /** The kept row as the server sent it, before any warning was put beside it: how the same build is known
@@ -925,6 +927,10 @@ const unsureAt = new Map<string, number>();
 /** The same count when a read of the build in hand last could not be read in full. Apart from `landedAt`,
  *  which orders builds: this one only says which read may take that mark down (CUL-3643). */
 const damagedAt = new Map<string, number>();
+/** The same count when any row that could not be read in full last landed, whichever read brought it: what
+ *  the line the screens draw waits on (`partUnread`). Apart from `damagedAt`, so that `keepRow` still
+ *  picks and orders the ordinary rows as if a failed rebuild's read had never been made. */
+const unreadAt = new Map<string, number>();
 /** When it was last left open which row the server holds, and the one read out to settle it. */
 const openAt = new Map<string, number>();
 const questions = new Map<string, number>();
@@ -992,6 +998,7 @@ function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): v
     addedRows.set(petId, (addedRows.get(petId) ?? []).filter((a) => a.asked > asked));
     answeredAt.set(petId, Math.max(asked, answeredAt.get(petId) ?? 0));
   }
+  if (row?.findingsUnreadable) unreadAt.set(petId, readsAsked);
   // Any answer asked for no earlier settles the question, so one that hangs never blocks the next.
   const question = questions.get(petId);
   const settling = question !== undefined && asked >= question;
@@ -1099,6 +1106,7 @@ function askAgain(petId: string): void {
  */
 function addWarnings(petId: string, row: SignalCacheRow | null, asked: number): void {
   if (row === null || asked < (answeredAt.get(petId) ?? 0)) return;
+  if (row.findingsUnreadable) unreadAt.set(petId, readsAsked);
   addedRows.set(petId, [...(addedRows.get(petId) ?? []), { row, asked }]);
   publish(petId);
 }
@@ -1137,10 +1145,20 @@ function keep(petId: string, next: SignalInHand): void {
   ordinaryRows.set(petId, next);
 }
 
-/** What every screen draws: the ordinary reads' row, with what was added on it. */
+/** True until a whole row asked for after the last damaged one landed has landed itself: any other says
+ *  nothing of what was lost. Decided once, here, for the row the screens draw, so it holds whichever way
+ *  either row came in (CUL-3650). */
+const partUnread = (petId: string): boolean => (answeredAt.get(petId) ?? 0) <= (unreadAt.get(petId) ?? -1);
+
+/** What every screen draws: the ordinary reads' row, with what was added on it, marked while a part of
+ *  the Signal is still unread. The mark coming off is no news by itself: a screen takes a new object here
+ *  for a new answer and would draw a calm line it holds back, so it goes with the next row kept. */
 function publish(petId: string): void {
-  const next = (addedRows.get(petId) ?? []).reduce(withAdded, ordinaryRows.get(petId));
-  if (next === undefined || next === lastAnsweredRows.get(petId)) return;
+  const from = (addedRows.get(petId) ?? []).reduce(withAdded, ordinaryRows.get(petId));
+  const mark = from?.row != null && !from.row.findingsUnreadable && partUnread(petId);
+  if (from === undefined || (from === drawnFrom.get(petId) && (!mark || lastAnsweredRows.get(petId)?.row?.findingsUnreadable))) return;
+  drawnFrom.set(petId, from);
+  const next = mark && from.row ? { ...from, row: { ...from.row, findingsUnreadable: true as const } } : from;
   lastAnsweredRows.set(petId, next);
   answerListeners.forEach((heard) => heard());
 }
@@ -1570,12 +1588,14 @@ export function cancelPendingSignalRegens(): void {
   lastAnsweredRows.clear();
   ordinaryRows.clear();
   addedRows.clear();
+  drawnFrom.clear();
   answeredAt.clear();
   sentRows.clear();
   landedAt.clear();
   emptyAt.clear();
   unsureAt.clear();
   damagedAt.clear();
+  unreadAt.clear();
   openAt.clear();
   questions.clear();
   goneBuild.clear();

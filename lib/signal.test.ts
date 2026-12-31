@@ -664,6 +664,77 @@ describe('two builds that overlapped: the phone shows the row the server holds, 
         expect(unread()).toBe(false);
       });
     });
+
+    // CUL-3650. The same line, where the words differ or the builds do.
+    describe('and a whole read asked before it landed, by any other way in', () => {
+      const unread = (pet = 'P') => lastAnsweredSignal(pet)?.row?.findingsUnreadable === true;
+      const offline = { data: null, error: { message: 'offline' } } as never;
+      const undated = (findings: unknown[]) => stamped(null, findings);
+
+      it.each([
+        ['the damage took an entry the phone could read', built(2, [other]), built(2, [null])],
+        ['a later build', built(3, [other]), built(2, [null])],
+        ['a row with no start', undated([other]), undated([null])],
+      ])('leaves the line up, with its cards; the read that settles it takes it down: %s', async (_what, whole, damaged) => {
+        for (const settles of [true, false]) {
+          cancelPendingSignalRegens();
+          const early = ask();
+          await ask()(damaged);
+          await early(whole);
+          expect([unread(), held().map((f) => f.finding)]).toEqual([true, [other.finding]]);
+          asks[asks.length - 1](settles ? whole : offline);
+          await flush();
+          expect(unread()).toBe(!settles);
+          await ask()(built(4, [other]));
+          expect([unread(), lastAnsweredSignal('P')?.lastWord]).toEqual([false, true]);
+        }
+      });
+
+      it('leaves it up when a second damaged read landed since, with an older warning beside the first', async () => {
+        await ask()(built(1, [safetyFinding()]));
+        const second = ask();
+        await ask()(built(2, [other, null]));
+        const between = ask();
+        await second(built(2, [other, null]));
+        await between(built(2, [other]));
+        expect([unread(), held()]).toEqual([true, [other]]);
+        await ask()(built(2, [other]));
+        expect([unread(), held()]).toEqual([false, [other]]);
+      });
+
+      it('and the row in hand counts as holding a possible warning, so an earlier calm build does not replace it', async () => {
+        const early = ask();
+        await ask()(built(2, [null]));
+        await early(built(2, []));
+        await ask()(built(1, []));
+        expect(lastAnsweredSignal('P')).toMatchObject({ lastWord: false, row: { generatedAt: at(2), findingsUnreadable: true } });
+        await ask()(built(3, []));
+        expect(unread()).toBe(false);
+      });
+
+      it('goes up over a row that does not itself change, and the read that settles it takes it down', async () => {
+        const slow = ask();
+        await together(built(1, [safetyFinding()]), built(3, [other]));
+        const cards = held();
+        await slow(built(2, [null]));
+        expect([unread(), held()]).toEqual([true, cards]);
+        await ask()(built(3, [other]));
+        expect([unread(), held()]).toEqual([false, [other]]);
+      });
+
+      it('is one pet’s, and a sign-out ends it', async () => {
+        const early = ask();
+        await ask()(built(2, [null]));
+        await early(built(3, [other]));
+        const theirs = readSignalCacheOrLast('Q');
+        asks[asks.length - 1](built(3, [other]));
+        await theirs;
+        expect([unread(), unread('Q')]).toEqual([true, false]);
+        cancelPendingSignalRegens();
+        await ask()(built(3, [other]));
+        expect(unread()).toBe(false);
+      });
+    });
   });
 });
 
