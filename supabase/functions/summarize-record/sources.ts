@@ -47,7 +47,7 @@ export interface EntryRow {
 }
 /** What a photo of a vomit or stool showed, as it stands after the owner's edits (clinical-guardrails
  *  Pattern 9: the fields, never the cached read). */
-interface PhotoRow { event_id: string; colour: string | null; stool_colour: string | null; stool_blood_type: string | null; blood_present: string | null; stool_blood_present: string | null; foreign_material_present: string | null; foreign_material_note: string | null; description: string | null }
+interface PhotoRow { event_id: string; colour: string | null; stool_colour: string | null; stool_blood_type: string | null; blood_present: string | null; stool_blood_present: string | null; foreign_material_present: string | null; foreign_material_note: string | null; description: string | null; /** Set once the owner has edited any of these. */ edited_at: string | null }
 interface CourseRow { id: string; medication_item_id: string | null; drug_name: string | null }
 interface BowlRow { id: string; food_item_id: string | null; active_from: string | null; active_until: string | null; created_at: string | null; ended_at: string | null }
 interface VisitRow { id: string; visited_at: string }
@@ -98,23 +98,25 @@ const NO_BLOOD = /\b(?:no|without)(?: (?:visible|obvious|signs? of|any))* (?:blo
 /** What may stand after "no blood" in a photo's words and add nothing to it: what the rest looked like. No word
  *  that something is there, or when, or where ("Now present", "It is now", "Stool: visible"). */
 const LOOKED: ReadonlySet<string> = new Set('no or and with the a mostly partly partially eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects'.split(' '))
-/** What may stand in the same clause before it: how the rest looked, or "there is". So "Not sure there is no blood",
- *  "Little to no blood" and "First time there was no blood" are said (CUL-3629). Its own clause, since the words
- *  are mostly the photo read's own ("Yellow foam on a wooden floor, no blood visible"). */
-const BEFORE: ReadonlySet<string> = new Set([...LOOKED, 'there', 'is', 'was', 'but', 'some', 'vomit', 'stool', 'poop'])
-/** Doubt about the whole, in any clause: "Not sure, no blood", "No blood?". Not "possibly grass", which is the photo
- *  read's way of naming what it saw. */
-const DOUBTED = /\?|\b(?:sure|unsure|doubt\w*|hard to|difficult to|unclear|(?:can(?:no|['’]?)t|could(?:n['’]?t| not)) (?:tell|say|see))\b/i
-/** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600) or its clause opens
- *  with anything else. A list of what turns it always missed one: "No blood in vomit, a streak in stool". */
+/** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600). A list of what
+ *  turns it always missed one: "No blood in vomit, a streak in stool". */
 function denied(note: string): string {
   const at = note.search(NO_BLOOD)
   if (at < 0) return note
-  const words = (t: string) => t.toLowerCase().match(/[^\s.,;:]+/g) ?? []
-  const clause = note.slice(0, at).split(/[.,;:\n]/).pop() ?? ''
-  if (DOUBTED.test(note) || !words(clause).every((w) => BEFORE.has(w))) return note
-  const after = words(note.slice(at).replace(NO_BLOOD, ' '))
+  const after = note.slice(at).replace(NO_BLOOD, ' ').toLowerCase().match(/[^\s.,;:]+/g) ?? []
   return after.every((w) => LOOKED.has(w)) ? note.replace(NO_BLOOD, ' ') : note
+}
+
+/** Those that can also say how sure, or how much: "Mostly no blood", "Some or no blood". */
+const HOW_MUCH: ReadonlySet<string> = new Set(['mostly', 'partly', 'partially', 'or'])
+/** The same once the owner has edited the photo's details, when the words can be theirs (CUL-3629): let go only where
+ *  EVERY other word, before it too, is how the rest looked. A list of what doubts it missed one each time it was
+ *  read ("Almost no blood", "Can't really tell, no blood"). One word more, and it is said: loud, where the words
+ *  are still the photo read's own, and never silent. */
+function deniedByOwner(note: string): string {
+  const rest = note.replace(NO_BLOOD, ' ').replace(/^\s*there (?:is|was)(?=\s*(?:[.]\s*)?$)/i, ' ')
+  const words = rest.toLowerCase().match(/[^\s.,;:]+/g) ?? []
+  return words.every((w) => LOOKED.has(w) && !HOW_MUCH.has(w)) ? rest : note
 }
 
 /** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
@@ -122,7 +124,7 @@ function denied(note: string): string {
  *  blood field beside it says none too. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
-  const said = (note: string | null) => (none && note !== null ? denied(note) : note)
+  const said = (note: string | null) => (!none || note === null ? note : r.edited_at ? deniedByOwner(note) : denied(note))
   const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodNamed({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
@@ -169,7 +171,7 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
       fetchAll<TrialRow>('diet_trials', (r) => r.id, (from, to) => admin.from('diet_trials').select('id, started_at, ended_at, completed_at, target_duration_days', { count: 'exact' })
         .eq('pet_id', petId).order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       // Tested here and never sent, the typed words included (`Sheet.told`).
-      fetchAll<PhotoRow>('event_ai_analysis', (r) => r.event_id, (from, to) => admin.from('event_ai_analysis').select('event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description', { count: 'exact' })
+      fetchAll<PhotoRow>('event_ai_analysis', (r) => r.event_id, (from, to) => admin.from('event_ai_analysis').select('event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description, edited_at', { count: 'exact' })
         .eq('pet_id', petId).order('event_id', { ascending: false }).range(from, to)),
     ])
     if (![events, courses, bowls, visits, trials, photos].every((p) => p.complete)) return null

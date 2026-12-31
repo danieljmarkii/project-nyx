@@ -949,7 +949,7 @@ Deno.test('CUL-3600, 7: a note that is wholly "no blood", or a blood sugar, is n
 })
 
 Deno.test('CUL-3600, 2: on a photo, "no blood" is let go only where the field says none and the words do not turn', () => {
-  const row = { colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null }
+  const row = { colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description: null, edited_at: null }
   const blood = (description: string, over: object = {}) => markedOn({ ...row, description, ...over })?.blood ?? false
   assertEquals(['No blood visible.', 'Yellow liquid with foam. No visible blood.'].map((d) => blood(d)), [false, false])
   assertEquals(['No blood at first, now there is', 'no blood, then a streak', 'No blood until this morning', 'No blood. Later there was', 'No blood in vomit, some in stool', 'No blood today. Yesterday some', 'No blood. A little this evening', 'Streaks of blood - glucose 250'].map((d) => blood(d)), [true, true, true, true, true, true, true, true])
@@ -958,9 +958,18 @@ Deno.test('CUL-3600, 2: on a photo, "no blood" is let go only where the field sa
   // How a photo's read is worded: nothing after "no blood" turns it.
   assertEquals(['Yellow foam with some food, but no visible blood.', 'Undigested kibble, likely eaten shortly before. No blood.', 'No visible blood. No foreign material.', 'No blood seen in the vomit. Brown liquid with grass.'].map((d) => blood(d)), [false, false, false, false])
   assertEquals(blood('No blood', { blood_present: 'unsure' }), true)
-  // Doubted or qualified before it, or anywhere (CUL-3629).
-  for (const d of ['Not sure there is no blood in it', 'Can’t say there is no blood', 'I doubt there is no blood', 'Hard to say no blood', 'Almost no blood', 'Little to no blood', 'First time there was no blood', 'Not sure, no blood', 'No blood?', 'no blood, hard to tell']) assertEquals(blood(d), true, d)
-  for (const d of ['There is no blood.', 'Yellow foam on a wooden floor, no blood visible.', 'A soft stool on grass, possibly with hair. No visible blood.', 'Brown liquid with no blood']) assertEquals(blood(d), false, d)
+  // The photo read's own prose, whatever stands before it.
+  for (const d of ['Formed brown stool on grass with no visible blood.', 'Pale yellow liquid with small bubbles and no visible blood.', 'Unclear contents, no blood visible']) assertEquals(blood(d), false, d)
+})
+
+Deno.test('CUL-3629: once the owner has edited a photo’s details, "no blood" is let go only where nothing else is said but how it looked', () => {
+  const blood = (description: string, over: object = {}) => markedOn({ colour: null, stool_colour: null, stool_blood_type: null, blood_present: 'none_visible', stool_blood_present: null, foreign_material_present: null, foreign_material_note: null, description, edited_at: '2026-12-20T00:00:00Z', ...over })?.blood ?? false
+  for (const d of ['Not sure there is no blood in it', 'Can’t say there is no blood', 'I doubt there is no blood', 'Hard to say no blood', 'Almost no blood', 'Little to no blood', 'First time there was no blood', 'Mostly no blood', 'Stool was mostly no blood', 'Partly no blood', 'Some or no blood',
+    'Can’t really tell, no blood visible', 'I can not tell, no blood', 'Hard for me to tell. No blood', 'Not clear, no blood', 'Not certain, no blood', 'Maybe, no blood', 'At first, no blood', 'No blood?', 'No blood. There is now', 'No blood in vomit, a streak in stool']) assertEquals(blood(d), true, d)
+  for (const d of ['No blood', 'There is no blood.', 'there was no blood', 'Yellow foam, no blood', 'No visible blood. No foreign material.']) assertEquals(blood(d), false, d)
+  // Loud, on purpose: the photo read's own words, on a row the owner has edited.
+  assertEquals(blood('Soft brown stool on grass, no blood visible'), true)
+  assertEquals([blood('x', { description: null, foreign_material_note: 'almost no blood' }), blood('no blood', { blood_present: null, stool_blood_present: 'no' })], [true, false])
 })
 
 Deno.test('CUL-3604, 1: every sign inside the last four weeks, or the meals line’s own days, is owed', () => {

@@ -275,7 +275,7 @@ Deno.test('the exact columns read, so a new one is argued here', async () => {
     'id, notes',
   ])
   // Tested here and never sent (CUL-3585).
-  assertEquals(cols('event_ai_analysis'), ['event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description'])
+  assertEquals(cols('event_ai_analysis'), ['event_id, colour, stool_colour, stool_blood_type, blood_present, stool_blood_present, foreign_material_present, foreign_material_note, description, edited_at'])
   assertEquals(['medications', 'feeding_arrangements', 'vet_visits', 'diet_trials', 'ai_signals', 'pets'].map(cols), [
     ['id, medication_item_id, drug_name'], ['id, food_item_id, active_from, active_until, created_at, ended_at'], ['id, visited_at'],
     ['id, started_at, ended_at, completed_at, target_duration_days'], ['findings, expires_at, generated_at'], ['id, user_id, name, sex'],
