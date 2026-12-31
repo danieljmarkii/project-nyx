@@ -520,7 +520,7 @@ describe('the calls', () => {
   });
   it('with no zone nothing is asked', async () => {
     mockZone = null;
-    expect([await readSummary('p1'), await writeSummary('p1')]).toEqual([{ kind: 'none', reason: 'no_timezone' }, false]);
+    expect([await readSummary('p1'), await writeSummary('p1')]).toEqual([{ kind: 'none', reason: 'no_timezone' }, { written: false, reason: null }]);
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 });

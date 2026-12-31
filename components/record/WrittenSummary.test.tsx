@@ -1015,6 +1015,29 @@ describe('when it is read, and when it goes', () => {
       expect(words()).toEqual([true, true]);
     });
 
+    // An answer over a day old is still drawn while a new one is asked for, which can take minutes.
+    it.each(['consent_needed', 'no_consent', 'flag_off'])('%s in reply to asking for a new one takes the words down, for good', async (reason) => {
+      mockRead = served(ANSWER(), new Date(NOW.getTime() - 30 * 3_600_000));
+      let reply!: (v: unknown) => void;
+      mockWrite = () => new Promise((r) => { reply = r; });
+      await open();
+      expect([calls(), has('record-summary'), has('record-chart-pin')]).toEqual([['read', 'write'], true, true]);
+      mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+      reply(await none(reason)());
+      await settle();
+      expect([useRecordSummaryStore.getState().slot, ...parts()]).toEqual([null, false, false, false, false]);
+      await act(async () => { useRecordSummaryStore.getState().look(); });
+      await settle();
+      expect(parts()).toEqual([false, false, false, false]);
+    });
+
+    it('any other reply to it leaves the words as they are', async () => {
+      mockRead = served(ANSWER(), new Date(NOW.getTime() - 30 * 3_600_000));
+      mockWrite = none('model_failed');
+      await open();
+      expect([calls(), has('record-summary')]).toEqual([['read', 'write'], true]);
+    });
+
     describe.each(MOMENTS)('%s', (_name, scale, before, act_) => {
       beforeEach(async () => {
         mockScale = scale;

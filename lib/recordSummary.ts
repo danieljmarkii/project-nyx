@@ -165,11 +165,13 @@ export async function readSummary(petId: string): Promise<ReadResult> {
   return answer === null || !Number.isFinite(asOfMs) || !Number.isFinite(signalAtMs) || tz === null ? { kind: 'none', reason: 'malformed' } : { kind: 'answer', answer, asOfMs, tz, signalAtMs };
 }
 
-/** Ask for a new one. True when one was written: `readSummary` then has it. */
-export async function writeSummary(petId: string): Promise<boolean> {
+/** Ask for a new one. When one was written, `readSummary` then has it; when not, `reason` is the
+ *  server's, or null where it gave none. */
+export async function writeSummary(petId: string): Promise<{ written: boolean; reason: string | null }> {
   const timezone = getDeviceTimezone();
-  if (timezone === null) return false;
-  return (await call('write', petId, timezone)).body?.ok === true;
+  if (timezone === null) return { written: false, reason: null };
+  const { body } = await call('write', petId, timezone);
+  return { written: body?.ok === true, reason: typeof body?.reason === 'string' ? body.reason : null };
 }
 
 /** Reasons a new one would be refused for too: asking would only spend a request. */

@@ -86,10 +86,16 @@ export function useNamedChapters(petId: string, chapters: readonly RecordChapter
 }
 
 /** The server's word that nothing by AI may be shown on this account: a yes taken back, or the switch off. */
-const SAID_NO: ReadonlySet<string> = new Set(['consent_needed', 'flag_off']);
+const SAID_NO: ReadonlySet<string> = new Set(['consent_needed', 'no_consent', 'flag_off']);
 /** How many of those this phone has heard, over every Record open: an answer asked for before the last
  *  one may be a yes from before it. */
 let noes = 0;
+/** A no takes the words down whichever request brings it (CUL-3586). */
+function hearNo(reason: string | null): void {
+  if (reason === null || !SAID_NO.has(reason)) return;
+  noes += 1;
+  useRecordSummaryStore.getState().clear();
+}
 
 /** One request for a new summary per pet in this long: the server's own limit is three a day. */
 const WRITE_EVERY_MS = 3_600_000;
@@ -210,12 +216,9 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
 
   const heard = noes;
   const read = await readSummary(petId);
-  // A no is heard whichever pass brings it: the owner's next touch retires this one, and the read that
-  // replaces it may find no signal (CUL-3586). One from before a new yes only hides words until the next read.
-  if (read.kind === 'none' && SAID_NO.has(read.reason)) {
-    noes += 1;
-    store.clear();
-  }
+  // Before `live` is asked: the owner's next touch retires this pass, and the read that replaces it may
+  // find no signal. A no from before a new yes only hides words until the next read.
+  if (read.kind === 'none') hearNo(read.reason);
   // A photo's details moved meanwhile, so this may be from before them. Their change asks again. (`live` says so
   // too once this hook has rendered; the set says it at once.)
   if (!live() || read.kind === 'unreached' || usePhotoMarkStore.getState().unsaved !== unsaved) return;
@@ -251,7 +254,9 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   // to `live`, since an entry logged meanwhile starts a new pass that would then find nothing.
   store.setWriting(true);
   try {
-    if (await writeSummary(petId)) again();
+    const reply = await writeSummary(petId);
+    hearNo(reply.reason);
+    if (reply.written) again();
   } finally {
     store.setWriting(false);
   }
