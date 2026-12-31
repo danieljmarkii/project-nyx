@@ -20,7 +20,7 @@ export interface Entry {
   note: string | null;
   /** Every food in it: one, or each food of a mixed bowl. */
   meal?: { foods: readonly { key: string; name: string | null }[]; treat: boolean; rating: string | null; freeFed: boolean };
-  dose?: { drugKey: string; drug: string | null; adherence: string | null };
+  dose?: { drugKey: string; drug: string | null; adherence: string | null; /** The library items it is of: one medicine can have two names, and so two keys. */ items?: readonly string[] };
   kg?: number;
   /** Marked or typed on what a photo showed. The server's alone: this phone keeps no copy of those. */
   marked?: { blood: boolean; colour: boolean; foreign: boolean };
@@ -32,7 +32,13 @@ export type Src =
   | ({ what: 'meals'; kind: 'meal' | 'treat' | 'refused' | 'unfinished' | 'unrated' | 'treat_left' | 'bowl_left' } & Span)
   | ({ what: 'food'; food: string; kind: 'logged' | 'refused' | 'unfinished' } & Span)
   | ({ what: 'doses'; drug: string; kind: 'logged' | 'short' | 'unmarked' } & Span)
+  | ({ what: 'notes'; of: NoteOf; /** The entries whose note the words quote. */ except: readonly string[] } & Span)
   | { what: 'entry'; id: string };
+
+/** What a note is on: a symptom, or an entry that is not one (a meal, a dose, a weigh-in, a formed stool). */
+export type NoteOf = 'symptom' | 'ordinary';
+/** A printed "the last on", and what it is the last of: a meal, or one medicine's dose. */
+export interface Last { src: Src; day: string; /** Said as the last "of those": of the doses counted beside it, whatever the same medicine has under another name. */ own?: true }
 
 /** What a record needs before there is a summary to write, or to offer. */
 export const MIN_DAYS = 14;
@@ -83,8 +89,21 @@ const ONLY_A_COLOURED_THING: readonly RegExp[] = [
   new RegExp(`^(?:(?:her|his|their|the|both|left|right|front|back|inner|inside) )*(?:ears?|paws?|skin|bell(?:y|ies)|tumm(?:y|ies)|eyes?)(?: (?:is|are|was|were|looks?|looked|a|bit|little|very|really|still|quite|itchy|sore|swollen|hot))* ${COLOUR}\\.?$`, 'i'),
 ];
 
+/** A note that is wholly "No blood this time", beside no more than what else it looked like (CUL-3600). The WHOLE
+ *  note and one line of it, as with a color: "No blood at first, now there is" and "No blood in vomit, some in
+ *  stool" hold a word more, and are said. A second place is one of those words. */
+const ONLY_NO_BLOOD = /^(?:(?:and|bile|clear|foam|foamy|formed|froth|frothy|liquid|loose|mucus|runny|slimy|soft|white|yellow)(?:, ?|\. ?| ))*(?:no|without)(?: (?:visible|obvious|any|signs? of))* (?:blood|bleeding)(?: seen| visible)?(?: in (?:it|(?:the |her |his |their )?(?:vomit|stool|poop)))?(?: (?:this time|this morning|today|tonight|at all))?(?:(?:, ?|\. ?| )(?:and|bile|clear|foam|foamy|formed|froth|frothy|liquid|loose|mucus|runny|slimy|soft|white|yellow))*\.?$/i;
+/** A reading off a meter, where the note opens with it. Anywhere else "blood, glucose 250" is two things. */
+const BLOOD_SUGAR = /^blood[ -](?:glucose|sugar)\b/i;
+
 /** Read off the raw note, whatever kind of entry holds it. */
 export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
+  const note = (e.note ?? '').normalize('NFKC').trim().replace(/[ \t]+/g, ' ');
+  return ONLY_NO_BLOOD.test(note) ? [] : bloodNamed({ type: e.type, note: note.replace(BLOOD_SUGAR, '') });
+}
+
+/** Every blood word in it, "no blood" included: what is typed on a photo is let go by the field beside it alone. */
+export function bloodNamed(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
   const note = (e.note ?? '').normalize('NFKC');
   // As typed ("bLOOD"), and with words run together pulled apart ("RedStreaks", "red_streaks").
   const read = [note, note.replace(/(\p{Ll})(?=\p{Lu})/gu, '$1 ').replace(/_/g, ' ')];
@@ -97,6 +116,13 @@ export function bloodIn(e: Pick<Entry, 'type' | 'note'>): BloodSign[] {
 /** The kinds of entry that can be ordinary. Any other is a sign, a weigh-in, one under Other, or a kind
  *  this build does not know. */
 const CAN_BE_ORDINARY = new Set(['meal', 'medication', 'stool_normal']);
+
+/** What this entry's note is on, or null with none to count (CUL-3600). What it says is never asked: a list of
+ *  the words that matter always misses one. An entry under Other is counted as itself. */
+export function noteOf(e: Pick<Entry, 'type' | 'note'>): NoteOf | null {
+  if ((e.note ?? '').trim() === '' || e.type === 'other') return null;
+  return CAN_BE_ORDINARY.has(e.type) || e.type === 'weight_check' ? 'ordinary' : 'symptom';
+}
 
 /** An entry an answer written before it would hide. Only a meal, a dose or a formed stool with nothing
  *  wrong on it, and no dose in doubt, leaves the words standing, so a kind added later takes them down until somebody says
@@ -192,6 +218,7 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
     if (day < src.from || day > src.to) return false;
     switch (src.what) {
       case 'sign': return e.type === src.type;
+      case 'notes': return noteOf(e) === src.of && !src.except.includes(e.id);
       case 'food':
         if (!e.meal?.foods.some((f) => f.key === src.food)) return false;
         return src.kind === 'logged' ? true : isLeft(e) && (src.kind === 'refused') === (e.meal.rating === 'refused');
@@ -209,4 +236,28 @@ export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: s
         return !e.meal.treat && (e.meal.rating === null || !RATED.has(e.meal.rating));
     }
   });
+}
+
+type Touched = Entry & { touchedMs?: number };
+
+/** The last day of what a selector counts, from its first day on, and the last day the same medicine has under
+ *  any name: a dose of the same library item is one of it. */
+export function lastDays(src: Src, entries: readonly Entry[], tz: string): { own: string | null; any: string | null } {
+  if (src.what === 'entry') return { own: null, any: null };
+  const top = (es: readonly Entry[]) => es.reduce<string | null>((m, e) => { const d = dayIn(e, tz).key; return m === null || d > m ? d : m; }, null);
+  const own = matching({ ...src, to: '9999-12-31' }, entries, tz);
+  const items = new Set(own.flatMap((e) => e.dose?.items ?? []));
+  return { own: top(own), any: top(src.what === 'doses' ? [...own, ...entries.filter((e) => (e.dose?.items ?? []).some((i) => items.has(i)))] : own) };
+}
+
+/** Is a printed "the last on" still the last (CUL-3604)? A wrong last dose can bring a second one, so a dose new
+ *  since the answer, of no medicine on record then, counts as this one's: this phone may not know what it is. */
+export function lastStands(last: Last, entries: readonly Touched[], at: { asOfMs: number; nowMs: number; tz: string }): boolean {
+  const past = entries.filter((e) => e.ms <= at.nowMs);
+  const { own, any } = lastDays(last.src, past, at.tz);
+  if (own !== last.day || (!last.own && any !== last.day)) return false;
+  if (last.src.what !== 'doses') return true;
+  const isNew = (e: Touched) => e.ms > at.asOfMs || (e.touchedMs ?? 0) > at.asOfMs;
+  const known = new Set(past.filter((e) => e.dose && e.dose.drug !== null && !isNew(e)).map((e) => e.dose!.drugKey));
+  return !past.some((e) => e.dose && isNew(e) && !known.has(e.dose.drugKey) && dayIn(e, at.tz).key > last.day);
 }

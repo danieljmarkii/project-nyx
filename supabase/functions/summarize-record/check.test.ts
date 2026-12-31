@@ -2,14 +2,14 @@
 
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { CAUSE_LINE, checkDraft, drawnIssues, leadIssues, linesOf } from './check.ts'
-import { buildSheet, type Sheet, textOf } from './facts.ts'
+import { buildSheet, matching, type Sheet, textOf, type Warning } from './facts.ts'
 import { secondLookRequest, writerInput } from './model.ts'
-import { NOW, Pet, TZ } from './pets.testutil.ts'
+import { NOW, Pet, randomPet, TZ, WARNINGS } from './pets.testutil.ts'
 import { CHAPTER_FRAME, FRAME, pronounsFor } from './words.ts'
 
 function sheet(): Sheet {
   const p = new Pet().meals(90, 45, 'Harbor Whitefish Pate').meals(44, 0, 'Fieldstone Rabbit Dry', { rating: 'all' }).signs('vomit', [80, 70, 60, 50, 12, 11, 10, 9])
-    .sign('itch', 50).sign('itch', 20, 'Left ear').dose(15).dose(5).weigh(70, 4.3).weigh(8, 4.4).meal(4, 'Fieldstone Rabbit Dry', { rating: 'refused' }).exam('2026-11-14').trial({ startedAt: '2026-11-14' })
+    .sign('itch', 50).sign('itch', 40, 'Left ear').dose(15).dose(5).weigh(70, 4.3).weigh(8, 4.4).meal(4, 'Fieldstone Rabbit Dry', { rating: 'refused' }).exam('2026-11-14').trial({ startedAt: '2026-11-14' })
   const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
   assert(r.ok)
   return r.sheet
@@ -29,7 +29,7 @@ Deno.test('a good draft passes and is drawn from the facts', () => {
   assert(r.ok, JSON.stringify(r))
   assertEquals(r.lines[0].text, 'Juniper had 1 meal refused from Dec 8 to 21 (29 meals logged).')
   assertEquals(r.lines[2].text, 'Juniper’s record also lists a food first logged on Nov 7.')
-  assertEquals(r.lines[3], { text: 'You wrote “Left ear” about an itch on Dec 1.', also: CAUSE_LINE.food })
+  assertEquals(r.lines[3], { text: 'You wrote “Left ear” about an itch on Nov 11.', also: CAUSE_LINE.food })
   assertEquals(r.quotes.map((q) => q.quote), ['Left ear'])
   assertEquals(r.answer.chapters, [{ from: '2026-11-14', to: '2026-12-21', name: 'On the diet trial', caveat: CAUSE_LINE.trial }])
   // Every number the owner can tap carries its count and its entries.
@@ -65,7 +65,7 @@ Deno.test('each rule, alone', () => {
   broke(withSummary('{pet} had {nothing_here}.', ), /is not a slot|names no fact/)
   broke(withSummary('{pet} had {itch_total} and {nothing_here}.'), /is not a slot/)
   broke(withSummary('{pet} had {itch_total}'), /one full stop/)
-  broke(withSummary('{pet} had {itch_total}. The record shows {itch_visit}.'), /one full stop/)
+  broke(withSummary('{pet} had {itch_total}. The record shows {vomit_visit}.'), /one full stop/)
   broke(withSummary('{pet} had {itch_total}?'), /one full stop|"\?"/)
   broke(withSummary('{pet} quietly had {itch_total}.'), /"quietly" is not an allowed word/)
   broke(withSummary('He had {itch_total}.'), /"he" is not an allowed word/)
@@ -79,7 +79,7 @@ Deno.test('each rule, alone', () => {
   broke(withSummary('You wrote {itch_total}.'), /not an allowed word/)
   broke(withSummary('You wrote {note_1}, and {itch_total}.'), /only before notes/)
   broke(withSummary('{pet} had {itch_total} and {itch_total}.'), /used twice/)
-  broke(withSummary('{pet} had {itch_total}, {itch_visit}, {vomit_total}, {vomit_visit}, and {vomit_peak}.'), /too many slots/)
+  broke(withSummary('{pet} had {itch_total}, {vomit_recent}, {vomit_total}, {vomit_visit}, and {vomit_peak}.'), /too many slots/)
   broke(withSummary('The record ' + 'and '.repeat(40) + '{itch_total}.'), /too many words/)
   broke({ ...GOOD, summary: ['{pet} had {vomit_visit}, and {vomit_recent}.'], more: ['{pet} had {not_eaten}.'] }, /must include \{not_eaten\}/)
   broke({ ...GOOD, summary: ['{pet} had {not_eaten}, and {vomit_visit}.'], more: ['{pet} had {vomit_recent}.'] }, /must include \{vomit_recent\}/)
@@ -118,14 +118,14 @@ Deno.test('CUL-3585: what no summary may leave out is in every answer, in the fi
   assert(c.ok, JSON.stringify(c))
   const drawn = c.answer.summary.map((l) => l.map((s) => s.t).join(''))
   assertEquals([drawn[0], ...drawn.slice(2)], [
-    'Your notes mention blood (last on Dec 18).', '1 dose refused from Dec 8 to 21 (2 doses logged), on Dec 20.', '1 entry under Other on Dec 19.', CAUSE_LINE.medicine,
+    'Your notes mention blood (last on Dec 18).', '1 note on a symptom on Dec 18 isn’t in this summary.', '1 dose refused from Dec 8 to 21 (2 doses logged), on Dec 20.', '1 entry under Other on Dec 19.', CAUSE_LINE.medicine,
   ])
   // Said once, in the first part, for what stands under it too.
   assertEquals(c.answer.more.length, 1)
   const sent = JSON.stringify([c.lines, writerInput(r.sheet), secondLookRequest(c.lines, [])])
-  assert(!/notes mention|under Other|dose refused|Seizure|Bright red/.test(sent), 'a line of the app’s own was sent')
+  assert(!/notes mention|in this summary|under Other|dose refused|Seizure|Bright red/.test(sent), 'a line of the app’s own was sent')
   assertEquals(c.lines.length, 2)
-  assertEquals(c.facts.filter((f) => f.id.startsWith('told_')).map((f) => f.id), ['told_blood', 'told_doses', 'told_other'])
+  assertEquals(c.facts.filter((f) => f.id.startsWith('told_')).map((f) => f.id), ['told_notes', 'told_blood', 'told_doses', 'told_other'])
   // A cause line only the app's own lines bring is not sent either.
   const bare = checkDraft(r.sheet, { summary: ['{pet} had {itch_recent}, and {vomit_recent}.'], more: [], notes: [], chapters: [] })
   assert(bare.ok)
@@ -153,7 +153,7 @@ Deno.test('nobody but the app speaks for the vet or the owner (adversarial pass 
 })
 
 Deno.test('a plain last meal never follows the vet opener, and is said without it (CUL-3457)', () => {
-  const p = new Pet().meal(40).meal(20).meal(5).sign('itch', 20)
+  const p = new Pet().meal(40).meal(20).meal(5).sign('itch', 40)
   for (let a = 60; a >= 0; a--) p.dose(a)
   const built = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
   assert(built.ok)
@@ -282,4 +282,75 @@ Deno.test('linesOf covers every string of the answer an owner reads', () => {
   const a = r.answer
   for (const s of [...a.summary, ...a.more, ...a.notes.map((n) => n.body)].flat()) assert(all.includes(s.t.trim()), s.t)
   for (const s of [...a.notes.flatMap((n) => [n.title, n.caveat]), ...a.chapters.flatMap((c) => [c.name, c.caveat])]) if (s) assert(all.includes(s), s)
+})
+
+// ── Notes the words left out (CUL-3600, ruled A by the PM 2026-12-30) ─────────────
+
+const drawnLines = (p: Pet, d: Record<string, unknown>, w: readonly Warning[] = []): string[] => {
+  const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, w)
+  assert(r.ok)
+  const summary = [...new Set(r.sheet.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`))]
+  const c = checkDraft(r.sheet, { summary: summary.length > 0 ? summary : [`The record shows {${r.sheet.facts[0].id}}.`], more: [], notes: [], chapters: [], ...d })
+  assert(c.ok, JSON.stringify(c))
+  assert(!JSON.stringify([writerInput(r.sheet), secondLookRequest(c.lines, w)]).includes('in this summary'), 'the line was sent')
+  return [...c.answer.summary, ...c.answer.more].map((l) => l.map((s) => s.t).join(''))
+}
+const leftOut = (lines: readonly string[]) => lines.filter((l) => l.includes('in this summary'))
+
+Deno.test('CUL-3600: every note on a symptom the words do not quote is counted, whatever it says', () => {
+  const p = () => new Pet().meals(50, 0).sign('lethargy', 9, 'Collapsed, gums white, could not stand').sign('vomit', 6, 'Swallowed string, some still hanging out').sign('vomit', 3, 'Yellow foam').sign('itch', 2, 'Clotted fur around the sore').sign('vomit', 1, 'currant jelly')
+  const quoting = { more: ['You wrote {note_1}.'] }
+  assertEquals(leftOut(drawnLines(p(), {})), ['5 notes on symptoms aren’t in this summary, the last on Dec 20.'])
+  // The harmless one quoted: it is not counted, and hides none of the others.
+  assert(drawnLines(p(), quoting).some((l) => l.includes('“Yellow foam”')))
+  assertEquals(leftOut(drawnLines(p(), quoting)), ['4 notes on symptoms aren’t in this summary, the last on Dec 20.'])
+  // Under any warning no note is quoted, and the line stands with no day.
+  for (const w of Object.values(WARNINGS)) assertEquals(leftOut(drawnLines(p(), {}, [w])), ['5 notes on symptoms aren’t in this summary.'])
+  assertEquals(leftOut(drawnLines(new Pet().meals(50, 0).sign('vomit', 3, 'odd'), {})), ['1 note on a symptom on Dec 18 isn’t in this summary.'])
+  assertEquals(leftOut(drawnLines(new Pet().meals(50, 0).sign('vomit', 3, 'odd'), {}, [WARNINGS.weight])), ['1 note on a symptom isn’t in this summary.'])
+  // All quoted, blank, or none at all: nothing is left out.
+  assertEquals(leftOut(drawnLines(new Pet().meals(50, 0).sign('vomit', 3, 'Yellow foam').sign('vomit', 2, '  \n '), quoting)), [])
+})
+
+Deno.test('CUL-3600: one quoted on the chart alone is still counted, and blood is said first', () => {
+  const p = new Pet().meals(50, 0).signs('vomit', [7, 6, 5]).sign('vomit', 4, 'Yellow foam').sign('vomit', 3, 'blood')
+  const lines = drawnLines(p, { notes: [{ fact: 'vomit_peak', text: '{pet} had {vomit_peak}, and {note_1}.' }] })
+  assertEquals([lines[0], leftOut(lines)], ['Your notes mention blood (last on Dec 18).', ['2 notes on symptoms aren’t in this summary, the last on Dec 18.']])
+})
+
+Deno.test('CUL-3600, 4: notes on meals, doses, weigh-ins and formed stools are counted by themselves, with no day', () => {
+  const p = new Pet().meals(50, 0).meal(3, undefined, { note: 'threw up after' })
+  assertEquals(leftOut(drawnLines(p, {})), ['1 note on a meal isn’t in this summary.'])
+  p.dose(2).weigh(2, 4).sign('stool_normal', 1, 'strained').meal(1, 'Bites', { treat: true, note: 'gulped' }).sign('other', 1, 'Seizure').sign('vomit', 5, 'odd')
+  for (const e of p.entries) if (e.dose || e.kg) e.note = 'x'
+  assertEquals(leftOut(drawnLines(p, {})), ['1 note on a symptom on Dec 16 isn’t in this summary.', '5 notes on meals, treats, doses, weigh-ins and stools aren’t in this summary.'])
+})
+
+Deno.test('CUL-3600: over 200 records the number is every unquoted note, opens exactly those, and travels where an older phone reads the words alone', () => {
+  let tried = 0, quoted = 0
+  for (let seed = 1; seed <= 200; seed++) {
+    const p = randomPet(seed)
+    p.entries.forEach((e, i) => { if ((i + seed) % 9 === 0) e.note = ['Collapsed', ' ', 'Yellow foam', 'x'][(i + seed) % 4] })
+    const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, seed % 4 === 0 ? [WARNINGS.weight] : [])
+    if (!r.ok) continue
+    const required = r.sheet.facts.filter((f) => f.required), note = r.sheet.facts.find((f) => f.quote)
+    const pieces = required.map((f) => `{${f.id}}`), summary: string[] = []
+    while (pieces.length > 0) summary.push(`The record shows ${pieces.splice(0, 2).join(', and ')}.`)
+    const c = checkDraft(r.sheet, { summary: summary.length > 0 ? summary : [`The record shows {${r.sheet.facts[0].id}}.`], more: note && seed % 2 ? [`You wrote {${note.id}}.`] : [], notes: [], chapters: [] })
+    assert(c.ok, `${seed} ${JSON.stringify(c)}`)
+    const said = new Set(c.quotes.map((q) => q.event_id))
+    quoted += said.size
+    const noted = p.entries.filter((e) => e.note?.trim() && e.type !== 'other')
+    const isSign = (t: string) => ['vomit', 'itch', 'diarrhea', 'cough'].includes(t)
+    for (const [of, want] of [['symptom', noted.filter((e) => isSign(e.type) && !said.has(e.id))], ['ordinary', noted.filter((e) => !isSign(e.type))]] as const) {
+      const seg = c.answer.summary.flat().find((s) => s.later?.src.what === 'notes' && s.later.src.of === of)
+      assertEquals(seg !== undefined, want.length > 0)
+      if (!seg) continue
+      tried++
+      assertEquals([seg.n, seg.src], [undefined, undefined])
+      assertEquals([seg.later!.n, Number(seg.t.replace(/,/g, '').match(/^\d+/)![0])], [want.length, want.length])
+      assertEquals(matching(seg.later!.src, p.entries, TZ).map((e) => e.id).sort(), want.map((e) => e.id).sort())
+    }
+  }
+  assert(tried > 250 && quoted > 40, `${tried} ${quoted}`)
 })

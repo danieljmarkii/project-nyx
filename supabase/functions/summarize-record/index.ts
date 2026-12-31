@@ -19,7 +19,7 @@
 //   5. nothing newer it would hide (`takesDown`: all but an ordinary meal, dose or stool), and the same
 //      last visit and trials;
 //   6. the facts built now require nothing the answer was not asked for (the last meal's date), and
-//      no meal has come since an answer that gives that date.
+//      no meal has come since an answer that gives that date, and every "the last on" is still the last.
 // The line on a note of blood rests on an entry `note_quotes` does not name, so deleting that entry leaves
 // the line stored until the next request finds the facts changed. It is never served stale.
 // A failure of 1, 3 or 4 means the row holds words that are no longer true or allowed, so it is
@@ -29,7 +29,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { dayKeyFromIndex, localDayIndex, resolveIanaZone } from '../../../lib/utils.ts'
-import { MAX_AGE_MS } from '../../../lib/recordSummaryEntries.ts'
+import { lastStands, MAX_AGE_MS } from '../../../lib/recordSummaryEntries.ts'
 import { readRecordReadingConsent } from '../_shared/aiConsent.ts'
 import { ANSWER_VERSION, type Answer, checkDraft } from './check.ts'
 import { buildSheet, contextOf, mealsBack, newerSign, owesMore, type PetRecord, type Sheet, type Warning } from './facts.ts'
@@ -123,6 +123,8 @@ export async function judge(s: Stored, rec: PetRecord, warnings: readonly Warnin
   if (nowMs - asOfMs > MAX_AGE_MS || newerSign(rec, asOfMs, nowMs) || contextOf(rec, asOfMs, s.scope.tz) !== contextOf(rec, nowMs, s.scope.tz)) {
     return { hold: false, reason: 'out_of_date', remove: false }
   }
+  const segs = [...s.answer.summary, ...s.answer.more, ...s.answer.notes.map((n) => n.body)].flat()
+  if (segs.some((x) => x.last && !lastStands(x.last, rec.entries, { asOfMs, nowMs, tz: s.scope.tz }))) return { hold: false, reason: 'out_of_date', remove: false }
   const today = buildSheet(rec, { asOfMs: nowMs, tz: s.scope.tz }, warnings)
   if (!today.ok || owesMore(built.sheet, today.sheet) || mealsBack(built.sheet, rec, asOfMs, nowMs)) return { hold: false, reason: 'out_of_date', remove: false }
   return { hold: true }

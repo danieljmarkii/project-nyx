@@ -37,7 +37,7 @@ import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/ut
 import { kgToLbs } from '../../../lib/weightUnits.ts'
 import { latestVisitBefore } from '../../../lib/visitWindow.ts'
 import { collapseSameMinute } from '../../../lib/sameMinuteDuplicates.ts'
-import { contextOf, dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastMealOwed, bloodIn, type BloodSign, isShort, matching, MIN_DAYS, MIN_ENTRIES, type RecordContext, type Span, type Src, takesDown, type Trial, type TrialDays, trialDays, visitedOn } from '../../../lib/recordSummaryEntries.ts'
+import { bloodNamed, contextOf, dayIn, drugKeyOf, type Entry, isMeal, isUneaten, lastDays, lastMealOwed, bloodIn, type BloodSign, isShort, type Last, matching, MIN_DAYS, MIN_ENTRIES, type NoteOf, noteOf, type RecordContext, type Span, type Src, takesDown, type Trial, type TrialDays, trialDays, visitedOn } from '../../../lib/recordSummaryEntries.ts'
 import { petNameOf, quotable, type Sex } from './words.ts'
 
 // Which entries a count names is `lib/recordSummaryEntries.ts`: the phone runs the same rule before
@@ -72,9 +72,13 @@ const SIGN_DOMAINS: Readonly<Record<string, readonly Domain[]>> = {
   vomit: ['sign:vomit'],
   diarrhea: ['sign:diarrhea'],
   itch: ['sign:itch'], scratch: ['sign:itch'], skin_reaction: ['sign:itch'],
-  cough: ['sign:cough', 'sign:sneeze'], sneeze: ['sign:cough', 'sign:sneeze'],
+  cough: ['sign:cough'], sneeze: ['sign:sneeze'],
   lethargy: ['sign:lethargy'],
 }
+
+/** The two share a view on the page. No warning reads sneezes, so under one about coughing nothing else
+ *  says them; fewer of them there could comfort (CUL-3604). */
+const COMFORTS: Readonly<Partial<Record<Domain, Domain>>> = { 'sign:cough': 'sign:sneeze', 'sign:sneeze': 'sign:cough' }
 
 /** `own`: a live warning is about it, so nothing is said. `other`: it is held only because it could
  *  comfort under the other warning, so what can't comfort is still said, and still owed. */
@@ -83,8 +87,8 @@ export type Hold = 'own' | 'other'
 /** Everything the live warnings hold back, or null when one of them is not understood. */
 export function domainsOf(warnings: readonly Warning[]): Map<Domain, Hold> | null {
   const out = new Map<Domain, Hold>()
-  const own = (d: Domain) => out.set(d, 'own')
   const other = (d: Domain) => { if (!out.has(d)) out.set(d, 'other') }
+  const own = (d: Domain) => { out.set(d, 'own'); const x = COMFORTS[d]; if (x) other(x) }
   for (const w of warnings) {
     for (const sign of w.also ?? []) {
       const d = SIGN_DOMAINS[sign]
@@ -111,7 +115,7 @@ export function domainsOf(warnings: readonly Warning[]): Map<Domain, Hold> | nul
 
 // ── Facts ────────────────────────────────────────────────────────────────────────
 
-export interface Part { t: string; n?: number; src?: Src }
+export interface Part { t: string; n?: number; src?: Src; /** On a run that prints when the last one was. */ last?: Last }
 /** `sign` includes a refused meal and a weigh-in: each is an observation of the pet. */
 export type FactClass = 'sign' | 'food' | 'medicine' | 'trial'
 export interface Fact {
@@ -139,6 +143,11 @@ export interface Sheet {
    *  leave it out, and what is sent stays what the owner said yes to. All that shows of it there is a
    *  last meal without `plain`, as any symptom leaves it. */
   told: readonly Fact[]
+  /** Every entry with a note, by id, day and kind and never by its words, oldest first. How many the words left
+   *  out is known only once they are written (`notesTold`). */
+  noted: readonly { id: string; day: string; of: NoteOf; on: NotedOn | null }[]
+  /** The record's first day. */
+  from: string
   chapters: readonly Chapter[]
   /** A warning stands over this page. It is about the pet, so it counts as a sign on screen: the
    *  cause line is owed beside it even when no sign is named below. */
@@ -149,6 +158,7 @@ export type SheetResult = { ok: true; sheet: Sheet } | { ok: false; reason: 'thi
 export const textOf = (f: Pick<Fact, 'parts'>): string => f.parts.map((p) => p.t).join('')
 
 const RECENT_DAYS = 14
+const MEALS_DAYS = 28
 const PEAK_MIN = 3
 /** Two or more in the last days are said beside whatever is owed, or 5 today read as 5 in 14 days. */
 const BURST_DAYS = 3
@@ -217,10 +227,11 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const daysOf = (src: Src): string => { const d = new Set(matching(src, entries, tz).map(dayOf)).size; return n(src) > 1 ? ` on ${plural(d, 'day', 'days')}` : '' }
   /** The days that hold a meal or a treat, when some don't: a dose a day must not cover for a
    *  bowl nobody logged (adversarial pass 3, B6). */
-  const mealCover = (a: number, b: number): string => {
+  const mealCover = (a: number, b: number): Part | null => {
     const on = new Set(entries.filter((e) => isMeal(e) && dayOf(e) >= a && dayOf(e) <= b).map(dayOf))
-    if (on.size === 0 || on.size === b - a + 1) return ''
-    return ` on ${count(on.size)} of ${count(b - a + 1)} days, the last on ${say(Math.max(...on))}`
+    if (on.size === 0 || on.size === b - a + 1) return null
+    const last = Math.max(...on)
+    return { t: ` on ${count(on.size)} of ${count(b - a + 1)} days, the last on ${say(last)},`, last: { src: { what: 'meals', kind: 'meal', ...span(a, b) }, day: key(last) } }
   }
   const weekOf = (i: number): number => i - (((i + 4) % 7) + 7) % 7 // 1970-01-01 was a Thursday; weeks open on Sunday
 
@@ -235,7 +246,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
 
   // Signs, in the order each was first logged.
   for (const type of new Set(entries.map((e) => e.type).filter((t) => t in SIGNS))) {
-    if (held.has(`sign:${type}`)) continue
+    if (held.get(`sign:${type}`) === 'own') continue
+    // Under a warning about the other half of its view: how many in all and in the last days, and a
+    // comparison only where most of them are recent, which no reader can take for a fall.
+    const beside = held.has(`sign:${type}`)
     const [one, many] = SIGNS[type]
     const mine = entries.filter((e) => e.type === type)
     const on = new Set(mine.map(dayOf)).size
@@ -248,7 +262,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // choice of window can stand in for the whole ("1 vomit since the visit", after 28).
     const inAll = (counted: number): Part[] => (n(all) <= counted ? []
       : [{ t: ', ' }, { t: count(n(all)), n: n(all), src: all }, { t: ` in all since ${say(startIx)}${cover(startIx, todayIx, false, type)}` }])
-    if (sinceIx !== null) {
+    if (sinceIx !== null && !beside) {
       const days = todayIx - sinceIx + 1
       const now: Src = { what: 'sign', type, ...span(sinceIx, todayIx) }
       if (n(now) > 0) {
@@ -265,7 +279,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // The last two weeks against the two before, whatever the visit's windows say: a count can be
     // down since a visit and climbing again since last week.
     const lately: Src = { what: 'sign', type, ...span(recentIx, todayIx) }
-    if (n(lately) > 0 && recentIx > startIx && recentIx !== sinceIx) {
+    if (n(lately) > 0 && recentIx > startIx && (beside ? n(lately) * 2 > n(all) : recentIx !== sinceIx)) {
       const before = recentIx - RECENT_DAYS >= startIx
       const parts: Part[] = [{ t: plural(n(lately), one, many), n: n(lately), src: lately }, { t: `${daysOf(lately)} from ${range(recentIx, todayIx)}${cover(recentIx, todayIx, before, type)}` }]
       if (before) {
@@ -276,11 +290,12 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       parts.push(...inAll(parts.reduce((sum, p) => sum + (p.n ?? 0), 0)))
       facts.push({ id: `${type}_recent`, classes: ['sign'], parts })
     }
-    // Every sign the page has an icon for (T-5: three entries, or one in the last two weeks) is
-    // always said, up, down or level. Judging which ones are "worse" needs a rate, a cluster and a
+    // Every sign the page has an icon for (T-5: three entries, or one in the last two weeks), and every one
+    // inside the days the meals line speaks for (CUL-3604), is always said, up, down or level. Judging which ones are "worse" needs a rate, a cluster and a
     // duplicate rule, and each one missed something (adversarial passes 1 and 2). What is owed is
     // the narrowest phrase that still covers the last two weeks, or the whole record.
-    if (mine.length >= EARNED || n(lately) > 0) {
+    const owedIx = Math.min(sinceIx ?? todayIx, todayIx - MEALS_DAYS + 1)
+    if (mine.length >= EARNED || mine.some((e) => dayOf(e) >= owedIx)) {
       const has = (id: string) => facts.findIndex((f) => f.id === id)
       const covers = sinceIx !== null && sinceIx <= recentIx
       const owed = [has(`${type}_recent`), covers ? has(`${type}_visit`) : -1, has(`${type}_total`)].find((i) => i >= 0)!
@@ -290,6 +305,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const [counted, when, ...rest] = facts[owed].parts
       facts[owed] = { ...facts[owed], parts: [counted, when, ...lastDays, ...rest], required: true }
     }
+    if (beside) continue
     const weeks = new Map<number, number>()
     const raw = new Map<number, number>()
     for (const e of mine) raw.set(weekOf(dayOf(e)), (raw.get(weekOf(dayOf(e))) ?? 0) + 1)
@@ -309,7 +325,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   }
 
   // Eating.
-  const mealsIx = sinceIx ?? Math.max(startIx, todayIx - 27)
+  const mealsIx = sinceIx ?? Math.max(startIx, todayIx - MEALS_DAYS + 1)
   const mealsWhen = sinceIx !== null ? sinceVisit : `from ${range(mealsIx, todayIx)}`
   const of = (kind: Extract<Src, { what: 'meals' }>['kind'], a: number): Src => ({ what: 'meals', kind, ...span(a, todayIx) })
   /** Treats, or bowls left out, that were left. One rule counts refused and part eaten together, so how
@@ -329,9 +345,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const parts: Part[] = [{ t: plural(n(meals), 'meal', 'meals'), n: n(meals), src: meals }]
       // Straight after the meals: the days and the last one are theirs, not the treats'.
       const on = mealCover(mealsIx, todayIx)
-      if (on !== '') parts.push({ t: `${on},` })
+      if (on !== null) parts.push(on)
       if (n(treats) > 0) parts.push({ t: ' and ' }, { t: plural(n(treats), 'treat', 'treats'), n: n(treats), src: treats })
-      parts.push({ t: ` logged ${mealsWhen}${on === '' ? cover(mealsIx, todayIx) : ''}` })
+      parts.push({ t: ` logged ${mealsWhen}${on === null ? cover(mealsIx, todayIx) : ''}` })
       for (const kind of ['treat_left', 'bowl_left'] as const) if (n(of(kind, mealsIx)) > 0) parts.push({ t: ', ' }, ...leftOf(kind, mealsIx))
       if (n(refused) > 0) parts.push({ t: ', ' }, { t: `${plural(n(refused), 'meal', 'meals')} refused`, n: n(refused), src: refused })
       if (n(left) > 0) parts.push({ t: ', ' }, { t: `${plural(n(left), 'meal', 'meals')} not finished`, n: n(left), src: left })
@@ -411,7 +427,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       // meal on, a symptom, an entry under Other, blood in a note or marked, a dose not given in full or a
       // weight below an earlier one. The habit may be real, and the silence still worth telling.
       const near = entries.filter((e) => dayOf(e) >= dayOf(last) - 3)
-      const ill = warnings.length > 0 || near.some((e) => e.type in SIGNS || e.type === 'other' || e.marked || bloodIn(e).length > 0 || isShort(e) ||
+      const ill = warnings.length > 0 || near.some((e) => e.type in SIGNS || e.type === 'other' || e.marked || bloodNamed(e).length > 0 || isShort(e) ||
         (typeof e.kg === 'number' && entries.some((x) => x.ms < e.ms && typeof x.kg === 'number' && x.kg > e.kg!)))
       const rarely = eaten && !ill && rarelyLogged([...new Set(fed.map(dayOf))], todayIx, loggedDays)
       // The phone reads these words to know the line is there (`lib/recordSummary.ts` `LAST_MEAL`).
@@ -445,9 +461,14 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     return n(src) > 0 ? [{ t: ', ' }, { t: `${count(n(src))} ${words}`, n: n(src), src }] : []
   })
   /** When the last one was, once a day has none: "21 doses logged since then" reads as still going. */
-  const ended = (k: string, first: number): string => {
-    const days = matching(doses(k, first, 'logged'), entries, tz).map(dayOf)
-    return days.length > 1 && Math.max(...days) < todayIx ? `, the last on ${say(Math.max(...days))}` : ''
+  const sinceThen = (k: string, first: number): Part => {
+    const src = doses(k, first, 'logged')
+    const { own, any } = lastDays(src, entries, tz)
+    if (own === null || n(src) < 2 || own >= today) return { t: ' since then' }
+    // One count and one day, both of these doses. Where the same medicine has a later one under another name,
+    // "the last" alone would be untrue, and no day at all would say these are still going.
+    const day = recordDay(own, today) ?? own
+    return any === own ? { t: ` since then, the last on ${day}`, last: { src, day: own } } : { t: ` since then, the last of those on ${day}`, last: { src, day: own, own: true } }
   }
   const seen = new Map<number, number>()
   const shown = [...drugs].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).filter(([k, d], i) => i < MAX_MEDICINES || missed(k, d).length > 0)
@@ -458,7 +479,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // Two on one day are told apart, each by itself, or the second would read as the first said again.
     const sameDay = [...drugs.values()].filter((d) => d === first).length
     const which = sameDay === 1 ? 'a medicine' : `medicine ${nth + 1} of ${sameDay}`
-    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts: [{ t: `${which} first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, { t: ` since then${ended(k, first)}` }, ...missed(k, first)] })
+    facts.push({ id: `medicine_${i + 1}`, classes: ['medicine'], parts: [{ t: `${which} first logged on ${say(first)}, ` }, { t: `${plural(n(logged), 'dose', 'doses')} logged`, n: n(logged), src: logged }, sinceThen(k, first), ...missed(k, first)] })
     // One there from the first days is not a start, as with foods: only the log is.
     if (nth > 0 || first < startIx + RECENT_DAYS) return
     const one = sameDay === 1
@@ -519,6 +540,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     }
   }
 
+  const noted = entries.flatMap((e): Sheet['noted'][number][] => {
+    const of = noteOf(e)
+    return of === null ? [] : [{ id: e.id, day: key(dayOf(e)), of, on: of === 'symptom' ? null : e.type === 'meal' ? (isMeal(e) ? 'meal' : 'treat') : e.type === 'medication' ? 'dose' : e.type === 'weight_check' ? 'weigh-in' : 'stool' }]
+  })
   const told = toldOf()
   function toldOf(): Fact[] {
     const out: Fact[] = []
@@ -582,7 +607,37 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     return { id, from: key(a), to: key(b), names: inTrial ? [{ id: `${id}_trial`, classes: ['trial'], parts: [{ t: aTrial }] }] : [] }
   })
 
-  return { ok: true, sheet: { petName: petNameOf(rec.petName) ?? 'your pet', sex: rec.sex, today, facts, told, chapters, warned: warnings.length > 0 } }
+  return { ok: true, sheet: { petName: petNameOf(rec.petName) ?? 'your pet', sex: rec.sex, today, facts, told, noted, from: key(startIx), chapters, warned: warnings.length > 0 } }
+}
+
+const NOTED_ON = ['meal', 'treat', 'dose', 'weigh-in', 'stool'] as const
+type NotedOn = typeof NOTED_ON[number]
+
+/** How many notes the words left out, once it is known which they quote (CUL-3600, ruled A by the PM
+ *  2026-12-30). No list of words decides which of them matter: a note that is not quoted is counted, so quoting a
+ *  harmless one can't look like having read them all. Beside a warning the day is left out: an old one would
+ *  say it is over. The ones not on a symptom never give a day, since the next meal's note would move it. */
+export function notesTold(sheet: Sheet, quoted: ReadonlySet<string>): Fact[] {
+  const out: Fact[] = []
+  const say = (id: string, of: NoteOf, classes: readonly FactClass[], words: (n: number, left: Sheet['noted']) => [on: string, end: string]) => {
+    const left = sheet.noted.filter((x) => x.of === of && !quoted.has(x.id)), n = left.length
+    if (n === 0) return
+    const except = sheet.noted.filter((x) => x.of === of && quoted.has(x.id)).map((x) => x.id)
+    const [on, end] = words(n, left)
+    out.push({ id, classes, parts: [
+      { t: plural(n, 'note', 'notes'), n, src: { what: 'notes', of, except, from: sheet.from, to: sheet.today } },
+      { t: ` on ${on} ${n === 1 ? 'isn’t' : 'aren’t'} in this summary${end}` },
+    ] })
+  }
+  say('told_notes', 'symptom', ['sign'], (n, left) => {
+    const last = left[left.length - 1].day, day = recordDay(last, sheet.today) ?? last
+    return n === 1 ? [`a symptom${sheet.warned ? '' : ` on ${day}`}`, ''] : ['symptoms', sheet.warned ? '' : `, the last on ${day}`]
+  })
+  say('told_notes_other', 'ordinary', [], (n, left) => {
+    const on = NOTED_ON.filter((k) => left.some((x) => x.on === k)).map((k) => (n === 1 ? `a ${k}` : `${k}s`))
+    return [on.length === 1 ? on[0] : `${on.slice(0, -1).join(', ')} and ${on[on.length - 1]}`, '']
+  })
+  return out
 }
 
 /** Is "the last meal logged on Dec 3" about the owner's habit and not the pet (CUL-3457)? `days` are

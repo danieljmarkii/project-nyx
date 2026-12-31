@@ -12,7 +12,7 @@ jest.mock('./supabase', () => ({ supabase: { functions: { invoke: (...a: unknown
 let mockZone: string | null = 'America/New_York';
 jest.mock('./profile', () => ({ getDeviceTimezone: () => mockZone }));
 
-import { buildSheet, domainsOf, mealsBack, owesMore, type PetRecord, type Sheet, type Warning } from '../supabase/functions/summarize-record/facts';
+import { buildSheet, domainsOf, mealsBack, notesTold, owesMore, type PetRecord, type Sheet, type Warning } from '../supabase/functions/summarize-record/facts';
 import { ANSWER_VERSION as SERVER_VERSION, checkDraft } from '../supabase/functions/summarize-record/check';
 import type { RecordView } from './recordViews';
 import { MAX_AGE_MS, type Entry, type RecordContext } from './recordSummaryEntries';
@@ -45,7 +45,7 @@ const sheetOf = (p: Pet): Sheet | null => {
   return r.ok ? r.sheet : null;
 };
 /** Every fact on the sheet, each as its own line: wider than any answer the model could write. */
-const everyFact = (s: Sheet): Answer => ({ summary: [...s.facts, ...s.told].map((f) => f.parts.map((x): Seg => ({ ...x }))), more: [], chapters: [], notes: [] });
+const everyFact = (s: Sheet): Answer => ({ summary: [...s.facts, ...s.told, ...notesTold(s, new Set())].map((f) => f.parts.map((x): Seg => ({ ...x }))), more: [], chapters: [], notes: [] });
 const draw = (a: Answer, entries: readonly SummaryEntry[], over: { nowMs?: number; asOf?: number; tz?: string; eatingWarned?: boolean; context?: RecordContext } = {}): Drawn | null =>
   drawnOf(a, over.asOf ?? NOW, entries, { nowMs: over.nowMs ?? NOW, tz: over.tz ?? TZ, today: TODAY, eatingWarned: over.eatingWarned ?? false, context: over.context ?? { exams: [], trials: [] } });
 
@@ -129,6 +129,8 @@ describe('an answer that would now hide something is not drawn', () => {
     ['an entry under Other since', (x) => x.sign('other', 0, 'Seizure'), false],
     ['a formed stool since', (x) => x.sign('stool_normal', 0), true],
     ['a formed stool with a note of blood since', (x) => x.sign('stool_normal', 0, 'Some blood'), false],
+    ['blood and a glucose reading on two lines, since', (x) => x.sign('stool_normal', 0, 'Vomited blood\nGlucose 250'), false],
+    ['none in one place and some in another, since', (x) => x.sign('stool_normal', 0, 'No blood in vomit, some in stool'), false],
     ['a kind of entry this build does not know, since', (x) => x.sign('limp', 0), false],
     ['a weigh-in since', (x) => x.weigh(0, 4), false],
   ])('%s', (_name, more, stands) => {
@@ -267,7 +269,10 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
 
   it('a meal whose food this phone has not got may be a treat, so it puts nothing off', () => {
     const p = fedUntil(1, 8);
-    const a = everyFact(sheetAt(p, NOW));
+    const all = everyFact(sheetAt(p, NOW));
+    // Without the line that dates the last meal in its own words: a later one takes that down (CUL-3604).
+    const a: Answer = { ...all, summary: all.summary.filter((l) => !l.some((x) => x.last)) };
+    expect(a.summary.length).toBeLessThan(all.summary.length);
     const extra = (more: Partial<SummaryEntry>): SummaryEntry[] => [...phone(p), { id: 'new', type: 'meal', ms: NOW + 1000, touchedMs: NOW + 1000, note: null, meal: { foods: [{ key: 'x', name: null }], treat: false, rating: null, freeFed: false }, ...more }];
     const nowMs = at(-1, 0.5);
     expect(draw(a, extra({}), { nowMs })).not.toBeNull();
@@ -354,6 +359,131 @@ describe('the visit and trials it speaks from, moved by the clock (CUL-3504)', (
   });
 });
 
+describe('notes the words left out (CUL-3600)', () => {
+  const noted = () => new Pet().meals(40, 0, undefined, { rating: 'all' }).sign('vomit', 9, 'Collapsed').sign('vomit', 6, 'Yellow foam').sign('itch', 4, 'odd').sign('stool_normal', 3, 'strained').sign('other', 2, 'Seizure');
+  /** What the server sends, as JSON. */
+  const wire = (p: Pet) => {
+    const s = sheetOf(p)!;
+    const c = checkDraft(s, { summary: s.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`), more: ['You wrote {note_1}.'], notes: [], chapters: [] });
+    if (!c.ok) throw new Error(c.reasons.join());
+    return JSON.parse(JSON.stringify(c.answer));
+  };
+  const idsOf = (p: Pet, ...notes: string[]) => p.entries.filter((e) => notes.includes(e.note ?? '')).map((e) => e.id);
+
+  it('the number opens exactly those entries, under words that say what they are', () => {
+    const p = noted();
+    const segs = draw(decodeAnswer(wire(p))!, phone(p))!.summary.flat();
+    const opened = segs.filter((s) => / notes?$/.test(s.t));
+    expect(opened.map((s) => [s.t, s.opens])).toEqual([
+      ['2 notes', { ids: idsOf(p, 'Collapsed', 'odd'), label: '2 notes on symptoms, Nov 11 to Dec 21' }],
+      ['1 note', { ids: idsOf(p, 'strained'), label: '1 note on a meal, treat, dose, weigh-in or stool, Nov 11 to Dec 21' }],
+    ]);
+  });
+
+  it.each<[string, (e: SummaryEntry[]) => SummaryEntry[]]>([
+    ['one this phone has not got', (e) => e.map((x) => (x.note === 'Collapsed' ? { ...x, note: null } : x))],
+    ['one the server has not got', (e) => e.map((x, i) => (i === 0 ? { ...x, note: 'limping' } : x))],
+    ['one on another kind of entry', (e) => e.map((x) => (x.note === 'strained' ? { ...x, note: '' } : x))],
+  ])('%s: the whole summary goes', (_name, change) => {
+    const p = noted();
+    const a = decodeAnswer(wire(p))!;
+    expect(draw(a, phone(p))).not.toBeNull();
+    expect(draw(a, change(phone(p)))).toBeNull();
+  });
+
+  it('an app installed before it draws the whole line in words, and refuses nothing', () => {
+    // `segOf` and the part of `srcOf` it needs, as `main` had them at 298718bdf.
+    const known = ['sign', 'meals', 'food', 'doses', 'entry'];
+    const oldSeg = (v: any): { t: string; opens: boolean } | null => {
+      if (typeof v.t !== 'string' || v.t.length === 0) return null;
+      if (v.src === undefined) return v.n === undefined ? { t: v.t, opens: false } : null;
+      return known.includes(v.src.what) && (v.n === undefined || Number.isInteger(v.n)) ? { t: v.t, opens: true } : null;
+    };
+    const p = noted().dose(9).dose(5);
+    const s = sheetOf(p)!;
+    const c = checkDraft(s, { summary: s.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`), more: ['The record also lists {medicine_1}.'], notes: [], chapters: [] });
+    if (!c.ok) throw new Error(c.reasons.join());
+    const lines = [...JSON.parse(JSON.stringify(c.answer)).summary, ...JSON.parse(JSON.stringify(c.answer)).more].map((l: any[]) => l.map(oldSeg));
+    expect(lines.flat().every((x) => x !== null)).toBe(true);
+    const said = lines.map((l) => l.map((x) => x!.t).join(''));
+    expect(said).toContain('3 notes on symptoms aren’t in this summary, the last on Dec 17.');
+    expect(said.join()).toContain('since then, the last on Dec 16');
+    expect(lines.flat().find((x) => x!.t === '3 notes')!.opens).toBe(false);
+    // The control: the same selector where that app reads one is a refusal of the whole answer.
+    expect(oldSeg({ t: '3 notes', n: 3, src: { what: 'notes' } })).toBeNull();
+  });
+});
+
+describe('"the last on" is still the last (CUL-3604)', () => {
+  const only = (a: Answer, re: RegExp): Answer => ({ ...a, summary: a.summary.filter((l) => re.test(textOf(l))) });
+  const p = () => new Pet().meals(40, 6, undefined, { rating: 'all' }).meals(4, 1, undefined, { rating: 'all' }).signs('vomit', [20, 9]).dose(9).dose(1).dose(8, 'Other').dose(1, 'Other');
+  const later = NOW + 6 * 3_600_000;
+  const add = (pet: Pet, more: Partial<SummaryEntry>): SummaryEntry[] => [...phone(pet), { id: 'new', type: 'medication', ms: NOW + 1000, touchedMs: NOW + 1000, note: null, ...more }];
+  const dose = (drugKey: string, drug: string | null): Partial<SummaryEntry> => ({ dose: { drugKey, drug, adherence: 'given' } });
+  const meal = (treat: boolean): Partial<SummaryEntry> => ({ type: 'meal', meal: { foods: [], treat, rating: 'all', freeFed: false } });
+  it.each<[string, RegExp, Partial<SummaryEntry>, boolean]>([
+    ['a dose of it', /first logged on Dec 12/, dose('motozol', 'Motozol'), false],
+    ['a dose of another medicine', /first logged on Dec 12/, dose('other', 'Other'), true],
+    ['a dose whose medicine this phone has not got', /first logged on Dec 12/, dose('dose:x', null), false],
+    ['a meal, beside a dose’s day', /first logged on Dec 12/, meal(false), true],
+    ['a meal', /meals.* the last on/, meal(false), false],
+    ['a treat', /meals.* the last on/, meal(true), true],
+    ['a dose, beside a meal’s day', /meals.* the last on/, dose('motozol', 'Motozol'), true],
+  ])('%s: %#', (_name, line, more, stands) => {
+    const pet = p();
+    const a = only(everyFact(sheetOf(pet)!), line);
+    expect(a.summary.map(textOf).join()).toContain('the last on Dec 20');
+    expect(draw(a, phone(pet), { nowMs: later, eatingWarned: true })).not.toBeNull();
+    expect(draw(a, add(pet, more), { nowMs: later, eatingWarned: true }) !== null).toBe(stands);
+  });
+  it.each<[string, Partial<SummaryEntry>, boolean]>([
+    ['the same medicine under another name', { dose: { drugKey: 'generic', drug: 'Generic', adherence: 'given', items: ['i1'] } }, false],
+    ['a medicine nobody had logged before', dose('new', 'New'), false],
+    ['one with no name, logged since and dated before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW + 1000 }, false],
+    ['one with no name, on record before the answer', { ...dose('dose:x', null), ms: NOW - 3_600_000, touchedMs: NOW - 3_600_000 }, true],
+    ['one dated ahead of now', { ...dose('motozol', 'Motozol'), ms: later + 1000, touchedMs: later + 1000 }, true],
+  ])('%s', (_name, more, stands) => {
+    const pet = p();
+    pet.entries.forEach((e) => { if (e.dose?.drug === 'Motozol') e.dose.items = ['i1']; });
+    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12/);
+    // The day alone, with no count beside it to take the words down first.
+    const day: Answer = { ...a, summary: a.summary.map((l) => l.filter((s) => s.last)).filter((l) => l.length > 0) };
+    expect(day.summary).toHaveLength(1);
+    expect(draw(day, add(pet, more), { nowMs: later, eatingWarned: true }) !== null).toBe(stands);
+  });
+  it('said of the doses counted beside it, it stands whatever the other name has, and goes with one of its own', () => {
+    const pet = new Pet().meals(40, 0, undefined, { rating: 'all' }).signs('vomit', [20, 9]).dose(9).dose(5).dose(3, 'Generic');
+    pet.entries.forEach((e) => { if (e.dose) e.dose.items = ['i1']; });
+    const a = decodeAnswer(JSON.parse(JSON.stringify({ ...only(everyFact(sheetOf(pet)!), /first logged on Dec 12.*the last/), version: ANSWER_VERSION })))!;
+    expect(textOf(a.summary[0])).toContain('2 doses logged since then, the last of those on Dec 16');
+    const with_ = (key: string, drug: string) => draw(a, add(pet, { dose: { drugKey: key, drug, adherence: 'given', items: ['i1'] } }), { nowMs: later, eatingWarned: true });
+    expect(draw(a, phone(pet), { eatingWarned: true })).not.toBeNull();
+    expect(with_('generic', 'Generic')).not.toBeNull();
+    expect(with_('motozol', 'Motozol')).toBeNull();
+  });
+  it('a plain last day goes with a later dose under a name already on record', () => {
+    const pet = p();
+    pet.entries.forEach((e) => { if (e.dose) e.dose.items = ['i1']; });
+    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12.*the last on Dec 20/);
+    expect(draw(a, phone(pet), { nowMs: later, eatingWarned: true })).not.toBeNull();
+    expect(draw(a, add(pet, { dose: { drugKey: 'other', drug: 'Other', adherence: 'given', items: ['i1'] } }), { nowMs: later, eatingWarned: true })).toBeNull();
+  });
+  it('goes when that last one is deleted', () => {
+    const pet = p();
+    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12/);
+    const day: Answer = { ...a, summary: a.summary.map((l) => l.filter((s) => s.last)).filter((l) => l.length > 0) };
+    expect(draw(day, phone(pet), { eatingWarned: true })).not.toBeNull();
+    expect(draw(day, phone(pet).filter((e) => !(e.dose?.drug === 'Motozol' && e.ms > at(2))), { eatingWarned: true })).toBeNull();
+  });
+  it('one later the same day leaves the day true', () => {
+    const pet = p();
+    const a = only(everyFact(sheetOf(pet)!), /first logged on Dec 12/);
+    expect(draw(a, add(pet, { ...dose('motozol', 'Motozol'), ms: NOW + 1000 }), { nowMs: NOW + 2000, eatingWarned: true })).toBeNull();
+    const same = a.summary.map((l) => l.map((s) => (s.last ? { ...s, last: { ...s.last, day: TODAY } } : s)));
+    expect(draw({ ...a, summary: same }, add(pet, { ...dose('motozol', 'Motozol'), ms: NOW + 1000 }), { nowMs: NOW + 2000, eatingWarned: true })).not.toBeNull();
+  });
+});
+
 describe('the decoder', () => {
   const good = () => {
     const s = sheetOf(new Pet().meals(40, 0).signs('vomit', [20, 19, 18, 9]))!;
@@ -373,6 +503,11 @@ describe('the decoder', () => {
     ['a summary that is not lines', (a) => { a.summary = 'She had 3 vomits.'; }],
     ['a number with nothing behind it', (a) => { delete a.summary[0].find((x: any) => x.src).src; }],
     ['a kind this build does not know', (a) => { a.summary[0].find((x: any) => x.src).src.what = 'looks'; }],
+    ['a later count with nothing behind it', (a) => { a.summary[0].push({ t: '2 notes', later: { n: 2 } }); }],
+    ['a later count with no number', (a) => { a.summary[0].push({ t: '2 notes', later: { src: { what: 'notes', of: 'symptom', except: [], from: '2026-12-01', to: '2026-12-21' } } }); }],
+    ['a kind of note this build does not know', (a) => { a.summary[0].push({ t: '2 notes', later: { n: 2, src: { what: 'notes', of: 'looks', except: [], from: '2026-12-01', to: '2026-12-21' } } }); }],
+    ['a last day said of nobody knows what', (a) => { a.summary[0].push({ t: ', the last on Dec 3', last: { src: { what: 'meals', kind: 'meal', from: '2026-12-01', to: '2026-12-21' }, day: '2026-12-03', own: 'x' } }); }],
+    ['a last day of nothing', (a) => { a.summary[0].push({ t: ', the last on Dec 3', last: { day: '2026-12-03' } }); }],
     ['a span that is not days', (a) => { a.summary[0].find((x: any) => x.src).src.from = 'May'; }],
     ['one bad line in the second part', (a) => { a.more.push([{ t: 4 }]); }],
     ['a note with no caveat field', (a) => { delete a.notes[0].caveat; }],

@@ -23,7 +23,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from '../../../lib/freeFedIntake.ts'
-import { agedOut, bloodIn, drugKeyOf } from '../../../lib/recordSummaryEntries.ts'
+import { agedOut, bloodNamed, drugKeyOf } from '../../../lib/recordSummaryEntries.ts'
 import { bowlFoodType, bowlOf, type MealComponentJoin } from '../_shared/mealBowl.ts'
 import { fetchAll } from '../_shared/pull.ts'
 import type { Owned } from './gate.ts'
@@ -83,7 +83,8 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
     const course = a?.medication_id ? courses.get(a.medication_id) : undefined
     const item = first(a?.medication_items)
     const drug = course?.drug_name ?? (item?.created_by_user_id === who.uid ? item.generic_name : null) ?? null
-    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null }
+    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null, // Compared within this pet's own doses, and never looked up or sent.
+      items: [a?.medication_item_id, course?.medication_item_id].filter((i) => typeof i === 'string') }
   } else if (r.event_type === 'weight_check') {
     const kg = Number(mine(r.weight_checks)?.weight_kg)
     if (Number.isFinite(kg) && kg > 0) e.kg = kg
@@ -94,13 +95,26 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
 /** `components/event/vomitFields.ts` and `stoolFields.ts`: every red or black choice an owner has. */
 const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'black_coffee_ground', 'red_streaked', 'black_tarry', 'fresh_red', 'dark_tarry'])
 
+const NO_BLOOD = /\b(?:no|without)(?: (?:visible|obvious|signs? of|any))* (?:blood|bleeding)\b(?: (?:is |was )?(?:seen|visible))?(?: in (?:it|(?:the )?(?:vomit|stool|poop|photo|image)))?/gi
+/** What may stand after "no blood" in a photo's words and add nothing to it: what the rest looked like. No word
+ *  that something is there, or when, or where ("Now present", "It is now", "Stool: visible"). */
+const LOOKED: ReadonlySet<string> = new Set('no or and with the a mostly partly partially eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects'.split(' '))
+/** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600). A list of what
+ *  turns it always missed one: "No blood in vomit, a streak in stool". */
+function denied(note: string): string {
+  const at = note.search(NO_BLOOD)
+  if (at < 0) return note
+  const after = note.slice(at).replace(NO_BLOOD, ' ').toLowerCase().match(/[^\s.,;:]+/g) ?? []
+  return after.every((w) => LOOKED.has(w)) ? note.replace(NO_BLOOD, ' ') : note
+}
+
 /** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
- *  The words are the photo read's own until the owner edits them. */
+ *  The words are the photo read's own until the owner edits them. "No blood seen" is let go only where the
+ *  blood field beside it says none too. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
-  // "No blood seen" is let go only where the blood field beside it says none too.
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
-  const said = (note: string | null) => (none ? note?.replace(/\b(?:no|without)(?: (?:visible|obvious|fresh|sign of|signs of|any))* (?:blood|bleeding)\b/gi, ' ') ?? null : note)
-  const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodIn({ type: 'vomit', note: said(note) }))
+  const said = (note: string | null) => (none && note !== null ? denied(note) : note)
+  const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodNamed({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
   const colour = !blood && (typed.length > 0 || BLOOD_COLOURS.has(r.colour ?? '') || BLOOD_COLOURS.has(r.stool_colour ?? '') || BLOOD_COLOURS.has(r.stool_blood_type ?? ''))
