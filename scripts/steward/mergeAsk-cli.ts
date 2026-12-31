@@ -5,7 +5,8 @@
 //   scripts/steward/mergeAsk-cli.ts ask <pr>=<file> [<pr>=<file> ...]
 //       Prints the one message for the PM. Show it whole. On stderr, what to put right first in
 //       each it left out, and the `record` line for each it asked about. `--no-plan <pr,pr>`, here and below: no plan was ever posted on that
-//       one's issue, so there is none to pass and the hold is the PM's. Exit 0 when it asks about every one, 1 when any was left out.
+//       one's issue, so there is none to pass and the hold is the PM's. `--no-round <pr,pr>`, the same way: what
+//       that one's failed look left takes the PM's ruling, not a fix. Exit 0 when it asks about every one, 1 when any was left out.
 //
 //   scripts/steward/mergeAsk-cli.ts record <pr>=<file> --gate
 //   scripts/steward/mergeAsk-cli.ts record <pr>=<file> --typed "<the PM's words>" --in <session id> [--ask <code> --asked <pr,pr>]
@@ -54,6 +55,7 @@ function slug(): string {
 }
 const repo = slug();
 const noPlan = numbers(opt('--no-plan') ?? '');
+const noRound = numbers(opt('--no-round') ?? '');
 
 /** One PR as GitHub holds it now, and what the check said of that same commit. */
 function open(arg: string): { pull: Pull; change: Omit<Change, 'checks'> } {
@@ -90,12 +92,12 @@ function withChecks(c: Omit<Change, 'checks'>): Change & { bad?: true } {
 }
 
 if (verb === 'ask') {
-  const all = rest.filter((a, i) => !a.startsWith('--') && !/^--(repo|no-plan)$/.test(rest[i - 1] ?? '')).map((a) => withChecks(open(a).change));
+  const all = rest.filter((a, i) => !a.startsWith('--') && !/^--(repo|no-plan|no-round)$/.test(rest[i - 1] ?? '')).map((a) => withChecks(open(a).change));
   if (!all.length) fail('usage: mergeAsk-cli.ts ask <pr>=<file> [<pr>=<file> ...]');
   if (new Set(all.map((c) => c.pr)).size < all.length) fail('one PR is named twice');
   const ask: Change[] = [];
   for (const c of all) {
-    const first = beforeAsking(c.check, noPlan.includes(c.pr));
+    const first = beforeAsking(c.check, noPlan.includes(c.pr), noRound.includes(c.pr));
     if (first.length) console.error([`#${c.pr} is not the PM's yet:`, ...first.map((l) => `  ${l}`)].join('\n'));
     else if (!c.check.held) console.error(`#${c.pr} needs no word: it merges on the gate`);
     else if (c.bad) console.error(`#${c.pr} is not the PM's yet:\n  its checks are ${c.checks}`);
@@ -133,7 +135,7 @@ if (verb === 'record') {
       if (!got.includes(pr)) refuse(`those words leave #${pr} out`);
     }
     if (check.held) {
-      const first = beforeAsking(check, noPlan.includes(pr));
+      const first = beforeAsking(check, noPlan.includes(pr), noRound.includes(pr));
       if (first.length) refuse(`#${pr} is not the PM's yet: ${first.join('; ')}`);
       const now = askCode(change);
       const then = opt('--ask');

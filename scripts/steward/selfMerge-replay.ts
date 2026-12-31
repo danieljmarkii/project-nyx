@@ -43,7 +43,7 @@ import * as path from 'node:path';
 import { CLINICAL_WORDS } from '../kept/kept.ts';
 import { readReviews, replayRow } from './candidateMerge.ts';
 import { readLanding } from './landing.ts';
-import { cutBody, judge, labelAlone, LEFT, readAtHead, type RecordRow } from './recordReplay.ts';
+import { afterRounds, cutBody, goesRound, judge, labelAlone, LEFT, readAtHead, type RecordRow, spread } from './recordReplay.ts';
 import { reviewEvidence } from './reviewEvidence.ts';
 import { OPEN_PRODUCT, selfMerge, type SelfMerge } from './selfMerge.ts';
 
@@ -280,6 +280,12 @@ function replayPrs(spec: string, dir: string) {
 }
 
 // ---- --record and --capture: Record's 118 merges (CUL-3706) ---------------------------------
+const committed = (sha: string) => Number(git(['show', '-s', '--format=%ct', sha]).trim());
+function roundMinutes(fixes: Record<string, string[] | string>): number | undefined {
+  const took = Object.entries(fixes).filter(([, f]) => Array.isArray(f)).map(([k]) => k.split('..')).map(([from, to]) => Math.round((committed(to) - committed(from)) / 60));
+  return took.length ? Math.max(...took) : undefined;
+}
+
 async function captureRecord(dir: string, beforePath: string | undefined) {
   const before = beforePath ? ((await import(path.resolve(beforePath))) as { selfMerge: typeof selfMerge; lookLines: (b: string) => { lines: { from: string; to: string }[] } }) : null;
   const rows: RecordRow[] = [];
@@ -310,7 +316,7 @@ async function captureRecord(dir: string, beforePath: string | undefined) {
     const seen = new Set<string>();
     const lines = changedLines.filter((l) => l.file in OPEN_PRODUCT || (/^(app|components|constants|hooks|lib|store|supabase|widgets)\//.test(l.file) && CLINICAL_WORDS.test(l.line) && !seen.has(l.file) && Boolean(seen.add(l.file)))).map((l) => (l.file in OPEN_PRODUCT ? l : { file: l.file, line: CLINICAL_WORDS.exec(l.line)?.[0] ?? '' }));
     const input = { files, deploys, deployUnread: deployUnread || undefined, labels: meta.labels, applied: null, afterReview, fixes, mainSince, head: meta.head, body: cutBody(whole), changedLines: lines };
-    const row: RecordRow = { pr, title: meta.title, sha: meta.sha, word: meta.word, before: { verdict: 'held', reasons: [] }, left: meta.left, why: meta.why, placed: meta.placed, mainAt, plans: meta.plans, input };
+    const row: RecordRow = { pr, title: meta.title, sha: meta.sha, word: meta.word, before: { verdict: 'held', reasons: [] }, left: meta.left, why: meta.why, placed: meta.placed, mainAt, plans: meta.plans, input, roundMin: roundMinutes(fixes) };
     const uncut: RecordRow = { ...row, input: { ...input, body: whole, changedLines } };
     for (const asked of ['on the day', 'today'] as const) {
       if (JSON.stringify(judge(row, asked)) !== JSON.stringify(judge(uncut, asked))) throw new Error(`#${pr}: the cut row reads differently from the whole one`);
@@ -359,5 +365,16 @@ function replayRecord(rows: RecordRow[]) {
   const kept = rows.filter((r) => r.left?.startsWith('quieter'));
   out.push('', `The ${kept.length} found quieter. Each stays yours; "label alone" means nothing but the reader's placement holds it:`, '');
   for (const r of kept) out.push(`- #${r.pr} ${name(r)} (${r.left}${labelAlone(r) ? ', label alone' : ''}): ${esc(r.why ?? '')}`);
+  // CUL-3707: a failed look is fixed and read again, at most twice, before anybody is asked.
+  const round = rows.filter(goesRound);
+  const took = spread(rows.flatMap((r) => r.roundMin ?? []));
+  const sum = (rs: RecordRow[]) => Math.round(rs.reduce((t, r) => t + (r.roundMin ?? took.half), 0) / 60);
+  const opened = (v: ('PASS' | 'FAIL')[]) => round.filter((r) => afterRounds(r, v).verdict === 'open').length;
+  out.push('', `Fixed and read again (${round.length} whose look failed):`, '', '| | |', '|---|---|');
+  out.push(`| Open when the first round passes, at most | ${opened(['PASS'])} |`);
+  out.push(`| Open when only the second passes, at most | ${opened(['FAIL', 'PASS'])} |`);
+  out.push(`| Open when both fail | ${opened(['FAIL', 'FAIL'])} |`);
+  out.push(`| One round, a read and a fix, by the commit times of ${rows.filter((r) => r.roundMin !== undefined).length} | ${took.half} min; a quarter took ${took.quarter} or more |`);
+  out.push(`| Added over the project, every one taking one round, or two | ${sum(round)} h, or ${2 * sum(round)} h, across sessions running side by side |`);
   console.log(out.join('\n'));
 }

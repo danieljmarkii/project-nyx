@@ -24,6 +24,9 @@ export type RecordRow = {
   // The 38 `louder` and `same` ones, placed again by the list in the steward skill § 7 (the
   // readout asked a looser question: a new wrong fact beside a warning was `louder` there).
   placed?: { as: 'quieter' | 'louder' | 'same'; why: string };
+  // Minutes from the commit its failed pass read to the last commit its look read: that pass's
+  // read and the fix, which is what one more round costs (CUL-3707). The longest, had it two.
+  roundMin?: number;
   mainAt: string; // main when the last commit was made: the oldest the look can have compared with
   plans: string[]; // its plan comments, oldest first
   input: Omit<SelfMergeInput, 'plan'>; // body and changed lines cut to what the check reads
@@ -76,4 +79,33 @@ export function readAtHead(row: RecordRow): SelfMerge {
   const was = lookLines(placeLook(row, 'today')).lines;
   const fixes = Object.fromEntries(looks.map((l, i) => [lookKey(l), row.input.fixes?.[lookKey(was[i])] ?? 'was not read']));
   return judge({ ...row, input: { ...row.input, body } }, 'today', { body, fixes, afterReview: { ...row.input.afterReview, [head.slice(0, 9)]: [] } });
+}
+
+/** Whether this row's look, answering today's question, sends it round again (CUL-3707). */
+export const goesRound = (row: RecordRow): boolean => lookLines(placeLook(row, 'today')).lines.some((l) => l.verdict !== 'PASS' || l.quieter > 0);
+
+/** The same row, its failed look followed by these rounds, each a real fix, the last at the
+ *  commit that merged. A round that passes left nothing: the most a round could open. */
+export function afterRounds(row: RecordRow, rounds: ('PASS' | 'FAIL')[]): SelfMerge {
+  const head = (row.input.head ?? '').slice(0, 9);
+  const body = placeLook(row, 'today');
+  const { lines: looks } = lookLines(body);
+  const first = looks[looks.length - 1];
+  const fixes = { ...row.input.fixes };
+  let from = first.to;
+  const added = rounds.map((v, i) => {
+    const to = i === rounds.length - 1 ? head : `${i + 1}`.repeat(9);
+    fixes[lookKey({ from, to })] = ['lib/fix.ts'];
+    const line = `Second look: ${first.review} · ${v} · fix ${from}..${to} · main ${row.mainAt} · quieter: ${v === 'PASS' ? 'none' : 1} · louder: none · same: none`;
+    from = to;
+    return line;
+  });
+  const whole = [body, ...added].join('\n');
+  return judge({ ...row, input: { ...row.input, body: whole } }, 'today', { fixes, afterReview: { ...row.input.afterReview, [head]: [] } });
+}
+
+/** The middle and the upper quarter of some minutes. */
+export function spread(minutes: number[]): { half: number; quarter: number } {
+  const s = [...minutes].sort((a, b) => a - b);
+  return { half: s[Math.floor(s.length / 2)] ?? 0, quarter: s[Math.floor((s.length * 3) / 4)] ?? 0 };
 }

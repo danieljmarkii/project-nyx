@@ -1359,6 +1359,29 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(FAIL, look(from, to))).toContain(`does not answer it: it read ${to}, and ${git(s, ['rev-parse', 'HEAD']).trim().slice(0, 9)} is what merges`);
     });
 
+    // CUL-3707, on real commits: a failed look is fixed and read again, and unchanged code is not.
+    it('a second look that failed is answered by the next one, at a real fix', () => {
+      const s = session(withFns(), 'claude/look-again', { 'lib/signalCopy.ts': "export const tier = 'Worth a look';\n" });
+      const main = git(s, ['rev-parse', 'origin/main']).trim().slice(0, 9);
+      const step = (text: string) => {
+        write(s, 'lib/signalCopy.ts', `export const tier = '${text}';\n`);
+        commitAll(s, text);
+        return at(s);
+      };
+      const from = at(s);
+      const one = step('Call your vet');
+      const look = (v: string, a: string, b: string) => `Second look: adversarial-reviewer · ${v} · fix ${a}..${b} · main ${main} · quieter: ${v === 'PASS' ? 'none' : 1} · louder: none · same: none`;
+      const run = (...lines: string[]) => {
+        const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, ...lines], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
+        return check(s, r.args, r.env).out;
+      };
+      expect(run(look('FAIL', from, one))).toContain('ended FAIL (look 1 of 3)');
+      expect(run(look('FAIL', from, one), look('PASS', one, one))).toContain('the fix look 2 read changes no file of this PR but tests and session records');
+      const two = step('Call your vet today');
+      expect(run(look('FAIL', from, one), look('PASS', one, two))).toContain('self-merge: open');
+      expect(run(look('PASS', one, two))).toContain(`its fix starts at ${one}, and the failed pass read ${from}`);
+    });
+
     // CUL-3706, adversarial pass 1: "the same as main" stops being true when main is fixed.
     it('a look with something the same as main left holds once product code lands on main, and only then', () => {
       const fx = withFns();

@@ -31,6 +31,10 @@ const MUTANTS: Mutant[] = [
   { check: 'a hold no typed merge clears is not asked about', file: S, from: '/; no typed merge clears it$/', to: '/never said/' },
   { check: 'a session with no plan is not sent for one', file: S, from: '!(noPlan && first[0] === NO_PLAN)', to: 'true' },
   { check: 'having no plan excuses nothing else', file: S, from: 'noPlan && first[0] === NO_PLAN', to: 'noPlan' },
+  { check: 'a failed look with a round left takes it (CUL-3707)', file: S, from: '(?:ended|left) .*\\(look', to: '(?:never) .*\\(look' },
+  { check: 'the last one is the PM\'s', file: S, from: 'of (?!\\1\\))\\d+\\)$/;', to: 'of \\d+\\)$/;' },
+  { check: 'one that takes a ruling is asked about', file: S, from: ' && !(noRound && first[0] === ROUND)', to: '' },
+  { check: 'that excuses nothing else', file: S, from: '!(noRound && first[0] === ROUND)', to: '!noRound' },
   // The code.
   { check: 'a new commit is a new ask', file: S, from: 'JSON.stringify([c.pr, c.sha, ', to: 'JSON.stringify([c.pr, ' },
   { check: 'a new reason is a new ask', file: S, from: '[...c.check.why].sort()', to: '[]' },
