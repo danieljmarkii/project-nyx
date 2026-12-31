@@ -5,7 +5,7 @@
 // drawn, and `findingsUnreadable` when something was lost on the way. That mark is a possible
 // warning: no screen may say all is quiet over it, and none has words for what it was. Pure.
 import { findingIdentity } from './findingIdentity';
-import { INSIGHT_TYPES, isInsight } from './savedInsight';
+import { INSIGHT_TYPES, isInsight, savedKind } from './savedInsight';
 import type { CachedFinding, IntakeDeclineFinding, SignalFinding } from './signal';
 import { bannerCopy, isBannerSafetyFinding, warningUrgency } from './signalCopy';
 import { signalHomeLabel, signalHomeLine } from './signalHomeLine';
@@ -89,7 +89,9 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   const given = stored.finding.priorityClass;
   const known = given === 'safety' || given === 'insight';
   const priorityClass = Object.hasOwn(SAFETY_TYPES, type) ? 'safety' : known ? given : 'insight';
-  const classed = (given === priorityClass ? stored.finding : { ...stored.finding, priorityClass }) as SignalFinding;
+  // A warning under another warning's name (CUL-3598): left there, a cat's 24 hours would not be counted.
+  const kind = priorityClass === 'safety' ? savedKind(type, stored.finding, nowMs) : type;
+  const classed = (given === priorityClass && kind === type ? stored.finding : { ...stored.finding, type: kind, priorityClass }) as SignalFinding;
   // This build may not know what the class would have said, so without one only a rise is kept, and a
   // request to weigh again, which may be a loss (CUL-3463).
   const classless = !known && priorityClass === 'insight';
@@ -100,8 +102,8 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   if ((classless || misnamed) && classed.type !== 'weight_recheck' && !raises({ finding: classed } as CachedFinding)) return LOST;
   if (countsUnreadable(classed)) return LOST;
   // Stored as calm, it is a warning here and calm to anything on the server that reads the class: the
-  // written summary would not have been told of it.
-  const miscast = given === 'insight' && priorityClass === 'safety';
+  // written summary would not have been told of it. Nor would it, of what a wrong name hid.
+  const miscast = (given === 'insight' && priorityClass === 'safety') || kind !== type;
 
   try {
     const { finding, partly } = mended(classed);

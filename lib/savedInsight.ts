@@ -9,8 +9,11 @@
 // Pure, and it imports only modules Deno and the phone both load. A change here redeploys `ask` and
 // `generate-signal`. A phone keeps the lists it was built with, so a field or a vet's mention newly given
 // to an insight makes older builds say they could not read everything: check the installed builds first.
+//
+// `savedKind` is the other half (CUL-3598): what a warning is, when its name is another warning's.
 import { DEFERENTIAL_ASK, FLOOR_ASK } from './incidentAskWords.ts';
 import { TIER_WORDS } from './incidentTierWords.ts';
+import { UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from './warningClock.ts';
 
 /** Every type the engine writes as an insight, and its stand-down marker. A name not here under an
  *  `insight` class is a damaged one, which may have been a warning's. Held to the engine's own types by
@@ -39,9 +42,10 @@ export const WARNING_ONLY_FIELDS: ReadonlySet<string> = new Set([
   'careState', 'careCarry', 'raisedAgainLatch', 'askSinceIso', 'bookedVisit', 'carriedFrom', 'ownCard', 'photoReads', 'earlierCall',
 ]);
 
-/** The tiers of a warning. An insight's are 'early' and 'established'. */
-const CALL_TIERS: readonly unknown[] = ['call_now', 'call_today', 'today'];
-const WARNING_TIERS: readonly unknown[] = ['soft', 'standard', 'firm', 'soon'];
+/** The only tiers a calm card has (CUL-3625). Any other, one nobody writes included, was a warning's. The
+ *  marker carries the tier of the warning it stood down. */
+const INSIGHT_TIERS: readonly unknown[] = [undefined, null, 'early', 'established'];
+const MARKER_TIERS: readonly unknown[] = [undefined, null, 'firm', 'standard'];
 
 /** The words of a call to a vet, which no insight makes. */
 const CALL_WORDS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].map((w) => w.toLowerCase());
@@ -54,14 +58,47 @@ const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i;
  *  Held to the engine's templates by savedInsight.test.ts. A weigh-in "at the vet" and a pet named Vet are neither. */
 export const VETLESS_INSIGHTS: ReadonlySet<string> = new Set(['reflection', 'weight_recheck', 'gap_shortening']);
 const VET_WORDS_RE = /\byour vet\b|\bvet visit\b/i;
+/** The asks short of a call, as every warning's sentence spells them. No insight's own does: one whose foods
+ *  are always fed together says "raising with your vet before changing anything", and a timing one ends in
+ *  "a timing pattern worth mentioning to your vet". Held to the engine's
+ *  templates by ask/savedWarnings.test.ts. */
+const ASK_WORDS_RE = /\bbooking a vet visit\b|\ba word with your vet\b|\braising with your vet\b(?! before changing)|\bthat's worth mentioning to your vet\b/i;
+
+/** Whether anything here is a warning's own: the card, or what the engine keeps beside one (`memory`). */
+export const hasWarningField = (saved: unknown): boolean =>
+  typeof saved === 'object' && saved !== null && Object.keys(saved).some((k) => WARNING_ONLY_FIELDS.has(k));
 
 /** Whether an entry under an insight's name is one, or a warning that lost its name. */
 export function isInsight(type: string, finding: object, text: unknown): boolean {
-  if (!INSIGHT_TYPES.has(type) || Object.keys(finding).some((k) => WARNING_ONLY_FIELDS.has(k))) return false;
+  if (!INSIGHT_TYPES.has(type) || hasWarningField(finding)) return false;
   const { tier } = finding as { tier?: unknown };
   const saved = typeof text === 'string' ? text : '';
-  if (CALL_TIERS.includes(tier) || CALL_WORDS.some((w) => saved.toLowerCase().includes(w))) return false;
-  // The marker carries a warning's tier, so its words are what tell it from one.
-  if (type === 'stood_down') return MARKER_WORDS_RE.test(saved);
-  return !WARNING_TIERS.includes(tier) && !(VETLESS_INSIGHTS.has(type) && VET_WORDS_RE.test(saved));
+  if (CALL_WORDS.some((w) => saved.toLowerCase().includes(w))) return false;
+  // The marker's own sentence may ask for a word with the vet, so it is known by its other words.
+  if (type === 'stood_down') return MARKER_TIERS.includes(tier) && MARKER_WORDS_RE.test(saved);
+  return INSIGHT_TIERS.includes(tier) && !ASK_WORDS_RE.test(saved) && !(VETLESS_INSIGHTS.has(type) && VET_WORDS_RE.test(saved));
+}
+
+const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal'];
+
+/** The kind of warning a card's own fields say it is, or null. */
+function kindOfFields(fields: WarningFields, named: boolean): string | null {
+  if ('lastGoodMealIso' in fields || 'noGoodMeal24h' in fields) return 'intake_decline';
+  // A worsening card has a trigger too, so beside a sign and a name one damaged word is not an eating card.
+  if (INTAKE_TRIGGERS.includes(fields.trigger) && !(named && 'symptomType' in fields)) return 'intake_decline';
+  return 'incidentType' in fields || 'mostRecentFlaggedIso' in fields ? 'incident_red_flag' : null;
+}
+
+/**
+ * What kind of warning a saved card is (CUL-3598). A name no warning has gives way to the fields. A real
+ * one gives way only where the fields make it a call at `nowMs` and the name does not, so the answer is
+ * never a softer card: a cat's eating card under another's name keeps its 24 hours, and a photo flag or a
+ * burden card that calls keeps its name.
+ */
+export function savedKind(named: string, fields: WarningFields, nowMs: number): string {
+  const known = warningKind({ ...fields, type: named }) !== UNKNOWN_KIND;
+  const kind = kindOfFields(fields, known);
+  if (kind === null || !known) return kind ?? named;
+  const calls = (type: string) => (type === 'symptom_burden' && fields.tier !== 'soon') || urgencyOf({ ...fields, type }, false, nowMs) === WARNING_URGENCY.call;
+  return calls(kind) && !calls(named) ? kind : named;
 }

@@ -96,7 +96,7 @@ import type { VisitBlock } from './visits.ts'
 import { namesPetsIllness, NO_ILLNESS_CONTEXT, takesIllnessAsGiven, type IllnessContext } from './illness.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
-import { INSIGHT_TYPES, isInsight } from '../../../lib/savedInsight.ts'
+import { INSIGHT_TYPES, isInsight, savedKind } from '../../../lib/savedInsight.ts'
 import { compareAsks, intakeMeetsCatFloor, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
 
 // ── Model & loop bounds ─────────────────────────────────────────────────────────
@@ -148,7 +148,7 @@ export interface AskDataContext {
   freeFedFoodIds: ReadonlySet<string>
   /** The engine's cached ai_signals.findings (relay-only, §7.2). Null when it could not be read, which
    *  is never the same as none: an empty list is the engine saying nothing (CUL-3527). */
-  engineFindingsRaw: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null
+  engineFindingsRaw: { type?: unknown; priorityClass?: unknown; payload?: unknown; keptBeside?: boolean }[] | null
   /** True only on the owner's standing yes to reading the record (CUL-3340): the notes and the
    *  two free-text read columns were fetched. Absent is a no. */
   wordsAllowed?: boolean
@@ -1666,7 +1666,6 @@ interface SafetyCardAt extends WarningFields {
 
 /** The tiers that are a call. No other card carries one of these words. */
 const CALL_TIERS: readonly unknown[] = ['call_now', 'call_today', 'today']
-const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_food', 'refused_then_vomited', 'sustained_refusal']
 
 /** The care states whose sentence asks for nothing, and those sentences' own words (`careState.ts`,
  *  generate-signal), for a card that kept the words and lost the state. */
@@ -1685,15 +1684,6 @@ export const NOT_EATING_FIELDS: readonly string[] = ['symptomType', 'highBefore'
 /** The stand-down marker's own words (`templateStoodDown`): what was NOT logged, never a warning's. */
 const MARKER_WORDS_RE = /\bcard has stood down\b|\ball-clear\b/i
 
-/** What kind of card an entry is: its own type, or, where no warning has that name, the kind whose
- *  fields it carries. Without this an intake card that lost its type would lose its 24 hours too. */
-function cardType(named: string, payload: WarningFields): string {
-  if (warningKind({ ...payload, type: named }) !== UNKNOWN_KIND) return named
-  if ('lastGoodMealIso' in payload || 'noGoodMeal24h' in payload || INTAKE_TRIGGERS.includes(payload.trigger)) return 'intake_decline'
-  if ('incidentType' in payload || 'mostRecentFlaggedIso' in payload) return 'incident_red_flag'
-  return named
-}
-
 /** A last good meal the clock has not reached (past a little skew) was not read: the engine never saves
  *  one, and believed it would hold off a cat's 24 hours for as long as it stood. */
 const MEAL_SKEW_MS = 5 * 60_000
@@ -1704,20 +1694,22 @@ const isFutureMeal = (v: unknown, nowMs: number): boolean => typeof v === 'strin
  *  and nothing after it decides again whether an entry is a warning, how loud it is or what it says.
  *
  *  The engine always writes a class, so an entry is left out only when it says `insight`, under a name
- *  the engine gives one, and nothing else in it is a warning's (`isInsight`). A call in its words or its tier is a call whatever the other fields say,
+ *  the engine gives one, and nothing else in it or kept beside it is a warning's (`isInsight`). A call in its words or its tier is a call whatever the other fields say,
  *  "now" included, and even over a care state that would quiet it. */
 function safetyCardsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): SafetyCardAt[] {
   const cards = (raw ?? []).flatMap((f): SafetyCardAt[] => {
     const payload = (typeof f?.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
     const named = typeof f?.type === 'string' ? f.type : ''
     const insight = f?.priorityClass === 'insight'
-    const type = cardType(named, payload)
-    const finding = { ...payload, type, ...(isFutureMeal(payload.lastGoodMealIso, nowMs) ? { lastGoodMealIso: null } : {}) }
-    const known = warningKind(finding) !== UNKNOWN_KIND
     const saved = typeof payload.text === 'string' ? payload.text : ''
-    const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')
     const savedCalls = CALL_ASKS.some((ask) => saved.toLowerCase().includes(ask))
-    if (insight && isInsight(type, payload, saved) && !tierCalls && !savedCalls) return []
+    const read = { ...payload, ...(isFutureMeal(payload.lastGoodMealIso, nowMs) ? { lastGoodMealIso: null } : {}) }
+    // Words that call already are kept under a warning's own name: an eating card's "today" could be written over a "now".
+    const type = savedCalls && warningKind({ ...read, type: named }) !== UNKNOWN_KIND ? named : savedKind(named, read, nowMs)
+    const finding = { ...read, type }
+    const known = warningKind(finding) !== UNKNOWN_KIND
+    const tierCalls = CALL_TIERS.includes(payload.tier) || (type === 'symptom_burden' && payload.tier !== 'soon')
+    if (insight && f.keptBeside !== true && isInsight(type, payload, saved) && !tierCalls && !savedCalls) return []
     // With neither a class nor a known type, words that never mention a vet may not be a warning's
     // ("eats salmon most"), and the marker's words say what was NOT logged: the generic line stands in.
     const sure = known || f?.priorityClass === 'safety'

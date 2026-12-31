@@ -43,6 +43,7 @@ import { fetchWithTimeout } from '../_shared/http.ts'
 import { ASK_MEALS_SELECT, mapAskMealRows, type AskMealRowDb } from './meals.ts'
 import { fetchAll, incompletePullNames } from '../_shared/pull.ts'
 import { resolveIanaZone } from '../../../lib/utils.ts'
+import { hasWarningField } from '../../../lib/savedInsight.ts'
 import { intakeCorrectionOf, intakeCorrectionSentence, type IntakeCorrectionColumns } from '../../../lib/readCorrection.ts'
 import { projectCachedRead, tierWordsOf } from './tools.ts'
 import type {
@@ -1072,14 +1073,16 @@ async function runLivePhotoRead(
 // The freshest row in the relay's shape (type + priorityClass + verbatim payload), every entry kept:
 // which of them are warnings is `safetyCardsAt`'s to say (answer.ts, CUL-3527). Null when there is a row
 // and its findings are not a list, or no rows came back at all. No row yet is an empty list.
+// What the engine keeps beside a warning (`memory`) is never relayed: the judge is told only that it is
+// there (CUL-3625), and `engineFindings` (tools.ts) hands the model neither.
 export function mapEngineFindings(rows: unknown): AskDataContext['engineFindingsRaw'] {
   if (!Array.isArray(rows)) return null
   if (rows.length === 0) return []
   const saved = (rows[0] as { findings?: unknown } | null)?.findings
   if (!Array.isArray(saved)) return null
-  return (saved as ({ text?: unknown; finding?: unknown } | null)[]).map((f) => {
+  return (saved as ({ text?: unknown; finding?: unknown; memory?: unknown } | null)[]).map((f) => {
     const finding = (typeof f?.finding === 'object' && f.finding !== null ? f.finding : {}) as Record<string, unknown>
-    return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f?.text, ...finding } }
+    return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f?.text, ...finding }, ...(hasWarningField(f?.memory) ? { keptBeside: true } : {}) }
   })
 }
 

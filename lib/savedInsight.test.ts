@@ -5,7 +5,7 @@ import { join } from 'path';
 import type { Finding } from '../supabase/functions/generate-signal/detection';
 import { templateForFinding } from '../supabase/functions/generate-signal/phrasing';
 import { templateStoodDown } from '../supabase/functions/generate-signal/standDown';
-import { INSIGHT_TYPES, isInsight, VETLESS_INSIGHTS } from './savedInsight';
+import { INSIGHT_TYPES, isInsight, savedKind, VETLESS_INSIGHTS } from './savedInsight';
 
 const VET = /\byour vet\b|\bvet visit\b/i;
 const kg = (v: number) => ({ kg: v, occurredAt: '2026-12-26T09:00:00Z', source: 'clinic', confirmed: true });
@@ -53,4 +53,42 @@ it('a call in the tier or the words is never an insight’s, and a name nobody w
     for (const call of ['Call your vet now.', 'Call your vet today.', 'Worth a call to your vet today.']) expect(isInsight(type, {}, `${own} ${call}`)).toBe(false);
   }
   for (const type of ['zz', '', 'constructor']) expect(isInsight(type, {}, 'Saved words.')).toBe(false);
+});
+
+it('CUL-3625: a calm card has its own tiers and no other', () => {
+  for (const type of INSIGHT_TYPES) {
+    const marker = type === 'stood_down';
+    const own = marker ? 'This card has stood down.' : 'Saved words.';
+    for (const tier of [undefined, null, ...(marker ? ['firm', 'standard'] : ['early', 'established'])]) expect(isInsight(type, { tier }, own)).toBe(true);
+    for (const tier of ['CALL_NOW', 'firm ', 3, {}, '', 'soft', 'soon', ...(marker ? ['early', 'established'] : ['firm', 'standard'])]) expect(isInsight(type, { tier }, own)).toBe(false);
+  }
+});
+
+describe('CUL-3598: what a warning is, when its name is another’s', () => {
+  const NOW = Date.parse('2026-12-31T12:00:00Z');
+  const cat = (hours: number, over: object = {}) => ({ trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, noGoodMeal24h: false, lastGoodMealIso: new Date(NOW - hours * 3_600_000).toISOString(), ...over });
+  const SOFT_NAMES = ['symptom_worsening', 'symptom_chronicity', 'weight_loss'];
+
+  it('gives way to the eating fields only once they make it a call', () => {
+    for (const name of SOFT_NAMES) {
+      expect(savedKind(name, cat(23), NOW)).toBe(name);
+      expect(savedKind(name, cat(24), NOW)).toBe('intake_decline');
+      expect(savedKind(name, cat(1, { noGoodMeal24h: true }), NOW)).toBe('intake_decline');
+      expect(savedKind(name, { trigger: 'sustained_refusal', species: 'dog' }, NOW)).toBe('intake_decline');
+      expect(savedKind(name, cat(30, { species: 'dog' }), NOW)).toBe(name);
+    }
+    expect(savedKind('symptom_burden', { ...cat(30), tier: 'soon' }, NOW)).toBe('intake_decline');
+  });
+
+  it('never takes a call’s name, and a name no warning has gives way at once', () => {
+    for (const tier of ['today', undefined, 'zz']) expect(savedKind('symptom_burden', { ...cat(30), tier }, NOW)).toBe('symptom_burden');
+    expect(savedKind('incident_red_flag', cat(30), NOW)).toBe('incident_red_flag');
+    expect(savedKind('zzz', cat(1), NOW)).toBe('intake_decline');
+    expect(savedKind('zzz', {}, NOW)).toBe('zzz');
+    for (const name of SOFT_NAMES) expect(savedKind(name, { incidentType: 'vomit' } as never, NOW)).toBe('incident_red_flag');
+  });
+
+  it('one damaged trigger does not turn a vomiting card into an eating one', () => {
+    expect(savedKind('symptom_worsening', { symptomType: 'vomit', trigger: 'refused_normal_food' } as never, NOW)).toBe('symptom_worsening');
+  });
 });

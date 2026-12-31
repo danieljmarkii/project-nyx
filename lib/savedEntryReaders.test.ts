@@ -13,8 +13,10 @@ jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { EMPTY_CARE_RECORD } from '../supabase/functions/generate-signal/careState';
 import { templateStoodDown, type StoodDownMarker } from '../supabase/functions/generate-signal/standDown';
+import type { Finding } from '../supabase/functions/generate-signal/detection';
+import { templateForFinding } from '../supabase/functions/generate-signal/phrasing';
 import { runSignalPipeline, templatePayload } from '../supabase/functions/generate-signal/pipeline';
-import { INSIGHT_TYPES, VETLESS_INSIGHTS, WARNING_ONLY_FIELDS } from './savedInsight';
+import { hasWarningField, INSIGHT_TYPES, VETLESS_INSIGHTS, WARNING_ONLY_FIELDS } from './savedInsight';
 import { warningUrgency } from './signalCopy';
 import { readEntries } from './signalEntry';
 
@@ -82,9 +84,9 @@ const phoneSees = (findings: unknown) => {
 const askSees = (findings: unknown): boolean => {
   if (!Array.isArray(findings)) return true;
   const raw = findings.map((e) => {
-    const entry = (e ?? {}) as { text?: unknown; finding?: Row };
+    const entry = (e ?? {}) as { text?: unknown; finding?: Row; memory?: unknown };
     const f = (typeof entry.finding === 'object' && entry.finding !== null ? entry.finding : {}) as Row;
-    return { type: f.type, priorityClass: f.priorityClass, payload: { ...f, text: entry.text } };
+    return { type: f.type, priorityClass: f.priorityClass, payload: { ...f, text: entry.text }, keptBeside: hasWarningField(entry.memory) };
   });
   return leadingSafetyText(raw, 'Rex', NOW) !== null;
 };
@@ -144,17 +146,71 @@ describe('a damaged saved entry, read by all three', () => {
     }
   });
 
-  it('what the engine keeps beside a warning marks one on Home and in a rebuild (Ask is not handed it yet)', () => {
+  it('CUL-3625: what the engine keeps beside a warning marks one to all three', () => {
     for (const memory of [{ ownCard: { finding: HEALTHY.weight } }, { photoReads: [] }, { earlierCall: null }]) {
       const saved = [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }];
-      expect([rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([1, true]);
+      expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([true, 1, true]);
     }
-    for (const memory of [null, 7, 'x', {}]) expect(phoneSees([{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }]).unreadable).toBe(false);
+    for (const memory of [null, 7, 'x', {}]) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { type: 'timing_story', priorityClass: 'insight' }, memory }];
+      expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([false, 0, false]);
+    }
   });
 
-  it('under a name whose own sentence speaks of a vet, words like those do not tell it: still open', () => {
-    const saved = [{ rank: 0, text: 'Worth a word with your vet.', finding: { type: 'timing_story', priorityClass: 'insight' } }];
-    expect([askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([false, 0, false]);
+  it('CUL-3625: so does a tier nobody writes, or an ask only a warning makes, under every calm name', () => {
+    for (const type of INSIGHT_TYPES) {
+      const own = type === 'stood_down' ? wordsOf('stoodDown') : 'Saved words.';
+      const kept: [Row, string][] = [
+        ...['CALL_NOW', 'firm ', 3].map((tier): [Row, string] => [{ tier }, own]),
+        ...['Worth booking a vet visit soon.', 'Worth a word with your vet.', 'Worth raising with your vet.'].map((text): [Row, string] => [{}, text]),
+      ];
+      for (const [over, text] of kept) {
+        const saved = [{ rank: 0, text, finding: { type, priorityClass: 'insight', ...over } }];
+        expect([type, text, askSees(saved), rebuilt(saved).length, phoneSees(saved).unreadable]).toEqual([type, text, true, 1, true]);
+      }
+    }
+  });
+
+  it('CUL-3598: a cat’s eating card under any other warning’s name keeps its 24 hours on Home, and a rebuild never drops it', () => {
+    const cat = (hours: number, type: string, over: Row = {}) => [{ rank: 0, text: 'Rex has eaten less than usual for 2 days — worth keeping an eye on, and a word with your vet if it carries on.', finding: { ...HEALTHY.intake, species: 'cat', lastGoodMealIso: ago(hours), type, ...over } }];
+    for (const type of ['symptom_worsening', 'symptom_chronicity', 'weight_loss', 'zzz']) for (const over of [{}, { careState: { state: 'with_vet' } }]) {
+      const { warnings, urgency, unreadable } = phoneSees(cat(30, type, over));
+      expect([warnings.map((w) => w.finding.type), urgency, unreadable]).toEqual([['intake_decline'], 0, true]);
+      expect(rebuilt(cat(30, type, over)).length).toBeGreaterThan(0);
+    }
+    // A name that already calls stands.
+    for (const type of ['incident_red_flag', 'symptom_burden']) {
+      const { warnings, urgency } = phoneSees(cat(30, type));
+      expect([warnings.map((w) => w.finding.type), urgency]).toEqual([[type], 0]);
+    }
+  });
+
+  it('CUL-3625: every calm card the engine writes, in every wording, is calm to all three', () => {
+    const kg = (v: number, confirmed = true) => ({ kg: v, occurredAt: ago(72), source: 'clinic', confirmed });
+    const timing = { symptomType: 'vomit', eligibleCount: 6, totalEpisodes: 7, windowDays: 56, rapidWindowMinutes: 30, longGapHours: 8 };
+    const band = { startLocalHour: 4, windowHours: 4 };
+    const food = { symptomType: 'vomit', protein: 'chicken and duck', proteins: ['chicken', 'duck'], matchedPairs: 6, correlationWindowHours: 12 };
+    const trial = { trialDayNumber: 30, baselineWindowDays: 49, pooledTrialCount: 9, pooledBaselineCount: 4, trialLoggedDays: 28, baselineLoggedDays: 40, targetDurationDays: 56, densityComparable: true, comparisonDirection: 'more_during_trial' };
+    const CARDS: Record<string, Row[]> = {
+      food_symptom_correlation: ['early', 'established'].flatMap((tier) => [{ jointCandidate: false, jointGuidance: null }, { jointCandidate: true, jointGuidance: 'feed_apart' }, { jointCandidate: true, jointGuidance: 'ask_vet' }, { jointCandidate: true, jointGuidance: null }].map((o) => ({ ...food, tier, ...o }))),
+      reflection: [[2, 2, 'flat'], [1, 4, 'improving'], [2, 4, 'improving']].flatMap(([currentCount, priorCount, direction]) => [true, false].map((comparable) => ({ symptomType: 'vomit', windowDays: 7, currentCount, priorCount, direction, density: { comparable } }))),
+      weight_recheck: [true, false].map((loneLow) => ({ loneLow, latest: kg(3.7, !loneLow), highBefore: kg(4.4), latestDay: '2026-12-26', highBeforeDay: '2026-09-30', latestEnteredDay: '2026-12-27', windowDays: 365 })),
+      postprandial_timing: [true, false].map((lastTwoEligibleRapid) => ({ ...timing, rapidCount: 4, lastTwoEligibleRapid, medianMinutesSinceFeeding: 12 })),
+      empty_stomach_timing: [0, 2].map((longAfterRefusalCount) => ({ ...timing, longCount: 4, lastTwoEligibleLong: longAfterRefusalCount > 0, longAfterRefusalCount, clockBand: band, clockCount: 3 })),
+      timing_story: [{ afterRefusalCount: 0 }, { afterRefusalCount: 2, clockBand: band, clockCount: 3 }].map((o) => ({ ...timing, rapid: { count: 4 }, long: { count: 3, ...o } })),
+      trial_response: [{}, { countIsFloor: true }, { trialDayNumber: 60, pooledTrialCount: 1 }].map((o) => ({ ...trial, ...o })),
+      gap_shortening: [[96, 48, 20], [96, 72, 48]].map((recentGapsHours) => ({ symptomType: 'vomit', recentGapsHours, medianGapHours: 72, latestGapHours: recentGapsHours[2], gapCount: 5, episodeCount: 6, lastOnsetIso: ago(20) })),
+      timeofday_clustering: [4, 23].map((clusterStartLocalHour) => ({ ...timing, clusterStartLocalHour, clusterWindowHours: 4, clusterCount: 5, timezone: 'UTC' })),
+      stood_down: ['firm', 'standard'].map((tier) => ({ ...HEALTHY.stoodDown, tier })),
+    };
+    expect(Object.keys(CARDS).sort()).toEqual([...INSIGHT_TYPES].sort());
+    for (const [type, cards] of Object.entries(CARDS)) for (const over of cards) for (const name of ['Rex', 'Vet']) {
+      const finding: Row = { type, priorityClass: 'insight', ...over };
+      const text = type === 'stood_down' ? templateStoodDown(finding as unknown as StoodDownMarker, name) : templateForFinding(finding as unknown as Finding, name);
+      const saved = [{ rank: 0, text, finding }];
+      expect([text, askSees(saved), rebuilt(saved), phoneSees(saved)]).toMatchObject([text, false, [], { unreadable: false, warnings: [] }]);
+      expect(readEntries(saved, NOW).findings).toEqual(saved);
+    }
   });
 
   it('checked both answers, and leaves a healthy calm row calm', () => {
