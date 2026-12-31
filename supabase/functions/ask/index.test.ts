@@ -133,7 +133,8 @@ Deno.test('CUL-1982 wiring — the client flag joins recordIncomplete before the
   const body = handler.slice(branch, handler.indexOf('runAskLoop('))
   // Unsent entries among the causes get their own copy; a server-side short pull alone keeps today's.
   assert.match(body, /const withheld = ctx\.recordIncomplete\.includes\(UNSENT_ROWS_PULL\)\s*\? buildDeflection\('unsent_rows', ctx\.petName\)\s*: buildDeflection\('llm_unavailable', ctx\.petName\)/)
-  assert.match(body, /safetyLead: leadingSafetyText\(ctx\.engineFindingsRaw, ctx\.petName, Date\.now\(\)\)/)
+  assert.match(body, /warningsSince\(ctx\.engineFindingsRaw, ctx\.nowMs, await readOnceMore\(\), ctx\.petName, Date\.now\(\)\)/)
+  assert.match(body, /safetyLead: changed \? every : lead/)
   assert.match(body, /conversationCredited: alreadyCredited/)
   assert.doesNotMatch(body, /recordUsage\(/)
   // No second reading of the record's completeness skips the merged list.

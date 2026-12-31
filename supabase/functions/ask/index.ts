@@ -83,7 +83,8 @@ import {
   sanitizeFollowups,
   leadingSafetyText,
   everySavedWarning,
-  findingsAt,
+  bothReads,
+  warningsSince,
   isSubstantiveOutcome,
   conversationAlreadyCredited,
   priorAssistantTurns,
@@ -127,7 +128,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { CALL_NOW, callInRefused, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, nowInDropped, refusedCall, saysCallNow, splitReply, vetCallIn } from './illness.ts'
+import { CALL_NOW, CALL_TODAY, callInRefused, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, nowInDropped, refusedCall, saysCallNow, splitReply, vetCallIn } from './illness.ts'
 import { judgeReply, readsAsNow, type JudgedCall, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
@@ -197,6 +198,42 @@ async function readSavedFindings(client: SupabaseClient, petId: string): Promise
     console.warn('ask: the saved warnings could not be read:', err instanceof Error ? err.message : String(err))
     return null
   }
+}
+
+type Saved = AskDataContext['engineFindingsRaw']
+
+/** The longest a reply waits for one more look at the saved warnings, once it has a read of them. */
+export const SECOND_READ_MS = 1_000
+/** The longest it waits in all, for a first read still on its way or for the only one. */
+export const ONLY_READ_MS = 4_000
+
+/** A read's answer, or null once `ms` is up. `readSavedFindings` never rejects. */
+async function inTime(read: Promise<Saved>, ms: number): Promise<Saved> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      console.warn('ask: a read of the saved warnings took too long')
+      resolve(null)
+    }, ms)
+  })
+  try {
+    return await Promise.race([read, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// CUL-3544: the same read again, just before a reply goes out, and both together. `first` has its answer by
+// then, unless something else failed while it was on its way: it is waited for to the longer limit, whatever
+// the second one says, since the second may no longer hold its warning. A read that failed or is late adds
+// nothing, and then what the other gave stands.
+async function readSavedAgain(client: SupabaseClient, petId: string, first: Promise<Saved>): Promise<Saved> {
+  const from = performance.now()
+  const again = readSavedFindings(client, petId)
+  const had = await inTime(first, ONLY_READ_MS)
+  // A late first read never uses up the second one's own second: only the second may hold the newest warning.
+  const left = Math.max(0, ONLY_READ_MS - (performance.now() - from))
+  return bothReads(had, await inTime(again, had === null ? left : Math.min(SECOND_READ_MS, left)))
 }
 
 // The engine's live safety finding alone, for a decline that answers before any record read (consent
@@ -882,17 +919,25 @@ async function finalizeAnswer(
  *  the model's words go: they were written under the softer line. The app's own reply takes their place,
  *  with every photo warning the question had in hand. It is not substantive, so it costs no credit.
  *
+ *  CUL-3544: a warning can also be saved while it writes. `saved` is both reads (`bothReads`), so a new card
+ *  counts as one that says something else, and every warning is said beside whatever reply goes out.
+ *
  *  CUL-3595: words that are not shown may have said any saved warning, so what stands in for them says them all. */
-export function withSafetyLead(loop: LoopResult, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName' | 'nowMs'>): AskAnswerBody {
-  const now = Date.now()
-  const lead = (atMs: number) => leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, atMs)
-  // Every warning, not the lead alone: under a red flag that has not moved, an intake card still can.
-  const told = (atMs: number) => JSON.stringify([lead(atMs), findingsAt(ctx.engineFindingsRaw, ctx.petName, atMs)])
-  const moved = loop.ownWords !== null && told(now) !== told(ctx.nowMs)
+export function withSafetyLead(
+  loop: LoopResult,
+  ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName' | 'nowMs'>,
+  saved: AskDataContext['engineFindingsRaw'] = ctx.engineFindingsRaw,
+): AskAnswerBody {
+  const { changed, lead, every, callsNow } = warningsSince(ctx.engineFindingsRaw, ctx.nowMs, saved, ctx.petName, Date.now())
+  const moved = loop.ownWords !== null && changed
   if (moved) console.warn('ask: a saved warning changed while the reply was written, so the reply is not shown')
+  const reply = moved && loop.ownWords ? loop.ownWords : loop.body
   return {
-    ...(moved && loop.ownWords ? loop.ownWords : loop.body),
-    safetyLead: moved || loop.refused ? everySavedWarning(ctx.engineFindingsRaw, ctx.petName, now).text : lead(now),
+    ...reply,
+    // The app worded this call before the second read, so its "today" is raised under a warning that says now. A
+    // photo's own "today" can be the headline, and its warning is in `readLine` too. The model's words are left.
+    ...(callsNow && (moved || loop.refused) && reply.headline.includes(CALL_TODAY) ? { headline: CALL_NOW } : {}),
+    safetyLead: changed || loop.refused ? every : lead,
   }
 }
 
@@ -1097,6 +1142,8 @@ async function fetchContext(
   nowMs: number,
   requestTimezone: string | null,
   wordsAllowed: boolean,
+  // The caller's read of the saved warnings: it keeps the answer, so another read failing here cannot lose it.
+  readSaved: () => Promise<Saved>,
 ): Promise<AskDataContext & { recordIncomplete: string[] }> {
   const lookbackIso = new Date(nowMs - LOOKBACK_DAYS * MS_PER_DAY).toISOString()
 
@@ -1207,7 +1254,7 @@ async function fetchContext(
     // The caller's IANA timezone (for time_of_day; absent ⇒ the tool stays silent).
     client.from('user_profiles').select('timezone').maybeSingle(),
     // The freshest cached engine findings (relay-only, §7.2).
-    readSavedFindings(client, petId),
+    readSaved(),
   ])
 
   // The single-row reads: an error is not "no trial" / "no zone".
@@ -1456,7 +1503,18 @@ export const handler = async (req: Request): Promise<Response> => {
     const cfgRows = (cfg ?? []) as { key: string; value: unknown }[]
     const askEnabled = resolveAllowlistFlagFromRows(cfgRows, ASK_FLAG, user.id, false)
     if (!askEnabled) return featureDisabledResponse()
-    leadOnFailure = () => cachedSafetyLead(client, petId, pet.name || 'your pet')
+    // CUL-3544: every read of the saved warnings so far, the first one from the moment it starts, so a reply
+    // sent because something else failed still says what it found.
+    let savedSoFar: Promise<Saved> | null = null
+    const readOnceMore = async (): Promise<Saved> => {
+      const saved = await readSavedAgain(client, petId, savedSoFar ?? Promise.resolve(null))
+      savedSoFar = Promise.resolve(saved)
+      return saved
+    }
+    leadOnFailure = async () => {
+      const petName = pet.name || 'your pet'
+      return savedSoFar === null ? await cachedSafetyLead(client, petId, petName) : leadingSafetyText(await readOnceMore(), petName, Date.now())
+    }
     const generalEnabled = resolveAllowlistFlagFromRows(cfgRows, GENERAL_FLAG, user.id, false)
     // CUL-3032 (§6.6): visit recall needs its own flag AND the summary's (phase 1), both failing
     // closed; the permission is read below, after the shipped AI permission.
@@ -1538,7 +1596,7 @@ export const handler = async (req: Request): Promise<Response> => {
     }
 
     // 6. Fetch the working set (RLS-scoped) and run the bounded plan-loop.
-    const fetched = await fetchContext(client, petId, pet as { name: string; species: string }, nowMs, requestTimezone, wordsAllowed)
+    const fetched = await fetchContext(client, petId, pet as { name: string; species: string }, nowMs, requestTimezone, wordsAllowed, () => (savedSoFar = readSavedFindings(client, petId)))
     const ctx = { ...fetched, recordIncomplete: withUnsentRows(fetched.recordIncomplete, unsentRows) }
 
     // 6a. CUL-989 — a pull that did not read to the end answers NOTHING. Ask speaks counts, dates
@@ -1554,9 +1612,10 @@ export const handler = async (req: Request): Promise<Response> => {
       const withheld = ctx.recordIncomplete.includes(UNSENT_ROWS_PULL)
         ? buildDeflection('unsent_rows', ctx.petName)
         : buildDeflection('llm_unavailable', ctx.petName)
+      const { changed, lead, every } = warningsSince(ctx.engineFindingsRaw, ctx.nowMs, await readOnceMore(), ctx.petName, Date.now())
       return answerResponse({
         ...withheld,
-        safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, Date.now()),
+        safetyLead: changed ? every : lead,
         conversationCredited: alreadyCredited,
       })
     }
@@ -1569,7 +1628,8 @@ export const handler = async (req: Request): Promise<Response> => {
     //     cached findings is surfaced beside the answer. The engine is the only minter (relay-
     //     only), so this can never fabricate an escalation; it only refuses to hide one (the A4
     //     adversarial #6 fix). Engine silent ⇒ null (silence ≠ wellness).
-    const answerBody = withSafetyLead(loop, ctx)
+    //     The saved row is read once more first, for a warning saved while the model wrote (CUL-3544).
+    const answerBody = withSafetyLead(loop, ctx, await readOnceMore())
 
     // 7. Commit the VALUE grain (D9): ONLY on a substantive answer in a not-yet-credited
     //    conversation. A deflection / floor / fallback is free on this grain; a follow-up in
