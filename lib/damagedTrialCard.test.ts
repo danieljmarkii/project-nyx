@@ -209,6 +209,20 @@ describe('the rise’s own screen', () => {
     mockGetAllAsync.mockImplementation(async (sql: unknown) => (/FROM medications/.test(String(sql)) ? [{ drug_name: 'Cerenia', started_at, ended_at: null, status: 'active', generic_name: null, brand_name: null }] : []));
   });
 
+  // CUL-3618: beside a pet not eating it is set aside, and it may be a rise, so it is never said to be fewer.
+  it.each([
+    ['nobody can tell', { trialLoggedDays: null, baselineLoggedDays: null, pooledTrialCount: 5, pooledBaselineCount: 10 }, 'set_aside'],
+    ['a fall', { pooledTrialCount: 1, pooledBaselineCount: 12 }, 'withheld'],
+    ['a rise', { pooledTrialCount: 6, pooledBaselineCount: 2 }, 'ready'],
+  ])('its direction lost beside a decline, %s', async (_what, over, status) => {
+    const decline = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9 };
+    const saved = [{ rank: 0, text: 'NOT EATING', finding: decline }, { rank: 1, text: 'PAIR', finding: trial({ comparisonDirection: null, ...over }) }];
+    mockRow.mockReturnValue({ findings: saved, engineFlags: null, generatedAt: new Date(nowMs).toISOString(), isBuilding: false });
+    const load = await loadSignalScreen('pet-1', 'trial_response', nowMs);
+    expect(load.status).toBe(status);
+    if (load.status === 'set_aside') expect(load.lines).toEqual(["Part of this couldn't be read, so it is set aside for now.", "If you're worried about Nyx, your vet is the best call."]);
+  });
+
   it.each(damage)('%s is %p: it opens, masked or not', async (field, v) => {
     const finding = trial({ [field]: v, trialWindowDays: v });
     const plain = await open(finding, null);

@@ -11,6 +11,7 @@ import { sameWarning, warningCardKey } from './sameDecline';
 import type { CachedFinding, IncidentRedFlagFinding, SignalCacheRow, SignalFinding } from './signal';
 import { raises, readEntries } from './signalEntry';
 import { floorRefusedLast, incidentAskLevel, safetyAskLevel, safetyLeadOrder, WARNING_URGENCY, warningUrgency } from './signalCopy';
+import { trialWent } from './trialNumbers';
 import { UNKNOWN_KIND } from './warningClock';
 
 const FRACTION = /\.(\d+)/;
@@ -58,9 +59,10 @@ export function rowAsk(row: SignalCacheRow, nowMs = Date.now()): number {
 /** True when the row holds a warning, or something it could not read that may be one. */
 export const holdsWarning = (row: SignalCacheRow): boolean => row.findingsUnreadable === true || row.findings.some(raises);
 
-/** A line about things going well, or gone quiet: never said beside a warning its build did not see. */
+/** A line about things going well, or gone quiet, or a trial card that may be one: never said beside a
+ *  warning its build did not see. */
 const reassures = ({ finding }: CachedFinding): boolean =>
-  finding.type === 'stood_down' || finding.type === 'reflection' || (finding.type === 'trial_response' && finding.comparisonDirection !== 'more_during_trial');
+  finding.type === 'stood_down' || finding.type === 'reflection' || (finding.type === 'trial_response' && trialWent(finding) !== 'rise');
 
 const flagsOf = (f: IncidentRedFlagFinding): readonly string[] => (Array.isArray(f.flags) ? f.flags : []);
 

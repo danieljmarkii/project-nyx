@@ -16,6 +16,7 @@ import { useMinuteNow } from '../../../hooks/useIncidentFloorFacts';
 import { signalTrialWindowFor } from '../../../lib/signalTrialAnchor';
 import { isWeightFinding } from '../../../lib/weightFinding';
 import type { SignalTrialWindow } from '../../../lib/signalWindows';
+import { trialWent } from '../../../lib/trialNumbers';
 import { StackedCompare } from '../../home/SignalReceipts';
 import { DoorMark } from '../home/DoorMark';
 import { GUTTER_RAIL } from '../home/HomeCard';
@@ -168,13 +169,13 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt, 
       : quietInsight
         ? {
             ...base,
-            // A rising trial card keeps its trial count on a read that did not answer: the card
-            // reached Home because the contrast moved, and a bare "day 14 of 56" would read as
+            // A trial card keeps its trial count on a read that did not answer, unless it is a
+            // known fall (`trialWent`): the card reached Home because the contrast moved, and a bare "day 14 of 56" would read as
             // routine (C-37). The count is trial-only and compares nothing, so it stays true even
             // where the screen, had it answered, would have set the pair aside (a masked trial
             // whose calendar-day rate sits under the baseline's). In flight it waits (C-12).
             count:
-              screen?.kind === 'unanswered' && finding.type === 'trial_response' && finding.comparisonDirection === 'more_during_trial'
+              screen?.kind === 'unanswered' && finding.type === 'trial_response' && trialWent(finding) !== 'fall'
                 ? trialSoFarClause(finding)
                 : null,
           }

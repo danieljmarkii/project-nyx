@@ -70,7 +70,7 @@ import {
   type PhoneScriptMasking,
   type ScreenMasking,
 } from './screenMasking';
-import { trialNumberLost } from './trialNumbers';
+import { trialNumberLost, trialWent } from './trialNumbers';
 import { holdsLost, refusalVomitLessLost, sentencesLessLost, withLostMarked } from './warningNumbers';
 import { DENSITY_WITHHELD, evidenceText, hasBannedSignalVocabulary, incidentRedFlagSentenceAt, intakeSentenceAt, reflectionExpandedExtras, REFUSAL_VET_TAIL, sustainedRefusalOf, symptomWord, type PhoneScriptCounting } from './signalCopy';
 import { isFallingVomitPair, signalSaysNotEating, visibleFindings } from './signalVisible';
@@ -1178,6 +1178,11 @@ export function withheldLines(petName: string): string[] {
   ];
 }
 
+const vetLine = (petName: string): string => `If you're worried about ${petName}, your vet is the best call.`;
+
+/** A card that lost a part, set aside without saying which way it went. */
+const partUnreadLines = (petName: string): string[] => ["Part of this couldn't be read, so it is set aside for now.", vetLine(petName)];
+
 interface EpisodeRow {
   id: string;
   occurred_at: string;
@@ -1646,6 +1651,10 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
     // be a dead button, so it is not in the picture (a raw deep link is the only way here).
     if (notEating === null && pets.length > 0 && !pet) return { status: 'missing', petName };
     if (notEating === null) throw new Error('the not-eating register has not answered');
+    // It may be a rise, so it is never said to be fewer (CUL-3618).
+    if (cached.finding.type === 'trial_response' && trialWent(cached.finding) === 'unknown') {
+      return { status: 'set_aside', petName, lines: partUnreadLines(petName) };
+    }
     return { status: 'withheld', petName };
   }
   // CUL-1440: where a zero of the finding's sign may not appear on this screen. Null unless the
@@ -1783,7 +1792,7 @@ export function asOfLineOf(generatedAt: string | null, nowMs: number): string {
  *  can never name a drug that had nothing to do with it. */
 export function setAsideLines(m: ScreenMasking, petName: string, finding: CachedFinding['finding'], verdict: FindingMaskVerdict): string[] {
   const named = maskCaption(m, verdict.fromKey, verdict.toKey, { zeroWithheld: false, unit: 'window' });
-  const vet = `If you're worried about ${petName}, your vet is the best call.`;
+  const vet = vetLine(petName);
   const lead = named ? [named] : [];
   if (verdict.mode === 'rise_kept' && finding.type === 'trial_response') {
     // A rise over a masked baseline zero: the trial's count stays (D2: a rise always shows), the
@@ -1792,7 +1801,7 @@ export function setAsideLines(m: ScreenMasking, petName: string, finding: Cached
   }
   // A damaged card is set aside because it MAY be a fall, so it never says there were fewer (CUL-3599).
   // Nor is a drug or visit named where its days could not be placed beside one.
-  if (!named || (finding.type === 'trial_response' && trialNumberLost(finding))) return [...lead, `Part of this couldn't be read, so it is set aside for now.`, vet];
+  if (!named || (finding.type === 'trial_response' && trialNumberLost(finding))) return [...lead, ...partUnreadLines(petName)];
   const why =
     finding.type === 'stood_down'
       ? `A quiet stretch beside it isn't a sign ${petName}'s ${m.signWord} has settled, so this is set aside for now.`
