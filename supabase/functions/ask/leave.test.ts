@@ -134,6 +134,8 @@ Deno.test('an ordinary question reads as it did', async () => {
   }
   // Said once: the call the owner still reads is not said again over it.
   assert.equal((await run([recall, look, answer('Call your vet now.', 'The photo looks bad, so call your vet now.')])).body.detail, '')
+  const inDetail = (await run([recall, look, answer('He looks weak and has not peed.', 'Call your vet now.')])).body
+  assert.equal(`${inDetail.headline} ${inDetail.detail}`.match(/Call your vet now/g)?.length, 1)
 })
 
 Deno.test('the second reader is heard where a screen took the sentence out, or a question is never shown', async () => {
