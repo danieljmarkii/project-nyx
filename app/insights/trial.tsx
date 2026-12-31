@@ -5,6 +5,8 @@ import { Stack, useFocusEffect } from 'expo-router';
 import { colorRoles, shadows, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { usePetStore } from '../../store/petStore';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
+import { deepScreenBack } from '../../lib/historyDoors';
 import { timingBandMedianLabel } from '../../lib/patternsTiming';
 import {
   getTrialPanel,
@@ -30,6 +32,7 @@ import { ThemedText } from '../../components/ui/ThemedText';
 // windowed on the trial's evidence bound. GA'd (CUL-548): the route renders on data presence.
 
 export default function TrialDetailRoute() {
+  const recordOpen = useAllowlistFlag('record');
   const { activePet } = usePetStore();
   const petName = activePet?.name ?? 'your pet';
 
@@ -71,7 +74,7 @@ export default function TrialDetailRoute() {
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
-      <Stack.Screen options={{ headerShown: true, headerTitle: '', headerBackTitle: 'Patterns' }} />
+      <Stack.Screen options={{ headerShown: true, headerTitle: '', ...deepScreenBack(recordOpen) }} />
 
       {!activePet ? (
         <View style={styles.centered}>

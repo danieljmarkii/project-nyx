@@ -7,6 +7,7 @@
 jest.mock('react-native-gifted-charts', () => ({ LineChart: () => null }));
 jest.mock('../../lib/db', () => ({ getDb: () => ({}) }));
 jest.mock('../../lib/feedingArrangements', () => ({ getActiveArrangementsForPet: jest.fn() }));
+jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: () => false }));
 
 jest.mock('expo-router', () => {
   const React = require('react');

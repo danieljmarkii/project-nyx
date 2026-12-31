@@ -5,6 +5,8 @@ import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { usePetStore } from '../../store/petStore';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
+import { deepScreenBack } from '../../lib/historyDoors';
 import {
   getSymptomCounts,
   getSymptomFrequencyByDay,
@@ -37,6 +39,7 @@ export default function MetricDetailRoute() {
   const symptomType = typeof params.metric === 'string' ? params.metric : '';
   const title = symptomLabel(symptomType);
 
+  const recordOpen = useAllowlistFlag('record');
   const { activePet } = usePetStore();
   const petName = activePet?.name ?? 'your pet';
 
@@ -99,10 +102,8 @@ export default function MetricDetailRoute() {
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
       {/* Native header with an empty title so the symptom name isn't doubled (the body's
-          MetricDetailScreen carries it). headerBackTitle labels the back button "Patterns"
-          on iOS (the surface it returns to, rather than the tab group's route name); Android
-          shows the chevron alone — both correctly return up the same stack to Patterns. */}
-      <Stack.Screen options={{ headerShown: true, headerTitle: '', headerBackTitle: 'Patterns' }} />
+          MetricDetailScreen carries it). The back button's words are `deepScreenBack`'s. */}
+      <Stack.Screen options={{ headerShown: true, headerTitle: '', ...deepScreenBack(recordOpen) }} />
 
       {!activePet ? (
         <View style={styles.centered}>

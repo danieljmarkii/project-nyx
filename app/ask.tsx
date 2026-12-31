@@ -16,6 +16,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { ArrowUp, ArrowLeft, Plus } from 'lucide-react-native';
 import { colorRoles, theme } from '../constants/theme';
 import { usePetStore } from '../store/petStore';
+import { useAllowlistFlag } from '../hooks/useAppConfig';
+import { patternsHref } from '../lib/historyDoors';
 import { useIsOnline } from '../hooks/useIsOnline';
 import { useAskStore } from '../store/askStore';
 import { useUiStore } from '../store/uiStore';
@@ -514,6 +516,7 @@ function CapBand({
   symptomShaped: boolean;
   onNavigate: (nav: AskNav) => void;
 }) {
+  const recordOpen = useAllowlistFlag('record');
   const copy = askCapCopy({ grain, cap, resetLabel: formatResetLabel(cap, resetsAt), petName, symptomShaped });
   return (
     <View style={styles.capWrap}>
@@ -528,8 +531,15 @@ function CapBand({
           stranded. */}
       <AskChip label="Heading to the vet? Build the visit rundown" variant="accent" block onPress={() => router.push('/rundown')} />
       <View style={styles.capNav}>
-        <AskChip label="Patterns" onPress={() => onNavigate({ pathname: '/insights' })} />
-        <AskChip label="History" onPress={() => router.push({ pathname: '/(tabs)/history', params: { date: 'today', ts: String(Date.now()) } })} />
+        {recordOpen ? (
+          // Patterns and History are one page then, so one chip, in the tab's own name (CUL-3611).
+          <AskChip label="Record" onPress={() => router.push(patternsHref(true))} />
+        ) : (
+          <>
+            <AskChip label="Patterns" onPress={() => onNavigate({ pathname: '/insights' })} />
+            <AskChip label="History" onPress={() => router.push({ pathname: '/(tabs)/history', params: { date: 'today', ts: String(Date.now()) } })} />
+          </>
+        )}
       </View>
     </View>
   );

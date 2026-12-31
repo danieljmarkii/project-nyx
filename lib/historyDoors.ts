@@ -60,6 +60,10 @@ export interface HistoryDoor {
   lands: string;
   /** The sender cannot ship with the app (the widget alone, H-7). */
   frozen: boolean;
+  /** Drawn only with `record` closed for the account. For `history-count-line` this is checked:
+   *  `history.recordDoors.test.tsx` taps every door Record draws from that line, and reds when
+   *  the mark and the page disagree. */
+  closedOnly?: true;
 }
 
 /** One sender's row for a door to Patterns. `sends` and `lands` are for Record open. */
@@ -108,6 +112,7 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
     sends: '`day` (a LOCAL day, the month\'s own), `ts`',
     lands: 'lands on that day under All types and All time',
     frozen: false,
+    closedOnly: true,
   },
   {
     id: 'look-more-today',
@@ -125,6 +130,7 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
     sends: '`type=check_in`, `ts`',
     lands: 'Noticed, All time',
     frozen: false,
+    closedOnly: true,
   },
   {
     id: 'ask-provenance',
@@ -141,8 +147,9 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
     senders: ['app/ask.tsx'],
     builder: null,
     sends: '`date=today`, `ts` (the capped state\'s *History* chip)',
-    lands: 'All types, Today',
+    lands: 'All types, Today. With Record open the one chip there is `ask-patterns-chip`\'s',
     frozen: false,
+    closedOnly: true,
   },
   {
     id: 'medication-course',
@@ -255,19 +262,23 @@ export const PATTERNS_DOORS: readonly PatternsDoor[] = [
   {
     id: 'ask-patterns-chip',
     senders: ['app/ask.tsx'],
-    builder: null,
-    sends: 'nothing: it opens `/insights`, which sends it on (`patterns-address`)',
+    builder: { file: 'lib/historyDoors.ts', fn: 'patternsHref' },
+    sends: '`type=all`, `ts` (the capped state\'s one chip, *Record*; closed, it is *Patterns*, beside *History*)',
     lands: 'All, at today',
     landsClosed: 'Patterns',
   },
   {
     id: 'history-count-line',
-    // History's own count line. Record draws its own and opens only *Outside the trial diet*.
+    // History's own count line, which Record draws too, over what was found (`RecordFound.tsx`):
+    // there it keeps the doors to one symptom, *The trial so far* and *Outside the trial diet*, none
+    // of them Patterns' page, and leaves out the two that are. Record's line under the chart opens
+    // only *Outside the trial diet*.
     senders: ['components/historyV2/CountLine.tsx', 'components/record/RecordCountLine.tsx'],
     builder: { file: 'lib/historyScreen.ts', fn: 'countLineDoorHref' },
-    sends: 'nothing: History is not drawn with Record open',
-    lands: 'not reachable; `patterns-address` would send it on',
+    sends: 'nothing: Record leaves both doors to Patterns out of the line',
+    lands: 'not drawn; `patterns-address` would send it on',
     landsClosed: 'Patterns, for *What you noticed* and for all symptoms',
+    closedOnly: true,
   },
   {
     id: 'patterns-address',
@@ -391,4 +402,13 @@ export function savedWeightDoor(
     label: recordOpen ? 'See it on Record' : 'See it in History',
     href: { pathname: href.pathname, params: { ...href.params, pet: petId } },
   };
+}
+
+/**
+ * The back button on Patterns' deep screens (one symptom, the trial so far, timing). Closed, it
+ * says *Patterns* on iOS, as it always has. With Record open Patterns is gone, and these open from
+ * Record, Ask and the visit rundown, so the arrow stands alone rather than name one of them.
+ */
+export function deepScreenBack(recordOpen: boolean): { headerBackTitle: string } | { headerBackButtonDisplayMode: 'minimal' } {
+  return recordOpen ? { headerBackButtonDisplayMode: 'minimal' } : { headerBackTitle: 'Patterns' };
 }
