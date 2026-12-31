@@ -3,6 +3,7 @@ import { countedAnotherTrial, signalTrialWindowFor, type SignalTrialAnchor } fro
 import { signalTitle } from './signalTitle';
 import { isStoodDown, WARNING_URGENCY, warningKind, warningUrgency } from './signalCopy';
 import { FLOOR_ASK } from './incidentAskWords';
+import { foldLabel } from './sameDecline';
 import { careContextLinesOf } from './careContext';
 import {
   splitPastCourses,
@@ -786,21 +787,6 @@ function sameDecline(local: LocalIntakeDecline, signal: IntakeDeclineFinding): b
     signal.refusedFoodLabel != null &&
     foldLabel(local.refusedFoodLabel) === foldLabel(signal.refusedFoodLabel)
   );
-}
-
-/**
- * Whether two saved declines are one (CUL-3560), by the same identity as `sameDecline`: a refusal of
- * another food is another fact, though both are saved under one trigger. A food only one of them names
- * is not shown to be the same, so both rows stand.
- */
-export function sameSavedDecline(a: IntakeDeclineFinding, b: IntakeDeclineFinding): boolean {
-  if (a.trigger !== b.trigger) return false;
-  if (a.trigger === 'consecutive_low') return (a.allRefused === true) === (b.allRefused === true);
-  return a.trigger !== 'refused_normal_food' || foldLabel(a.refusedFoodLabel ?? '') === foldLabel(b.refusedFoodLabel ?? '');
-}
-
-function foldLabel(label: string): string {
-  return label.trim().toLowerCase();
 }
 
 /**

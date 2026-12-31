@@ -1,5 +1,6 @@
 import type { CachedFinding } from './signal';
 import { careStateQuietsAsk } from './careState';
+import { warningCardKey } from './sameDecline';
 import { foldIdentity } from './signalFold';
 import { incidentAskLevel, incidentRedFlagSentenceAt, intakeSentenceAt, safetyAskLevel } from './signalCopy';
 import { urgentFirst } from './signalVisible';
@@ -37,9 +38,12 @@ export function speakableSafety(findings: CachedFinding[]): CachedFinding[] {
   );
 }
 
-/** The identity a spoken arrival is remembered by: the fold's, so a re-rank is not new. */
+/** The identity a spoken arrival is remembered by: the fold's, so a re-rank is not new. A refused food
+ *  is remembered by its food (CUL-3606): a second food refused asks no louder than the first, and has
+ *  not been said. */
 export function safetySpeechIdentity(cached: CachedFinding): string {
-  return foldIdentity(cached.finding);
+  const { finding } = cached;
+  return finding.type === 'intake_decline' && finding.trigger === 'refused_normal_food' ? warningCardKey(finding) : foldIdentity(finding);
 }
 
 /**

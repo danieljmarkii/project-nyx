@@ -1,6 +1,6 @@
 import { resolveRecordPetName, usePetStore, type Pet } from '../store/petStore';
 import type { Rundown } from './rundown';
-import { buildWorthRaising, sameSavedDecline, type LocalIntakeDecline, type WorthRaising, type WorthRaisingInput, type WorthRaisingRow } from './getReady';
+import { buildWorthRaising, type LocalIntakeDecline, type WorthRaising, type WorthRaisingInput, type WorthRaisingRow } from './getReady';
 import { buildTrialScreenModel } from './trialScreenModel';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
 import { NO_LEDGER_FACTS, recheckFactsState } from './trialRecheck';
@@ -97,8 +97,7 @@ function warningsBeyond(fresh: SignalCacheRow, held: SignalInHand | undefined, n
   const shared = held && signalThatCounts(held);
   if (!shared) return null;
   const own = new Set(fresh.findings.map((c) => c.finding));
-  const beside = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
-  const findings = [...beside, ...otherRefusals(shared, [...fresh.findings, ...beside])];
+  const findings = withWarningsBeside(fresh, shared, false, nowMs).findings.filter((c) => !own.has(c.finding));
   return findings.length > 0 ? { findings, generatedAt: shared.generatedAt } : null;
 }
 
@@ -140,7 +139,7 @@ function signalToDraw(reply: SignalCacheRow | null, petId: string, nowMs: number
     const base = current ? held.row : signalThatCounts({ row: held.row, lastWord: false }) ?? held.row;
     const { findings: met } = reply ? withWarningsBeside(base, reply, false, nowMs) : base;
     const outdone = base.findings.filter((c) => !met.some((m) => m.finding === c.finding) && met.some((m) => soonerOverOtherCounts(m.finding, c.finding, nowMs)));
-    const all = [...met, ...outdone, ...otherRefusals(base, [...met, ...outdone]), ...(reply ? otherRefusals(reply, met) : [])];
+    const all = [...met, ...outdone];
     // A card with a `builtAt` was put there from another build, so it is not this one's word.
     const own = new Set(current ? base.findings.filter((c) => c.builtAt === undefined).map((c) => c.finding) : []);
     const mine = all.filter((c) => own.has(c.finding));
@@ -155,16 +154,6 @@ function signalToDraw(reply: SignalCacheRow | null, petId: string, nowMs: number
     console.warn('[Get ready] the shared Signal could not be read:', e);
     return { row: reply && { ...reply, findingsUnreadable: true }, beyond: null, ...both };
   }
-}
-
-/** A row's declines that none in hand states: saved under one trigger, a refusal of another food took their
- *  place, whichever of the two rows asked sooner. */
-function otherRefusals(row: SignalCacheRow, inHand: CachedFinding[]): CachedFinding[] {
-  return row.findings.flatMap((c) => {
-    const f = c.finding;
-    if (f.type !== 'intake_decline' || inHand.some(({ finding: h }) => h.type === 'intake_decline' && sameSavedDecline(f, h))) return [];
-    return [{ ...c, builtAt: c.builtAt === undefined ? row.generatedAt : c.builtAt }];
-  });
 }
 
 /**

@@ -57,6 +57,7 @@ beforeEach(() => {
 /** The strip loader's trial-less answer — the card's state 0 (`loadDietTrialFacts`' `base`). */
 const trialLessFacts = { trial: null, nowMs: Date.now(), petName: 'Nyx', species: 'cat', petObjectPronoun: 'her', otherPetNames: [] };
 
+import { warningCardKey } from './sameDecline';
 import { beginTrialRead, clearTrialWarnings, rememberTrialWarnings } from './trialWarningMemory';
 import {
   boutMembers,
@@ -1997,6 +1998,15 @@ describe('CUL-1213 — the Signal screen opens the finding the card named', () =
       }
     });
   });
+
+  it.each([['two foods', { ...refusal, refusedFoodLabel: 'Salmon 7% fat' }, { ...refusal, refusedFoodLabel: 'Chicken' }], ['every meal refused, and less eaten', { ...decline, allRefused: true }, decline]] as [string, CachedFinding['finding'], CachedFinding['finding']][])(
+    'two eating warnings of one trigger: each card opens its own (CUL-3606), %s', async (_name, one, two) => {
+      mockReadSignalCache.mockResolvedValue({ findings: [{ ...cachedOf(one, 'One.'), rank: 0 }, { ...cachedOf(two, 'Two.'), rank: 1 }] });
+      for (const tapped of [one, two]) {
+        const out = await loadSignalScreen('pet-1', warningCardKey(tapped));
+        expect(out.status === 'ready' && out.model.finding).toEqual(tapped);
+      }
+    });
 
   it('two findings answering to one key: the screen refuses to pick', async () => {
     // A payload missing the field the key needs: both correlations without their symptom.

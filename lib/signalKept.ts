@@ -7,6 +7,7 @@
 import { careContextLinesOf } from './careContext';
 import { bookedVisitOf, careStateBody, careStateValueOf, careStateViewOf } from './careState';
 import { findingIdentity } from './findingIdentity';
+import { sameWarning, warningCardKey } from './sameDecline';
 import type { CachedFinding, IncidentRedFlagFinding, SignalCacheRow, SignalFinding } from './signal';
 import { raises, readEntries } from './signalEntry';
 import { floorRefusedLast, incidentAskLevel, safetyAskLevel, safetyLeadOrder, WARNING_URGENCY, warningUrgency } from './signalCopy';
@@ -198,7 +199,8 @@ function place({ finding }: CachedFinding, nowMs: number): number {
  * the one that says more in every way (`saysMore`), then the one that started later. Being
  * ahead decides nothing by itself: to a phone whose clock runs slow every fresh build is. A photo's card
  * is about its own photo, and in a damaged row may have lost what it saw, so there both are drawn unless
- * one says all of the other (`sharedFoldIdentities`). `row` itself when nothing is added.
+ * one says all of the other (`sharedFoldIdentities`). Two foods refused are two warnings, and so are a day
+ * of nothing but refusals and a dip (`sameWarning`, CUL-3606). `row` itself when nothing is added.
  */
 export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, rowIsLater = true, nowMs = Date.now()): SignalCacheRow {
   const built = (c: CachedFinding) => (c.builtAt === undefined ? row.generatedAt : c.builtAt);
@@ -228,8 +230,7 @@ export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, r
   let findings = row.findings;
   for (const theirs of readEntries(other.findings, nowMs).findings.filter(raises)) {
     const added = theirs.builtAt === undefined ? { ...theirs, builtAt: other.generatedAt } : theirs;
-    const key = findingIdentity(added.finding);
-    const same = (f: CachedFinding) => findingIdentity(f.finding) === key;
+    const same = (f: CachedFinding) => sameWarning(f.finding, added.finding);
     if (findings.some((f) => same(f) && standsFor(f, added))) continue;
     findings = [...findings.filter((f) => !same(f) || !standsFor(added, f)), added];
   }
@@ -243,13 +244,27 @@ export function withWarningsBeside(row: SignalCacheRow, other: SignalCacheRow, r
   };
 }
 
-/** Of several photo cards about one sign, the one that asks soonest now: a live call before one gone
- *  over to its dated line, a call now before a call today. Null when they are not all photo cards. */
-export function soonestPhotoCard(cards: readonly CachedFinding[], nowMs: number): CachedFinding | null {
-  if (cards.length === 0 || cards.some((c) => c.finding.type !== 'incident_red_flag')) return null;
+/** The two kinds a row can hold more than one of under one identity, all of them warnings. */
+const STANDS_TWICE: ReadonlySet<string> = new Set(['incident_red_flag', 'intake_decline']);
+
+/** Of several warnings under one identity, the one that asks soonest now: a live call before one gone
+ *  over to its dated line, a call now before a call today. Null when they are of any other kind. */
+function soonestOf(cards: readonly CachedFinding[], nowMs: number): CachedFinding | null {
+  if (cards.length === 0 || cards.some((c) => !STANDS_TWICE.has(c.finding.type))) return null;
   return [...cards].sort((a, b) =>
     warningUrgency(a.finding, nowMs) - warningUrgency(b.finding, nowMs)
     || safetyLeadOrder(a.finding, nowMs) - safetyLeadOrder(b.finding, nowMs)
     || askOf(a.finding, nowMs) - askOf(b.finding, nowMs)
     || a.rank - b.rank)[0];
+}
+
+/**
+ * The card a door names (`warningCardKey`), or null when the row holds none it could mean. The very card
+ * when it is there. An eating warning that has left the row, or a door that names no food, opens the one
+ * of its trigger asking soonest: a live warning is never said to be gone, and it names its own food.
+ */
+export function cardOpenedBy(key: string, findings: readonly CachedFinding[], nowMs: number): CachedFinding | null {
+  const named = findings.filter((f) => warningCardKey(f.finding) === key);
+  const about = named.length > 0 ? named : findings.filter(({ finding: f }) => f.type === 'intake_decline' && `${key}:`.startsWith(`${findingIdentity(f)}:`));
+  return about.length === 1 ? about[0] : soonestOf(about, nowMs);
 }

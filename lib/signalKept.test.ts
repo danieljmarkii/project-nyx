@@ -1,8 +1,9 @@
 // What `keepAnswer` asks of two answers about one pet's Signal (CUL-3465, CUL-3471, CUL-3501). How it
 // uses them: `lib/signal.test.ts` and, over the server's own save rule, `lib/signalServerOrder.test.ts`.
 import type { CachedFinding, SignalCacheRow } from './signal';
+import { warningCardKey } from './sameDecline';
 import { raises } from './signalEntry';
-import { compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside } from './signalKept';
+import { cardOpenedBy, compareStarts, holdsWarning, rowAsk, startsAhead, withWarningsBeside } from './signalKept';
 
 const NOW = Date.parse('2026-12-29T17:00:00Z');
 const HOUR = 3_600_000;
@@ -244,7 +245,6 @@ describe('a card put beside a row keeps the start of the build that said it', ()
       ['across more weeks', { ...chronic, episodeCount: 6, episodeWeeks: 6 }, { ...chronic, episodeCount: 6, episodeWeeks: 3 }],
       ['a cough and vomiting together', { ...chronic, coughVomitAdjacent: true }, chronic],
       ['a more recent one', { ...chronic, daysSinceLastEpisode: 0 }, { ...chronic, daysSinceLastEpisode: 5 }],
-      ['every meal refused, over eating less', { ...refusal, allRefused: true, daysBelowBaseline: 2 }, { ...refusal, daysBelowBaseline: 2 }],
       ['more days of it', { ...refusal, daysBelowBaseline: 3 }, { ...refusal, daysBelowBaseline: 1 }],
       ['more meals refused', ate({ refused: 5 }), ate({})],
       ['more refused, of as great a share', ate({ meals: 14, refused: 6 }), ate({})],
@@ -286,4 +286,61 @@ describe('a card put beside a row keeps the start of the build that said it', ()
 it('raises: safety and the two rises, and nothing calm', () => {
   expect([refusal, burden, rise, gap].every((f) => raises(entry(f)))).toBe(true);
   expect([correlation, stoodDown, improving, fall].some((f) => raises(entry(f)))).toBe(false);
+});
+
+// CUL-3606: the server saves one refusal a trigger, so two builds can each hold another food.
+describe('two eating warnings of one trigger', () => {
+  const turned = (food: string | null, more: object = {}) => ({ type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel: food, lastGoodMealIso: iso(-3), ...more });
+  const less = { ...refusal, species: 'cat', allRefused: false };
+  const all = { ...less, allRefused: true };
+  const pairs: [string, object, object][] = [
+    ['two foods', turned('Salmon'), turned('Chicken')],
+    ['two foods, one asking sooner', turned('Salmon'), turned('Chicken', { lastGoodMealIso: iso(-30) })],
+    ['two foods, one whose call comes sooner', turned('Salmon'), turned('Chicken', { lastGoodMealIso: iso(-20) })],
+    ['every meal refused, and eating less', all, less],
+    ['a food, and one that names none', turned('Salmon'), turned(null)],
+    ['a food, and one whose name cannot be read', turned('Salmon'), turned(7 as unknown as string)],
+  ];
+  const texts = (r: SignalCacheRow) => r.findings.map((f) => f.text).sort();
+  it.each(pairs)('both stand, whichever row is whole, later or damaged: %s', (_name, one, two) => {
+    for (const [a, b] of [[one, two], [two, one]]) for (const rowIsLater of [true, false]) for (const at of [-1, 0, 1 / 120, 1]) for (const lost of [true, undefined] as const) {
+      const out = withWarningsBeside(row([entry(a, 0, 'a')], { findingsUnreadable: lost }), row([entry(b, 0, 'b')], { generatedAt: iso(at) }), rowIsLater, NOW);
+      expect(texts(out)).toEqual(['a', 'b']);
+      expect(out.findings.map((f) => f.rank)).toEqual([0, 1]);
+    }
+  });
+
+  it.each<[string, object, object]>([
+    ['capitals', turned('Salmon Feast'), turned('SALMON feast')],
+    ['spaces', turned('Acme  Salmon '), turned(' Acme Salmon')],
+    ['a fresher count', turned('Salmon', { ratedMealsConsidered: 9 }), turned('Salmon', { ratedMealsConsidered: 12 })],
+    ['a later good meal', turned('Salmon', { lastGoodMealIso: iso(-30) }), turned('Salmon')],
+    ['neither naming a food', turned(null), turned('  ')],
+  ])('one food saved twice is one card: %s', (_name, one, two) => {
+    for (const [a, b] of [[one, two], [two, one]]) for (const rowIsLater of [true, false]) {
+      expect(withWarningsBeside(row([entry(a)]), row([entry(b)], { generatedAt: iso(-1) }), rowIsLater, NOW).findings).toHaveLength(1);
+    }
+  });
+
+  it('a third build saying one of them again adds nothing', () => {
+    const both = withWarningsBeside(row([entry(turned('Salmon'))]), row([entry(turned('Chicken'))], { generatedAt: iso(-1) }), true, NOW);
+    expect(withWarningsBeside(both, row([entry(turned('chicken'))], { generatedAt: iso(-2) }), true, NOW)).toBe(both);
+  });
+
+  describe('the card a door opens', () => {
+    const open = (key: string, ...cards: object[]) => cardOpenedBy(key, cards.map((f, i) => entry(f, i)), NOW)?.finding;
+    it.each(pairs)('is the very one tapped: %s', (_name, one, two) => {
+      for (const order of [[one, two], [two, one]]) for (const tapped of order) expect(open(warningCardKey(tapped as never), ...order)).toBe(tapped);
+    });
+    it('once that food has left the row, is the warning still standing, the one asking soonest of two', () => {
+      const [salmon, chicken, duck] = [turned('Salmon'), turned('Chicken'), turned('Duck', { lastGoodMealIso: iso(-30) })];
+      const key = warningCardKey(salmon as never);
+      expect(open(key, chicken)).toBe(chicken);
+      expect(open(key, chicken, duck)).toBe(duck);
+      // A link that names no food.
+      expect(open('intake_decline:refused_normal_food', chicken, duck)).toBe(duck);
+      expect(open(key, less, chronic, photo)).toBeUndefined();
+      expect(open('intake_decline:refused_then_vomited', chicken)).toBeUndefined();
+    });
+  });
 });

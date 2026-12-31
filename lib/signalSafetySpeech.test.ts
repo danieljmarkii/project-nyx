@@ -142,6 +142,14 @@ describe('safetyArrivals', () => {
     expect(safetyArrivals(heardOf(allRefused(false, 'dog')), [allRefused(true, 'dog')]).arriving).toEqual([]);
   });
 
+  it('a second food refused is said though it asks no louder, once, and the first is not said again (CUL-3606)', () => {
+    const turned = (refusedFoodLabel: string) => intake({ finding: { ...(intake().finding as object), trigger: 'refused_normal_food', refusedFoodLabel } as SignalFinding });
+    const both = [turned('Salmon'), turned('Chicken')];
+    const { arriving, heard } = safetyArrivals(heardOf(both[0]), both);
+    expect(arriving).toEqual([both[1]]);
+    expect(safetyArrivals(markHeard(heard, arriving), [turned('SALMON '), both[1]]).arriving).toEqual([]);
+  });
+
   it('a burden card from "soon" to "today" arrives', () => {
     expect(safetyArrivals(heardOf(burdenAt('soon')), [burdenAt('today')]).arriving).toHaveLength(1);
   });
