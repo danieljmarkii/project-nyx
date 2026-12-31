@@ -23,7 +23,8 @@
 // day are the same claim over the same days, and titling one with the other's name is true.
 //
 // WHAT A SURFACE DOES WITH IT (one rule, every titling surface — the diet-trial §5.3 lesson):
-//   · `fewer_during_trial` counted over another trial → DROPPED (`isOtherTrialReassurance`,
+//   · `fewer_during_trial`, or a direction nobody can tell (`trialWent`), counted over
+//     another trial → DROPPED (`isOtherTrialReassurance`,
 //     applied inside `visibleFindings`). A stale reassuring pair has nothing left to protect,
 //     and the next regen retires it anyway (the engine compares the NEW trial's days).
 //   · `more_during_trial` counted over another trial → KEPT, titled by its OWN day

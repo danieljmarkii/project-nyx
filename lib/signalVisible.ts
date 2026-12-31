@@ -11,9 +11,10 @@ import { trialWent } from './trialNumbers';
  *
  * Two types carry such a pair as their claim: the trial card's `fewer_during_trial` direction
  * (B-789's original case) and a falling VOMIT reflection ("down from N the week before"). A RISE
- * is never withheld (escalation is the safe direction). A trial card whose direction cannot be told may be a
- * fall, so it is withheld as one (`trialWent`, CUL-3618). A flat reflection says no fall, and a reflection over another symptom is out of this gate's scope (it is the vomit lane the refusal
- * silences). A chronicity card is SAFETY and never dropped: its falling compare is withheld row by
+ * is never withheld (escalation is the safe direction). A trial card whose direction cannot be told
+ * may be a fall, so it is withheld as one (`trialWent`, CUL-3618). A flat reflection says no fall,
+ * and a reflection over another symptom is out of this gate's scope (it is the vomit lane the
+ * refusal silences). A chronicity card is SAFETY and never dropped: its falling compare is withheld row by
  * row instead (`chronicityCompareWithheld`).
  */
 export function isFallingVomitPair(finding: SignalFinding): boolean {

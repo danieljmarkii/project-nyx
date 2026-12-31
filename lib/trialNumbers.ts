@@ -32,7 +32,7 @@ export interface TrialNumbers {
  * Which way a card that lost a number went. Something over none is a rise whatever was saved, and none in
  * the trial is never one. Else the saved direction answers. Where that was lost too nobody can say: the two
  * windows differ in length, so more episodes can still be fewer a day. Only for a card that lost a number;
- * `trialWent` judges a whole one by its rates.
+ * `trialWent` answers for every card.
  */
 export function damagedTrialWent(f: TrialResponseFinding): 'rise' | 'fall' | 'unknown' {
   const [trial, baseline] = [episodesOf(f.pooledTrialCount), episodesOf(f.pooledBaselineCount)];
