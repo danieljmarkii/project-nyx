@@ -295,7 +295,7 @@ export function recordOffBesideCall(pet: string | null): string {
 //
 // The answer covers the account, so a home with several pets reads *your pet's* (`consentPetName`).
 
-export const RECORD_READING_COPY_VERSION = '2026-12-30';
+export const RECORD_READING_COPY_VERSION = '2026-12-30.2';
 
 /** The quiet card where the summary would stand (mock round 3, "Before you've said yes to AI"). */
 export const RECORD_READING_CARD_TITLE = 'Want a short summary here?';
@@ -325,7 +325,7 @@ export function recordReadingCopy(pet: string | null): RecordReadingCopy {
     sent: [
       {
         title: 'For the summary on Record',
-        body: `${PetOf(pet)} name, and whether to say she, he or they. What you logged, as counts and dates: symptoms, meals and how much was eaten, medicines and doses, and weights. Food and medicine names. A diet trial's name and dates, and the dates of vet visits. Short notes on symptoms. When a warning is showing, its words. Your photos and what you mark in Noticed are never sent for this.`,
+        body: `${PetOf(pet)} name, and whether to say she, he or they. What you logged, as counts and dates: symptoms, meals and how much was eaten, medicines and doses, and weights. A diet trial's dates, and the dates of vet visits. Short notes on symptoms. When a warning is showing, its words. Your photos and what you mark in Noticed are never sent for this.`,
       },
       {
         title: 'For Ask, where it\'s turned on',

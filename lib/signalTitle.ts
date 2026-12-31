@@ -24,6 +24,7 @@
 
 import type { SignalFinding } from './signal';
 import { chronicityWeeks, incidentFlagPhrase, isCallOnlyFinding, localHourBand, stripNameLine, symptomWord } from './signalCopy';
+import { trialNumbersOf } from './trialNumbers';
 import type { SignalTrialWindow } from './signalWindows';
 import { signalWindowDays } from './signalWindows';
 import { weightHeadline } from './weightFinding';
@@ -187,8 +188,11 @@ export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | n
       // The trial IS the thing. The cache carries its own day count, so the title holds
       // without the local trial read; with it, the identity names the protein.
       const identity = trial ? trial.identity : 'Diet trial';
-      const day = trial ? trial.dayCounter : finding.trialDayNumber;
-      const target = trial ? trial.targetDays : finding.targetDurationDays;
+      // The card's own day is left out when it cannot be read (CUL-3599).
+      const saved = trialNumbersOf(finding);
+      const day = trial ? trial.dayCounter : saved.day;
+      const target = trial ? trial.targetDays : saved.target;
+      if (day === null) return identity;
       return target != null && target > 0 ? `${identity}, day ${day} of ${target}` : `${identity}, day ${day}`;
     }
     case 'incident_red_flag':

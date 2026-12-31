@@ -814,6 +814,21 @@ describe('when it is read, and when it goes', () => {
     expect(calls()).toEqual(['read']);
   });
 
+  // CUL-3529: a build whose words the server no longer counts holds a yes that reads as standing.
+  it('a yes the server no longer counts is the plain page, now and after saying yes again: nothing written, no wait, no error', async () => {
+    const plain = () => expect([has('record-summary'), has('record-chart-pin'), has('record-summary-writing'), has('record-reading-card'), anyAi()]).toEqual([false, false, false, false, false]);
+    mockRead = none('consent_needed');
+    await open();
+    plain();
+    expect(calls()).toEqual(['read']);
+    act(() => useRecordSummaryStore.getState().allowed());
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    plain();
+    expect(calls()).toEqual(['read', 'read']);
+    expect(shown('record-screen')).not.toMatch(/Couldn't|didn't save|Try again/);
+  });
+
   it('with no signal, a meal changed to refused and sent takes it down, however slow this phone’s clock', async () => {
     const meal = mockRaw.prepare("SELECT e.id FROM events e JOIN meals m ON m.event_id = e.id WHERE m.intake_rating = 'all' LIMIT 1").get() as { id: string };
     await open();

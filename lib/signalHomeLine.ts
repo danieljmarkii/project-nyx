@@ -32,6 +32,7 @@ import { riseKeptSentence } from './screenMasking';
 import { localCallDay } from './callNowDated';
 import type { SignalScreenModel } from './signalScreen';
 import { hasSignalTitleRule, signalTitle } from './signalTitle';
+import { damagedTrialWent, trialNumbersOf } from './trialNumbers';
 import type { SignalTrialWindow } from './signalWindows';
 import { isWeightFinding, weightAsk, weightDetail, weightRecheckDetail } from './weightFinding';
 
@@ -177,8 +178,13 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
       // grows, so on a young trial a falling pair over-states the fall — always in the
       // reassuring direction. The same 1.5× presentation threshold, the same words. And the
       // noun: the lane counts vomiting only, so the row says so.
-      const longer = finding.baselineWindowDays >= finding.trialDayNumber * 1.5 ? ', a longer stretch' : '';
-      return `${plural(finding.pooledTrialCount, 'episode', 'episodes')} of vomiting in the trial, ${finding.pooledBaselineCount} in the ${finding.baselineWindowDays} days before${longer}`;
+      const { day, baselineDays, trial, baseline } = trialNumbersOf(finding);
+      if (trial === null || day === null || baselineDays === null || baseline === null) {
+        // A number was lost (CUL-3599): the trial's own count is still said, and a fall is not half said.
+        return damagedTrialWent(finding) === 'fall' ? null : trialSoFarClause(finding);
+      }
+      const longer = baselineDays >= day * 1.5 ? ', a longer stretch' : '';
+      return `${plural(trial, 'episode', 'episodes')} of vomiting in the trial, ${baseline} in the ${baselineDays} days before${longer}`;
     }
     case 'intake_decline':
       // The sentence's own time anchor ("just turned down …"), with the food it names — said
@@ -350,7 +356,7 @@ export function signalHomeLabel(line: SignalHomeLine): string {
 /**
  * A trial card's trial-so-far count, the first clause of the screen's `riseKeptSentence`
  * ("5 episodes of vomiting in the trial's 20 days"), verbatim. Null for any other finding.
- * Also what a RISING trial card keeps when its screen read does not answer (the third
+ * Also what a trial card that lost a number says on Home (CUL-3599), and what a RISING one keeps when its screen read does not answer (the third
  * adversarial pass on #1053): the masking rule keeps a rise even over an unreadable record,
  * so the accusing count is never the one a failed read drops (C-37). Never the engine's pair,
  * whose earlier window may be a masked zero.

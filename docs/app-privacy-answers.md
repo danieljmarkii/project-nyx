@@ -190,13 +190,13 @@ Both need the `ai_boundary` yes **and** the `record_reading` yes under today's w
 | Food facts: the days a food was first logged | "counts and dates worked out from what you logged" |
 | Medicine facts: the day each was first logged, doses logged, not given in full, unconfirmed, and the day of a missed or unconfirmed dose with no medicine recorded | the same line: "medicines and doses" |
 | Weight fact: the last two weigh-ins and a higher earlier one, with days | "weights and their dates" |
-| Trial facts: first and last day | "a diet trial's name and dates" (the name is no longer sent) |
+| Trial facts: first and last day | "a diet trial's dates" |
 | Chapter `from` and `to`, "since the last visit" windows (visits in the clinic only) | "the dates of vet visits" |
 | Note facts: up to eight short notes on symptoms (none while a warning shows) | "short notes you wrote on symptoms, word for word" |
-| `<warning>`: the live warnings' words, with any food or medicine they name replaced by plain words (second look only) | "when a warning about your pet is showing, its words" |
+| `<warning>`: the live warnings' words, with any food or medicine they name replaced by plain words (second look only) | "when a warning about your pet is showing, its words, with any food or medicine name taken out" |
 | `<draft>`, `<broken_rules>`, `<lines>` | "the AI's own draft" |
 
-**No food, medicine or trial protein is named in either request since CUL-3445 (2026-12-29).** The stored summary still keys each dose it counts by its medicine's name, in lower case, and goes back to the owner's own phone with it. Policy §3 and the consent wording still list "food and medicine names" and a trial's name, so they say more than is sent; correcting them is the PM's.
+**No food, medicine or trial protein is named in either request since CUL-3445 (2026-12-29).** The stored summary still keys each dose it counts by its medicine's name, in lower case, and goes back to the owner's own phone with it. Policy §3's summary list and the consent sheet's summary paragraph no longer list them since CUL-3529 (2026-12-30); the Settings line still does, for Ask.
 
 Never in it: a food's, medicine's or protein's name, a photo, a Noticed answer (`check_in` is excluded in the query), a note on a meal, dose, weigh-in or visit, an id, the owner's name or email, a clinic or vet's name.
 
