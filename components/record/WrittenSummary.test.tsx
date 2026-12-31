@@ -123,6 +123,7 @@ import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
 import { cancelPendingSignalRegens, readSignalCache } from '../../lib/signal';
 import { loadAiConsent, useAiConsentStore } from '../../store/aiConsentStore';
+import { useAskStore } from '../../store/askStore';
 import { useAuthStore } from '../../store/authStore';
 import { useEventStore } from '../../store/eventStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
@@ -1036,6 +1037,63 @@ describe('when it is read, and when it goes', () => {
       mockWrite = none('model_failed');
       await open();
       expect([calls(), has('record-summary')]).toEqual([['read', 'write'], true]);
+    });
+
+    // CUL-3677: a suggestion tapped in it can quote a note.
+    describe('and the Ask conversation open on this one', () => {
+      const talk = () => { useAskStore.getState().startNew(); useAskStore.getState().pushQuestion('Was there blood like you noted on Tuesday?', true); };
+      const turns = () => useAskStore.getState().askTurns().length;
+      const NO = () => ({ ...YES(), granted: false });
+      const look = async () => { await act(async () => { useRecordSummaryStore.getState().look(); }); await settle(); };
+
+      it.each(['record_reading', 'ai_boundary'])('a yes to %s taken back ends it, and one begun since stands', async (scope) => {
+        await open();
+        talk();
+        mockConsent[scope] = NO();
+        mockRead = none('consent_needed');
+        await look();
+        expect([turns(), has('record-summary')]).toEqual([0, false]);
+        talk();
+        await look();
+        expect(turns()).toBe(1);
+      });
+
+      it.each(['consent_needed', 'no_consent'])('%s in reply to asking for a new summary ends it too', async (reason) => {
+        mockRead = served(ANSWER(), new Date(NOW.getTime() - 30 * 3_600_000));
+        let reply!: (v: unknown) => void;
+        mockWrite = () => new Promise((r) => { reply = r; });
+        await open();
+        talk();
+        mockConsent.record_reading = NO();
+        reply(await none(reason)());
+        await settle();
+        expect(turns()).toBe(0);
+      });
+
+      it.each<[string, string, Row | 'fails']>([
+        ['the switch going off', 'flag_off', NO()],
+        ['a refusal while the yes stands', 'consent_needed', YES()],
+        ['a refusal with no connection to ask again', 'consent_needed', 'fails'],
+      ])('%s keeps it, and the words still go', async (_name, reason, record) => {
+        await open();
+        talk();
+        mockConsent.record_reading = record;
+        mockRead = none(reason);
+        await look();
+        expect([turns(), has('record-summary')]).toEqual([1, false]);
+      });
+
+      it('a no that could not be read again is heard at the next touch', async () => {
+        await open();
+        talk();
+        mockConsent.record_reading = 'fails';
+        mockRead = none('consent_needed');
+        await look();
+        expect(turns()).toBe(1);
+        mockConsent.record_reading = NO();
+        await look();
+        expect(turns()).toBe(0);
+      });
     });
 
     describe.each(MOMENTS)('%s', (_name, scale, before, act_) => {

@@ -29,11 +29,17 @@ export { cachedAiConsent, useAiConsentStore };
 // the older answer, so it never overwrites the newer one in the cache (a focus read
 // racing a Settings flip would otherwise put the previous answer back).
 let writeSeq = 0;
+// Reads in the order they were asked: one that lands after a newer one carries the older answer too,
+// and a no in it would end an Ask conversation begun since (CUL-3677).
+let readSeq = 0;
+let landedSeq = 0;
 
 export async function loadAiConsent(userId: string): Promise<AiConsentRead> {
   const seqAtStart = writeSeq;
+  const mine = ++readSeq;
   const read = await fetchAiConsent(userId);
-  if (read.status === 'ok' && isCurrentUser(userId) && writeSeq === seqAtStart) {
+  if (read.status === 'ok' && isCurrentUser(userId) && writeSeq === seqAtStart && mine > landedSeq) {
+    landedSeq = mine;
     useAiConsentStore.getState().setRow(userId, read.row);
   }
   return read;

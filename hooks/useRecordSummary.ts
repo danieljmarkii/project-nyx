@@ -9,6 +9,7 @@ import { readSummaryContext, readSummaryEntries } from '../lib/recordSummaryRead
 import { lastAnsweredSignal, onSignalAnswered, type SignalInHand } from '../lib/signal';
 import { toLocalDayKey } from '../lib/utils';
 import { useAiConsentStore } from '../store/aiConsentState';
+import { rereadAnswers } from '../store/recordReadingStore';
 import { useEventStore } from '../store/eventStore';
 import { usePetStore } from '../store/petStore';
 import { usePhotoMarkStore } from '../store/photoMarkStore';
@@ -90,11 +91,14 @@ const SAID_NO: ReadonlySet<string> = new Set(['consent_needed', 'no_consent', 'f
 /** How many of those this phone has heard, over every Record open: an answer asked for before the last
  *  one may be a yes from before it. */
 let noes = 0;
-/** A no takes the words down whichever request brings it (CUL-3586). */
+/** A no takes the words down whichever request brings it (CUL-3586). A refused yes is also read again,
+ *  which ends the open Ask conversation if the owner took it back (CUL-3677). Not after `flag_off`: the
+ *  server asks for both yeses first, so that is the summary's switch alone, and they still stand. */
 function hearNo(reason: string | null): void {
   if (reason === null || !SAID_NO.has(reason)) return;
   noes += 1;
   useRecordSummaryStore.getState().clear();
+  if (reason !== 'flag_off') void rereadAnswers();
 }
 
 /** One request for a new summary per pet in this long: the server's own limit is three a day. */

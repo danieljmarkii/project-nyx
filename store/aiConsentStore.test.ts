@@ -114,6 +114,17 @@ describe('keyed by user id', () => {
     expect(useAiConsentStore.getState()).toMatchObject({ userId: null, row: undefined });
   });
 
+  it('a read asked for before a newer one that has landed never puts the older answer back (CUL-3677)', async () => {
+    const replies: ((v: unknown) => void)[] = [];
+    fetchMock.mockImplementation(() => new Promise((r) => { replies.push(r); }));
+    const [older, newer] = [loadAiConsent('a'), loadAiConsent('a')];
+    replies[1]({ status: 'ok', row: YES });
+    await newer;
+    replies[0]({ status: 'ok', row: NO });
+    await older;
+    expect(cachedAiConsent('a')).toEqual(YES);
+  });
+
   it('a read that started before a saved write never puts the older answer back', async () => {
     let release: (v: unknown) => void = () => {};
     fetchMock.mockReturnValue(new Promise((r) => { release = r; }));

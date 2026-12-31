@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { AiConsentRead, AiConsentSource } from '../lib/aiConsent';
 import type { AiConsentRow } from '../lib/aiConsentTypes';
 import { fetchRecordReading, writeRecordReading } from '../lib/recordReading';
-import { cachedAiConsent } from './aiConsentState';
+import { cachedAiConsent, useAiConsentStore } from './aiConsentState';
 import { loadAiConsent } from './aiConsentStore';
 import { useAskStore } from './askStore';
 import { useAuthStore } from './authStore';
@@ -32,6 +32,9 @@ export const useRecordReadingStore = create<RecordReadingState>((set) => ({
 
 /** A read that began before a write landed carries the older answer, so it is dropped. */
 let writes = 0;
+/** Reads in the order they were asked: an answer older than one already in hand is dropped too. */
+let asked = 0;
+let landed = 0;
 const isCurrent = (userId: string): boolean => useAuthStore.getState().user?.id === userId;
 
 /** What the yes let AI write goes from this phone. The open Ask conversation too (CUL-3456): a
@@ -40,6 +43,16 @@ function takeBack(): void {
   useRecordSummaryStore.getState().clear();
   useAskStore.getState().startNew();
 }
+
+// AI reading itself taken back, by whichever read or tap brings it (CUL-3677): the server needs both
+// yeses, so it ends what this one allowed. Only a yes that becomes a no, so a no heard again ends
+// nothing the owner has started since.
+useAiConsentStore.subscribe((now, before) => {
+  const { userId, row } = useRecordReadingStore.getState();
+  const wasYes = before.userId === now.userId && before.row?.granted === true;
+  if (!wasYes || now.row?.granted !== false) return;
+  if (userId === now.userId && row !== 'unread' && row?.granted) takeBack();
+});
 
 /** AI reading's own answer, where nothing has read it yet. A throw there never loses this one. */
 async function boundaryOf(userId: string): Promise<AiConsentRead | null> {
@@ -54,6 +67,7 @@ async function boundaryOf(userId: string): Promise<AiConsentRead | null> {
 
 export async function loadRecordReading(userId: string): Promise<void> {
   const began = writes;
+  const mine = ++asked;
   const [read, boundary] = await Promise.all([
     fetchRecordReading(userId),
     boundaryOf(userId),
@@ -62,6 +76,8 @@ export async function loadRecordReading(userId: string): Promise<void> {
   if (!isCurrent(userId) || writes !== began) return;
   const { set, userId: held, row } = useRecordReadingStore.getState();
   if (read.status === 'ok') {
+    if (mine < landed) return;
+    landed = mine;
     set(userId, read.row);
     // Taken back on another phone, or never given: only the first has a conversation to end.
     if (read.row?.granted !== true) {
@@ -71,6 +87,21 @@ export async function loadRecordReading(userId: string): Promise<void> {
   } else if (held !== userId || row === undefined) {
     // An answer already in hand stands: a row is never deleted, only changed.
     set(userId, 'unread');
+  }
+}
+
+/**
+ * Reads both answers again, after the server refused one of them (CUL-3677). Its word alone ends no
+ * conversation: it says the same when its own read failed. A yes in hand that is now a no does, where
+ * each answer lands. A failed read ends nothing, and leaves the yes in hand to be refused again.
+ */
+export async function rereadAnswers(): Promise<void> {
+  const userId = useAuthStore.getState().user?.id;
+  if (userId === undefined) return;
+  try {
+    await Promise.all([loadAiConsent(userId), loadRecordReading(userId)]);
+  } catch (e) {
+    console.error('[record] the answers could not be read again:', e);
   }
 }
 

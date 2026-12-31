@@ -6,6 +6,7 @@ const mockCalls: [string, string, unknown][] = [];
 let mockLegal: { error: unknown } = { error: null };
 let mockSaved: { data: unknown; error: unknown };
 let mockRead: () => Promise<{ data: unknown; error: unknown }>;
+let mockBoundary: () => Promise<{ data: unknown; error: unknown }>;
 jest.mock('./supabase', () => ({
   supabase: {
     from: (table: string) => ({
@@ -17,7 +18,7 @@ jest.mock('./supabase', () => ({
         mockCalls.push(['upsert', table, row]);
         return { select: () => ({ single: async () => mockSaved }) };
       },
-      select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: () => mockRead() }) }) }),
+      select: () => ({ eq: () => ({ eq: (_: string, scope: string) => ({ maybeSingle: () => (scope === 'ai_boundary' ? mockBoundary() : mockRead()) }) }) }),
     }),
   },
 }));
@@ -25,7 +26,8 @@ jest.mock('./supabase', () => ({
 import { RECORD_READING_COPY_VERSION, recordReadingCopy, recordReadingSettingsBody } from '../constants/aiConsentCopy';
 import { useAskStore } from '../store/askStore';
 import { useAuthStore } from '../store/authStore';
-import { loadRecordReading, saveRecordReading, useRecordReadingStore } from '../store/recordReadingStore';
+import { loadAiConsent, useAiConsentStore } from '../store/aiConsentStore';
+import { loadRecordReading, rereadAnswers, saveRecordReading, useRecordReadingStore } from '../store/recordReadingStore';
 import { useRecordSummaryStore } from '../store/recordSummaryStore';
 import { fetchRecordReading, readingAnswerOf, RECORD_READING_SCOPE, writeRecordReading } from './recordReading';
 
@@ -38,6 +40,8 @@ beforeEach(() => {
   mockLegal = { error: null };
   mockSaved = { data: dbRow(true), error: null };
   mockRead = async () => ({ data: null, error: null });
+  mockBoundary = async () => ({ data: dbRow(true), error: null });
+  useAiConsentStore.getState().reset();
   useAuthStore.setState({ user: { id: 'u' } } as never);
   useRecordReadingStore.getState().reset();
   useRecordSummaryStore.setState({ slot });
@@ -177,6 +181,88 @@ describe('the phone’s copy', () => {
     answer({ data: dbRow(true), error: null });
     await other;
     expect(useRecordReadingStore.getState().row).toBeUndefined();
+  });
+
+  describe('both answers read again (CUL-3677)', () => {
+    const talk = () => { useAskStore.getState().startNew(); useAskStore.getState().pushQuestion('Was there blood like you noted on Tuesday?'); };
+    const turns = () => useAskStore.getState().askTurns().length;
+    const says = (granted: boolean) => async () => ({ data: dbRow(granted), error: null });
+    const fails = async () => ({ data: null, error: { message: 'offline' } });
+    const deferred = () => {
+      const replies: ((v: { data: unknown; error: unknown }) => void)[] = [];
+      return { replies, read: () => new Promise<{ data: unknown; error: unknown }>((r) => { replies.push(r); }) };
+    };
+    beforeEach(async () => {
+      mockRead = says(true);
+      await loadAiConsent('u');
+      await loadRecordReading('u');
+      talk();
+    });
+
+    it.each<[string, () => void, () => void]>([
+      ['the record', () => { mockRead = says(false); }, () => { mockRead = says(true); }],
+      ['AI reading itself', () => { mockBoundary = says(false); }, () => { mockBoundary = says(true); }],
+    ])('a yes to %s taken back ends the conversation once; the no heard again, or a new yes, ends none begun since', async (_name, no, yes) => {
+      no();
+      await rereadAnswers();
+      expect([turns(), useRecordSummaryStore.getState().slot]).toEqual([0, null]);
+      talk();
+      await rereadAnswers();
+      expect(turns()).toBe(1);
+      yes();
+      await rereadAnswers();
+      expect(turns()).toBe(1);
+      // And that yes can be taken back in its turn.
+      no();
+      await rereadAnswers();
+      expect(turns()).toBe(0);
+    });
+
+    it('both taken back together end it, and yeses that stand or cannot be read keep it', async () => {
+      await rereadAnswers();
+      expect(turns()).toBe(1);
+      mockRead = fails;
+      mockBoundary = fails;
+      await rereadAnswers();
+      expect(turns()).toBe(1);
+      mockRead = says(false);
+      mockBoundary = says(false);
+      await rereadAnswers();
+      expect(turns()).toBe(0);
+    });
+
+    it('a no to AI reading keeps the conversation of an owner who never said yes to the record', async () => {
+      useRecordReadingStore.getState().set('u', null);
+      mockRead = async () => ({ data: null, error: null });
+      mockBoundary = says(false);
+      await rereadAnswers();
+      expect(turns()).toBe(1);
+    });
+
+    it('a no asked for before a newer yes, and landing after it, ends nothing', async () => {
+      const record = deferred();
+      const boundary = deferred();
+      mockRead = record.read;
+      mockBoundary = boundary.read;
+      const [older, newer] = [rereadAnswers(), rereadAnswers()];
+      for (const d of [record, boundary]) d.replies[1]({ data: dbRow(true), error: null });
+      await newer;
+      for (const d of [record, boundary]) d.replies[0]({ data: dbRow(false), error: null });
+      await older;
+      expect(turns()).toBe(1);
+      expect((useRecordReadingStore.getState().row as { granted: boolean }).granted).toBe(true);
+    });
+
+    it('signed out, or signed in as someone else, nobody else’s conversation ends', async () => {
+      useAuthStore.setState({ user: null } as never);
+      mockRead = says(false);
+      await rereadAnswers();
+      expect(turns()).toBe(1);
+      useAuthStore.setState({ user: { id: 'other' } } as never);
+      mockBoundary = says(false);
+      await rereadAnswers();
+      expect(turns()).toBe(1);
+    });
   });
 
   it('a failed read keeps an answer in hand, and says so when there is none', async () => {
