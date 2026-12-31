@@ -94,42 +94,88 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
 /** `components/event/vomitFields.ts` and `stoolFields.ts`: every red or black choice an owner has. */
 const BLOOD_COLOURS: ReadonlySet<string> = new Set(['pink_red', 'dark_red', 'black_coffee_ground', 'red_streaked', 'black_tarry', 'fresh_red', 'dark_tarry'])
 
-const NO_BLOOD = /\b(?:no|without)(?: (?:visible|obvious|signs? of|any))* (?:blood|bleeding)\b(?: (?:is |was )?(?:seen|visible))?(?: in (?:it|(?:the )?(?:vomit|stool|poop|photo|image)))?/gi
-/** What may stand after "no blood" in a photo's words and add nothing to it: what the rest looked like. No word
- *  that something is there, or when, or where ("Now present", "It is now", "Stool: visible"). */
-const LOOKED: ReadonlySet<string> = new Set('no or and with the a mostly partly partially eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects'.split(' '))
-/** The words with "no blood" let go, or all of them where anything else follows it (CUL-3600). A list of what
- *  turns it always missed one: "No blood in vomit, a streak in stool". */
-function denied(note: string): string {
-  const at = note.search(NO_BLOOD)
+const NO_BLOOD = /\b(?:(and|but|with|has|had|there (?:is|was)) )?(no|without)(?: (?:visible|obvious|signs? of|any))* (?:blood|bleeding)\b(?: (?:is |was )?(?:seen|visible))?(?: in (?:it|(?:the )?(?:vomit|stool|poop|photo|image)))?/gi
+const words = (s: string): ReadonlySet<string> => new Set(s.split(' '))
+/** How it looked, and what it was. No word that something is there, how sure, when or where ("Now present", "Hard to
+ *  tell", "Stool: visible"). */
+const LOOKS = words('eaten digested undigested food kibble grass hairball hair foam foamy froth frothy bile liquid fluid mucus slimy watery soft loose formed firm solid chunks yellow white clear green brown tan orange foreign material object objects')
+/** Nothing alone, and something only of the word it stands on: "partially digested" is a look, "mostly no blood" is not. */
+const JOINS = words('and with the a')
+const HOW_MUCH = words('or mostly partly partially')
+/** In the photo read's own prose, before "no blood" alone. After it they can be where the blood was: "No blood in
+ *  vomit, some in stool". */
+const PROSE_LOOKS = words('stool vomit poop pile puddle chunky bubbles well-formed')
+const PROSE_SIZE = words('small large pale light')
+const PROSE_HOW_MUCH = words('some few several')
+/** Said of a part, they leave the rest open: "Some stool had no blood". */
+const A_PART = /\b(?:some|few|several|small|large|mostly|piles?|puddles?|part(?:ial)?ly(?! (?:un)?(?:digested|eaten)))\b/i
+/** Only a color can follow it: a dark stool can be digested blood. */
+const DARK_COLOUR = /\bdark (?=(?:brown|green|yellow|orange|tan)\b)/gi
+const ON_A_SURFACE = / on (?:(?:the|a) )?(?:grass|floor|carpet|rug|towel|tile|pavement|sidewalk)\b/gi
+
+/** Does something in it turn a "no blood", or leave a part of it open? */
+function turned(note: string): boolean {
+  // None in one place says nothing of the other.
+  if (/\bvomit/i.test(note) && /\b(?:stool|poop)/i.test(note)) return true
+  // "No foam without blood" says there is some, and "some stool had no blood" that there may be. So either before it
+  // turns it, unless "no blood" stands apart from that one.
+  return [...note.matchAll(NO_BLOOD)].some((m) => {
+    const before = note.slice(0, m.index), lead = (m[1] ?? '').toLowerCase()
+    const apart = m[2].toLowerCase() === 'no' && (lead === 'and' || lead === 'but' || (lead === '' && /[.,;]\s*$/.test(before)))
+    return (!apart && (/\b(?:no|without)\b/i.test(before) || A_PART.test(before))) ||
+      (/^ha[sd]$/.test(lead) && !/^\s*(?:the )?(?:vomit|stool|poop)\s*$/i.test(before))
+  })
+}
+
+/** A photo's words with "no blood" let go, or all of them where any other word is not how it looked (CUL-3641). A list
+ *  of what doubts or turns it missed one each time it was read ("Almost no blood", "No blood in vomit, a streak in
+ *  stool", "Hard to tell in this light, but no blood visible"). Once the owner has edited the details the words can be
+ *  theirs, and the prose words count for nothing: "Stool with and without blood". That is loud where they are still
+ *  the photo read's own. */
+function denied(note: string, edited: boolean): string {
+  if (turned(note) || /[§@]/.test(note)) return note
+  const marked = edited
+    ? note.replace(/^\s*there (?:is|was) (?=(?:no|without)\b)/i, '').replace(NO_BLOOD, (_all: string, lead?: string) => (lead && !/^(?:and|with)$/i.test(lead) ? ` ${lead} § ` : ' § '))
+    : note.replace(NO_BLOOD, ' § ')
+  const at = marked.indexOf('§')
   if (at < 0) return note
-  const after = note.slice(at).replace(NO_BLOOD, ' ').toLowerCase().match(/[^\s.,;:]+/g) ?? []
-  return after.every((w) => LOOKED.has(w)) ? note.replace(NO_BLOOD, ' ') : note
+  // Before it alone: "No blood on the carpet" is one place more.
+  const text = edited ? marked : `${marked.slice(0, at).replace(DARK_COLOUR, ' ').replace(ON_A_SURFACE, ' @ ')}${marked.slice(at).replace(DARK_COLOUR, ' ')}`
+  const read: readonly string[] = text.toLowerCase().match(/[.,;:]|[^\s.,;:]+/g) ?? []
+  const first = read.indexOf('§')
+  const prose = (i: number): boolean => !edited && i < first
+  const looked = (i: number): boolean => LOOKS.has(read[i]) || (prose(i) && PROSE_LOOKS.has(read[i]))
+  const sized = (i: number): boolean => prose(i) && PROSE_SIZE.has(read[i])
+  const joins = (i: number): boolean => JOINS.has(read[i]) || (prose(i) && read[i] === 'of')
+  const howMuch = (i: number): boolean => read[i] === 'no' || (!edited && HOW_MUCH.has(read[i])) || (prose(i) && PROSE_HOW_MUCH.has(read[i]))
+  /** Is this word a look, or one that leans on a look? A size alone may lean over a comma: "small, brown puddle". */
+  const leads = (i: number): boolean => {
+    if (looked(i)) return true
+    if (sized(i)) return leads(read[i + 1] === ',' ? i + 2 : i + 1)
+    if (howMuch(i)) return !joins(i + 1) && leads(i + 1)
+    // "Soft with and firm without blood": the first "with" is of the blood.
+    return joins(i) && !(read[i] === 'with' && ['and', 'or'].includes(read[i + 1])) && leads(i + 1)
+  }
+  const plain = read.every((w, i) => {
+    // "No blood mostly" is how much, and "without blood no foam" turns it.
+    if (w === '§') return !['no', 'mostly', 'partly', 'partially'].includes(read[i + 1])
+    if (w === '@') return i > 0 && looked(i - 1)
+    return /^[.,;:]$/.test(w) || leads(i)
+  })
+  return plain ? note.replace(NO_BLOOD, ' ') : note
 }
 
-/** Those that can also say how sure, or how much: "Mostly no blood", "Some or no blood". */
-const HOW_MUCH: ReadonlySet<string> = new Set(['mostly', 'partly', 'partially', 'or'])
-/** The same once the owner has edited the photo's details, when the words can be theirs (CUL-3629): let go only where
- *  EVERY other word, before it too, is how the rest looked (or it opens "There is no"). A list of what doubts it missed one each time it was
- *  read ("Almost no blood", "Can't really tell, no blood"). One word more, and it is said: loud, where the words
- *  are still the photo read's own, and never silent. */
-function deniedByOwner(note: string): string {
-  const rest = note.replace(/^\s*there (?:is|was) (?=(?:no|without)\b)/i, '').replace(NO_BLOOD, ' ')
-  const words = rest.toLowerCase().match(/[^\s.,;:]+/g) ?? []
-  return words.every((w) => LOOKED.has(w) && !HOW_MUCH.has(w)) ? rest : note
-}
-
-/** Blood or foreign material marked present, or named in what was typed. Present only: "none" says nothing.
- *  The words are the photo read's own until the owner edits them. "No blood seen" is let go only where the
- *  blood field beside it says none too. */
+/** Blood or foreign material marked present or possible, or named in what was typed. "None" says nothing.
+ *  The words are the photo read's own until the owner edits them. "No blood seen" is let go only where the blood field beside it says none too. */
 export function markedOn(r: Omit<PhotoRow, 'event_id'>): Entry['marked'] {
   const none = r.blood_present === 'none_visible' || r.stool_blood_present === 'no'
-  const said = (note: string | null) => (!none || note === null ? note : r.edited_at ? deniedByOwner(note) : denied(note))
+  const said = (note: string | null) => (!none || note === null ? note : denied(note, !!r.edited_at))
   const typed = [r.description, r.foreign_material_note].flatMap((note) => bloodNamed({ type: 'vomit', note: said(note) }))
   const blood = r.blood_present === 'fresh_red' || r.blood_present === 'coffee_ground' || r.stool_blood_present === 'yes' || typed.includes('blood') || typed.includes('grounds')
   // Often blood, and said as the color it is: the blood field beside it can say it is unclear.
   const colour = !blood && (typed.length > 0 || BLOOD_COLOURS.has(r.colour ?? '') || BLOOD_COLOURS.has(r.stool_colour ?? '') || BLOOD_COLOURS.has(r.stool_blood_type ?? ''))
-  const foreign = r.foreign_material_present === 'yes'
+  // "Unsure" beside a note of what it may be, too: the entry's own page shows it as possible (CUL-3641).
+  const foreign = r.foreign_material_present === 'yes' || (r.foreign_material_present === 'unsure' && (r.foreign_material_note ?? '').trim() !== '')
   return blood || colour || foreign ? { blood, colour, foreign } : undefined
 }
 

@@ -130,6 +130,7 @@ describe('an answer that would now hide something is not drawn', () => {
     ['a formed stool since', (x) => x.sign('stool_normal', 0), true],
     ['a formed stool with a note of blood since', (x) => x.sign('stool_normal', 0, 'Some blood'), false],
     ['blood and a glucose reading on two lines, since', (x) => x.sign('stool_normal', 0, 'Vomited blood\nGlucose 250'), false],
+    ['a positive blood test on a formed stool, since', (x) => x.sign('stool_normal', 0, 'Blood test strip positive on stool'), false],
     ['none in one place and some in another, since', (x) => x.sign('stool_normal', 0, 'No blood in vomit, some in stool'), false],
     ['a kind of entry this build does not know, since', (x) => x.sign('limp', 0), false],
     ['a weigh-in since', (x) => x.weigh(0, 4), false],
