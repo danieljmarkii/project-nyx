@@ -129,7 +129,7 @@ import {
   visitResultForModel,
   type VisitRecallResult,
 } from './visits.ts'
-import { CALL_NOW, CALL_TODAY, callInRefused, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, nowInDropped, refusedCall, saysCallNow, splitReply, vetCallIn } from './illness.ts'
+import { CALL_NOW, CALL_TODAY, callHeld, callInRefused, callInShown, dangerIn, illnessContextFrom, loudestCall, louderCall, missingFrom, NO_ILLNESS_CONTEXT, nowInDropped, refusedCall, saysCallNow, splitReply, vetCallIn } from './illness.ts'
 import { judgeReply, readsAsNow, type JudgedCall, type JudgeInput, type JudgeVerdict } from './judge.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
@@ -840,13 +840,13 @@ async function finalizeAnswer(
   // CUL-3495: nothing asked for a photo, so a call on an entry it looked up is only in the model's words. Read
   // last, as the owner will. Where they leave it out it is said as it is beside a photo.
   let warningLeads = photo.warnings.length > 0
-  const heardCall = louderCall(callInShown(wrote), read?.call ?? 'none')
-  const owed = warningLeads ? null : leftOut(cutOff ? null : [headlineOut, detailOut], nowInDropped(wrote) ? CALL_NOW : heardCall, opened, ctx)
+  const owed = warningLeads ? null : leftOut(cutOff ? null : [headlineOut, detailOut], callHeld(wrote, read?.call ?? 'none'), opened, ctx)
   if (owed) {
     photo = owed
-    warningLeads = owed.leads
     headlineOut = screenPhotoWords(headlineOut, [], true, petName)
     detailOut = screenPhotoWords(detailOut, [], true, petName)
+    // With none of its words left there is nothing for the warning to sit under.
+    warningLeads = owed.leads || (!headlineOut && !detailOut)
   }
 
   // Server-built provenance + component from the FEATURED tool result (never model-authored
@@ -919,7 +919,7 @@ async function finalizeAnswer(
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
     generalMode: general,
   }, {
-    wrote: written, shows: [headlineOut, detailOut], refused: false, call: heardCall,
+    wrote: written, shows: [headlineOut, detailOut], refused: false, call: louderCall(callInShown(wrote), read?.call ?? 'none'),
     // Its call is on the whole reply, so it counts where a screen took a sentence out.
     heard: takenOut.length > 0 ? read?.call : undefined,
   }, opened, ctx)

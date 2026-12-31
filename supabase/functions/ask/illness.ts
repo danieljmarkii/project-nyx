@@ -326,6 +326,20 @@ export function loudestCall(call: string, saved: { call: string | null; lead: st
   return saved && (its === CALL_NOW || (its === CALL_TODAY && call !== CALL_NOW)) ? saved.lead : call
 }
 
+// A call or an emergency denied, with nothing between that ends the "no" or turns it round ("do not wait to call").
+const CALL_DENIED = /(?:\b(?:no|not|never|nothing|nobody|without)|n't)(?: (?!(?:and|but|so|then|or|wait\w*|delay\w*|hesitat\w*|hold|put|until|enough|only|just)\b)[\w']+){0,3} (?:call\w*|vets?|clinics?|hospital|emergenc\w*|urgen\w*)\b/gi
+
+const TOLD_TODAY = /\btoday\b|\bcall (?:your|the|a) vet\b/i
+
+/** The call that may hold the headline over a saved warning (CUL-3495), or null. The lists here start loud, so
+ *  they hear "now" in "there is no emergency" and a call in "share this with your vet at the next checkup": right
+ *  for adding a call, wrong for letting one push a warning down. `judged` is what the second reader heard. */
+export function callHeld(parts: readonly string[], judged: 'none' | 'today' | 'now'): string | null {
+  const made = parts.map((p) => plain(p).replace(CALL_DENIED, ' '))
+  const call = nowInDropped(made) ? CALL_NOW : louderCall(callInShown(made), judged)
+  return call === CALL_NOW || made.some((p) => TOLD_TODAY.test(p)) ? call : null
+}
+
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is
  *  taken off the screen; "call your vet now" beside it is not (a cat that has stopped eating). It
  *  starts loud: a vet, care or a danger mentioned at all is a call today, and any hurry in the reply makes

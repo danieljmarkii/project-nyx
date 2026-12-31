@@ -27,33 +27,34 @@ export interface Owed { id: string; call: string | null; flags: readonly Derived
 
 // No "not", "but", "if", "or", "in", "since", "ago" or "today": none that denies, dates or moves a call.
 const PLAIN: ReadonlySet<string> = new Set((
-  "a an the this that it its he's she's it's he she they him her his hers them their and at on of from for about around with to is are was were has had have " +
+  "a an the this it its he's she's it's he she they him her his hers them their and at on of from for about around with to is are was were has had have " +
   'vomit vomits vomited vomiting stool stools diarrhea loose episode episodes entry entries read reads record log logged saved photo marked one your ' +
   'says say shows show showed so please what looks like fresh red yellow blood foreign material'
 ).split(' '))
-// How many and when. Plain only beside what happened: "Biscuit vomited at 5 pm", never "At 5 pm." after a call.
+// How many and when. Plain only after what happened: "Biscuit vomited at 5 pm", never "At 5 pm, about the vomit."
 const COUNT_OR_TIME: ReadonlySet<string> = new Set('once twice time times two three four five six seven eight nine ten am pm'.split(' '))
-const HAPPENED = /\b(?:vomit\w*|stools?|diarrhea|episodes?)\b/
-const isCountOrTime = (word: string): boolean => COUNT_OR_TIME.has(word) || /^[1-9]\d*$/.test(word) || /^\d{1,2}:\d{2}$/.test(word) || word === PERIOD
+const HAPPENED: readonly string[] = ['vomited', 'had', 'was', 'were']
+const isCountOrTime = (word: string): boolean => COUNT_OR_TIME.has(word) || /^[1-9]\d*$/.test(word) || /^\d{1,2}:\d{2}$/.test(word)
 const tokens = (s: string): string[] => s.split(/\s+/).map((w) => w.replace(/^[(,:;]+|[),.:;!]+$/g, '')).filter(Boolean)
 const PERIOD = '¤'
 const PERIOD_RE = /\b(?:in |on )?(?:this (?:week|month|year)|the (?:last|past) \d+ days)\b/g
-// "The last vomit" is which one; "last week" is when.
-const WHICH_RE = /\b(?:first|last|latest|most recent) (?=(?:vomit|stool|episode|entry|read|one)\b)/g
+// "The last vomit" is which one; "last week" is when, and "that was it" closes the matter.
+const WHICH_RE = /\b(?:first|last|latest|most recent|that) (?=(?:vomit|stool|episode|entry|read|one)\b)/g
 // The app's own next step after a call, whole. It moves nothing.
 const IF_CLOSED = (TIER_WORDS.call_now.action ?? '').replace(`${TIER_WORDS.call_now.label}. `, '').toLowerCase()
 // A name that is itself a "no" is left as it is, so it is a doubt.
-const DENIAL_NAME = /^(?:no\w*|never|without|zero|nil|nada|hardly|barely|un\w*)$/i
+const DENIAL_NAME = /^(?:no|not|non|none|nope|nobody|nothing|nowhere|never|neither|nor|without|zero|nil|nada|hardly|barely|un)$/i
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const DATE = '§'
 const DATE_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?) (\d{1,2})(?:st|nd|rd|th)?\b(?:,? (\d{4})\b)?/gi
 const CALL_RE = new RegExp(String.raw`\b(?:${[...CALL_LOUDNESS].sort((a, b) => b.length - a.length).map((c) => c.toLowerCase()).join('|')})\b`)
 // Told straight out: at the start, after "the read says", or after the entry's day. Never after a comma or any
-// other colon ("On Dec 8, call your vet now", "In the morning: call your vet now").
-const TOLD = new RegExp(`^(?:please)?$|\\b(?:says?,?|says? to|shows?|marked|is|so|and)(?: please)?$|(?:${DATE}(?: (?:read|vomit|stool|entry))?|\\bsays?) ?[:-]$`)
+// other colon ("On Dec 8, call your vet now", "In the morning: call your vet now"), and never as a rule ("Vomit
+// with blood is call your vet now").
+const TOLD = new RegExp(`^(?:please)?$|\\b(?:read|record|log|entry|it)s?(?: (?:on|from) (?:the )?${DATE})? says?(?:,|:| -| to)?(?: please)?$|\\bso(?: please)?$|${DATE}(?: (?:read|vomit|stool|entry))? ?[:-]$`)
 const ABOUT_PET = /^(?:about (?:he|him|her|them))?$/
-const ABOUT_ENTRY = new RegExp(`^(?:about|from) (?:it|this(?: one)?|(?:the )?${DATE}(?: (?:one|vomit|stool|entry|read))?|the (?:(?:last|latest) )?(?:one|vomit|stool|entry|read))$`)
+const ABOUT_ENTRY = new RegExp(`^(?:about|from) (?:it|this(?: one)?|(?:the )?${DATE}(?: (?:one|vomit|stool|entry|read))?|the (?:one|vomit|stool|entry|read))$`)
 
 interface Dated { month: number; day: number; year: number | null }
 interface Said { dates: Dated[]; call: string | null; toPet: boolean; words: ReadonlySet<string>; kinds: ReadonlySet<Kind> }
@@ -84,7 +85,8 @@ function readPlainly(parts: readonly string[], petName: string): Said[] | null {
     const before = s.slice(0, at).trim()
     const after = s.slice(at + (call?.length ?? 0)).replace(/[\s.!]+$/, '').trim()
     const words = [...tokens(before), ...tokens(after)]
-    if (!words.every((w) => PLAIN.has(w) || w === DATE || w === '-' || (isCountOrTime(w) && HAPPENED.test(before)))) return null
+    const happened = words.findIndex((w) => HAPPENED.includes(w))
+    if (!words.every((w, i) => PLAIN.has(w) || w === DATE || w === '-' || (w === PERIOD && happened >= 0) || (isCountOrTime(w) && happened >= 0 && happened < i))) return null
     if (call !== null && !(TOLD.test(before) && (ABOUT_PET.test(after) || ABOUT_ENTRY.test(after)))) return null
     const kinds = new Set<Kind>([...(/\bvomit/.test(s) ? ['vomit' as const] : []), ...(/\b(?:stool|diarrhea)/.test(s) ? ['stool' as const] : [])])
     said.push({ dates, call, toPet: /^(?:please)?$/.test(before) && ABOUT_PET.test(after), words: new Set(words), kinds })
@@ -124,15 +126,14 @@ export function notCarried<T extends Owed>(
   }
   /** Whether a sentence could be about this entry, by the days and the kinds it names. */
   const couldBe = (e: Opened, s: Said): boolean => (s.dates.length === 0 || s.dates.some((d) => isDay(e, d))) && (s.kinds.size === 0 || s.kinds.has(kindOf(e.type)))
-  const same = (a: Owed, b: Owed | undefined): boolean => b !== undefined && a.call === b.call && [...a.flags].sort().join() === [...b.flags].sort().join()
   return warnings.filter((w) => {
     const its = opened.find((e) => e.id === w.id)
     if (!its) return true
     // Another day or kind named anywhere is what a sentence that names neither may be about.
     const another = said.some((s) => !couldBe(its, s) || !s.dates.every((d) => isDay(its, d)))
-    /** Whether it can only be about this entry, or about it and others that hold the very same warning. */
+    /** Whether it can only be about this entry. "The last vomit had blood" says nothing of the one before it. */
     const aboutIt = (s: Said): boolean => couldBe(its, s) && s.dates.every((d) => isDay(its, d)) && (s.dates.length > 0 || !another)
-      && opened.every((e) => e.id === w.id || !couldBe(e, s) || same(w, warnings.find((o) => o.id === e.id)))
+      && opened.every((e) => e.id === w.id || !couldBe(e, s))
     if (w.call !== null) {
       // A call word this list does not rank is louder than any the reply could hold.
       const asks = loudness(w.call)

@@ -549,6 +549,21 @@ Deno.test('several entries looked up: one line, the most urgent call the reply l
     assert.equal(own.body.headline, headline)
     assert.match(own.line, /^Dec 8, 2026: /)
   }
+  for (const headline of ["Don't wait. Drive there now.", 'Do not wait to call your vet now.', "He can't keep water down, so go to an emergency vet now.", 'It is not an emergency yet, but call your vet now.', 'He has not eaten since Monday call your vet now.']) {
+    assert.equal((await run({ reads: [stored('c', soft)] }, [ALL], answer(headline, '', FEATURE))).body.headline, headline)
+  }
+  const wait = await run({ reads: [stored('c', { tierWords: 'Call your vet today' })] }, [ALL], answer('Do not wait to call your vet.', '', FEATURE))
+  assert.equal(wait.body.headline, 'Do not wait to call your vet.')
+  // A vet only mentioned is no call; one it asks for today is.
+  for (const [detail, leads] of [['You can share this with your vet at his next checkup.', true], ['He should be seen by a vet today.', false], ['Call your vet.', false]] as const) for (const read of [soft, BLOOD]) {
+    const { body } = await run({ reads: [stored('c', read)] }, [ALL], answer('Biscuit vomited 3 times this month.', detail, FEATURE))
+    assert.equal(/^Dec 8, 2026: /.test(body.headline), leads, detail)
+  }
+  // A call it denies holds nothing.
+  for (const headline of ['I would not call your vet now.', 'There is no emergency here.', 'Nothing here is urgent.', 'No emergency visit is needed.', 'You would not need an emergency vet.', "This isn't an emergency."]) for (const read of [{ tierWords: 'Call your vet today' }, BLOOD]) {
+    const denied = await run({ reads: [stored('c', read)] }, [ALL], answer(headline, '', FEATURE))
+    assert.match(denied.body.headline, /^Dec 8, 2026: /, headline)
+  }
   // "The read" is one of three, so which one it means can't be told.
   const which = await run({ reads: [stored('a', CALL)] }, [ALL], answer('The read says "Call your vet now".', '', FEATURE))
   assert.equal(which.body.headline, 'Dec 1, 2026: Call your vet now.')
@@ -576,6 +591,14 @@ Deno.test('an entry only looked up: a quiet record adds nothing, and a cut off r
   const cut = JSON.stringify({ stop_reason: 'max_tokens', content: [{ type: 'tool_use', id: 't', name: 'provide_answer', input: { headline: said } }] })
   const { line } = await run({ reads: [stored('a', CALL)], events: [EVENTS[0]] }, [recall('a')], cut)
   assert.equal(line, 'Dec 1, 2026: Call your vet now.')
+})
+
+Deno.test('an entry only looked up: the warning leads where nothing of the reply is left, whatever the second reader heard', async () => {
+  const heard = JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ texts: [{ text: 1, problem: 'none' }], call: 'now' }) }] })
+  const { body } = await run({ reads: [stored('a', BLOOD)], events: [EVENTS[0]] }, [recall('a')], answer('There was no blood in that one.', '', FEATURE), heard)
+  assert.equal(body.headline, 'Dec 1, 2026: Logged with what looks like blood.')
+  const kept = await run({ reads: [stored('a', BLOOD)], events: [EVENTS[0]] }, [recall('a')], answer('He seems very weak.', '', FEATURE), heard)
+  assert.equal(kept.body.headline, 'He seems very weak.')
 })
 
 Deno.test('an entry only looked up: with notes unread, the fixed line is said once', async () => {
