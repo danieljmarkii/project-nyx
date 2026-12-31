@@ -93,8 +93,9 @@
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
 //     it was handed, that each thing left was placed right against main, and that an earlier
-//     look was not deleted from the body are unread. So is a fix that landed on main outside
-//     the product folders (a guard, a doc, a script). On
+//     look was not deleted from the body are unread, and so is a `main` sha later than the one
+//     the reviewer was given. A fix that landed on main outside the product folders is not seen
+//     (a guard, a doc, a script, modules/, plugins/, patches/, a root file). On
 //     open paths a body that was not read (no --pr, or GitHub would not give it) is not held
 //     (selfMerge-cli.ts), a failed look in it included.
 //   - The plan is the file the session passes (--plan), its copy of the plan comment on the
@@ -339,7 +340,7 @@ export const lookKey = (l: { from: string; to: string }) => `${l.from}..${l.to}`
 // verdict, a table, a tag round one word) and each list missed some, so no form is listed:
 // §7 says a look is told on its one line and nowhere else in the body. A file's name is no look.
 const LOOK_WORDS = /(?<![a-z])(?:second|2nd)[\s-]+look(?![a-z])/i;
-const unmarked = (l: string) => l.replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, '').replace(/[\w./-]+\.(?:md|ts|html)\b/g, ' ').replace(/<[^>]*>|&nbsp;/g, ' ').replace(/[*_~`]+/g, ' ');
+const unmarked = (l: string) => l.replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, '').replace(/[\w./-]+\.(?:md|ts|html)\b/g, ' ').replace(/<[^>]*>|&nbsp;/g, ' ').replace(/[*_~`>]+/g, ' ');
 
 /** Every line of a body that names a second look: the exact ones, and the rest as `bad`. */
 export function lookLines(body: string): { lines: LookLine[]; bad: string[] } {
