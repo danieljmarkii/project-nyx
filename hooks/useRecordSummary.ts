@@ -85,6 +85,9 @@ export function useNamedChapters(petId: string, chapters: readonly RecordChapter
   return useMemo(() => namedChapters(chapters, drawn), [chapters, drawn]);
 }
 
+/** The server's word that nothing by AI may be shown on this account: a yes taken back, or the switch off. */
+const SAID_NO: ReadonlySet<string> = new Set(['consent_needed', 'flag_off']);
+
 /** One request for a new summary per pet in this long: the server's own limit is three a day. */
 const WRITE_EVERY_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -203,6 +206,9 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   if (unsentRows || unsaved.size > 0) return;
 
   const read = await readSummary(petId);
+  // A no is heard whichever pass brings it: the owner's next touch retires this one, and the read that
+  // replaces it may find no signal (CUL-3586). One from before a new yes only hides words until the next read.
+  if (read.kind === 'none' && SAID_NO.has(read.reason)) store.clear();
   // A photo's details moved meanwhile, so this may be from before them. Their change asks again. (`live` says so
   // too once this hook has rendered; the set says it at once.)
   if (!live() || read.kind === 'unreached' || usePhotoMarkStore.getState().unsaved !== unsaved) return;

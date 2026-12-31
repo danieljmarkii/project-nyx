@@ -35,7 +35,7 @@ import { RecordSearch, SearchPills } from './RecordSearch';
 import { NothingLogged, OnlyBefore, RecordBehind, RecordFailed, RecordWaiting, StateScroll } from './RecordStates';
 import { ViewShelf } from './ViewShelf';
 import { PinnedWarning } from './WarningStrip';
-import { WrittenSummary } from './WrittenSummary';
+import { SummaryKept, WrittenSummary } from './WrittenSummary';
 
 /** The last link a Record took. For the app, not for a screen: a door on a pushed screen (Ask, the
  *  rundown) mounts a second set of tabs over the first, so two Records can be alive over one
@@ -282,7 +282,10 @@ function Page({ pet, onePage }: { pet: Pet; onePage: boolean }) {
     <>
       {onePage ? behind : null}
       {searching ? (
-        <SearchPills pet={pet} data={data} />
+        <>
+          <SummaryKept petId={pet.id} />
+          <SearchPills pet={pet} data={data} />
+        </>
       ) : (
         <>
           <WrittenSummary petId={pet.id} view={view} />

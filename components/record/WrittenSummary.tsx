@@ -56,6 +56,23 @@ export function WrittenSummary(props: Props) {
   );
 }
 
+/** Nothing drawn, and the words still kept true: for a search, which takes the summary's place while
+ *  the chart goes on drawing AI's notes and names (CUL-3586). */
+export function SummaryKept({ petId }: { petId: string }) {
+  const on = useAllowlistFlag('record_ai');
+  if (!on) return null;
+  return (
+    <BesideWarning petId={petId}>
+      <Kept petId={petId} />
+    </BesideWarning>
+  );
+}
+
+function Kept({ petId }: { petId: string }) {
+  useKeepSummary(petId, useRecordReading(true).state === 'granted');
+  return null;
+}
+
 function Summary({ petId, view }: Props) {
   const enough = useKeepSummary(petId, useRecordReading(true).state === 'granted');
   const tucked = useRecordSummaryStore((s) => s.tucked || s.noted);

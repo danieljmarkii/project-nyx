@@ -75,6 +75,7 @@ jest.mock('./WrittenSummary', () => {
   // As elements, so each keeps its own hooks.
   return {
     WrittenSummary: (p: object) => (mockAbsent ? null : React.createElement(actual.WrittenSummary, p)),
+    SummaryKept: (p: object) => (mockAbsent ? null : React.createElement(actual.SummaryKept, p)),
     SummaryBelow: (p: object) => (mockAbsent ? null : React.createElement(actual.SummaryBelow, p)),
   };
 });
@@ -937,13 +938,48 @@ describe('when it is read, and when it goes', () => {
       }
     };
     /** The page before the no, and the owner's act that comes after it. */
+    const search = async () => { act(() => useHistoryScopeStore.getState().openSearch(NYX.id)); await settle(); };
+    const pull = async () => { await act(async () => { await screen.UNSAFE_getByType(RefreshControl).props.onRefresh(); }); };
     const MOMENTS: [string, number, () => Promise<void>, () => Promise<void>][] = [
       ['Read the rest', 1, async () => {}, async () => { fireEvent.press(screen.getByTestId('record-summary-more')); }],
       ['a note opened on the chart', 1, async () => {}, toNote],
       ['a note opened at the largest text', 3, async () => {}, toNote],
       ['back to All from another view', 1, async () => { fireEvent.press(screen.getByTestId('record-view-vomit')); await settle(); }, async () => { fireEvent.press(screen.getByTestId('record-view-all')); }],
-      ['a pull to refresh', 1, async () => {}, async () => { await act(async () => { await screen.UNSAFE_getByType(RefreshControl).props.onRefresh(); }); }],
+      ['a pull to refresh', 1, async () => {}, pull],
+      ['a note opened with search open', 1, search, toNote],
+      ['a pull to refresh with search open', 1, search, pull],
     ];
+    // The owner's touch retires the read before it, but never what that read came back with.
+    it.each(['consent_needed', 'flag_off'])('%s on its way as the owner touches the page again is still heard, with no signal for the second read', async (reason) => {
+      await open();
+      let first!: (v: unknown) => void;
+      mockRead = () => new Promise((r) => { first = r; });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      expect(has('record-summary')).toBe(true);
+      first(await none(reason)());
+      await settle();
+      expect([useRecordSummaryStore.getState().slot, ...parts()]).toEqual([null, false, false, false, false]);
+    });
+
+    it('a yes from before the no, landing after it, puts nothing back', async () => {
+      await open();
+      let first!: (v: unknown) => void;
+      mockRead = () => new Promise((r) => { first = r; });
+      fireEvent.press(screen.getByTestId('record-summary-more'));
+      await settle();
+      mockRead = none('consent_needed');
+      await act(async () => { useRecordSummaryStore.getState().look(); });
+      await settle();
+      first(await served()());
+      await settle();
+      expect(parts()).toEqual([false, false, false, false]);
+    });
+
     describe.each(MOMENTS)('%s', (_name, scale, before, act_) => {
       beforeEach(async () => {
         mockScale = scale;
