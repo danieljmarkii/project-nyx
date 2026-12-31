@@ -110,11 +110,12 @@ function noteOf(key: string): Note | null | undefined {
   return paused && paused.order > (read?.order ?? 0) ? paused.value : read?.value;
 }
 
-/** The last whole read's refusal, or a stronger one a later read found while missing a part. */
+/** The last whole read's refusal, or one as strong or stronger that a later read found while missing a part:
+ *  of two as strong, the newer is what the owner would be told now. */
 function refusalOf(key: string): TrialCardInput | null {
   const { whole, part }: Partial<Refusal> = refusals.get(key) ?? {};
   const later = [...(part ?? [])].filter(([, a]) => a.order > (whole?.order ?? 0)).sort(([a], [b]) => b - a)[0];
-  return later && later[0] > (whole ? refusalRank(whole.value) : 0) ? later[1].value : whole?.value ?? null;
+  return later && later[0] >= (whole ? refusalRank(whole.value) : 0) ? later[1].value : whole?.value ?? null;
 }
 
 /** The eating warnings held for this input's pet and trial, as the earlier input `keepTrialWarnings` takes. */

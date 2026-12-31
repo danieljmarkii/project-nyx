@@ -40,7 +40,7 @@ jest.mock('./trialContaminant', () => ({
 }));
 
 import { getIntakeDecline } from './analytics';
-import { isAnimalNotEating, notEatingFact, resolveTrialStrip, trialGapLine, vomitLineMayReassure, type TrialCardInput } from './dietTrialCard';
+import { isAnimalNotEating, notEatingFact, refusalRank, resolveTrialStrip, trialGapLine, vomitLineMayReassure, type TrialCardInput } from './dietTrialCard';
 import { loadDietTrialFacts, loadTrialPredicateFacts } from './dietTrialFacts';
 import { notifySignedOut } from './signOutEpoch';
 import { UNKNOWN_ALLOWED_SET } from './trialAllowedSet';
@@ -906,11 +906,21 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     const refused = (await draw()).input;
     seed('all');
     const calm = (await draw()).input;
+    // The range fact alone: past tense, or the present.
+    const range = (now: boolean): TrialCardInput => ({
+      ...calm, rangeRefusal: { ...refused.trialDietRefusal!, history: { firstUnfinishedDayIndex: 20640, lastUnfinishedDayIndex: 20641, ratedSince: 0, unfinishedInRecentWindow: now, unfinishedSinceElsewhere: false } } as never,
+      rangeRefusalSpansEpisodes: true, recentFinishedFeedings: 0, recentRatedFeedings: 0,
+    });
+    const numbered = (input: TrialCardInput, id: number): TrialCardInput => ({
+      ...input,
+      ...(input.trialDietRefusal ? { trialDietRefusal: { ...input.trialDietRefusal, refusedFeedings: id } } : {}),
+      ...(input.rangeRefusal ? { rangeRefusal: { ...input.rangeRefusal, refusedFeedings: id } } : {}),
+    });
     let n = 7;
     const pick = <T,>(of: readonly T[]): T => { n = (n * 48271) % 2147483647; return of[n % of.length]; };
     const one = (): TrialCardInput | null => {
       const eating = pick([{}, { intakeDeclineHeadline: `decline ${n}` }, { intakeDeclineUnknown: true }]);
-      const base = { ...pick([refused, calm]), ...eating };
+      const base = { ...numbered(pick([refused, calm, range(true), range(false)]), n), ...eating };
       const failed = pick([[], [], ['trial'], ['meals'], ['vomiting'], ['ingredients']] as const);
       if (failed[0] === 'trial') return { petName: 'Mochi', nowMs: NOW, trial: null, unreadParts: ['trial'], ...eating };
       if (pick([0, 0, 0, 0, 0, 0, 0, 1])) return null;
@@ -942,10 +952,40 @@ describe('the trial’s own row could not be read: the food note and a rise in v
       expect(land([...done].reverse())).toBe(inOrder);
       // The newest eating check that answered is the one held.
       const eating = [...done].reverse().find(({ input }) => input && !input.intakeDeclineUnknown)?.input;
+      // The refusal held is the strongest since the last read that had every part, the newest of equals.
+      const of1 = done.flatMap(({ input }) => (input?.trial?.id === 't1' ? [input] : []));
+      const whole = of1.map((i) => !i.unreadParts?.includes('meals')).lastIndexOf(true);
+      const since = of1.slice(Math.max(0, whole));
+      const best = Math.max(0, ...since.map(refusalRank));
+      const said = [...since].reverse().find((i) => refusalRank(i) === best);
+      const id = (i: TrialCardInput | undefined) => (i?.trialDietRefusal ?? i?.rangeRefusal)?.refusedFeedings ?? null;
+      expect(id((JSON.parse(inOrder) as TrialCardInput[])[1])).toBe(best > 0 ? id(said) : null);
       if (eating?.intakeDeclineHeadline) expect(inOrder).toContain(eating.intakeDeclineHeadline);
       else expect(inOrder).not.toContain('decline ');
     }
     expect(seen.size).toBeGreaterThan(200);
+  });
+
+  it('refused again since a past refusal, found by a read missing its medicines: the present tense stands', async () => {
+    seed('all');
+    const calm = (await draw()).input;
+    const range = (now: boolean, n: number, over = {}): TrialCardInput => ({
+      ...calm, rangeRefusal: { population: 'trial_diet', refusedFeedings: n, ratedFeedings: n, days: 2, spanDays: 2, history: { firstUnfinishedDayIndex: 20640, lastUnfinishedDayIndex: 20641, ratedSince: 0, unfinishedInRecentWindow: now, unfinishedSinceElsewhere: false } } as never,
+      rangeRefusalSpansEpisodes: true, recentFinishedFeedings: 0, recentRatedFeedings: 0, ...over,
+    });
+    const past = beginTrialRead();
+    const now = beginTrialRead();
+    for (const order of [[0, 1], [1, 0]]) {
+      clearTrialWarnings();
+      for (const i of order) {
+        if (i === 0) rememberTrialWarnings(pet.id, range(false, 4), past);
+        else rememberTrialWarnings(pet.id, range(true, 6, { unreadParts: ['medicines'] }), now);
+      }
+      const held = withKnownTrialWarnings(pet.id, { ...calm, rangeRefusal: null, unreadParts: ['meals'] });
+      expect(held.rangeRefusal?.refusedFeedings).toBe(6);
+      // Nor does a later read missing its meals soften it to the past tense.
+      expect(withKnownTrialWarnings(pet.id, range(false, 4, { unreadParts: ['meals'] })).rangeRefusal?.refusedFeedings).toBe(6);
+    }
   });
 
   it('found about the food, then the checks paused by a quicker, later read: what was found stays', async () => {

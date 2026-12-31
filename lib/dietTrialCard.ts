@@ -1139,9 +1139,11 @@ function refusalSpeaksToday(input: TrialCardInput): boolean {
   return refusalIsNow(input) && planTrialCard(input).register === 'trial_refusal';
 }
 
-/** Which of two readings of the refusal warns more: today's, then the live range, then a past one. */
+/** Which of two readings of the refusal warns more: today's, then the live range in the present tense,
+ *  then in the past tense, then one the pet has eaten past. */
 export function refusalRank(input: TrialCardInput): number {
-  if (input.trialDietRefusal) return 3;
+  if (input.trialDietRefusal) return 4;
+  if (refusalIsNow(input)) return 3;
   if (liveRefusal(input)) return 2;
   return input.rangeRefusal ? 1 : 0;
 }
