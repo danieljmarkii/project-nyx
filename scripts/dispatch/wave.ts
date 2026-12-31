@@ -16,6 +16,10 @@
 // is in exactly one place: starting, at work, asked about, or named with why it is not in the wave.
 // The ship rows wait until nothing that has to be done first is left.
 //
+// A CORE THAT LANDED STAYS DONE (PM, 2026-12-31, CUL-3704). How many finds are open says nothing
+// about the core, so the phone build is offered the hour it lands, with the harm still open named.
+// On Record "the core is not done" kept that offer back 21 hours. What is slow is note.ts's to say.
+//
 // STATED BLIND SPOTS (C-38):
 //   - "Would an ordinary owner meet it" is answered by the grooming run that fills Before we ship,
 //     and for harm by the likelihood gate (`Trigger: rare`). Nothing here reads for it again.
@@ -130,7 +134,7 @@ export type Wave = {
   aside: string[]; // harm that ordinary use does not meet: the ship step waits for the PM's yes to each
   agreed: string[]; // and the ones they gave it to
   harm: number;
-  notDone: boolean; // harm alone passes the size, so this is no wave: the core is not done
+  harmOpen: string[]; // harm not fixed yet, named beside the offer of the phone build
   pending: boolean; // a find is open that nobody has said may ship so
   finished: boolean;
 };
@@ -186,7 +190,7 @@ export function waveOf(i: WaveInput): Wave {
   const openedAt = tried && since.map((l) => l.at).filter((at) => ms(at) >= ms(tried)).sort((a, b) => ms(a) - ms(b))[0];
   const late = (c: Candidate) => !!openedAt && ms(c.createdAt) > ms(openedAt) && !saysCaused(`${c.title}\n${c.description}`) && !i.ahead(c).length;
 
-  const base: Omit<Wave, 'finished' | 'notDone'> = { core: i.core, left, landedAt: done ? i.landedAt : undefined, tried, size, taken, first: [], waiting: [], ready: [], going: [], ask: [], named: [], unsorted: [], aside: aside.filter((x) => !agreed.includes(x)), agreed, harm: 0, pending: members.length > 0 || set.length > agreed.length || open.some((c) => FINDINGS_MILESTONE.test(c.milestone ?? '') && !hasLabel(c.labels, 'Fix pack') && !c.skipped) };
+  const base: Omit<Wave, 'finished'> = { core: i.core, left, landedAt: done ? i.landedAt : undefined, tried, size, taken, first: [], waiting: [], ready: [], going: [], ask: [], named: [], unsorted: [], aside: aside.filter((x) => !agreed.includes(x)), agreed, harm: 0, harmOpen: [...members.filter(harmful).map((c) => c.id), ...aside.filter((x) => !agreed.includes(x))], pending: members.length > 0 || set.length > agreed.length || open.some((c) => FINDINGS_MILESTONE.test(c.milestone ?? '') && !hasLabel(c.labels, 'Fix pack') && !c.skipped) };
   const fix = (c: Candidate): Fix => ({ id: c.id, title: c.title.split('\n')[0].slice(0, 90), harm: harmful(c) });
   const name = (c: Candidate, why: string, holds = true): Named => ({ ...fix(c), why, holds });
 
@@ -227,7 +231,7 @@ export function waveOf(i: WaveInput): Wave {
         if (on.length) return (base.first.push(name(c, `${on.map((r) => `PR-${r}`).join(', ')} ${on.length === 1 ? 'waits' : 'wait'} for it`)), []);
         return [s ?? name(c, i.core.rows.length ? 'it waits for the core' : 'the page has no Done means (rows): line, so nothing says what the core is')];
       });
-    return { ...base, notDone: false, finished: false };
+    return { ...base, finished: false };
   }
 
   const fit: Candidate[] = [];
@@ -254,7 +258,7 @@ export function waveOf(i: WaveInput): Wave {
   const waitsStill = tried ? (base.unsorted.length ? rest : []) : fit;
   base.waiting = waitsStill.map((c) => name(c, tried ? "it waits until today's finds are sorted" : 'it waits for the one pass at breaking the core'));
   const finished = !!tried && !base.ready.length && !base.going.length && !base.ask.length && !base.waiting.length && !base.unsorted.length && !base.named.some((x) => x.holds);
-  return { ...base, notDone: base.harm > size, finished };
+  return { ...base, finished };
 }
 
 // What a ship row waits for, in a few words, or nothing once it may go.
@@ -296,15 +300,15 @@ export function waveLines(w: Wave, alias: string, i: { start: string[]; later?: 
     if (w.aside.length) out.push(asideLine(w));
     return out;
   }
-  out.push(`The core is done: all ${n} rows merged, the last ${w.landedAt}${step}. Say so to the PM first, with the phone build and a short script to try.`);
+  out.push(`The core is done: all ${n} rows merged, the last ${w.landedAt}${step}. Offer the PM the phone build this hour, if you have not, with a short script to try. Nothing still open holds that offer.`);
+  if (w.harmOpen.length) out.push(`Harm fixes still open, to name in the offer (${w.harmOpen.length}): ${w.harmOpen.join(', ')}`);
   if (!w.tried) {
     out.push(`Now the one pass at breaking it: one agent over the finished feature. Sort its finds today (backlog-groomer), then post an update that opens "**/dispatch core** · ${alias}", with what it found. The wave opens on that.`);
     list('Waiting for that:', w.waiting.map(why));
   } else if (w.finished) {
     out.push(`The wave is over: ${w.taken.length} fix${w.taken.length === 1 ? '' : 'es'} went out. ${w.aside.length ? 'What is left is the PM\'s yes, below.' : core.ship.length ? `${rows(core.ship)} can go.` : 'The project is finished.'}`);
   } else {
-    if (w.notDone) out.push(`${w.harm} harm fixes, past the ${w.size} a wave holds, so this is no wave: the core is not done. Tell the PM that, in those words. They go out all the same.`);
-    else out.push(`The wave: up to ${w.size} fixes (two thirds of ${n}), ${w.taken.length} gone out, ${w.harm} harm in all`);
+    out.push(`The wave: up to ${w.size} fixes (two thirds of ${n}), ${w.taken.length} gone out, ${w.harm} harm in all${w.harm > w.size ? '. Harm past the size goes out too' : ''}`);
     if (w.unsorted.length) out.push(`Sort these today (backlog-groomer), since only harm goes out before it: ${w.unsorted.join(', ')}`);
     const starting = w.ready.filter((x) => i.start.includes(x.id));
     const rest = w.ready.filter((x) => !i.start.includes(x.id));

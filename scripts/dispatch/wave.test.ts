@@ -5,6 +5,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { asksFor, shortReason } from './board.ts';
+import { RECORD } from './fixtures/finds-replay.ts';
 import { CORE, FINDS, SHIP } from './fixtures/links-wave.ts';
 import { offerBlock } from './offer.ts';
 import { parsePage, type Page } from './page.ts';
@@ -144,7 +145,7 @@ describe('Links, replayed (Done when)', () => {
     expect(ids(p.wave!.ready)).toEqual(PASS);
     expect(p.wave!.ready.map((x) => x.harm)).toEqual([true, true, true, false, false]);
     expect(p.waveStart).toEqual(p.wave!.ready.map((x) => x.id));
-    expect(p.wave).toMatchObject({ ask: [], named: [], unsorted: [], notDone: false, harm: 3 }); // CUL-3251 asks for "one quiet line", and the sort reads that word as harm
+    expect(p.wave).toMatchObject({ ask: [], named: [], unsorted: [], harm: 3 }); // CUL-3251 asks for "one quiet line", and the sort reads that word as harm
     
     expect(said(p)).toContain('Start now, no word needed');
     // The rest of the harm is set aside by name, and the go-live waits for the wave.
@@ -202,17 +203,16 @@ describe('the 17 projects of § 11.2, through the size as ruled', () => {
     // Nothing is lost: all that passes is in it or asked about, and every harm is in it.
     expect(w.ready.length + w.ask.length).toBe(pass[k]);
     expect(w.ready.filter((x) => x.harm).length).toBe(h[k]);
-    expect(w.notDone).toBe(h[k] > waveSize(core));
-    return w.ask.length > 0 || w.notDone;
+    return w.ask.length > 0 || h[k] > waveSize(core);
   }).map(([name]) => name);
-  it('asks on three to four of them, as § 11.2 counted for two thirds, and Vet report v2 alone is not done', () => {
+  it('asks on three to four of them, as § 11.2 counted for two thirds, and only on Vet report v2 is harm alone past it', () => {
     expect(asks(0)).toEqual(['Mixed meals', 'Visit summary', 'Vet report v2']);
     expect(asks(1)).toEqual(['Mixed meals', 'Clinical voice', 'Every iPhone', 'Visit summary', 'Vet report v2']);
     expect(TABLE.filter(([, core, , h]) => h[1] > waveSize(core)).map(([n]) => n)).toEqual(['Vet report v2']);
   });
   it('Weight: two pieces, three of its five pass, which is the room it gets', () => {
     const w = project(2, [harm(1), harm(2), harm(3), harm(4, { description: 'TL;DR.\n\nDirection: QUIET\nTrigger: rare (timing)' }), harm(5, { description: 'TL;DR.\n\nDirection: QUIET\nTrigger: rare (timing)' })]).wave!;
-    expect([w.size, w.ready.length, w.aside, w.notDone]).toEqual([3, 3, ['CUL-5004', 'CUL-5005'], false]);
+    expect([w.size, w.ready.length, w.aside]).toEqual([3, 3, ['CUL-5004', 'CUL-5005']]);
   });
   it('two thirds, rounded up, never under three', () => {
     expect([1, 2, 4, 5, 6, 7, 14, 15, 24].map(waveSize)).toEqual([3, 3, 3, 4, 4, 5, 10, 10, 16]);
@@ -234,11 +234,26 @@ describe('what the wave takes, asks about and leaves out by name', () => {
     // One picked while the core was being built is no part of it.
     expect(project(3, [...out, find(4)], { launches: [launched('CUL-5001', '2026-12-18T01:00:00Z')] }).wave!.taken).toEqual([]);
   });
-  it('harm alone past the size is not called a wave, and all of it goes out', () => {
+  it('a landed core offers the phone build with a large wave open, and names the harm', () => {
+    const many = Array.from({ length: 40 }, (_, n) => harm(n));
+    for (const tried of [undefined, '2026-12-19T18:00:00Z']) {
+      const p = project(3, [...many, find(90)], { tried });
+      expect(p.wave!.left).toEqual([]);
+      expect(said(p)).toMatch(/^The core is done: .*Offer the PM the phone build this hour.*Nothing still open holds that offer\.\nHarm fixes still open, to name in the offer \(40\): CUL-5000, CUL-5001, /);
+      expect(said(p)).not.toMatch(/not done|no wave/);
+      // The offer is of a build to try. Going live still waits for the harm.
+      expect(p.verdicts.find((v) => v.row === '90')!.reasons.at(-1)).toMatch(/^the wave: /);
+    }
+    // Harm set aside is open in that build too.
+    expect(project(3, [harm(1, { unusual: { quote: 'a warning can hide' } })]).wave!.harmOpen).toEqual(['CUL-5001']);
+    expect(said(project(3, [find(1)]))).not.toContain('Harm fixes still open');
+    expect(said(project(3, many, { rollbacks: [{ pr: 800, at: NOW }] }))).not.toContain('phone build');
+  });
+  it('harm alone past the size all goes out', () => {
     const p = project(3, [1, 2, 3, 4].map((n) => harm(n)));
-    expect(p.wave).toMatchObject({ notDone: true, harm: 4 });
+    expect(p.wave).toMatchObject({ harm: 4 });
     expect(p.wave!.ready.length).toBe(4);
-    expect(said(p)).toContain('the core is not done. Tell the PM that');
+    expect(said(p)).toContain('4 harm in all. Harm past the size goes out too');
   });
   it('every Before we ship find is in it or named with why not', () => {
     const page = small(3, GO_LIVE) + '\n\nCUL-5006 is a thing we know.';
@@ -278,6 +293,22 @@ describe('what the wave takes, asks about and leaves out by name', () => {
     expect(project(3, [harm(1, { unusual: { quote: 'words that are not in it' } })]).wave!.aside).toEqual([]);
     expect(project(3, [harm(1, { unusual: { quote: 'a' } })]).wave!.aside).toEqual([]);
   });
+});
+
+// Record's core of 20 landed on December 29 at 1:03 PM Chicago. The offer went out 21 hours later.
+it('Record, at the hour its core landed: the build is offered with every harm find then open', () => {
+  const landed = '2026-12-29T19:03:00Z';
+  const at = (s: string) => `2026-${s.slice(1)}:00Z`;
+  const open = RECORD.map((l) => l.split('|')).flatMap(([n, dir, , labels, spans]) => {
+    const then = spans.split(' ').filter((s) => ms(at(s)) <= ms(landed));
+    if (!then.length || /^[DC]/.test(then.at(-1)!)) return [];
+    return [find(0, { id: `CUL-${n}`, createdAt: at(then[0]), milestone: 'Found along the way', labels: labels.split(',').filter(Boolean), description: `TL;DR.\n\nDirection: ${{ Q: 'QUIET', L: 'LOUD', N: 'neither' }[dir]}` })];
+  });
+  const base = project(20, open, { now: landed, tried: undefined });
+  expect(base.wave!.harmOpen.length).toBeGreaterThan(waveSize(20));
+  expect(said(base)).toContain(`The core is done: all 20 rows merged`);
+  expect(said(base)).toContain('Offer the PM the phone build this hour');
+  for (const id of base.wave!.harmOpen) expect(said(base).split('\n')[1]).toContain(id);
 });
 
 describe('the ship step', () => {

@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 
 import { gql } from '../linear/transport.ts';
-import { DEVICE_ISSUE, NOTE_ISSUE, deviceFrom, failedLine, lastNote, mergesFrom, phoneLine, postedToday, renderNote, type Ask, type Device, type Merge, type Ready, type Unread } from './note.ts';
+import { DEVICE_ISSUE, NOTE_ISSUE, deviceFrom, failedLine, lastNote, mergesFrom, namedIn, paceFrom, phoneLine, postedToday, renderNote, type Ask, type Device, type Find, type Merge, type Ready, type Unread } from './note.ts';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const LINEAR = path.join(ROOT, 'scripts/linear/linear.sh');
@@ -79,6 +79,26 @@ async function asks(): Promise<Ask[]> {
   }
 }
 
+// Every find that could be started, however old, and every one filed inside the window on pace.
+const FINDS = `query($after: String, $filed: DateTimeOrDuration!) { issues(first: 100, after: $after, filter: { team: { key: { eq: "CUL" } }, or: [{ state: { type: { eq: "unstarted" } } }, { createdAt: { gt: $filed } }] }) {
+  pageInfo { hasNextPage endCursor }
+  nodes { identifier title description createdAt completedAt state { type } labels(first: 20) { nodes { name } } projectMilestone { name } stateHistory(last: 1) { nodes { startedAt } } } } }`;
+type RawFind = { identifier: string; title: string; description: string | null; createdAt: string; completedAt: string | null; state: { type: string }; labels: { nodes: { name: string }[] }; projectMilestone: { name: string } | null; stateHistory: { nodes: { startedAt: string }[] } };
+
+async function finds(now: string): Promise<Find[]> {
+  const out: Find[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const page = (await gql(FINDS, { after, filed: paceFrom(now) })).issues as { nodes: RawFind[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+    out.push(...page.nodes.map((n) => ({
+      id: n.identifier, title: n.title, description: n.description ?? '', labels: n.labels.nodes.map((l) => l.name), milestone: n.projectMilestone?.name,
+      createdAt: n.createdAt, completedAt: n.completedAt, stateType: n.state.type, since: n.stateHistory.nodes[0]?.startedAt ?? n.createdAt,
+    })));
+    if (!page.pageInfo.hasNextPage) return out;
+    after = page.pageInfo.endCursor;
+  }
+}
+
 // Linear gives the newest comments first.
 async function comments(id: string): Promise<{ description: string; comments: { body: string; createdAt: string }[] }> {
   const data = await gql('query($id: String!) { issue(id: $id) { description comments(first: 100) { nodes { body createdAt } } } }', { id });
@@ -94,13 +114,14 @@ async function device(): Promise<Device> {
 
 async function main(post: boolean): Promise<void> {
   const now = new Date().toISOString();
-  const last = lastNote((await comments(NOTE_ISSUE)).comments);
+  const notes = (await comments(NOTE_ISSUE)).comments;
+  const last = lastNote(notes);
   if (post && postedToday({ now, last })) {
     console.log(`Today's note is already on ${NOTE_ISSUE}.\nPhone: none`);
     return;
   }
   const repo = repoName();
-  const facts = { now, last, repo, merges: await part(merges), asks: await part(asks), ready: await part(() => ready(repo)), device: await part(device) };
+  const facts = { now, last, repo, merges: await part(merges), asks: await part(asks), ready: await part(() => ready(repo)), device: await part(device), finds: await part(() => finds(now)), named: namedIn(notes) };
   const text = renderNote(facts);
   console.log(text);
   if (post) run(LINEAR, ['comment', NOTE_ISSUE, '--body-file', '-'], text);
