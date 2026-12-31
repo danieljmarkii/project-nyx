@@ -70,6 +70,7 @@ jest.mock('./screenMasking', () => ({ ...jest.requireActual('./screenMasking'), 
 import { buildForAppointment } from './getReadyBuild';
 import { carryUnanswered } from './worthRaisingCarry';
 import { readSignalCache } from './signal';
+import { readScreenSentences } from './getReadySignal';
 import { getIntakeDecline } from './analytics';
 import { clearTrialWarnings } from './trialWarningMemory';
 import { loadDietTrialFacts } from './dietTrialFacts';
@@ -1015,7 +1016,7 @@ describe('the trial’s own row could not be read: the food note and a rise in v
 
   it.each([['more than before', 7], ['fewer than before', 1]])('a refusal whose vomits alone fail to read says the count this phone has, dated: %s', async (_n, n) => {
     rise('refused');
-if (n === 1) mockDb.events = mockEvents;
+    if (n === 1) mockDb.events = mockEvents;
     let out = await build();
     const line = n === 1 ? "Vomiting logged: 1 in the trial's 10 days, on Jul 5" : DATED;
     expect(said(out)).toContain(line);
@@ -1044,6 +1045,24 @@ if (n === 1) mockDb.events = mockEvents;
     const second = again.rows.filter((r) => !JSON.stringify(r).includes(DATED));
     expect(second).toHaveLength(1);
     expect(said(carryUnanswered({ ...again, rows: second }, next, clock))).toContain(DATED);
+  });
+
+  it('a count read while the page waits on the screens’ sentences is the one a kept row says', async () => {
+    rise('refused');
+    const all = mockDb.events;
+    mockDb.events = all.slice(0, -1);
+    const before = await build();
+    expect(said(before)).toContain('Vomiting logged: 6');
+    (readScreenSentences as jest.Mock).mockImplementationOnce(async () => {
+      mockDb.fails = [];
+      mockDb.events = all;
+      await elsewhere();
+      return new Map();
+    });
+    rowFails();
+    const out = carryUnanswered(before, await build(), clock);
+    expect(said(out)).toContain(DATED);
+    expect(said(out)).not.toContain('Vomiting logged: 6');
   });
 
   // The three together: every order of two rebuilds after a refusal with a dated count.
