@@ -79,7 +79,7 @@ import {
 import { pullReadCopies, pullReadCopyFor } from './readCopy';
 import { useAuthStore } from '../store/authStore';
 import { currentSignOutEpoch } from './signOutEpoch';
-import { nextGapOrder, noteGapEntries, type GapEntryNote } from './gapWarningMemory';
+import { noteGapEntry } from './gapWarningMemory';
 import { useSyncStore } from '../store/syncStore';
 
 type Db = ReturnType<typeof getDb>;
@@ -4197,53 +4197,37 @@ async function hydrateEvents(db: Db, stale: () => boolean): Promise<boolean> {
   // ride along on the deleted_at column, hidden by the WHERE deleted_at IS NULL reads.
   const { toWrite } = reconcileBatch(rows, localById, 'lww');
   if (stale()) return false; // FR-9: signed out during the fetch — don't write to a wiped store.
-  // CUL-3653, CUL-3665: a kept gap warning follows an entry added, deleted or moved on another device.
-  // Noted together, a loop that throws part way included, each in the order
-  // it was written: an edit made here while the rest were landing is newer, and stands.
-  // The timer is for a write that hangs, and for a first sync that takes a while.
-  const landed: GapEntryNote[] = [];
-  let noteSoon: ReturnType<typeof setTimeout> | undefined;
-  const noteLanded = () => {
-    noteSoon = undefined;
-    const notes = landed.splice(0);
-    if (!stale()) noteGapEntries(notes);
-  };
-  try {
-    for (const e of toWrite) {
-      if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
-      const wrote = await db.runAsync(
-        `INSERT INTO events
-          (id, pet_id, event_type, occurred_at, severity, notes, source,
-           occurred_at_source, occurred_at_confidence, occurred_at_earliest, occurred_at_latest,
-           logged_via, deleted_at, created_at, updated_at, synced)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
-         ON CONFLICT(id) DO UPDATE SET
-           pet_id=excluded.pet_id, event_type=excluded.event_type, occurred_at=excluded.occurred_at,
-           severity=excluded.severity, notes=excluded.notes, source=excluded.source,
-           occurred_at_source=excluded.occurred_at_source,
-           occurred_at_confidence=excluded.occurred_at_confidence,
-           occurred_at_earliest=excluded.occurred_at_earliest,
-           occurred_at_latest=excluded.occurred_at_latest,
-           logged_via=excluded.logged_via,
-           deleted_at=excluded.deleted_at, created_at=excluded.created_at,
-           updated_at=excluded.updated_at, synced=1
-         WHERE events.synced = 1`,
-        [
-          e.id, e.pet_id, e.event_type, e.occurred_at, e.severity ?? null, e.notes ?? null,
-          e.source ?? 'manual', e.occurred_at_source ?? 'manual',
-          e.occurred_at_confidence ?? null, e.occurred_at_earliest ?? null, e.occurred_at_latest ?? null,
-          e.logged_via ?? 'app', e.deleted_at ?? null, e.created_at, e.updated_at,
-        ],
-      );
-      // Zero changes is a row this phone still has to send, which stands as it is.
-      if (wrote.changes > 0) {
-        landed.push({ id: e.id, occurredAt: e.deleted_at ? null : e.occurred_at, as: { petId: e.pet_id, type: e.event_type }, order: nextGapOrder() });
-        noteSoon ??= setTimeout(noteLanded, 250);
-      }
+  for (const e of toWrite) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    const wrote = await db.runAsync(
+      `INSERT INTO events
+        (id, pet_id, event_type, occurred_at, severity, notes, source,
+         occurred_at_source, occurred_at_confidence, occurred_at_earliest, occurred_at_latest,
+         logged_via, deleted_at, created_at, updated_at, synced)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
+       ON CONFLICT(id) DO UPDATE SET
+         pet_id=excluded.pet_id, event_type=excluded.event_type, occurred_at=excluded.occurred_at,
+         severity=excluded.severity, notes=excluded.notes, source=excluded.source,
+         occurred_at_source=excluded.occurred_at_source,
+         occurred_at_confidence=excluded.occurred_at_confidence,
+         occurred_at_earliest=excluded.occurred_at_earliest,
+         occurred_at_latest=excluded.occurred_at_latest,
+         logged_via=excluded.logged_via,
+         deleted_at=excluded.deleted_at, created_at=excluded.created_at,
+         updated_at=excluded.updated_at, synced=1
+       WHERE events.synced = 1`,
+      [
+        e.id, e.pet_id, e.event_type, e.occurred_at, e.severity ?? null, e.notes ?? null,
+        e.source ?? 'manual', e.occurred_at_source ?? 'manual',
+        e.occurred_at_confidence ?? null, e.occurred_at_earliest ?? null, e.occurred_at_latest ?? null,
+        e.logged_via ?? 'app', e.deleted_at ?? null, e.created_at, e.updated_at,
+      ],
+    );
+    // CUL-3653: a gap warning kept from before follows an entry added, deleted or moved on another device.
+    // Zero changes is a row this phone still has to send, which stands as it is.
+    if (wrote.changes > 0 && !stale()) {
+      noteGapEntry(e.id, e.deleted_at ? null : e.occurred_at, { petId: e.pet_id, type: e.event_type }, 'soon');
     }
-  } finally {
-    clearTimeout(noteSoon);
-    noteLanded();
   }
   // FR-3: advance the watermark to the max updated_at we OBSERVED this pull (all
   // fetched rows, not just the ones we wrote — a row we skipped under LWW has

@@ -52,94 +52,65 @@ export interface LoggedAs {
   type: string;
 }
 
-export interface GapEntryNote {
-  id: string;
-  /** Null: it left the record. */
-  occurredAt: string | null;
-  as?: LoggedAs;
-  /** `nextGapOrder` at the write, where it is noted later: a newer write of the same entry stands. */
-  order?: number;
-}
-
 interface Written {
   order: number;
   ms: number | null;
   as?: LoggedAs;
-  /** The last write that said whose entry it is (an add, or anything a sync brings), or 0. */
-  asOrder: number;
 }
 
-const kept = new Map<string, KeptGapAnswer>();
-/** Every write noted, for a read that began before it and answers after. */
+/** What a read saw, and the same with every write since, worked out when asked for. */
+interface Kept {
+  read: KeptGapAnswer;
+  now: KeptGapAnswer;
+  version: number;
+}
+
+const kept = new Map<string, Kept>();
+/** The last write noted of each entry. A read asked before it has not seen it. */
 const written = new Map<string, Written>();
 const listeners = new Set<() => void>();
 let order = 0;
-
-/** The next place in the one order reads and writes share. */
-export function nextGapOrder(): number {
-  order += 1;
-  return order;
-}
+let version = 0;
 
 export function beginGapRead(): GapReadStart {
-  return { order: nextGapOrder(), epoch: currentSignOutEpoch() };
+  order += 1;
+  return { order, epoch: currentSignOutEpoch() };
 }
 
 /** Keep what a read saw. One asked before the answer in hand changes nothing, and one that began
  *  before a sign-out is dropped. */
 export function keepGapAnswer(petId: string, rows: GapRows, began: GapReadStart, foundNone = false): void {
   if (began.epoch !== currentSignOutEpoch()) return;
-  const was = kept.get(petId);
+  const was = kept.get(petId)?.read;
   if ((was?.order ?? 0) > began.order) return;
-  const since = new Map([...written].filter(([, w]) => w.order > began.order));
-  const noneOrder = foundNone ? began.order : (was?.noneOrder ?? 0);
-  kept.set(petId, { order: began.order, rows: withWrites(rows, petId, since), noneOrder });
+  const read = { order: began.order, rows, noneOrder: foundNone ? began.order : (was?.noneOrder ?? 0) };
+  kept.set(petId, { read, now: read, version: -1 });
   tell();
 }
 
 /**
- * An entry was added, left the record (null) or had its time written: call it once that write has
- * LANDED, never inside a transaction that can still roll back. Safe for any event, and a repeat
- * changes nothing. An ADDED entry needs `as`.
+ * An entry was added, left the record (null) or had its time written: call it as soon as that write has
+ * LANDED, never inside a transaction that can still roll back, and never saved up for later: an edit
+ * noted in between would read as the older one. Safe for any event, and a repeat changes nothing. An
+ * ADDED entry needs `as`. `redraw: 'soon'` is for a run of them (a sync): what is kept is right at once,
+ * and the screens are told on the first and then at most every `REDRAW_MS`.
  */
-export function noteGapEntry(id: string, occurredAt: string | null, as?: LoggedAs): void {
-  noteGapEntries([{ id, occurredAt, as }]);
-}
-
-/** The same for many at once: one pass over what is kept, and one redraw (a first sync). */
-export function noteGapEntries(notes: readonly GapEntryNote[]): void {
-  const now = new Map<string, Written>();
-  for (const { id, occurredAt, as, order: at = nextGapOrder() } of notes) {
-    const ms = occurredAt === null ? null : Date.parse(occurredAt);
-    if (ms !== null && !Number.isFinite(ms)) continue;
-    const last = written.get(id);
-    const w = afterWrite(last, { order: at, ms, as, asOrder: as === undefined ? 0 : at });
-    if (w === last) continue;
-    written.set(id, w);
-    now.set(id, w);
+export function noteGapEntry(id: string, occurredAt: string | null, as?: LoggedAs, redraw: 'now' | 'soon' = 'now'): void {
+  const ms = occurredAt === null ? null : Date.parse(occurredAt);
+  if (ms !== null && !Number.isFinite(ms)) return;
+  const last = written.get(id);
+  // An edit saved over an entry another device deleted leaves it deleted. Only a write that says whose
+  // entry it is (a sync) brings one back.
+  if (last?.ms === null && ms !== null && as === undefined) return;
+  order += 1;
+  version += 1;
+  written.set(id, { order, ms, as: as ?? last?.as });
+  if (redraw === 'soon') {
+    tellSoon();
+    return;
   }
-  let changed = false;
-  for (const [petId, answer] of kept) {
-    const rows = withWrites(answer.rows, petId, now);
-    if (rows === answer.rows) continue;
-    kept.set(petId, { ...answer, rows });
-    changed = true;
-  }
-  if (changed) tell();
-}
-
-/**
- * An entry's state after one more write, which a sync may note after a newer one. An edit made here
- * knows only the time, and saves over an entry another device has deleted: that never brings it back,
- * whichever is noted first.
- */
-function afterWrite(last: Written | undefined, w: Written): Written {
-  if (last === undefined) return w;
-  if (last.ms === null && w.ms !== null && w.as === undefined) return last;
-  if (last.order < w.order) return w.as === undefined ? { ...w, as: last.as, asOrder: last.asOrder } : w;
-  if (last.asOrder > w.order) return last;
-  if (w.ms === null) return { ...last, ms: null };
-  return w.as === undefined ? last : { ...last, as: w.as, asOrder: w.asOrder };
+  const before = [...kept].map(([petId, k]) => [petId, k.now] as const);
+  if (before.some(([petId, was]) => keptGapAnswer(petId) !== was)) tell();
 }
 
 /** The same rows with these writes made: the same object, and the same lists, where none counts. */
@@ -182,8 +153,21 @@ function withWritten<T extends LoggedAt>(
   return changed ? next : list;
 }
 
+/** The same object until something it holds has changed. */
 export function keptGapAnswer(petId: string): KeptGapAnswer | undefined {
-  return kept.get(petId);
+  const k = kept.get(petId);
+  if (k !== undefined && k.version !== version) {
+    k.version = version;
+    const rows = withWrites(k.read.rows, petId, new Map([...written].filter(([, w]) => w.order > k.read.order)));
+    if (!sameRows(rows, k.now.rows)) k.now = { ...k.read, rows };
+  }
+  return k?.now;
+}
+
+function sameRows(a: GapRows, b: GapRows): boolean {
+  const same = (x: readonly LoggedAt[], y: readonly LoggedAt[]) =>
+    x === y || (x.length === y.length && x.every((e, i) => e.id === y[i].id && e.ms === y[i].ms));
+  return same(a.vomits, b.vomits) && same(a.logs, b.logs);
 }
 
 export function onGapAnswerKept(heard: () => void): () => void {
@@ -200,4 +184,20 @@ export function clearGapWarnings(): void {
 
 function tell(): void {
   listeners.forEach((heard) => heard());
+}
+
+const REDRAW_MS = 250;
+let resting = false;
+let owed = false;
+
+function tellSoon(): void {
+  owed = true;
+  if (resting) return;
+  owed = false;
+  resting = true;
+  setTimeout(() => {
+    resting = false;
+    if (owed) tellSoon();
+  }, REDRAW_MS);
+  tell();
 }

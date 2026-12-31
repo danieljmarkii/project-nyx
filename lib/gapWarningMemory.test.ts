@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { beginGapRead, clearGapWarnings, GAP_SYMPTOM_TYPE, keepGapAnswer, keptGapAnswer, nextGapOrder, noteGapEntries, noteGapEntry, onGapAnswerKept, type GapRows } from './gapWarningMemory';
+import { beginGapRead, clearGapWarnings, GAP_SYMPTOM_TYPE, keepGapAnswer, keptGapAnswer, noteGapEntry, onGapAnswerKept, type GapRows } from './gapWarningMemory';
 import { TIMING_SYMPTOM_TYPE } from './patternsTiming';
 
 const v = (id: string, ms: number) => ({ id, ms, confidence: null });
@@ -57,12 +57,10 @@ const at = (ms: number) => new Date(ms).toISOString();
 
 it('an added vomit joins both lists, any other log one, and a look or another pet’s neither', () => {
   keepGapAnswer('p', rows(), beginGapRead());
-  noteGapEntries([
-    { id: 'c', occurredAt: at(300), as: { petId: 'p', type: 'vomit' } },
-    { id: 'dose', occurredAt: at(310), as: { petId: 'p', type: 'medication' } },
-    { id: 'look', occurredAt: at(320), as: { petId: 'p', type: 'check_in' } },
-    { id: 'theirs', occurredAt: at(330), as: { petId: 'q', type: 'vomit' } },
-  ]);
+  noteGapEntry('c', at(300), { petId: 'p', type: 'vomit' });
+  noteGapEntry('dose', at(310), { petId: 'p', type: 'medication' });
+  noteGapEntry('look', at(320), { petId: 'p', type: 'check_in' });
+  noteGapEntry('theirs', at(330), { petId: 'q', type: 'vomit' });
   expect(keptGapAnswer('p')?.rows.vomits.map((e) => e.id)).toEqual(['a', 'b', 'c']);
   expect(keptGapAnswer('p')?.rows.logs.map((e) => e.id)).toEqual(['a', 'meal', 'b', 'c', 'dose']);
   // Moved, removed and put back, each as a write that names only what it knows.
@@ -94,20 +92,6 @@ it('an entry that turns out to be another pet’s leaves this one', () => {
   expect(keptGapAnswer('p')?.rows.vomits.map((e) => e.id)).toEqual(['a']);
 });
 
-it('a write noted late does not undo one made after it', () => {
-  keepGapAnswer('p', rows(), beginGapRead());
-  const synced = nextGapOrder();
-  noteGapEntry('b', at(260));
-  noteGapEntries([{ id: 'b', occurredAt: at(200), order: synced }, { id: 'a', occurredAt: at(110), order: synced }]);
-  expect(keptGapAnswer('p')?.rows.vomits).toEqual([v('a', 110), v('b', 260)]);
-  // It still says whose entry it is: an entry no read has seen joins at the newer time.
-  const added = nextGapOrder();
-  noteGapEntry('new', at(310));
-  noteGapEntry('gone', null);
-  noteGapEntries(['new', 'gone'].map((id) => ({ id, occurredAt: at(300), order: added, as: { petId: 'p', type: 'vomit' } })));
-  expect(keptGapAnswer('p')?.rows.vomits.map((e) => [e.id, e.ms])).toEqual([['a', 110], ['b', 260], ['new', 310]]);
-});
-
 describe('an edit saved over an entry another device deleted does not bring it back', () => {
   const as = { petId: 'p', type: 'vomit' };
   const ids = () => keptGapAnswer('p')?.rows.vomits.map((e) => e.id);
@@ -123,30 +107,28 @@ describe('an edit saved over an entry another device deleted does not bring it b
     expect(ids()).toEqual(['a']);
   });
 
-  it.each([['an entry named before', true], ['one never named', false]])('the edit noted first, the older delete after: %s', (_how, named) => {
-    if (named) noteGapEntry('b', at(200), as);
-    const deleted = nextGapOrder();
-    noteGapEntry('b', at(150));
-    noteGapEntries([{ id: 'b', occurredAt: null, as, order: deleted }]);
-    expect(ids()).toEqual(['a']);
-  });
-
-  it('but a sync that restores it does, and an older delete noted late does not undo that', () => {
-    const deleted = nextGapOrder();
+  it('but a sync that restores it does, and an edit after that is followed', () => {
     noteGapEntry('b', null, as);
     noteGapEntry('b', at(200), as);
-    noteGapEntries([{ id: 'b', occurredAt: null, as, order: deleted }]);
-    expect(ids()).toEqual(['a', 'b']);
+    noteGapEntry('b', at(150));
+    expect(keptGapAnswer('p')?.rows.vomits).toEqual([v('a', 100), v('b', 150)]);
   });
 });
 
-it('many at once redraw once', () => {
+it('a run of them is kept at once and redrawn on the first, then together', () => {
+  jest.useFakeTimers();
   keepGapAnswer('p', rows(), beginGapRead());
   const heard = jest.fn();
   const off = onGapAnswerKept(heard);
-  noteGapEntries([1, 2, 3].map((n) => ({ id: `n${n}`, occurredAt: at(400 + n), as: { petId: 'p', type: 'meal' } })));
+  for (const n of [1, 2, 3]) noteGapEntry(`n${n}`, at(400 + n), { petId: 'p', type: 'meal' }, 'soon');
+  expect(keptGapAnswer('p')?.rows.logs).toHaveLength(6);
   expect(heard).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(250);
+  expect(heard).toHaveBeenCalledTimes(2);
+  jest.advanceTimersByTime(1000);
+  expect(heard).toHaveBeenCalledTimes(2);
   off();
+  jest.useRealTimers();
 });
 
 it('sign-out forgets what was written as well as what was kept', () => {
@@ -167,5 +149,5 @@ it('every file here that inserts an event notes one, a look aside', () => {
     .map((f) => ({ f, src: fs.readFileSync(path.join(__dirname, f), 'utf8') }))
     .filter(({ src }) => /INSERT (OR \w+ )?INTO events\b/.test(src));
   expect(adds.length).toBeGreaterThanOrEqual(7);
-  expect(adds.filter(({ src }) => !/noteGapEntr(y|ies)\(/.test(src)).map(({ f }) => f)).toEqual(['looks.ts']);
+  expect(adds.filter(({ src }) => !/noteGapEntry\(/.test(src)).map(({ f }) => f)).toEqual(['looks.ts']);
 });
