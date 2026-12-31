@@ -22,19 +22,30 @@
 // opening `NO PLAN COMMENT`, reads as no plan). Without --labels, today's column says
 // the labels are unread; it never reads them as none.
 //
+//   node --experimental-strip-types scripts/steward/selfMerge-replay.ts --record
+//   node --experimental-strip-types scripts/steward/selfMerge-replay.ts --capture <dir> [--before <selfMerge.ts>]
+//
+// --record (CUL-3706) runs today's check over Record's 118 merges, kept in
+// fixtures/record-118.json, and lists each one it would open (recordReplay.ts says what a row
+// is). --capture writes that file from <dir>, where the session put, per PR, <n>.json ({ sha,
+// head, title, labels, word, plans, left, why }) and <n>.body.md; the PR heads must be in the
+// clone (refs/pull/<n>/head). --before names the check as it stood on the day, for `before`.
+//
 // For each merge it reports: the old rule (a production line: deploys, or edits a gate
 // file), the new verdict and its reasons, and whether a later merge reverted or fixed it.
 // Section two lists every merge behind a Gate: clinical or Live harm issue, or that
 // touched owner or vet facing health text, with its side.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { CLINICAL_WORDS } from '../kept/kept.ts';
 import { readReviews, replayRow } from './candidateMerge.ts';
 import { readLanding } from './landing.ts';
-import { selfMerge } from './selfMerge.ts';
+import { cutBody, judge, labelAlone, LEFT, readAtHead, type RecordRow } from './recordReplay.ts';
+import { reviewEvidence } from './reviewEvidence.ts';
+import { OPEN_PRODUCT, selfMerge, type SelfMerge } from './selfMerge.ts';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
 const args = process.argv.slice(2);
@@ -45,11 +56,20 @@ const opt = (n: string) => {
 const since = opt('--since');
 const labelsDir = opt('--labels');
 const prsArg = opt('--prs');
+const git = (a: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...a], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
+const RECORD = path.join(ROOT, 'scripts/steward/fixtures/record-118.json');
+if (args.includes('--record')) {
+  replayRecord(JSON.parse(fs.readFileSync(RECORD, 'utf8')) as RecordRow[]);
+  process.exit(0);
+}
+if (opt('--capture')) {
+  await captureRecord(opt('--capture') as string, opt('--before'));
+  process.exit(0);
+}
 if (prsArg ? !opt('--evidence') : !since || !labelsDir) {
   console.error('usage: selfMerge-replay.ts --since <date> --labels <dir> [--json <out>]\n       selfMerge-replay.ts --prs <n,n-m> --evidence <dir> [--labels <dir>] [--json <out>]');
   process.exit(3);
 }
-const git = (a: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...a], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
 const ids = (f: string) => new Set(fs.readFileSync(path.join(labelsDir as string, f), 'utf8').split(/\s+/).filter(Boolean).map((n) => `CUL-${n}`));
 if (prsArg) {
   replayPrs(prsArg, opt('--evidence') as string);
@@ -257,4 +277,87 @@ function replayPrs(spec: string, dir: string) {
   lines.push('', 'The files, per PR:', '');
   for (const o of merged) lines.push(`- #${o.pr}: ${o.files.map((f) => `\`${f}\``).join(', ')}${o.deploys.length ? ` · deploys ${o.deploys.join(', ')}` : ''}`);
   console.log(lines.join('\n'));
+}
+
+// ---- --record and --capture: Record's 118 merges (CUL-3706) ---------------------------------
+async function captureRecord(dir: string, beforePath: string | undefined) {
+  const before = beforePath ? ((await import(path.resolve(beforePath))) as { selfMerge: typeof selfMerge; lookLines: (b: string) => { lines: { from: string; to: string }[] } }) : null;
+  const rows: RecordRow[] = [];
+  const names = fs.readdirSync(dir).filter((x) => /^\d+\.json$/.test(x)).sort();
+  // What each merge deployed is a process of its own, and the slow half: four at a time.
+  const deployed = new Map<string, { deploys: string[]; deployUnread: string }>();
+  const queue = names.map((f) => (JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as { sha: string }).sha);
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let sha = queue.shift(); sha; sha = queue.shift()) {
+      const at = sha;
+      deployed.set(at, await new Promise((done) => {
+        execFile('node', ['--experimental-strip-types', '--no-warnings', path.join(ROOT, 'scripts/steward/deploys-cli.ts'), `${at}^`, at], { cwd: ROOT }, (e, stdout, stderr) =>
+          done(e ? { deploys: [], deployUnread: stderr.trim().split('\n')[0] || e.message.split('\n')[0] } : { deploys: stdout.split('\n').filter(Boolean).map((l) => l.split('\t')[0]), deployUnread: '' }));
+      }));
+    }
+  }));
+  for (const f of names) {
+    const pr = Number(f.replace('.json', ''));
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as Pick<RecordRow, 'title' | 'sha' | 'word' | 'plans' | 'left' | 'why' | 'placed'> & { head: string; labels: string[] };
+    const whole = fs.readFileSync(path.join(dir, `${pr}.body.md`), 'utf8');
+    const { files, changedLines } = readLanding(`${meta.sha}^`, meta.sha);
+    const { deploys, deployUnread } = deployed.get(meta.sha) ?? { deploys: [], deployUnread: 'not read' };
+    const mainAt = git(['log', '-1', '--first-parent', `--before=${git(['show', '-s', '--format=%cI', meta.head]).trim()}`, '--format=%H', `${meta.sha}^`]).trim().slice(0, 9);
+    // The old look lines do not parse now; written the new way, the commits they name are placed.
+    const asNew = whole.replace(/harm left: (none|\d+)/g, `main ${mainAt} · quieter: none · louder: none · same: none`);
+    const { afterReview, fixes, mainSince } = reviewEvidence(asNew, `${meta.sha}^`, meta.head, files);
+    // One clinical word a file is enough; an opened file's lines are all read.
+    const seen = new Set<string>();
+    const lines = changedLines.filter((l) => l.file in OPEN_PRODUCT || (/^(app|components|constants|hooks|lib|store|supabase|widgets)\//.test(l.file) && CLINICAL_WORDS.test(l.line) && !seen.has(l.file) && Boolean(seen.add(l.file)))).map((l) => (l.file in OPEN_PRODUCT ? l : { file: l.file, line: CLINICAL_WORDS.exec(l.line)?.[0] ?? '' }));
+    const input = { files, deploys, deployUnread: deployUnread || undefined, labels: meta.labels, applied: null, afterReview, fixes, mainSince, head: meta.head, body: cutBody(whole), changedLines: lines };
+    const row: RecordRow = { pr, title: meta.title, sha: meta.sha, word: meta.word, before: { verdict: 'held', reasons: [] }, left: meta.left, why: meta.why, placed: meta.placed, mainAt, plans: meta.plans, input };
+    const uncut: RecordRow = { ...row, input: { ...input, body: whole, changedLines } };
+    for (const asked of ['on the day', 'today'] as const) {
+      if (JSON.stringify(judge(row, asked)) !== JSON.stringify(judge(uncut, asked))) throw new Error(`#${pr}: the cut row reads differently from the whole one`);
+    }
+    if (before) {
+      const by = [meta.plans.join('\n\n'), meta.plans[meta.plans.length - 1]].map((plan) => before.selfMerge({ ...input, body: whole, changedLines, plan: plan ?? null }));
+      const { verdict, reasons } = by.find((r) => r.verdict === 'open') ?? by[0];
+      row.before = { verdict, reasons };
+    }
+    rows.push(row);
+    process.stderr.write('.');
+  }
+  process.stderr.write('\n');
+  fs.writeFileSync(RECORD, `[\n${rows.map((r) => JSON.stringify(r)).join(',\n')}\n]\n`);
+}
+
+function replayRecord(rows: RecordRow[]) {
+  const esc = (t: string) => t.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const name = (r: RecordRow) => esc(r.title.replace(/\s*\(CUL-[^)]*\)\s*$/, ''));
+  const now = new Map(rows.map((r) => [r, { day: judge(r, 'on the day'), asked: judge(r, 'today'), head: readAtHead(r), moved: judge(r, 'today', {}, true) }]));
+  const at = (r: RecordRow) => now.get(r) as { day: SelfMerge; asked: SelfMerge; head: SelfMerge; moved: SelfMerge };
+  const n = (f: (r: RecordRow) => boolean) => rows.filter(f).length;
+  const out: string[] = [`Record, ${rows.length} merges.`, '', '| | open |', '|---|---|'];
+  out.push(`| The check as it was | ${n((r) => r.before.verdict === 'open')} |`);
+  out.push(`| Now, each look's verdict as given on the day | ${n((r) => at(r).day.verdict === 'open')} |`);
+  out.push(`| Now, each look answering the new question | ${n((r) => at(r).asked.verdict === 'open')} |`);
+  out.push(`| Those still open with every merge to main since the last commit counted | ${n((r) => at(r).moved.verdict === 'open')} |`);
+  out.push(`| And had each look read the commit that merged | ${n((r) => at(r).head.verdict === 'open')} |`);
+  out.push('', 'What each held merge left, against what now opens:', '', '| left | merges | opens now | opens if read at the head |', '|---|---|---|---|');
+  for (const l of [...LEFT, undefined]) out.push(`| ${l ?? 'not one of the 71'} | ${n((r) => r.left === l)} | ${n((r) => r.left === l && at(r).asked.verdict === 'open')} | ${n((r) => r.left === l && at(r).head.verdict === 'open')} |`);
+  const opens = rows.filter((r) => at(r).asked.verdict === 'open' && r.before.verdict === 'held');
+  out.push('', `Newly opened (${opens.length}):`, '', '| PR | change | the look on the day | what it left | the words | main moved after its last commit |', '|---|---|---|---|---|---|');
+  for (const r of opens) out.push(`| #${r.pr} | ${name(r)} | ${/^Second look: .*?(PASS|FAIL)/m.exec(r.input.body ?? '')?.[1] ?? 'none'} | ${r.placed?.as ?? r.left ?? '—'} | ${esc(r.placed?.why ?? r.why ?? '—')} | ${at(r).moved.verdict === 'open' ? 'no' : 'yes'} |`);
+  const shut = rows.filter((r) => at(r).asked.verdict === 'held' && r.before.verdict === 'open');
+  out.push('', `Newly held (${shut.length}):`, '');
+  for (const r of shut) out.push(`- #${r.pr} ${name(r)}: ${esc(at(r).asked.reasons.join('; '))}`);
+  const next = rows.filter((r) => at(r).head.verdict === 'open' && at(r).asked.verdict === 'held');
+  out.push('', `Would open on one more read of the last commit, if it found nothing quieter (${next.length}):`, '');
+  for (const r of next) out.push(`- #${r.pr} ${name(r)} (${r.placed?.as ?? r.left ?? 'not placed'})`);
+  const calm = rows.filter((r) => (r.placed?.as ?? r.left) !== 'quieter' && (r.left === 'louder' || r.left === 'same') && at(r).head.verdict === 'held');
+  out.push('', `Left nothing quieter, and held for another reason (${calm.length}):`, '');
+  for (const r of calm) out.push(`- #${r.pr} ${name(r)}: ${esc(at(r).head.reasons.join('; '))}`);
+  const again = rows.filter((r) => r.placed && r.placed.as === 'quieter');
+  out.push('', `The readout called these louder or the same, and § 7's list calls them quieter (${again.length}). They stay yours:`, '');
+  for (const r of again) out.push(`- #${r.pr} ${name(r)}: ${esc(r.placed?.why ?? '')}`);
+  const kept = rows.filter((r) => r.left?.startsWith('quieter'));
+  out.push('', `The ${kept.length} found quieter. Each stays yours; "label alone" means nothing but the reader's placement holds it:`, '');
+  for (const r of kept) out.push(`- #${r.pr} ${name(r)} (${r.left}${labelAlone(r) ? ', label alone' : ''}): ${esc(r.why ?? '')}`);
+  console.log(out.join('\n'));
 }

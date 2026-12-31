@@ -67,8 +67,8 @@ describe('the merge gate: the steward skill §7 and the /dispatch child template
   it('the second look is in the list, and the line §7 prescribes is one the check parses', () => {
     expect(STEWARD.join(' ')).toContain('its last FAIL answered by one `Second look:` PASS');
     const form = /`(Second look: <agent>[^`]*)`/.exec(read('.claude/skills/steward/SKILL.md'))?.[1] ?? '';
-    const fill = (verdict: string, harm: string) =>
-      form.replace('<agent>', 'adversarial-reviewer').replace('PASS|FAIL', verdict).replace('<from>', 'abc1234').replace('<to>', 'def5678').replace('none|<n>', harm);
-    for (const l of [fill('PASS', 'none'), fill('FAIL', '2')]) expect(lookLines(l)).toEqual({ lines: [expect.objectContaining({ from: 'abc1234', to: 'def5678' })], bad: [] });
+    const fill = (verdict: string, quieter: string) =>
+      form.replace('<agent>', 'adversarial-reviewer').replace('PASS|FAIL', verdict).replace('<from>', 'abc1234').replace('<to>', 'def5678').replace('<sha>', 'abc9999').replace('quieter: none|<n>', `quieter: ${quieter}`).replace(/none\|<n>/g, '3');
+    for (const l of [fill('PASS', 'none'), fill('FAIL', '2')]) expect(lookLines(l)).toEqual({ lines: [expect.objectContaining({ from: 'abc1234', to: 'def5678', main: 'abc9999', louder: 3, same: 3 })], bad: [] });
   });
 });

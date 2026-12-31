@@ -60,6 +60,7 @@ try {
 let body: string | null = null;
 let bodyUnread = '';
 let elsewhere = ''; // a PR that lands something other than what was checked
+let at = ''; // the commit checked, in full
 let unpinned = false; // its head on GitHub is not known to be the commit checked
 const head = opt('--head');
 const pr = opt('--pr');
@@ -67,7 +68,7 @@ if (pr !== undefined) {
   const repo = opt('--repo') ?? '';
   const baseBranch = opt('--base-branch') ?? '';
   const own = readPull(repo, Number(pr));
-  const at = head ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${head}^{commit}`], { encoding: 'utf8' }).stdout.trim() : '';
+  at = head ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${head}^{commit}`], { encoding: 'utf8' }).stdout.trim() : '';
   unpinned = typeof own === 'string' || !at;
   if (typeof own === 'string') bodyUnread = `#${pr} could not be read (${own})`;
   else if (!at) bodyUnread = 'no head was named (--head), so the body cannot be pinned to the commit checked';
@@ -84,7 +85,7 @@ if (pr !== undefined) {
   else body = own.body ?? '';
 }
 
-const { afterReview, fixes } = body !== null && head ? reviewEvidence(body, base, head, files) : { afterReview: {}, fixes: {} };
+const { afterReview, fixes, mainSince } = body !== null && head ? reviewEvidence(body, base, head, files) : { afterReview: {}, fixes: {}, mainSince: {} };
 
 const planPath = opt('--plan');
 let plan: string | null = null;
@@ -110,6 +111,8 @@ const r = selfMerge({
   body,
   afterReview,
   fixes,
+  mainSince,
+  head: at || undefined,
 });
 const verdict = elsewhere ? 'held' : r.verdict;
 console.log(`self-merge: ${verdict}`);

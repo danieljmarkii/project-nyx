@@ -500,9 +500,10 @@ describe('A12: product paths open on their reviews and plan', () => {
   describe('rule 10: the second look at a fix', () => {
     const PASS1 = 'Review: adversarial-reviewer · FAIL · at 0dd1234 · pass 1 of 2';
     const FAIL2 = 'Review: adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2';
-    const LOOK = 'Second look: adversarial-reviewer · PASS · fix abc1234..def5678 · harm left: none';
+    const LOOK = 'Second look: adversarial-reviewer · PASS · fix abc1234..def5678 · main fff9999 · quieter: none · louder: none · same: none';
+    const HEAD = `def5678${'0'.repeat(33)}`;
     const fixed = (lines: string[], over: Partial<SelfMergeInput> = {}) =>
-      selfMerge(reviewed({ body: body(...lines), afterReview: { '0dd1234': files, abc1234: files, def5678: [] }, fixes: { 'abc1234..def5678': [files[0]] }, ...over }));
+      selfMerge(reviewed({ body: body(...lines), afterReview: { '0dd1234': files, abc1234: files, def5678: [] }, fixes: { 'abc1234..def5678': [files[0]] }, head: HEAD, mainSince: { fff9999: [] }, ...over }));
     const holds = (lines: string[], why: RegExp, over: Partial<SelfMergeInput> = {}) => {
       const r = fixed(lines, over);
       expect(r.verdict).toBe('held');
@@ -518,19 +519,38 @@ describe('A12: product paths open on their reviews and plan', () => {
       expect(fixed([FAIL2.replace('abc1234', 'abc12345'), LOOK], { afterReview: { abc12345: files, def5678: [] } }).verdict).toBe('open');
       expect(fixed([FAIL2, LOOK.replace('abc1234', 'abc12345')], { fixes: { 'abc12345..def5678': files } }).verdict).toBe('open');
     });
-    it('a look that fails, or leaves anything on the harm list, comes to the PM', () => {
+    it('a look that fails, or leaves anything quieter than main, comes to the PM', () => {
       holds([FAIL2, LOOK.replace('PASS', 'FAIL')], /the second look at adversarial-reviewer's fix ended FAIL/);
-      holds([FAIL2, LOOK.replace('none', '1')], /left 1 on the harm list/);
+      holds([FAIL2, LOOK.replace('quieter: none', 'quieter: 1')], /left 1 quieter than main, or not placed/);
+      // A FAIL that names nothing quieter contradicts itself, so it is the PM's too.
+      holds([FAIL2, LOOK.replace('PASS', 'FAIL').replace('same: none', 'same: 4')], /ended FAIL/);
       // And answers nothing: the FAIL it read still says so in its own words.
-      for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('none', '1')]) holds([FAIL2, l], /^rule 10: review adversarial-reviewer ended FAIL \(pass 2 of 2\)$/);
+      for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('quieter: none', 'quieter: 1')]) holds([FAIL2, l], /^rule 10: review adversarial-reviewer ended FAIL \(pass 2 of 2\)$/);
       // Also where a later full pass, or a change nobody failed, would open it alone.
       const PASSED = ['Review: adversarial-reviewer · PASS · at def5678 · pass 2 of 2'];
       expect(fixed(PASSED).verdict).toBe('open');
       expect(fixed([...PASSED, LOOK]).verdict).toBe('open');
       holds([...PASSED, LOOK.replace('PASS', 'FAIL')], /ended FAIL/);
-      holds([...PASSED, LOOK.replace('none', '2')], /left 2 on the harm list/);
+      holds([...PASSED, LOOK.replace('quieter: none', 'quieter: 2')], /left 2 quieter than main/);
       holds([...PASSED, LOOK, LOOK], /2 second looks/);
       holds([...PASSED, 'Second look: PASS'], /a `Second look:` line the gate cannot read/);
+    });
+    it('what is louder than main, or the same, opens (CUL-3706)', () => {
+      for (const l of [LOOK.replace('louder: none', 'louder: 3'), LOOK.replace('same: none', 'same: 12'), LOOK.replace('louder: none', 'louder: 1').replace('same: none', 'same: 6')]) {
+        expect(fixed([FAIL2, l])).toEqual(expect.objectContaining({ verdict: 'open', reasons: [] }));
+        holds([FAIL2, l.replace('quieter: none', 'quieter: 1')], /left 1 quieter/);
+      }
+    });
+    // Adversarial pass 1: main fixed what the look had called the same, and the branch had not.
+    it('what is louder or the same is placed against one main, and holds once product code lands there', () => {
+      const since = { mainSince: { fff9999: ['lib/oldRead.ts'] } };
+      for (const l of [LOOK.replace('same: none', 'same: 1'), LOOK.replace('louder: none', 'louder: 1')]) {
+        holds([FAIL2, l], /against main at fff9999, and main has changed lib\/oldRead\.ts since/, since);
+        expect(fixed([FAIL2, l]).verdict).toBe('open');
+      }
+      expect(fixed([FAIL2, LOOK], since).verdict).toBe('open');
+      holds([FAIL2, LOOK], /main it compared with, fff9999, was not read/, { mainSince: {} });
+      holds([FAIL2, LOOK], /main it compared with, fff9999, is not on main/, { mainSince: { fff9999: 'is not on main' } });
     });
     it('a change gets one look', () => {
       holds([FAIL2, LOOK, LOOK], /2 second looks, and a change gets one/);
@@ -562,22 +582,23 @@ describe('A12: product paths open on their reviews and plan', () => {
     });
     it('a look that failed is the PM\'s on a landing no rule sends to its reviews too', () => {
       const open = (...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md', 'lib/fabFootprint.ts'], body: body(...lines) }));
-      const placed = (after: string[], ...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md'], body: body(...lines), afterReview: { abc1234: ['docs/git-first-aid.md'], def5678: after }, fixes: { 'abc1234..def5678': ['docs/git-first-aid.md'] } }));
+      const placed = (after: string[], ...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md'], body: body(...lines), afterReview: { abc1234: ['docs/git-first-aid.md'], def5678: after }, fixes: { 'abc1234..def5678': ['docs/git-first-aid.md'] }, head: after.length ? 'eee5678' : HEAD, mainSince: { fff9999: [] } }));
       expect(placed([], FAIL2, LOOK)).toEqual(expect.objectContaining({ verdict: 'open', lifted: [] }));
       // Pushed after the look, or a look with nothing to answer (adversarial pass 2).
-      expect(placed(['docs/git-first-aid.md'], FAIL2, LOOK).reasons).toEqual([expect.stringMatching(/docs\/git-first-aid\.md changed after it/)]);
+      expect(placed(['docs/git-first-aid.md'], FAIL2, LOOK).reasons).toEqual([expect.stringMatching(/it read def5678, and eee5678 is what merges/)]);
       expect(placed([], LOOK).reasons).toEqual([expect.stringMatching(/no `Review:` line of adversarial-reviewer/)]);
       expect(placed([], FAIL2.replace('FAIL', 'PASS'), LOOK).verdict).toBe('open');
       expect(open().verdict).toBe('open');
       const hidden = FAIL2.replace(/adversarial/, 'code').replace('· pass 2 of 2', '· pass 2 of 2 (one break)');
       expect(placed(['docs/git-first-aid.md'], 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 2', hidden, LOOK.replace('adversarial', 'code')).reasons).toEqual([expect.stringMatching(/a `Review:` line the gate cannot read/)]);
-      for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('none', '2'), 'Second look: PASS']) expect(open(l).verdict).toBe('held');
+      for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('quieter: none', 'quieter: 2'), 'Second look: PASS']) expect(open(l).verdict).toBe('held');
       expect(open(LOOK, LOOK).reasons).toEqual([expect.stringMatching(/2 second looks/)]);
     });
     it('nothing but tests moved after it', () => {
       const at = (after?: string[] | string) => ({ afterReview: { abc1234: files, ...(after === undefined ? {} : { def5678: after }) } });
-      expect(fixed([FAIL2, LOOK], at(['lib/visitBooking.test.ts'])).verdict).toBe('open');
-      holds([FAIL2, LOOK], /lib\/visitBooking\.ts changed after it/, at(['lib/visitBooking.ts']));
+      // The commit is exact: a later one holds even when all that moved is a test, or nothing (a merge of main).
+      for (const f of [[], ['lib/visitBooking.test.ts'], ['lib/visitBooking.ts']]) holds([FAIL2, LOOK], /it read def5678, and eee567800 is what merges/, { ...at(f), head: `eee5678${'0'.repeat(33)}` });
+      holds([FAIL2, LOOK], /the commit that merges was not read/, { head: undefined });
       holds([FAIL2, LOOK], /last commit def5678 was not read/, at());
       holds([FAIL2, LOOK], /last commit def5678 is not on this branch/, at('is not on this branch'));
     });
@@ -601,11 +622,11 @@ describe('A12: product paths open on their reviews and plan', () => {
       `- ${LOOK}`, `**Second look:** adversarial-reviewer · PASS`, `**Second look**: FAIL`, '_Second look_ : FAIL', 'second-look: FAIL', `Third pass. ${LOOK}`, `${LOOK} (bar one)`,
       'Second look (adversarial-reviewer): FAIL', 'Second look at the fix: FAIL · harm left: 1', 'Second look 1: fail', 'Second look by adversarial-reviewer: FAIL', 'Second look — FAIL · harm left: 2', '2nd look: FAIL', '| Second look | FAIL |', '## Second look\nFAIL', '| Review | Second look |\n| x | FAIL |', '**Second** look: FAIL', '`2nd` `look` FAIL',
       '**Second look**\n\nFAIL · harm left: 2', '- Second look\n  - FAIL', '> ## Second look\n> FAIL', 'Second look\n---\nFAIL', '<h2>Second look</h2>\nFAIL', 'Review | Second look\n--- | ---\nx | FAIL', '<b>Second</b> look: FAIL', '~~Second~~ look: FAIL', 'Second&nbsp;look: FAIL', 'The second look found 2 things left', 'A second look at the fix found nothing.', 'The second look FAILED', 'second look, harm left 2',
-      LOOK.replace(' · harm left: none', ''), LOOK.replace('none', '0'), LOOK.replace('PASS', 'BROKEN'), LOOK.replace('..', '...'), LOOK.replace('fix abc1234..', 'at '), LOOK.replace('adversarial-reviewer', 'the vet'), LOOK.replace('Second look', 'SECOND LOOK'),
+      'Second look: adversarial-reviewer · PASS · fix abc1234..def5678 · harm left: none', LOOK.replace(' · main fff9999', ''), LOOK.replace(' · quieter: none', ''), `The second\nlook: FAIL`, `> The second\n> look ended FAIL`, `Second\u200b look: FAIL`, LOOK.replace(' · louder: none', ''), LOOK.replace(' · same: none', ''), LOOK.replace('quieter: none', 'quieter: 0'), LOOK.replace('louder: none', 'louder: some'), LOOK.replace('same: none', 'same: 0'), LOOK.replace('PASS', 'BROKEN'), LOOK.replace('..', '...'), LOOK.replace('fix abc1234..', 'at '), LOOK.replace('adversarial-reviewer', 'the vet'), LOOK.replace('Second look', 'SECOND LOOK'),
     ])('%s does not parse, so it holds', (l) => holds([FAIL2, l], /a `Second look:` line the gate cannot read/));
     it('a file named for it is no look, and trailing space or a CR is none of its business', () => {
       expect(lookLines('The record is `docs/sessions/2026-12-28-second-look.md`. We looked at the second one. In seconds, look.')).toEqual({ lines: [], bad: [] });
-      expect(lookLines(`${LOOK} \r\n`)).toEqual({ lines: [{ review: 'adversarial-reviewer', verdict: 'PASS', from: 'abc1234', to: 'def5678', harm: 0 }], bad: [] });
+      expect(lookLines(`${LOOK} \r\n`)).toEqual({ lines: [{ review: 'adversarial-reviewer', verdict: 'PASS', from: 'abc1234', to: 'def5678', main: 'fff9999', quieter: 0, louder: 0, same: 0 }], bad: [] });
     });
   });
 

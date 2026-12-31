@@ -8,14 +8,13 @@ description: Use when a Nyx branch needs `main` brought in, a PR shows a merge c
 ## 1. The model
 
 - **Each part branches off `main` and merges back on its own**, one PR per session. No project branch: unfinished work ships dark behind its flag, Edge Functions deploy on merge, and migrations apply live, so `main` has to stay the truth.
-- **Squash merge**, so a branch's own history needs no tidying.
 - **Don't stack** (part 2 cut from part 1's branch). Waiting for part 1 is cheaper; if part 2 cannot, ask the PM first. A stack is the one place this repo rebases: once part 1 squash merges, `git rebase --onto origin/main <part 1's last commit> <your branch>` and `git push --force-with-lease`, only on your own branch, and say so: anyone holding a checkout of it (the PM's phone included) must reset, not pull.
 
 ## 2. When to update a branch
 
-**Only when it conflicts with `main`, or when it needs code that landed there.** Behind is fine; updating only costs a CI run.
+**Only when it conflicts with `main`, or when it needs code that landed there.** Behind is fine.
 
-To know, run `scripts/steward/merge-check.sh`; it only fetches and reads.
+To know, run §5's check.
 
 ## 3. How to update
 
@@ -85,19 +84,19 @@ A migration is applied only as CLAUDE.md's migration rule says (after the PM typ
 
 Anything short of that: do not merge, and say which condition failed as the first line of the summary.
 
-**The second look (CUL-3385): a fresh reviewer for the fix of a failed last review.** When an agent ends FAIL or BROKEN on its last pass (the second or later; with one left, run it), fix what it broke, have each other agent the plan names read the head again if more than a test moved after its PASS (a pass of its own: raise the `of` on its earlier lines; an adversarial third is the PM's), then launch the failed agent fresh, last before the merge. Give it only the fix (`git diff <the sha it failed at>..<head>`), every case that broke it, and this:
+**The second look (CUL-3385, CUL-3706): a fresh reviewer for the fix of a failed last review.** When an agent ends FAIL or BROKEN on its last pass (the second or later; with one left, run it), fix it, have each other named agent reread the head if more than a test moved after its PASS (raise the `of` on its earlier lines; an adversarial third is the PM's), then launch the failed agent fresh, last before the merge. Give it only the fix (`git diff <the sha it failed at>..<head>`), every case that broke it, every find earlier reviews left open, `origin/main`'s sha fetched now, and this:
 
-> A second look at a fix, not a pass: no pass cap applies. Does each case now hold, and what does the fix itself break? End with PASS or FAIL, one sentence why, then `harm left: none` or a count of what you know is still true on this list, whoever caused it, filed or not: it hides, weakens or delays a warning; loses or corrupts data; puts a wrong fact in front of an owner or a vet; shows data to the wrong person.
+> A second look at a fix, not a pass: no cap applies. Does each case hold, and what does the fix break? Place each thing given to you or known to be left against `main` at that sha, by the same case there. **Quieter**: worse than `main` in any of these: it hides, weakens or delays a warning; loses or corrupts data; puts a wrong fact in front of an owner or a vet; shows data to the wrong person. **Louder**: only an extra, earlier or stronger warning (a false one included), or looks. **Same**: `main` does it, as often and as badly. Both, or not placed: quieter. End with a line each, that sha, the three counts, and PASS when nothing is quieter, else FAIL, and why in one sentence.
 
-Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · harm left: none|<n>`. A PASS with `none` merges on this gate. To the reviewer's count add every find on that list an earlier review of this change left open, one on main or filed included. Anything else, or a later push of more than tests, is the PM's `merge`, with the reviewer's sentence. One look a change: never run a second, never take a line out of the body, and tell a look nowhere else in it.
+Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · main <sha> · quieter: none|<n> · louder: none|<n> · same: none|<n>`, with the sha it was given, never a later one. Add to `quieter` anything left it did not place; never lower a count. A PASS with `quieter: none` merges at that exact commit, unless something is louder or the same and product code landed on `main` since. File what is left. Anything else, a pushed test included, is the PM's `merge`, with the reviewer's sentence. One look a change: never a second, never delete a line, and tell a look nowhere else in it.
 
 **The sequence:**
 
 1. Everything that rides in the PR is committed and pushed, the session record included with its learning line (`/wrap` writes both before the merge).
 2. At the first push, run the check with the head branches of the other open PRs updated in the last 7 days (`list_pull_requests`); when your PR adds a migration, pass every open PR's head branch, since a parked PR still holds its number. `CONFLICT` sends you through §3 to §6 and back here.
-3. Mark the PR ready, run the check with `--pr`, `--plan`, `--labels` and `--all`, ask if it is held, then wait for the checks: in a cloud session, subscribe to the PR's activity and end the turn; elsewhere, a Monitor until-loop on the check runs. A wake can be one suite finishing, never the whole PR (CUL-1623), so on each wake run `scripts/steward/checks-cli.ts <n>` and do what its first line says (CUL-3367): `READY` goes on to step 4; `WAITING` ends the turn again; `UNREAD`, run it again; `FAILED` is yours: fix it, or run the command it prints; `NO MACHINE` means the PR changes native iPhone code and GitHub had no Mac free to compile it, so run the command it prints, three tries, then ask (again), for that head alone. Never wait on a check it lists under `never holds`. The website's PR takes `--repo danieljmarkii/culprit-web`. GitHub wakes you when every check is over, and can say nothing when no Mac comes: a `/dispatch` child's missed wake is the dispatcher's note (`dispatch.md` step 9.9), and any other session with a native change arms one check-in, 60 minutes out. Never a bare sleep or auto merge (it skips step 4).
+3. Mark the PR ready, run the check with `--pr`, `--plan`, `--labels` and `--all`, ask if it is held, then wait for the checks: in a cloud session, subscribe to the PR's activity and end the turn; elsewhere, a Monitor until-loop on the check runs. On each wake run `scripts/steward/checks-cli.ts <n>` and do what its first line says (CUL-3367): `READY` goes on to step 4; `WAITING` ends the turn again; `UNREAD`, run it again; `FAILED` is yours: fix it, or run the command it prints; `NO MACHINE` means the PR changes native iPhone code and GitHub had no Mac free to compile it, so run the command it prints, three tries, then ask (again), for that head alone. Never wait on a check it lists under `never holds`. The website's PR takes `--repo danieljmarkii/culprit-web`. GitHub wakes you when every check is over, and can say nothing when no Mac comes: a `/dispatch` child's missed wake is the dispatcher's note (`dispatch.md` step 9.9), and any other session with a native change arms one check-in, 60 minutes out. Never a bare sleep or auto merge (it skips step 4).
 4. **Immediately before the merge, run the check again with those flags and `--verify`**: when `main` moved since CI ran, it type checks the simulated landing (`tsc`, and CI's `deno check` steps at CI's pinned Deno), the conflict git cannot see. A broken landing is `CONFLICT` (§3); exit 3 is never a pass. Then the fresh read, the gate, the record (`mergeAsk-cli.ts record`: who said the word, written in the PR's description, or `REFUSED`), the squash merge of that commit (name its sha in the call, so GitHub refuses a head that moved), title unchanged.
-5. **Report.** Run the check again with `--head origin/main` and the same branch list, and give the PM one line naming each open PR that now conflicts with `main`. Its own session resolves it at its own wrap.
+5. **Report.** Run the check again with `--head origin/main` and the same branch list, and give the PM one line naming each open PR that now conflicts with `main`.
 6. `/wrap` step 4's read-back of every issue the PR named.
 
 ## 8. Planning parallel parts
@@ -111,8 +110,6 @@ When a project's run order splits work into PRs that run as parallel sessions, *
 - a screen several parts edit (`app/(tabs)/history.tsx`)
 - the shared sync module (`lib/sync.ts`)
 
-The project's own spec stays parallel: its header and changelog conflict by rule (§4).
-
 `/dispatch` keeps the files in the list one at a time across the whole repo, beside migrations, `CLAUDE.md`, `STATUS.md`, guard registries and `supabase/functions/generate-signal/pipeline.ts`, reading every open PR's changed files from GitHub (a parked PR keeps holding its files). When writing the run order, either give every shared file to part 0, which adds each later part's entry up front, or put the parts that share a file in strict order.
 
 ## 9. Rollback (CUL-2885)
@@ -121,6 +118,6 @@ The project's own spec stays parallel: its header and changelog conflict by rule
 
 ## Never
 
-- Rebase or force-push a branch someone else created, or rebase any branch after pushing it. Cleaning up a stack on your own branch (§1) is the one exception.
+- Rebase or force-push a branch someone else created, or rebase any branch after pushing it (§1's stack excepted).
 - Merge another session's PR (the dispatcher's `merge #<n>` excepted), or past a gate condition that failed.
 - Skip, disable or quarantine a test, push an empty commit, or close and reopen a PR to get green.

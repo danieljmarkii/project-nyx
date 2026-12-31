@@ -732,6 +732,8 @@ The rule is now **the row must have moved**: the edge compares `updated_at` (tri
 
 It is not a third pass, and it is shaped so it cannot become one: its own line in the PR body, its own form, one a change, open only once the agent's passes are used up, bound to the commit the failed pass read. A second look at a second fix would be the loop the cap was written to stop, so that one is the PM's. What would reverse it: two weeks of looks that catch nothing, or one PASS that lets a fault reach an owner.
 
+**Nothing quieter (2026-12-31, CUL-3706).** One count of harm left held any change on a closely read part of the app, because `main` always had something. On Record that was 13 merges the look had passed. The look now places each thing left against `main`, and only a quieter one, or one it cannot place, holds. The price is the exact commit: a test pushed after the look holds. The replay over Record's 118 merges is `scripts/steward/selfMerge-replay.ts --record`.
+
 
 
 ### P-17 · Correcting a frozen brief: what the corrections showed (2026-08-30, CUL-671)
