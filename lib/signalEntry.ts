@@ -5,7 +5,7 @@
 // drawn, and `findingsUnreadable` when something was lost on the way. That mark is a possible
 // warning: no screen may say all is quiet over it, and none has words for what it was. Pure.
 import { findingIdentity } from './findingIdentity';
-import { hasWarningField, INSIGHT_TYPES, isInsight, savedKind } from './savedInsight';
+import { hasWarningField, INSIGHT_TYPES, isInsight, keptReadings } from './savedInsight';
 import type { CachedFinding, IntakeDeclineFinding, SignalFinding } from './signal';
 import { bannerCopy, isBannerSafetyFinding, warningUrgency } from './signalCopy';
 import { signalHomeLabel, signalHomeLine } from './signalHomeLine';
@@ -89,13 +89,8 @@ export function readEntry(raw: unknown, index = 0, nowMs = Date.now()): EntryRea
   const given = stored.finding.priorityClass;
   const known = given === 'safety' || given === 'insight';
   const priorityClass = Object.hasOwn(SAFETY_TYPES, type) ? 'safety' : known ? given : 'insight';
-  // A warning under another warning's name (CUL-3598): left there, a cat's 24 hours would not be counted. A
-  // screen can hold this reading past them, so hours that have not run out are taken as unread, and the card
-  // asks at its loudest at once, as a tier that cannot be read does (`mended`).
-  const kindOf = (f: object) => (priorityClass === 'safety' ? savedKind(type, f, stored.text, nowMs) : type);
-  const unclocked = { ...stored.finding, ...('lastGoodMealIso' in stored.finding ? { lastGoodMealIso: undefined } : {}) };
-  const saved = kindOf(stored.finding) === type && kindOf(unclocked) !== type ? unclocked : stored.finding;
-  const kind = kindOf(saved);
+  // A warning under another warning's name (CUL-3598): left there, a cat's 24 hours would not be counted.
+  const { type: kind, fields: saved } = priorityClass === 'safety' ? keptReadings(type, stored.finding, stored.text, nowMs)[0] : { type, fields: stored.finding };
   const classed = (given === priorityClass && kind === type ? stored.finding : { ...saved, type: kind, priorityClass }) as SignalFinding;
   // This build may not know what the class would have said, so without one only a rise is kept, and a
   // request to weigh again, which may be a loss (CUL-3463).

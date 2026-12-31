@@ -94,11 +94,17 @@ describe('CUL-3598: what a warning is, when its name is another’s', () => {
   it('a photo’s "now" and a burden’s "today" keep their call under any softer name', () => {
     const now = { incidentType: 'vomit', tier: 'call_now' } as never;
     for (const name of [...SOFT_NAMES, 'intake_decline', 'symptom_burden']) expect(savedKind(name, now, 'Call your vet now.', NOW)).toBe('incident_red_flag');
-    for (const name of SOFT_NAMES) expect(savedKind(name, { tier: 'today' }, '', NOW)).toBe('symptom_burden');
-    expect(savedKind('zzz', { tier: 'today' }, '', NOW)).toBe('zzz');
+    for (const name of SOFT_NAMES) {
+      expect(savedKind(name, { tier: 'today', symptomType: 'vomit', count: 5 } as never, '', NOW)).toBe('symptom_burden');
+      // The tier alone is the damage.
+      expect(savedKind(name, { tier: 'today' }, '', NOW)).toBe(name);
+    }
+    expect(savedKind('zzz', cat(30), 'Call your vet now.', NOW)).toBe('zzz');
   });
 
-  it('one damaged trigger does not turn a vomiting card into an eating one', () => {
-    expect(savedKind('symptom_worsening', { symptomType: 'vomit', trigger: 'refused_normal_food' } as never, '', NOW)).toBe('symptom_worsening');
+  it('one stray field does not turn a card with its own sign or weight into another', () => {
+    for (const own of [{ symptomType: 'vomit' }, { highBefore: {} }]) for (const stray of [{ trigger: 'refused_normal_food' }, { noGoodMeal24h: true }, { mostRecentFlaggedIso: null }, { incidentType: 'vomit' }]) {
+      for (const name of SOFT_NAMES) expect(savedKind(name, { ...own, ...stray } as never, '', NOW)).toBe(name);
+    }
   });
 });

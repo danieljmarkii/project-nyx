@@ -20,6 +20,7 @@ import { runSignalPipeline, templatePayload } from '../supabase/functions/genera
 import { hasWarningField, INSIGHT_TYPES, VETLESS_INSIGHTS, WARNING_ONLY_FIELDS } from './savedInsight';
 import { intakeSentenceAt, warningUrgency } from './signalCopy';
 import { readEntries } from './signalEntry';
+import { signalHomeLabel, signalHomeLine } from './signalHomeLine';
 
 type Row = Record<string, unknown>;
 // By `require`: a typed import would take Ask's https modules into the app's type check, which cannot resolve them.
@@ -202,6 +203,29 @@ describe('a damaged saved entry, read by all three', () => {
       expect([warnings[0].finding.type, (warnings[0].finding as { tier?: unknown }).tier, urgency]).toEqual([own.type, own.tier, 0]);
       const after = phoneSees(rebuilt([{ rank: 0, text: 'Saved words.', finding: { ...own, type } }]));
       expect([after.warnings[0].finding.type, after.urgency]).toEqual([own.type, 0]);
+    }
+  });
+
+  it('CUL-3598: a rebuild carries an eating card under any warning’s name, and never asks for less than Home did', () => {
+    for (const type of ['incident_red_flag', 'symptom_burden', 'symptom_worsening', 'symptom_chronicity', 'weight_loss']) for (const species of ['cat', 'dog']) for (const hours of [1, 23, 30]) {
+      const saved = [{ rank: 0, text: 'Saved words.', finding: { ...HEALTHY.intake, species, lastGoodMealIso: ago(hours), type } }];
+      const [home, after] = [phoneSees(saved), phoneSees(rebuilt(saved))];
+      expect(after.warnings).toHaveLength(1);
+      if (species === 'cat') expect([after.warnings[0].finding.type, after.urgency]).toEqual(['intake_decline', 0]);
+      expect(after.unreadable || after.urgency <= home.urgency).toBe(true);
+    }
+  });
+
+  it('CUL-3598: one stray or damaged field never costs a rebuild the warning its name can still say', () => {
+    const weight: Row = { ...HEALTHY.weight, highBefore: { kg: 4.4 }, latest: { kg: 3.7 } };
+    for (const own of [weight, HEALTHY.burden, HEALTHY.chronicity, HEALTHY.worsening]) {
+      for (const over of [{ tier: 'today' }, { mostRecentFlaggedIso: ago(5) }, { mostRecentFlaggedIso: null }, { incidentType: null }, { lastGoodMealIso: ago(5) }, { noGoodMeal24h: true }, { trigger: 'consecutive_low' }]) {
+        const saved = [{ rank: 0, text: 'Saved words.', finding: { ...own, ...over } }];
+        const written = rebuilt(saved);
+        const after = phoneSees(written);
+        expect([after.warnings.length, `${written.map((e) => e.text).join()} ${phoneSees(saved).warnings.map((w) => signalHomeLabel(signalHomeLine(w.finding, null, NOW)!)).join()}`]).toEqual([1, expect.not.stringContaining('undefined')]);
+        expect(after.warnings[0].finding.type).toBe(own.type);
+      }
     }
   });
 

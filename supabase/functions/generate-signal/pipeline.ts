@@ -89,7 +89,7 @@ import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposi
 import { stampAskSince } from './askSince.ts'
 import { lastSeen, memoryApart, photoCardFrom, photoMemoryOf, withMemory, withPhotoReads, type PhotoCard, type PhotoMemory, type PhotoRun } from './photoMemory.ts'
 import { findingIdentity } from '../../../lib/findingIdentity.ts'
-import { hasWarningField, isInsight, savedKind } from '../../../lib/savedInsight.ts'
+import { hasWarningField, isInsight, keptReadings } from '../../../lib/savedInsight.ts'
 import { intakeMeetsCatFloor as intakeFloorAt } from '../../../lib/warningClock.ts'
 import { isTieredRow, tierDisplayOf } from '../../../lib/incidentTierWords.ts'
 // B-422's effective end, from the ONE module that owns it. Imported across the
@@ -1443,10 +1443,12 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
   const visit = (e: unknown, i: number): void => {
     const { finding, rank, text, memory } = (e && typeof e === 'object' ? e : {}) as { finding?: unknown; rank?: unknown; text?: unknown; memory?: unknown }
     const saved = (finding && typeof finding === 'object' ? finding : {}) as Record<string, unknown>
-    const f = withMemory(saved, memory)
-    const named = typeof f.type === 'string' ? f.type : ''
-    // A warning under another's name is carried as what it is (CUL-3598); a name no lane has is still lost.
-    const type = CARRYABLE.has(named) ? savedKind(named, f, text, nowMs) : named
+    const whole = withMemory(saved, memory)
+    const named = typeof whole.type === 'string' ? whole.type : ''
+    // A warning under another's name is carried as what it is (CUL-3598), or as the one of the two that can
+    // be said. A name no lane has is still lost.
+    const readings = CARRYABLE.has(named) ? keptReadings(named, whole, text, nowMs) : [{ type: named, fields: whole }]
+    const { type, fields: f } = readings.find((r) => canRenderCarried(mendCarried({ ...r.fields, type: r.type }).finding)) ?? readings[0]
     // Asked of the card as saved too: a memory field on the card itself is taken off `f`, and it is a warning's.
     // So is any other kept beside it, which `withMemory` leaves behind.
     if (!hasWarningField(memory) && isPlainInsight({ ...saved, ...f }, text)) return
@@ -1458,7 +1460,8 @@ export function readPriorSafetyEntries(raw: unknown, priorGeneratedAt: unknown, 
       const { ownCard: _spent, ...softer } = own.finding as Record<string, unknown>
       return visit({ rank, finding: { ...softer, type, carriedFrom: own.from } }, i)
     }
-    const { finding: mended, lostSome } = mendCarried({ ...f, type })
+    const { finding: mended, lostSome: lostField } = mendCarried({ ...f, type })
+    const lostSome = lostField || type !== readings[0].type
     const sayable = canRenderCarried(mended)
     if (!sayable || lostSome) lost(originMs)
     if (!sayable || !recent(originMs)) return

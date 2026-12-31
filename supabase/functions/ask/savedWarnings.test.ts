@@ -385,6 +385,14 @@ Deno.test('CUL-3527 — no field handed to the model is softer than the sentence
   assert.equal('tier' in first(unfed(30)), false)
 })
 
+Deno.test('CUL-3625 — what Ask takes off a card is every key the engine keeps beside one', async () => {
+  const src = async (f: string) => await Deno.readTextFile(new URL(f, import.meta.url))
+  const keys = (code: string, name: string) => [...(new RegExp(`const ${name}[^=]*= \\[([^\\]]+)\\]`).exec(code)?.[1] ?? '').matchAll(/'(\w+)'/g)].map((m) => m[1])
+  const engine = keys(await src('../generate-signal/photoMemory.ts'), 'MEMORY_KEYS')
+  assert.ok(engine.length > 0)
+  assert.deepEqual(keys(await src('./index.ts'), 'KEPT_BESIDE'), ['memory', ...engine])
+})
+
 Deno.test('CUL-3625 — every warning down to its words alone is one under every calm name, unless its words ask for nothing', () => {
   for (const e of [...LOUD, ...CARED]) for (const type of INSIGHT_TYPES) {
     const quiet = ['visit_booked', 'with_vet', 'recheck_booked'].includes(String((e.finding.careState as Row | undefined)?.state))

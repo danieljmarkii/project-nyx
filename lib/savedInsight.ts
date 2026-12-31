@@ -8,7 +8,8 @@
 //
 // Pure, and it imports only modules Deno and the phone both load. A change here redeploys `ask` and
 // `generate-signal`. A phone keeps the lists it was built with, so a field or a vet's mention newly given
-// to an insight makes older builds say they could not read everything: check the installed builds first.
+// to an insight, or a new insight with one of a warning's fields, makes older builds say they could not
+// read everything: check the installed builds first.
 //
 // `savedKind` is the other half (CUL-3598): what a warning is, when its name is another warning's.
 import { DEFERENTIAL_ASK, FLOOR_ASK } from './incidentAskWords.ts';
@@ -83,29 +84,50 @@ const INTAKE_TRIGGERS: readonly unknown[] = ['consecutive_low', 'refused_normal_
 
 /** The kind of warning a card's own fields say it is, or null. */
 function kindOfFields(fields: WarningFields, known: boolean): string | null {
-  if ('lastGoodMealIso' in fields || 'noGoodMeal24h' in fields) return 'intake_decline';
-  // A worsening card has a trigger too, so beside a sign and a name one damaged word is not an eating card.
-  if (INTAKE_TRIGGERS.includes(fields.trigger) && !(known && 'symptomType' in fields)) return 'intake_decline';
-  if ('incidentType' in fields || 'mostRecentFlaggedIso' in fields) return 'incident_red_flag';
-  // Only a burden card's tier is "today". With no name at all, the tier is a call on its own.
-  return known && fields.tier === 'today' ? 'symptom_burden' : null;
+  // A named card with its own sign or weight is one: a stray field on it is the damage, not the name.
+  if (!known || !('symptomType' in fields || 'highBefore' in fields)) {
+    if ('lastGoodMealIso' in fields || 'noGoodMeal24h' in fields || INTAKE_TRIGGERS.includes(fields.trigger)) return 'intake_decline';
+    if ('incidentType' in fields || 'mostRecentFlaggedIso' in fields) return 'incident_red_flag';
+  }
+  // A burden card has the others' sign too, so it is told by its count and the one tier only it has.
+  return known && fields.tier === 'today' && 'count' in fields ? 'symptom_burden' : null;
 }
 
 /**
  * What kind of warning a saved card is (CUL-3598). A name no warning has gives way to the fields. A real
  * one gives way only where the fields make it a louder call at `nowMs` than the name does, so the answer is
  * never a softer card: a cat's eating card under another's name keeps its 24 hours, and a photo flag or a
- * burden card that calls keeps its name. Words that say "now" stay too: an eating card's "today" is
+ * burden card that calls keeps its name. Words that say "now" keep any name: an eating card's "today" is
  * written over them.
  */
 export function savedKind(named: string, fields: WarningFields, text: unknown, nowMs: number): string {
   const known = warningKind({ ...fields, type: named }) !== UNKNOWN_KIND;
   const kind = kindOfFields(fields, known);
-  if (kind === null || !known) return kind ?? named;
-  if (kind === 'intake_decline' && typeof text === 'string' && text.toLowerCase().includes(CALL_WORDS[0])) return named;
+  if (kind === null || (kind === 'intake_decline' && typeof text === 'string' && text.toLowerCase().includes(CALL_WORDS[0]))) return named;
   const call = (type: string): number => {
     if (type === 'incident_red_flag' && fields.tier === 'call_now') return 2;
     return (type === 'symptom_burden' && fields.tier !== 'soon') || urgencyOf({ ...fields, type }, false, nowMs) === WARNING_URGENCY.call ? 1 : 0;
   };
-  return call(kind) > call(named) ? kind : named;
+  return !known || call(kind) > call(named) ? kind : named;
+}
+
+/** A saved warning as one that is kept, on a screen or on a later row. */
+export interface KeptReading<T> {
+  type: string;
+  fields: T;
+}
+
+/**
+ * The readings of a warning that will be kept past `nowMs`, the one to use first. A cat's hours can run out
+ * while it is held, so under another's name hours that have not are taken as unread, and the card asks at its
+ * loudest at once. The other is for a reader that cannot say the first (`readPriorSafetyEntries`).
+ */
+export function keptReadings<T extends object>(named: string, fields: T, text: unknown, nowMs: number): KeptReading<T>[] {
+  const own = kindOfFields(fields, warningKind({ ...fields, type: named }) !== UNKNOWN_KIND);
+  const asNamed = { type: named, fields };
+  if (own === null || own === named) return [asNamed];
+  const unread = 'lastGoodMealIso' in fields ? { ...fields, lastGoodMealIso: undefined } : fields;
+  const now = savedKind(named, fields, text, nowMs);
+  const asOwn = { type: own, fields: now === own || own !== 'intake_decline' ? fields : unread };
+  return (now === own ? now : savedKind(named, unread, text, nowMs)) === own ? [asOwn, asNamed] : [asNamed, asOwn];
 }
