@@ -181,6 +181,16 @@ describe('what a kept warning was built from', () => {
     expect(finder.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
   });
 
+  it('but not once the other screen has found none since, whatever it found after', async () => {
+    const { finder } = await foundOn('home', 'record', () => { mockRows = []; });
+    mockRows = vomits(...SHORTENING);
+    act(() => useSyncStore.getState().bumpHydrationTick());
+    await flush();
+    expect(finder.current.text).toMatch(SAYS);
+    act(() => noteGapEntry('v0', null));
+    expect(finder.current.text).toBeNull();
+  });
+
   it('any other entry, or the same time written again, changes nothing', async () => {
     const { other } = await foundOn('home', 'record', fails);
     act(() => { noteGapEntry('meal-1', null); noteGapEntry('v0', new Date(L).toISOString().replace('.000Z', '+00:00')); });
@@ -203,18 +213,56 @@ describe('what a kept warning was built from', () => {
     expect(record.current).toMatchObject({ failed: true, text: null });
   });
 
-  it('and with a check that never answers', async () => {
+  it('and where the warning arrived after this screen’s own check had failed', async () => {
+    // Off the hour, so none of Record's own hourly looks lands on the instant.
+    jest.setSystemTime(L + 1.5 * HOUR);
+    fails();
+    mockFocus.set('record', true);
+    const record = mount('record');
+    await flush();
+    expect(record.current).toMatchObject({ failed: true, text: null });
+    mockRows = vomits(200, 100, 40, 10, 0);
+    answers();
+    mockFocus.set('home', true);
+    mount('home');
+    await flush();
+    fails();
+    expect(record.current.text).toMatch(/getting shorter/);
+    act(() => { mockFocus.set('home', false); mockHeard.forEach((l) => l()); });
+    while (Date.now() < L + 20 * HOUR) await advance(0.25 * HOUR);
+    expect(record.current.text).toMatch(/getting shorter/);
+    await advance(1);
+    expect(record.current.text).toBeNull();
+  });
+
+  it('and it does not come back when the quiet since would have brought it back', async () => {
     mockRows = vomits(200, 100, 40, 10, 0);
     mockFocus.set('home', true);
     mount('home');
     await flush();
-    hangs();
+    fails();
+    const record = mount('record');
+    await open('record');
+    jest.setSystemTime(L + 60 * HOUR);
+    act(() => record.current.retry());
+    await flush();
+    expect(record.current).toMatchObject({ failed: true, text: null });
+  });
+
+  it('and with a check that never answers, which is left to answer', async () => {
+    mockRows = vomits(200, 100, 40, 10, 0);
+    mockFocus.set('home', true);
+    mount('home');
+    await flush();
+    const asked = jest.fn(() => new Promise<Row[]>(() => {}));
+    mockRead = asked;
     const record = mount('record');
     await open('record');
     await advance(GAP_READ_TIMEOUT_MS);
     expect(record.current.text).toMatch(/getting shorter/);
     await advance(L + 20 * HOUR + 1 - Date.now());
     expect(record.current).toMatchObject({ failed: true, text: null });
+    expect(asked).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -231,20 +279,116 @@ it('never another pet’s, and still this one’s on the way back', async () => 
 
 it('sign-out wipes it from both, and a read that began before keeps nothing', async () => {
   const { finder, other } = await foundOn('home', 'record', () => {});
-  act(() => clearGapWarnings());
+  // As `wipeLocalSession` does it: the kept rows, then the pets.
+  act(() => { clearGapWarnings(); usePetStore.getState().reset(); });
   expect(finder.current.text).toBeNull();
   expect(other.current.text).toBeNull();
+  act(() => usePetStore.setState({ pets: [NYX], activePet: NYX } as any));
+  await flush();
   let land: () => void = () => {};
   mockRead = (rows) => new Promise((r) => { const at = rows(); land = () => r(at); });
   act(() => other.current.retry());
-  act(() => { notifySignedOut(); clearGapWarnings(); });
+  act(() => { notifySignedOut(); clearGapWarnings(); usePetStore.getState().reset(); });
   await act(async () => { mockRead = async (rows) => rows(); land(); for (let i = 0; i < 12; i++) await Promise.resolve(); });
   fails();
+  act(() => usePetStore.setState({ pets: [NYX], activePet: NYX } as any));
   await open('home');
   expect(finder.current.text).toBeNull();
 });
 
+// Adversarial pass 1: each of these dropped a warning main kept.
+describe('what may not take a warning down', () => {
+  /** The next read waits, and answers with the rows as they are when it is let go. */
+  const holdNext = () => {
+    const held: (() => void)[] = [];
+    mockRead = (rows) => new Promise((res) => { held.push(() => res(rows())); });
+    return async () => {
+      // Its second query answers too, whatever the reads after it do.
+      const after = mockRead;
+      answers();
+      await act(async () => { held.splice(0).forEach((l) => l()); for (let i = 0; i < 12; i++) await Promise.resolve(); });
+      mockRead = after;
+    };
+  };
+
+  it.each(['replaced by a newer read', 'left with its screen'])('a clean read %s, landing late', async (how) => {
+    mockFocus.set('home', true);
+    const home = mount('home');
+    await flush();
+    const land = holdNext();
+    act(() => home.current.retry());
+    fails();
+    if (how.startsWith('left')) act(() => { mockFocus.set('home', false); mockHeard.forEach((l) => l()); });
+    else act(() => useSyncStore.getState().bumpRecordTick());
+    await flush();
+    const was = mockRows;
+    mockRows = [];
+    await land();
+    mockRows = was;
+    await open('home');
+    expect(home.current.text).toMatch(SAYS);
+  });
+
+  it('the flag turned off with the warning up, its next check failing', async () => {
+    mockFocus.set('home', true);
+    mockMounting = 'home';
+    const { result, rerender } = renderHook(() => useGapWarning(true));
+    await flush();
+    fails();
+    mockRecordOn = false;
+    rerender({});
+    expect(result.current.text).toMatch(SAYS);
+    await flush();
+    expect(result.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+
+  it('the flag turned on over a warning found since the last kept answer, its next check failing', async () => {
+    const found = mockRows;
+    mockRows = [];
+    mockFocus.set('home', true);
+    mockMounting = 'home';
+    const { result, rerender } = renderHook(() => useGapWarning(true));
+    await flush();
+    mockRecordOn = false;
+    mockRows = found;
+    rerender({});
+    await flush();
+    expect(result.current.text).toMatch(SAYS);
+    fails();
+    mockRecordOn = true;
+    rerender({});
+    await flush();
+    expect(result.current).toMatchObject({ failed: true, text: expect.stringMatching(SAYS) });
+  });
+});
+
+it('a flag off and on again does not bring back a warning a later check here found gone', async () => {
+  mockFocus.set('home', true);
+  mockMounting = 'home';
+  const { result, rerender } = renderHook(() => useGapWarning(true));
+  await flush();
+  expect(result.current.text).toMatch(SAYS);
+  mockRecordOn = false;
+  mockRows = [];
+  rerender({});
+  await flush();
+  expect(result.current.text).toBeNull();
+  fails();
+  mockRecordOn = true;
+  rerender({});
+  await flush();
+  expect(result.current).toMatchObject({ failed: true, text: null });
+});
+
 describe('Record off: Home is what it was', () => {
+  it('nor is what was kept before the flag turned off drawn', async () => {
+    await foundOn('home', 'record', fails);
+    mockRecordOn = false;
+    const home = mount('later');
+    await open('later');
+    expect(home.current).toMatchObject({ failed: true, text: null });
+  });
+
   it('nothing is kept: a pet switched away and back over a failed check shows none', async () => {
     mockRecordOn = false;
     mockFocus.set('home', true);

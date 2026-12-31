@@ -1,9 +1,9 @@
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusEffect } from 'expo-router';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 import { beginGapRead, keepGapAnswer, keptGapAnswer, onGapAnswerKept } from '../lib/gapWarningMemory';
-import { gapWarningFrom, getGapWarningRead } from '../lib/signalWatching';
+import { gapWarningFrom, getGapWarningRead, keptGapText } from '../lib/signalWatching';
 import { useAllowlistFlag } from './useAppConfig';
 
 // The time box on every read, first or re-read (adversarial pass, CUL-1943): a hung re-read
@@ -41,7 +41,8 @@ export interface GapWarningRead {
 // ONE ANSWER ON HOME AND RECORD (CUL-3653). Each mounts this hook and both stay mounted, so with
 // Record on every answer is also kept for the pet (`lib/gapWarningMemory.ts`), and a screen draws
 // the later-asked of its own and the kept one. Its own keeps today's rule: a re-read that fails
-// never drops it. With Record off there is no other screen, and none of this runs.
+// never drops it. With Record off there is no other screen: nothing is kept
+// and nothing kept is drawn.
 //
 // Rules of Hooks: called unconditionally; the gate is the argument, never a conditional call.
 export function useGapWarning(enabled: boolean): GapWarningRead {
@@ -60,8 +61,10 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
   // answer, and a phone kept awake on Home sees none of those.
   const [clockTick, setClockTick] = useState(0);
   const [text, setText] = useState<string | null>(null);
-  // Which read `text` came from (`beginGapRead`), or null when Record is off.
+  // Which read `text` came from (`beginGapRead`): numbered with Record off too, so a flag that
+  // turns on mid-session never puts an older kept answer over a newer one found here.
   const [textOrder, setTextOrder] = useState<number | null>(null);
+  const [, redraw] = useState(0);
   const shared = useAllowlistFlag('record');
   const keptAnswer = useSyncExternalStore(onGapAnswerKept, () => (shared && enabled && petId ? keptGapAnswer(petId) : undefined));
   const [answeredKey, setAnsweredKey] = useState<string | null>(null);
@@ -99,48 +102,35 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
       const now = Date.now();
       if (outstandingSince.current?.petId !== petId) outstandingSince.current = { petId, at: now };
       const since = outstandingSince.current;
-      const began = shared ? beginGapRead() : null;
-      const askAgainAt = (changeMs: number | null) => {
-        if (clockTimer !== null) clearTimeout(clockTimer);
-        const untilChange = changeMs === null ? Infinity : changeMs - Date.now();
-        clockTimer = setTimeout(
-          () => setClockTick((n) => n + 1),
-          Math.max(0, Math.min(untilChange, GAP_REREAD_CEILING_MS)),
-        );
-      };
-      // Over a check that did not answer, the kept warning still ends when its days do.
-      const keptChangeMs = () => {
-        const rows = shared ? keptGapAnswer(petId)?.rows : null;
-        return rows ? gapWarningFrom(rows, Date.now()).nextChangeMs : null;
-      };
+      const began = beginGapRead();
       // Past the box, the read is failed until it answers (a late answer still lands below).
       const timeout = setTimeout(() => {
         if (!cancelled && !settled) {
           console.warn('[useGapWarning] gap read did not answer in time');
           setFailedKey(petId);
           setAnsweredKey(petId);
-          const changeMs = keptChangeMs();
-          if (changeMs !== null) askAgainAt(changeMs);
         }
       }, Math.max(0, since.at + GAP_READ_TIMEOUT_MS - now));
       (async () => {
-        // A failed read waits out the ceiling: it knows no boundary but a kept warning's.
+        // A failed read waits out the ceiling: it knows no boundary.
         let nextChangeMs: number | null = null;
         try {
           const next = await getGapWarningRead(petId, Date.now());
           nextChangeMs = next.nextChangeMs;
-          // Before the check below: what a screen now behind another one found still counts.
-          if (began) keepGapAnswer(petId, next.text === null ? null : next.rows, began);
+          // A read this screen has moved on from still counts when it found a warning. When it
+          // found none it counts for nothing: it may be older than the vomit that replaced it.
+          if (shared && (!cancelled || next.text !== null)) {
+            keepGapAnswer(petId, next.text === null ? null : next.rows, began);
+          }
           if (!cancelled) {
             setText(next.text);
-            setTextOrder(began?.order ?? null);
+            setTextOrder(began.order);
             setFailedKey(null);
           }
         } catch (e) {
           // Said, not swallowed, and never drawn as "no warning" (CUL-1943). The last
           // sentence stays: a re-read that throws must not drop a warning already on screen.
           console.warn('[useGapWarning] gap read failed:', e);
-          nextChangeMs = keptChangeMs();
           if (!cancelled) setFailedKey(petId);
         }
         settled = true;
@@ -150,7 +140,11 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
         if (!cancelled) {
           setAnsweredKey(petId);
           setReadingKey(null);
-          askAgainAt(nextChangeMs);
+          const untilChange = nextChangeMs === null ? Infinity : nextChangeMs - Date.now();
+          clockTimer = setTimeout(
+            () => setClockTick((n) => n + 1),
+            Math.max(0, Math.min(untilChange, GAP_REREAD_CEILING_MS)),
+          );
         }
       })();
       // Blur, unmount, a pet switch and every re-run clear the schedule: one timer at most.
@@ -164,12 +158,31 @@ export function useGapWarning(enabled: boolean): GapWarningRead {
 
   const retry = useCallback(() => setRetryTick((n) => n + 1), []);
 
-  // What the last answer found, asked again now. Where that has ended with its entries or its days,
-  // this screen's own earlier sentence stands, as it does over any re-read of its own that failed;
-  // only an answer of none (`rows` null) takes it down. Nothing kept under an answer that was is a
-  // sign-out.
-  const own = keptAnswer?.order === textOrder || (keptAnswer === undefined && textOrder === null);
-  const drawn = own ? text : keptAnswer?.rows ? gapWarningFrom(keptAnswer.rows, Date.now()).text ?? text : null;
+  // A kept answer asked for later than this screen's own is drawn, as it reads now. Where that has
+  // ended with its entries or its days, this screen's own earlier sentence stands, as it does over
+  // any re-read of its own that failed, unless a check asked since found none (`noneOrder`).
+  // At sign-out the kept one is wiped and the pet's reset clears this one.
+  const later = keptAnswer !== undefined && keptAnswer.order > (textOrder ?? 0) ? keptAnswer : null;
+  const own = later !== null && later.noneOrder > (textOrder ?? 0) ? null : text;
+  const drawn = (later === null ? null : keptGapText(later, Date.now())) ?? own;
+
+  // The kept one still ends when its days do, whatever this screen's own check is doing. Drawn again
+  // at that instant, never read again: a new read would cancel one that may yet answer.
+  useEffect(() => {
+    const rows = later?.rows;
+    if (!rows) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      const changeMs = gapWarningFrom(rows, Date.now()).nextChangeMs;
+      if (changeMs === null) return;
+      timer = setTimeout(() => {
+        redraw((n) => n + 1);
+        wait();
+      }, Math.min(changeMs - Date.now(), GAP_REREAD_CEILING_MS));
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [later]);
 
   return {
     text: drawn,

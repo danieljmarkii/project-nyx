@@ -9,7 +9,7 @@ it('the later-asked answer stands, whichever lands last', () => {
   const second = beginGapRead();
   keepGapAnswer('p', null, second);
   keepGapAnswer('p', rows(), first);
-  expect(keptGapAnswer('p')).toEqual({ order: second.order, rows: null });
+  expect(keptGapAnswer('p')).toMatchObject({ order: second.order, rows: null });
 });
 
 it('a deleted vomit goes with its own cut, and a moved one takes it along', () => {

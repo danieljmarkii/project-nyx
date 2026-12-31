@@ -3,9 +3,10 @@ import { currentSignOutEpoch } from './signOutEpoch';
 // The gap warning any screen last found, per pet, so a screen whose own check fails still draws it
 // (CUL-3653). Home and Record each run `useGapWarning` and both stay mounted.
 //
-// WHAT IS KEPT IS THE ENTRIES, never the sentence: `gapWarningFrom` (lib/signalWatching.ts) is run
-// over them each time they are drawn. So the warning goes when its days do, and an entry deleted or
-// moved since (`noteGapEntry`) changes what it says or ends it.
+// WHAT IS KEPT IS THE ENTRIES, never the sentence: `keptGapText` (lib/signalWatching.ts) asks them
+// again each time they are drawn. So the warning goes when its days do, and a vomit deleted or moved
+// since (`noteGapEntry`) changes what it says or ends it. Only the vomits it was built from are
+// followed: a new log, or a meal deleted or moved, waits for the next read that answers.
 //
 // A read that answered with no warning is kept as that alone: it takes an earlier warning down, and
 // nothing may read it as calm. Memory only, and wiped at sign-out.
@@ -26,12 +27,17 @@ export interface GapRows {
 export interface GapReadStart {
   order: number;
   epoch: number;
+  atMs: number;
 }
 
 export interface KeptGapAnswer {
   order: number;
+  /** When it was asked. */
+  atMs: number;
   /** Null when that read found no warning. */
   rows: GapRows | null;
+  /** The latest read that found none: no warning asked for before it may be drawn again. */
+  noneOrder: number;
 }
 
 const kept = new Map<string, KeptGapAnswer>();
@@ -42,7 +48,7 @@ let order = 0;
 
 export function beginGapRead(): GapReadStart {
   order += 1;
-  return { order, epoch: currentSignOutEpoch() };
+  return { order, epoch: currentSignOutEpoch(), atMs: Date.now() };
 }
 
 /** Keep what a read answered. One asked before the answer in hand changes nothing, and one that
@@ -52,7 +58,8 @@ export function keepGapAnswer(petId: string, rows: GapRows | null, began: GapRea
   if ((kept.get(petId)?.order ?? 0) > began.order) return;
   let now = rows;
   if (now !== null) for (const [id, m] of moved) if (m.order > began.order) now = withEntry(now, id, m.ms);
-  kept.set(petId, { order: began.order, rows: now });
+  const noneOrder = rows === null ? began.order : (kept.get(petId)?.noneOrder ?? 0);
+  kept.set(petId, { order: began.order, atMs: began.atMs, rows: now, noneOrder });
   tell();
 }
 
