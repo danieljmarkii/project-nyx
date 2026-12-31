@@ -310,7 +310,7 @@ const onlyPastVisit = (s: string): boolean =>
 const AT_ONCE = new RegExp(String.raw`\b(?:now|immediate\w*|right away|straight ?away|at once|emergency|urgent\w*|urgency|er|asap|soon\w*|tonight|rush|hurry|quickly|promptly|fast|hours?|minutes?|(?:can't|cannot|can not|won't|shouldn't|not) wait|${DANGER})\b`, 'i')
 
 export const CALL_NOW = `${TIER_WORDS.call_now.label}.`
-const CALL_TODAY = FLOOR_ASK.imperative
+export const CALL_TODAY = FLOOR_ASK.imperative
 
 /** The call to say when the lists and the second reader each heard one, or neither: the louder wins, so
  *  the reader can add or raise a call and never lower one. */

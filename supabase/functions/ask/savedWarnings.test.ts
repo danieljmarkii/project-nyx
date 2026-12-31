@@ -6,8 +6,8 @@
 // handler over a stubbed network. A rule one reader misses shows up as two readers disagreeing.
 
 import * as assert from 'node:assert/strict'
-import { handler, mapEngineFindings, refusedRowsAnswer } from './index.ts'
-import { buildDeflection, dispatchTool, GENERIC_SAFETY_LEAD, findingsAt, leadingSafetyText, NOT_EATING_FIELDS, type AskDataContext } from './answer.ts'
+import { handler, mapEngineFindings, refusedRowsAnswer, SECOND_READ_MS } from './index.ts'
+import { bothReads, buildDeflection, dispatchTool, everySavedWarning, GENERIC_SAFETY_LEAD, findingsAt, leadingSafetyText, NOT_EATING_FIELDS, type AskDataContext } from './answer.ts'
 import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { INSIGHT_TYPES, WARNING_ONLY_FIELDS } from '../../../lib/savedInsight.ts'
 import type { Finding } from '../generate-signal/detection.ts'
@@ -416,11 +416,13 @@ Deno.test('CUL-3598 — no warning under another warning’s name asks for less 
 
 interface Run { sent: string[]; body: Row; rpcs: string[]; selects: string[] }
 type Said = { name: string; input: Row }
+/** What the second read of the saved row finds. Absent: the same row. */
+type Again = { findings: unknown } | 'fails' | 'throws' | 'never'
 const ANSWER: Said = { name: 'provide_answer', input: { headline: `${NAME} had an entry logged.`, detail: 'PLANTED-MODEL-WORDS', followups: ['PLANTED-CHIP about it?'] } }
 
 /** The real handler over a stubbed network. The clock is START, moved on by `writesFor` hours once the
  *  model's last request is in: the time it spends writing. */
-async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean; breaks?: 'trial' | 'key' } = {}): Promise<Run> {
+async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: number; open?: Said[]; say?: Said; asked?: Row; bloody?: boolean; breaks?: 'trial' | 'key'; again?: Again } = {}): Promise<Run> {
   const run: Run = { sent: [], body: {}, rpcs: [], selects: [] }
   const script = [opts.open ?? [{ name: 'engine_findings', input: {} }], [opts.say ?? ANSWER]]
   let clock = START
@@ -450,6 +452,13 @@ async function ask(row: Pick<Case, 'findings' | 'error'>, opts: { writesFor?: nu
     const table = url.pathname.split('/').pop()!
     run.selects.push(table)
     if (table === 'diet_trials' && opts.breaks === 'trial') return Response.json({ message: 'unreachable' }, { status: 500 })
+    const nth = run.selects.filter((t) => t === 'ai_signals').length
+    if (table === 'ai_signals' && nth > 1 && opts.again !== undefined) {
+      if (opts.again === 'never') return await new Promise<Response>(() => {})
+      if (opts.again === 'throws') throw new TypeError('network')
+      if (opts.again === 'fails') return Response.json({ message: 'unreachable' }, { status: 500 })
+      return Response.json([{ findings: opts.again.findings }])
+    }
     if (table === 'ai_signals' && row.error) return Response.json({ message: 'unreachable' }, { status: 500 })
     let rows = tables[table] ?? []
     const type = url.searchParams.get('event_type')
@@ -511,7 +520,7 @@ for (const row of TABLE) {
     assert.equal(declined.body.headline, buildDeflection('refused_rows', NAME).headline)
     const whole = await ask(row)
     assert.equal(whole.body.safetyLead, row.lead)
-    assert.equal(whole.selects.filter((t) => t === 'ai_signals').length, 1)
+    assert.equal(whole.selects.filter((t) => t === 'ai_signals').length, 2) // read again before it goes out
     if (row.unread) {
       assert.deepEqual(whole.sent, [])
       assert.equal(whole.body.headline, buildDeflection('llm_unavailable', NAME).headline)
@@ -610,6 +619,102 @@ Deno.test('CUL-3527 — a reply sent because something else failed still leads w
     assert.equal(body.outcome, 'llm_unavailable')
     assert.equal(body.safetyLead, NOW_WORDS, breaks)
   }
+})
+
+// ── CUL-3544: the saved row is read again before the reply goes out ──
+const DECLINE: Said = { name: 'decline', input: { reason: 'clinical_judgment' } }
+const NO_NEWS: Again[] = ['fails', 'throws', { findings: 'x' }, { findings: null }, { findings: [] }]
+
+Deno.test('CUL-3544 — a warning saved while the model writes is in that reply, and the words written without it are not', noTimers, async () => {
+  for (const first of [[], [EATS], [SOFT], [unfed(20)]]) {
+    const { body, rpcs } = await ask({ findings: first }, { again: { findings: [NOW_CARD, ...first] } })
+    assert.ok(String(body.safetyLead).startsWith(NOW_WORDS), String(body.safetyLead))
+    assert.doesNotMatch(JSON.stringify(body), /PLANTED/)
+    assert.equal(body.headline, buildDeflection('llm_unavailable', NAME).headline)
+    assert.equal(body.substantive, false)
+    assert.equal(rpcs.filter((b) => b.includes('ask_conversation')).length, 0)
+  }
+  // A softer one, under a warning that has not moved, is said too, and the louder still leads.
+  const under = await ask({ findings: [NOW_CARD] }, { again: { findings: [NOW_CARD, unfed(20)] } })
+  assert.equal(under.body.safetyLead, `${NOW_WORDS}\n\n${SOFT_LOW}`)
+  assert.doesNotMatch(JSON.stringify(under.body), /PLANTED/)
+})
+
+Deno.test('CUL-3544 — a second read with no news leaves the first one’s reply exactly as it was', noTimers, async () => {
+  for (const say of [ANSWER, DECLINE]) for (const findings of [[NOW_CARD], [unfed(20)], [NOW_CARD, unfed(20)], [EATS], []]) {
+    const same = await ask({ findings }, { say })
+    for (const again of NO_NEWS) {
+      const run = await ask({ findings }, { say, again })
+      assert.deepEqual(run.body, same.body, JSON.stringify([say.name, again]))
+      assert.equal(credits(run), credits(same))
+    }
+  }
+  // An insight that changed is not a warning, so the answer stands.
+  const insight = await ask({ findings: [NOW_CARD] }, { again: { findings: [NOW_CARD, EATS] } })
+  assert.equal(insight.body.detail, 'PLANTED-MODEL-WORDS')
+})
+
+Deno.test('CUL-3544 — a warning in the first read and gone or softer in the second still leads', noTimers, async () => {
+  assert.equal((await ask({ findings: [NOW_CARD] }, { again: { findings: [EATS] } })).body.safetyLead, NOW_WORDS)
+  const softer = await ask({ findings: [NOW_CARD] }, { again: { findings: [SOFT] } })
+  assert.ok(String(softer.body.safetyLead).startsWith(`${NOW_WORDS}\n\n`))
+  // The clock still runs on the first read's cards when the second one fails.
+  assert.equal((await ask({ findings: [unfed(20)] }, { writesFor: 4, again: 'fails' })).body.safetyLead, FIRMED)
+  // A damaged entry beside nothing else is a warning that cannot be read, never a quiet one.
+  const damaged = await ask({ findings: [NOW_CARD] }, { again: { findings: [null, 7] } })
+  assert.ok(String(damaged.body.safetyLead).startsWith(NOW_WORDS))
+})
+
+Deno.test('CUL-3544 — a slow second read cannot hold the reply', noTimers, async () => {
+  for (const say of [ANSWER, DECLINE]) {
+    const from = performance.now()
+    const { body } = await ask({ findings: [NOW_CARD] }, { say, again: 'never' })
+    assert.ok(performance.now() - from < SECOND_READ_MS + 1_500)
+    assert.equal(body.safetyLead, NOW_WORDS)
+    if (say === ANSWER) assert.equal(body.detail, 'PLANTED-MODEL-WORDS')
+  }
+  assert.ok(SECOND_READ_MS <= 1_000)
+})
+
+Deno.test('CUL-3544 — the replies the model did not write carry a new warning too, in their own words', noTimers, async () => {
+  const again = { findings: [NOW_CARD] }
+  const declined = await ask({ findings: [] }, { say: DECLINE, again })
+  assert.equal(declined.body.headline, buildDeflection('clinical_judgment', NAME).headline)
+  assert.equal(declined.body.safetyLead, NOW_WORDS)
+  // Entries still on the phone, and a first read that failed: nothing is sent to the model.
+  for (const [row, asked, reason] of [[{ findings: [] }, { unsent_rows: true }, 'unsent_rows'], [{ findings: [], error: true }, {}, 'llm_unavailable']] as const) {
+    const run = await ask(row, { asked, again })
+    assert.deepEqual(run.sent, [])
+    assert.equal(run.body.headline, buildDeflection(reason, NAME).headline)
+    assert.equal(run.body.safetyLead, NOW_WORDS)
+  }
+  // Something else failed: what was read before it is kept, whatever the next read does.
+  for (const next of ['fails', 'throws', 'never', { findings: [] }] as Again[]) assert.equal((await ask({ findings: [NOW_CARD] }, { breaks: 'trial', again: next })).body.safetyLead, NOW_WORDS)
+  assert.equal((await ask({ findings: [] }, { breaks: 'trial', again })).body.safetyLead, NOW_WORDS)
+})
+
+Deno.test('CUL-3544 — a call today the app worded before the second read is raised to a new warning that says now', noTimers, async () => {
+  const say: Said = { name: 'provide_answer', input: { headline: 'This is kidney disease.', detail: 'Call your vet today.' } }
+  assert.equal((await ask({ findings: [] }, { say })).body.headline, 'Call your vet today.')
+  assert.equal((await ask({ findings: [] }, { say, again: { findings: [NOW_CARD] } })).body.headline, 'Call your vet now.')
+})
+
+Deno.test('CUL-3544 — two reads together never ask for less than either, for every pair of saved cards', () => {
+  const cards = [...CALM, ...LOUD, ...CARED].map((e) => ({ text: e.text, finding: e.finding }))
+  const rows = [...TABLE.map((r) => (r.error ? null : mapEngineFindings([{ findings: r.findings }]))), ...cards.map((c) => mapEngineFindings([{ findings: [c] }]))]
+  const loud = (raw: ReturnType<typeof mapEngineFindings>) => {
+    const { text, callsNow } = everySavedWarning(raw, NAME, START)
+    const lead = leadingSafetyText(raw, NAME, START) ?? ''
+    return text === null ? 0 : callsNow || /call your vet now/i.test(lead) ? 3 : /call (?:to )?your vet today/i.test(lead) ? 2 : 1
+  }
+  for (const a of rows) for (const b of rows) {
+    const both = bothReads(a, b)
+    assert.ok(loud(both) >= Math.max(loud(a), loud(b)), JSON.stringify([a, b]))
+    // Every warning the first read held is still said.
+    const said = everySavedWarning(both, NAME, START).text ?? ''
+    for (const f of findingsAt(a, NAME, START).filter((x) => x.priorityClass === 'safety')) assert.ok(said.includes(String((f.payload as Row).text)), said)
+  }
+  assert.equal(bothReads(null, null), null)
 })
 
 Deno.test('CUL-3522 — a read that throws is a read that failed, on the paths that answer before the record', async () => {

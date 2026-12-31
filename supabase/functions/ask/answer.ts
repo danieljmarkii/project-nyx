@@ -1797,6 +1797,27 @@ export function everySavedWarning(raw: AskDataContext['engineFindingsRaw'] | und
   return { text: [lead, ...rest].join('\n\n'), callsNow: warnings.some((w) => w.tier === 'call_now') }
 }
 
+/** The saved warnings read twice, as one list for the judge above (CUL-3544): all of the first read, then what
+ *  only the second has. Nothing the first gave is taken out, so a warning gone from the second still stands for
+ *  this reply, and a read that failed (null) adds nothing. A card saved again with any change is a new one. */
+export function bothReads(first: AskDataContext['engineFindingsRaw'], again: AskDataContext['engineFindingsRaw']): AskDataContext['engineFindingsRaw'] {
+  if (first === null || again === null) return first ?? again
+  const had = new Set(first.map((f) => JSON.stringify(f)))
+  return [...first, ...again.filter((f) => !had.has(JSON.stringify(f)))]
+}
+
+/** What leads a reply about to go out: `saved` is everything read by now, `told` what was read when the question
+ *  began, at `toldAtMs`. `changed` is whether any warning is new or says something else since, and then every one
+ *  is said, not the lead alone: under a red flag that has not moved, an intake card still can. */
+export function warningsSince(
+  told: AskDataContext['engineFindingsRaw'], toldAtMs: number, saved: AskDataContext['engineFindingsRaw'], petName: string, nowMs: number,
+): { changed: boolean; lead: string | null; every: string | null; callsNow: boolean } {
+  const says = (raw: AskDataContext['engineFindingsRaw'], atMs: number) =>
+    JSON.stringify([leadingSafetyText(raw, petName, atMs), findingsAt(raw, petName, atMs).filter((f) => f.priorityClass === 'safety')])
+  const { text, callsNow } = everySavedWarning(saved, petName, nowMs)
+  return { changed: says(saved, nowMs) !== says(told, toldAtMs), lead: leadingSafetyText(saved, petName, nowMs), every: text, callsNow }
+}
+
 /** What the model is told a warning is when its own name cannot be read. */
 const UNNAMED_WARNING = 'safety_flag'
 
