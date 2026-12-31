@@ -966,7 +966,7 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(seen.size).toBeGreaterThan(200);
   });
 
-  it('refused again since a past refusal, found by a read missing its medicines: the present tense stands', async () => {
+  it('refused again since a past refusal, found by a read whose food list was missing: the present tense stands', async () => {
     seed('all');
     const calm = (await draw()).input;
     const range = (now: boolean, n: number, over = {}): TrialCardInput => ({
@@ -979,7 +979,7 @@ describe('the trial’s own row could not be read: the food note and a rise in v
       clearTrialWarnings();
       for (const i of order) {
         if (i === 0) rememberTrialWarnings(pet.id, range(false, 4), past);
-        else rememberTrialWarnings(pet.id, range(true, 6, { unreadParts: ['medicines'] }), now);
+        else rememberTrialWarnings(pet.id, range(true, 6, { unreadParts: ['food_list_missing'] }), now);
       }
       const held = withKnownTrialWarnings(pet.id, { ...calm, rangeRefusal: null, unreadParts: ['meals'] });
       expect(held.rangeRefusal?.refusedFeedings).toBe(6);

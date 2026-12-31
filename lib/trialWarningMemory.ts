@@ -38,8 +38,10 @@ const endedHere = new Map<string, number>();
 let reads = 0;
 
 const keyOf = (petId: string, trialId: string): string => `${petId}|${trialId}`;
-const newer = <T>(held: Answer<T> | undefined, next: Answer<T>): Answer<T> => (held && held.order > next.order ? held : next);
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+function newer<T>(held: Answer<T> | undefined, next: Answer<T>): Answer<T> {
+  return held && held.order > next.order ? held : next;
+}
 
 /** The owner ended this trial on this phone, so what was found about it goes now, even if every read
  *  after fails, or one begun before it lands late. Its eating warnings stay: they are the pet's. */
