@@ -840,7 +840,7 @@ async function finalizeAnswer(
   // CUL-3495: nothing asked for a photo, so a call on an entry it looked up is only in the model's words. Read
   // last, as the owner will. Where they leave it out it is said as it is beside a photo.
   let warningLeads = photo.warnings.length > 0
-  const owed = warningLeads ? null : leftOut(cutOff ? null : [headlineOut, detailOut], callHeld(wrote, read?.call ?? 'none'), opened, ctx)
+  const owed = warningLeads ? null : leftOut(cutOff ? null : [headlineOut, detailOut], callHeld(wrote, read?.call ?? null), opened, ctx)
   if (owed) {
     photo = owed
     headlineOut = screenPhotoWords(headlineOut, [], true, petName)

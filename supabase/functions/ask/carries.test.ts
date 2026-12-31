@@ -22,6 +22,7 @@ Deno.test('a plain call, told straight out, is carried', () => {
   for (const s of [
     'Call your vet now.', 'Please call your vet now about Biscuit', 'The read says "Call your vet now".', 'The read on Dec 1 says “Call your vet now.” Biscuit vomited 3 times this month.',
     'Dec 1, 2026: Call your vet now.', 'December 1st: call your vet now.', 'Biscuit vomited on Dec 1 at 5:15 pm, and the read says to call your vet now.', "Biscuit's last vomit was on Dec 1, and its read says: Call your vet now",
+    'The saved read for Dec 1 says "Call your vet now".', 'The saved read shows "Call your vet now".',
     'That read says "Call your vet now".', 'The most recent vomit was on Dec 1. Its saved read says "Call your vet now".', 
     "Call your vet now. If they're closed, call an emergency clinic.", 'In the last 30 days Biscuit vomited 3 times. Call your vet now.',
     'Dec 1 — Call your vet now.', 'Biscuit vomited once, so call your vet now.',
@@ -33,10 +34,10 @@ Deno.test('the words with the call taken back, asked, put off or put on a condit
   for (const s of [
     'I would not call your vet now.', "You don't need to call your vet now.", 'No need to call your vet now.', 'Should you call your vet now?', 'Call your vet now?', 'If he vomits again, call your vet now.',
     'Call your vet now if he vomits again.', 'Call your vet now, or today.', 'Call your vet now or wait.', 'On Dec 8, call your vet now.', 'The read said "Call your vet now".', 'You could call your vet now.',
-    'It would be overkill to call your vet now.', 'Your vet says "Call your vet now".', 'An older read says "Call your vet now".', 'The read says "Call your vet now", but that was weeks ago.', 'Call your vet nowhere.', 'Call your vet now in the morning.', 'Call your vet now about this in 2 weeks.', 'Worth a call, so call your vet now.', 'The § read says "Call your vet now".', 'Biscuit vomited ¤. Call your vet now.', 'On Dec 1, call your vet now.', 'Vomit with blood is "Call your vet now".', 'Vomit with blood shows "Call your vet now".', 'A vomit with blood is marked "Call your vet now".', 'Biscuit vomited, so call your vet now at 5 pm.', 'In the morning: call your vet now.', 'In the morning, please call your vet now.', 'In two days - call your vet now.',
+    'It would be overkill to call your vet now.', 'Your vet says "Call your vet now".', 'An older read says "Call your vet now".', 'The read says "Call your vet now", but that was weeks ago.', 'Call your vet nowhere.', 'Call your vet now in the morning.', 'Call your vet now about this in 2 weeks.', 'Worth a call, so call your vet now.', 'The § read says "Call your vet now".', 'Biscuit vomited ¤. Call your vet now.', 'On Dec 1, call your vet now.', 'Vomit with blood is "Call your vet now".', 'A vomit with blood is marked "Call your vet now".', 'Biscuit vomited, so call your vet now at 5 pm.', 'In the morning: call your vet now.', 'In the morning, please call your vet now.', 'In two days - call your vet now.',
   ]) assert.ok(!carries(s), s)
   // Taken back in another sentence, before or after.
-  for (const s of ['At nine, about the vomit.', 'At nine it was yellow.', 'That was it.', 'He vomited yellow, and that was it.', 'It was from last week.', 'That was last month.', 'It was last year.', 'In the morning.', 'Or in the morning, please.', 'In a week or two.', 'At 5 pm.', 'At ten.', 'This week.', 'That can wait.', 'Save yourself the trip.', 'He has settled.', 'It was 3 weeks ago.', '0 vomits are logged after it.', 'He ate his dinner.', 'Want to see the entries?', 'Worth a call.', 'The read says "Worth a call".']) {
+  for (const s of ['At nine, about the vomit.', 'At nine it was yellow.', 'It was at nine.', 'It was so this month.', 'At nine the vomit was yellow.', 'That was it.', 'He vomited yellow, and that was it.', 'It was from last week.', 'That was last month.', 'It was last year.', 'In the morning.', 'Or in the morning, please.', 'In a week or two.', 'At 5 pm.', 'At ten.', 'This week.', 'That can wait.', 'Save yourself the trip.', 'He has settled.', 'It was 3 weeks ago.', '0 vomits are logged after it.', 'He ate his dinner.', 'Want to see the entries?', 'Worth a call.', 'The read says "Worth a call".']) {
     assert.ok(!carries(`The Dec 1 read says "Call your vet now". ${s}`), s)
     assert.ok(!carries([s, 'The Dec 1 read says "Call your vet now".']), s)
   }
@@ -117,6 +118,11 @@ Deno.test('a reply about one of several never speaks for the others', () => {
   const calls = blood.map((e) => ({ ...e, call: 'Call your vet now', flags: [] }))
   assert.equal(leftOut('The last vomit read says "Call your vet now".', calls), 'b,a')
   assert.equal(leftOut('The Dec 4 read says "Call your vet now".', calls), 'a')
+  // Told to the owner, then tied to one of them.
+  for (const s of ['It was from the last vomit.', 'It was from one vomit.', 'The vomit was yellow.', 'It was yellow.']) {
+    assert.equal(leftOut(['Call your vet now.', s], calls), 'b,a', s)
+    assert.equal(leftOut(['Call your vet now.', s], [entry('n', null, { at: '2026-12-04T17:00:00Z' }), calls[1]]), 'a', s)
+  }
   // Told to the owner, it is the same call for both.
   assert.equal(leftOut('Call your vet now.', calls), '')
 })

@@ -326,19 +326,13 @@ export function loudestCall(call: string, saved: { call: string | null; lead: st
   return saved && (its === CALL_NOW || (its === CALL_TODAY && call !== CALL_NOW)) ? saved.lead : call
 }
 
-// A call or an emergency denied. Only these small words may sit between: "not urinating is an emergency" is one.
-const DENIED_LINK = "(?:a|an|any|the|your|his|her|that|this|it|it's|here|there|is|be|was|to|need|needs|needed|really|yet|necessarily|very|think|believe|see|seem|seems|look|looks|like|consider|considered|require|requires)"
-const CALL_DENIED = new RegExp(String.raw`(?:\b(?:no|not|never|nothing|nobody|without)|n't)(?:(?: ${DENIED_LINK}){0,5} (?:call\w*|vets?|clinics?|hospital|emergenc\w*|urgen\w*)\b)+`, 'gi')
-
-const TOLD_TODAY = /\btoday\b|\bcall (?:your|the|a) vet\b/i
-
-/** The call that may hold the headline over a saved warning (CUL-3495), or null. The lists here start loud, so
- *  they hear "now" in "there is no emergency" and a call in "share this with your vet at the next checkup": right
- *  for adding a call, wrong for letting one push a warning down. `judged` is what the second reader heard. */
-export function callHeld(parts: readonly string[], judged: 'none' | 'today' | 'now'): string | null {
-  const made = parts.map((p) => plain(p).replace(CALL_DENIED, ' '))
-  const call = nowInDropped(made) ? CALL_NOW : louderCall(callInShown(made), judged)
-  return call === CALL_NOW || made.flatMap(sentencesOf).some((s) => TOLD_TODAY.test(s) && vetCallIn([s]) !== null) ? call : null
+/** The call in words the owner reads that may hold the headline over a saved warning (CUL-3495), or null. Order
+ *  only: nothing leaves the screen. So the second reader's word stands, "none" too, because the lists start loud
+ *  and hear "now" in "there is no emergency". With no verdict the lists decide, so a softer line never goes over a
+ *  call. "Call your vet now." told straight out always holds. */
+export function callHeld(parts: readonly string[], judged: 'none' | 'today' | 'now' | null): string | null {
+  if (judged !== null) return saysCallNow(parts) ? CALL_NOW : louderCall(null, judged)
+  return nowInDropped(parts) ? CALL_NOW : callInShown(parts)
 }
 
 /** The call a refused reply made, in the app's own words and never softer, or null. A named illness is

@@ -34,6 +34,9 @@ const PLAIN: ReadonlySet<string> = new Set((
 // How many and when. Plain only after what happened: "Biscuit vomited at 5 pm", never "At 5 pm, about the vomit."
 const COUNT_OR_TIME: ReadonlySet<string> = new Set('once twice time times two three four five six seven eight nine ten am pm'.split(' '))
 const HAPPENED: readonly string[] = ['vomited', 'had', 'was', 'were']
+const EVENT = /\b(?:vomit\w*|stools?|diarrhea|episodes?)\b/
+// One of them, or a word that points at one: with several entries looked up, which one can't be told.
+const ONE_OF_THEM = /\b(?:vomit|stool|diarrhea|episode|entry|read|one|it|it's|its|this)\b/
 const isCountOrTime = (word: string): boolean => COUNT_OR_TIME.has(word) || /^[1-9]\d*$/.test(word) || /^\d{1,2}:\d{2}$/.test(word)
 const tokens = (s: string): string[] => s.split(/\s+/).map((w) => w.replace(/^[(,:;]+|[),.:;!]+$/g, '')).filter(Boolean)
 const PERIOD = '¤'
@@ -52,12 +55,12 @@ const CALL_RE = new RegExp(String.raw`\b(?:${[...CALL_LOUDNESS].sort((a, b) => b
 // Told straight out: at the start, after "the read says", or after the entry's day. Never after a comma or any
 // other colon ("On Dec 8, call your vet now", "In the morning: call your vet now"), and never as a rule ("Vomit
 // with blood is call your vet now").
-const TOLD = new RegExp(`^(?:please)?$|\\b(?:read|record|log|entry|it)s?(?: (?:on|from) (?:the )?${DATE})? says?(?:,|:| -| to)?(?: please)?$|\\bso(?: please)?$|${DATE}(?: (?:read|vomit|stool|entry))? ?[:-]$`)
+const TOLD = new RegExp(`^(?:please)?$|\\b(?:read|record|log|entry|it)s?(?: (?:on|from|for) (?:the )?${DATE})? (?:says?|shows?)(?:,|:| -| to)?(?: please)?$|\\bso(?: please)?$|${DATE}(?: (?:read|vomit|stool|entry))? ?[:-]$`)
 const ABOUT_PET = /^(?:about (?:he|him|her|them))?$/
 const ABOUT_ENTRY = new RegExp(`^(?:about|from) (?:it|this(?: one)?|(?:the )?${DATE}(?: (?:one|vomit|stool|entry|read))?|the (?:one|vomit|stool|entry|read))$`)
 
 interface Dated { month: number; day: number; year: number | null }
-interface Said { dates: Dated[]; call: string | null; toPet: boolean; words: ReadonlySet<string>; kinds: ReadonlySet<Kind> }
+interface Said { dates: Dated[]; call: string | null; toPet: boolean; oneOfThem: boolean; words: ReadonlySet<string>; kinds: ReadonlySet<Kind> }
 
 type Kind = 'vomit' | 'stool'
 const kindOf = (type: string): Kind => (type === 'vomit' ? 'vomit' : 'stool')
@@ -86,10 +89,10 @@ function readPlainly(parts: readonly string[], petName: string): Said[] | null {
     const after = s.slice(at + (call?.length ?? 0)).replace(/[\s.!]+$/, '').trim()
     const words = [...tokens(before), ...tokens(after)]
     const happened = words.findIndex((w) => HAPPENED.includes(w))
-    if (!words.every((w, i) => PLAIN.has(w) || w === DATE || w === '-' || (w === PERIOD && happened >= 0) || (isCountOrTime(w) && happened >= 0 && happened < i))) return null
+    if (!words.every((w, i) => PLAIN.has(w) || w === DATE || w === '-' || (EVENT.test(s) && happened >= 0 && (w === PERIOD || (isCountOrTime(w) && happened < i))))) return null
     if (call !== null && !(TOLD.test(before) && (ABOUT_PET.test(after) || ABOUT_ENTRY.test(after)))) return null
     const kinds = new Set<Kind>([...(/\bvomit/.test(s) ? ['vomit' as const] : []), ...(/\b(?:stool|diarrhea)/.test(s) ? ['stool' as const] : [])])
-    said.push({ dates, call, toPet: /^(?:please)?$/.test(before) && ABOUT_PET.test(after), words: new Set(words), kinds })
+    said.push({ dates, call, toPet: /^(?:please)?$/.test(before) && ABOUT_PET.test(after), oneOfThem: dates.length === 0 && ONE_OF_THEM.test(s), words: new Set(words), kinds })
   }
   return said
 }
@@ -129,8 +132,8 @@ export function notCarried<T extends Owed>(
   return warnings.filter((w) => {
     const its = opened.find((e) => e.id === w.id)
     if (!its) return true
-    // Another day or kind named anywhere is what a sentence that names neither may be about.
-    const another = said.some((s) => !couldBe(its, s) || !s.dates.every((d) => isDay(its, d)))
+    // Another day, kind or one of several named anywhere is what a sentence that names none may be about.
+    const another = said.some((s) => (s.oneOfThem && opened.length > 1) || !couldBe(its, s) || !s.dates.every((d) => isDay(its, d)))
     /** Whether it can only be about this entry. "The last vomit had blood" says nothing of the one before it. */
     const aboutIt = (s: Said): boolean => couldBe(its, s) && s.dates.every((d) => isDay(its, d)) && (s.dates.length > 0 || !another)
       && opened.every((e) => e.id === w.id || !couldBe(e, s))

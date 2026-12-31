@@ -549,27 +549,35 @@ Deno.test('several entries looked up: one line, the most urgent call the reply l
     assert.equal(own.body.headline, headline)
     assert.match(own.line, /^Dec 8, 2026: /)
   }
-  for (const headline of ["Don't wait. Drive there now.", 'Do not wait to call your vet now.', "He can't keep water down, so go to an emergency vet now.", 'It is not an emergency yet, but call your vet now.', 'He has not eaten since Monday call your vet now.', 'Not urinating is an emergency.', 'Not eating is urgent.', 'A cat that is not peeing needs a vet now.', 'Never skip an urgent call.']) {
-    assert.equal((await run({ reads: [stored('c', soft)] }, [ALL], answer(headline, '', FEATURE))).body.headline, headline)
-  }
-  const wait = await run({ reads: [stored('c', { tierWords: 'Call your vet today' })] }, [ALL], answer('Do not wait to call your vet.', '', FEATURE))
-  assert.equal(wait.body.headline, 'Do not wait to call your vet.')
-  // A vet only mentioned is no call; one it asks for today is.
-  for (const [detail, leads] of [['You can share this with your vet at his next checkup.', true], ['He vomited once today. You can share this with your vet at his next checkup.', true], ['He should be seen by a vet today.', false], ['Call your vet.', false]] as const) for (const read of [soft, BLOOD]) {
-    const { body } = await run({ reads: [stored('c', read)] }, [ALL], answer('Biscuit vomited 3 times this month.', detail, FEATURE))
-    assert.equal(/^Dec 8, 2026: /.test(body.headline), leads, detail)
-  }
-  // A call it denies holds nothing.
-  for (const headline of ['I would not call your vet now.', 'There is no emergency here.', 'Nothing here is urgent.', 'No emergency visit is needed.', 'You would not need an emergency vet.', "This isn't an emergency.", "I don't think it is an emergency."]) for (const read of [{ tierWords: 'Call your vet today' }, BLOOD]) {
-    const denied = await run({ reads: [stored('c', read)] }, [ALL], answer(headline, '', FEATURE))
-    assert.match(denied.body.headline, /^Dec 8, 2026: /, headline)
-  }
   // "The read" is one of three, so which one it means can't be told.
   const which = await run({ reads: [stored('a', CALL)] }, [ALL], answer('The read says "Call your vet now".', '', FEATURE))
   assert.equal(which.body.headline, 'Dec 1, 2026: Call your vet now.')
   // Both carried.
   const both = await run({ reads: [stored('a', CALL), stored('c', soft)] }, [ALL], answer('The Dec 1 read says "Call your vet now".', 'The Dec 8 read says "Worth a call".', FEATURE))
   assert.equal(both.body.readLine, null)
+})
+
+Deno.test('who leads, a softer saved warning or the reply: the second reader says, and with no verdict the louder list does', async () => {
+  const heard = (call: string, n: number) => JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ texts: Array.from({ length: n }, (_, i) => ({ text: i + 1, problem: 'none' })), call }) }] })
+  const reads = [{ tierWords: 'Worth a call', readText: 'Softer.' }, BLOOD]
+  const leads = async (said: string, read: Partial<AskCachedReadRow>, call?: string) => {
+    const n = said.split(/(?<=[.?]) /).length
+    const { body, line } = await run({ reads: [stored('c', read)] }, [ALL], answer(said, '', FEATURE), ...(call ? [heard(call, n)] : []))
+    assert.match(line, /^Dec 8, 2026: /, said)
+    assert.ok(`${body.headline} ${body.detail}`.includes(said), said)
+    return body.headline !== said
+  }
+  // A call it makes, in any words, is never under a softer line.
+  for (const said of ['Take him to the vet this afternoon.', 'He needs to see your vet this evening.', 'You have not called your vet yet, so please do it today.', 'Why not call your vet now?', "Don't wait. Drive there now.", 'Not urinating is an emergency.']) for (const read of reads) {
+    for (const call of [undefined, 'today', 'now']) assert.equal(await leads(said, read, call), false, `${said} ${call}`)
+  }
+  assert.equal(await leads('Call your vet now.', BLOOD, 'none'), false)
+  // One it denies, or a vet only mentioned, is no call to the reader, so the warning leads.
+  for (const said of ['This is not a medical emergency.', "This doesn't sound like an emergency.", 'None of this is urgent.', 'I would not call your vet now.', 'He vomited once today, and you can share this with your vet at his next checkup.', 'You can call your vet with questions at his next checkup.']) for (const read of [...reads, { tierWords: 'Call your vet today' }]) {
+    assert.equal(await leads(said, read, 'none'), true, said)
+  }
+  // A saved call now leads over everything.
+  for (const call of [undefined, 'none', 'now']) assert.equal(await leads('Take him to the vet this afternoon.', CALL, call), true)
 })
 
 Deno.test('an entry only looked up: a sign with no call standing is said where the reply leaves it out', async () => {
