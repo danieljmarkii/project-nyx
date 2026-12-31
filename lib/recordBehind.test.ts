@@ -29,6 +29,7 @@ import { readFileSync } from 'fs';
 import { join } from 'path';
 import { row } from './__fixtures__/recordPage';
 import { detectIntakeDeclineRelative } from './analytics';
+import type { FreeFedIntakeSpan } from './freeFedIntake';
 import type { PopulationRow } from './historyDays';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { timingNoneTimeableLine } from './patternsTiming';
@@ -158,6 +159,29 @@ it.each([['cat', 1], ['dog', 2]] as const)('a day nobody rated never lets a %s\'
   expect(short([finding], rows.slice(0, -1))[0]).toMatchObject({ unsure: true });
 });
 
+describe('today’s meals all on another phone, over a day nobody rated', () => {
+  const eat = (id: string, when: Date, rating: string, food = 'f1') => row(id, 'meal', when, { foodType: 'meal', foodItemId: food, foodLabel: 'Kibble', intakeRating: rating });
+  const before = Array.from({ length: 11 }, (_, i) => [eat(`a${i}`, ago(i + 3, 2), 'all'), eat(`b${i}`, ago(i + 3, 5), 'all')]).flat();
+  const cardOf = (rows: PopulationRow[], freeFedSpans: FreeFedIntakeSpan[] = []) => {
+    const said = detectIntakeDeclineRelative({ species: 'cat', nowMs: NOW, freeFedSpans, meals: rows.map((x) => ({ ms: Date.parse(x.occurredAt), foodItemId: x.foodItemId, foodLabel: 'Kibble', foodType: 'meal', primaryProtein: null, intakeRating: x.intakeRating })) });
+    const f = said.status === 'watch' ? said.flags.find((x) => x.trigger === 'consecutive_low') : undefined;
+    expect(f).toBeDefined();
+    return { ...f, type: 'intake_decline', priorityClass: 'safety' };
+  };
+  it('two of them, averaging what yesterday did', () => {
+    const here = [...before, eat('y1', ago(1, 2), 'picked'), eat('y2', ago(1, 5), 'some')];
+    const f = cardOf([...here, eat('t1', ago(0, 1), 'most'), eat('t2', ago(0, 0.5), 'refused')]);
+    expect(f).toMatchObject({ recentScore: 1.5 });
+    expect(short([f], here)[0]).toMatchObject({ unsure: true });
+  });
+  it('with a bowl left out rated today, which is no watched meal', () => {
+    const spans: FreeFedIntakeSpan[] = [{ foodItemId: 'bowl', fromMs: NOW - 90 * DAY, untilMs: NOW + DAY }];
+    const here = [...before, eat('y1', ago(1, 2), 'some'), eat('y2', ago(1, 5), 'some'), eat('t0', ago(0, 1), 'all', 'bowl')];
+    const f = cardOf([...here, eat('t1', ago(0, 0.5), 'some')], spans);
+    expect(shortWarningsOf(signal([f]), { population: here, freeFedSpans: spans }, NOW)[0]).toMatchObject({ unsure: true });
+  });
+});
+
 it('keeps the engine’s own windows (C-34)', () => {
   const engine = (file: string) => readFileSync(join(__dirname, '../supabase/functions/generate-signal', file), 'utf8');
   expect(EATING_DAYS).toBe(DEFAULT_CONFIG.intakeDecline.baselineWindowDays);
@@ -190,13 +214,14 @@ it('one bad meal here the day before never stands in for the refusals of today',
 it('sees a day of refusals that only another phone logged, however the days before went', () => {
   const missed: object[] = [];
   let asked = 0;
-  for (let seed = 1; seed <= 300; seed++) {
+  for (let seed = 1; seed <= 1000; seed++) {
     const r = rng(seed);
     const cat = seed % 2 === 0;
     const lowDays = cat ? 1 : 2;
+    const gap = r() < 0.6 ? lowDays + 1 : -1; // nobody rated the day before the low ones
     const rows: PopulationRow[] = [];
     for (let d = 0; d < 14; d++) {
-      for (const h of [2, 9]) rows.push(row(`m${d}-${h}`, 'meal', ago(d, h), { foodType: 'meal', foodLabel: 'Kibble', foodItemId: `f${d % 5}`, intakeRating: d < lowDays ? (r() < 0.6 ? 'refused' : 'picked') : d < lowDays + 2 && r() < 0.5 ? 'refused' : r() < 0.7 ? 'all' : 'most' }));
+      for (const h of [2, 5, 9].slice(0, 1 + Math.floor(r() * 3))) rows.push(row(`m${d}-${h}`, 'meal', ago(d, h), { foodType: 'meal', foodLabel: 'Kibble', foodItemId: `f${d % 5}`, intakeRating: d === gap ? null : d < lowDays + 1 ? (['refused', 'picked', 'some', 'most'] as const)[Math.floor(r() * (d === 0 ? 4 : 3))] : r() < 0.7 ? 'all' : 'most' }));
     }
     const found = detectIntakeDecline({
       pet: { species: cat ? 'cat' : 'dog', dietTrialActive: false } as DetectionInput['pet'], now: new Date(NOW).toISOString(), timezone: HERE, symptomEvents: [],

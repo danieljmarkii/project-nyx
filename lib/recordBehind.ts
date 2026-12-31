@@ -21,7 +21,7 @@
 import { EVENT_TYPES } from '../constants/eventTypes';
 import { analyticsMealOfBowl, detectIntakeDeclineRelative } from './analytics';
 import { getDb } from './db';
-import type { FreeFedIntakeSpan } from './freeFedIntake';
+import { isFreeFedIntakeMeal, type FreeFedIntakeSpan } from './freeFedIntake';
 import { INTAKE_SCORE } from './intakeEvidence';
 import { filterNoun, type HistoryTypeKey, type PopulationRow } from './historyDays';
 import { DEFAULT_MEAL_TIMING_CONFIG, collapseEpisodes } from './mealTiming';
@@ -168,6 +168,20 @@ const OTHER_CLOCKS: readonly string[] = [
   ...Array.from({ length: 27 }, (_, i) => i - 14).filter((h) => h !== 0).map((h) => `Etc/GMT${h > 0 ? '+' : ''}${h}`),
   'Asia/Kolkata', 'Asia/Kathmandu', 'Asia/Tehran', 'Asia/Yangon', 'Australia/Adelaide', 'Australia/Darwin', 'America/St_Johns', 'Pacific/Chatham',
 ];
+/** One day's ratings for every average that up to four meals can have: the detector reads a low day by
+ *  its average alone. */
+const DAYS_OF_MEALS: readonly (readonly string[])[] = (() => {
+  const byAverage = new Map<string, string[]>();
+  const add = (day: string[]): void => {
+    if (day.length > 0) {
+      const average = (day.reduce((n, rating) => n + INTAKE_SCORE[rating], 0) / day.length).toFixed(6);
+      if (!byAverage.has(average)) byAverage.set(average, day);
+    }
+    if (day.length < 4) for (const rating of Object.keys(INTAKE_SCORE)) if (day.length === 0 || INTAKE_SCORE[rating] >= INTAKE_SCORE[day[day.length - 1]]) add([...day, rating]);
+  };
+  add([]);
+  return [...byAverage.values()];
+})();
 const POOR: ReadonlySet<string> = new Set(['refused', 'picked', 'some']);
 
 /**
@@ -182,7 +196,7 @@ const POOR: ReadonlySet<string> = new Set(['refused', 'picked', 'some']);
  *
  * Nor is one a meal today would leave as it is. With no meal here on the build's day the low days are
  * read a day back, and over a day nobody rated they can give the card today's meals gave. So the
- * question is put again with one more meal today, at each rating it could have had.
+ * question is put again with the meals today could have had (`DAYS_OF_MEALS`).
  */
 function sameCard(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: readonly FreeFedIntakeSpan[], toMs: number): Pick<Need, 'held' | 'unsure' | 'whole'> {
   const { baselineScore, recentScore } = f as { baselineScore?: unknown; recentScore?: unknown };
@@ -201,10 +215,10 @@ function sameCard(f: IntakeDeclineFinding, rows: readonly Row[], freeFedSpans: r
   };
   if (gives()) {
     const day = toLocalDayKey(new Date(toMs));
-    const ratedToday = meals.some((m) => m.foodType === 'meal' && m.intakeRating !== null && toLocalDayKey(new Date(m.ms)) === day);
+    const ratedToday = meals.some((m) => m.foodType === 'meal' && m.intakeRating !== null && toLocalDayKey(new Date(m.ms)) === day && !isFreeFedIntakeMeal(m.foodItemId, m.ms, freeFedSpans));
     // A refused food's card counts its meals, today's too, so one missing already breaks the match.
     const eitherWay = !ratedToday && f.trigger === 'consecutive_low'
-      && Object.keys(INTAKE_SCORE).some((intakeRating) => gives(undefined, [{ ms: toMs, foodItemId: null, foodLabel: null, foodType: 'meal', primaryProtein: null, intakeRating }]));
+      && DAYS_OF_MEALS.some((ratings) => gives(undefined, ratings.map((intakeRating) => ({ ms: toMs, foodItemId: null, foodLabel: null, foodType: 'meal', primaryProtein: null, intakeRating }))));
     return eitherWay ? { held: false, unsure: true } : { held: true };
   }
   return OTHER_CLOCKS.some((clock) => gives(clock)) ? { held: false, unsure: true } : { held: false, whole: true };
