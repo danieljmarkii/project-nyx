@@ -282,7 +282,7 @@ export interface SignalScreenEpisodes {
 }
 
 export interface SignalScreenModel {
-  /** `foldIdentity(finding)` — the route's key. */
+  /** `foldIdentity(finding)`. The route's key is the card's (`warningCardKey`). */
   identity: string;
   finding: SignalFinding;
   title: string;

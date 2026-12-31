@@ -258,13 +258,23 @@ function soonestOf(cards: readonly CachedFinding[], nowMs: number): CachedFindin
     || a.rank - b.rank)[0];
 }
 
+const decoded = (key: string): string => {
+  try {
+    return decodeURIComponent(key);
+  } catch {
+    return key;
+  }
+};
+
 /**
  * The card a door names (`warningCardKey`), or null when the row holds none it could mean. The very card
- * when it is there. An eating warning that has left the row, or a door that names no food, opens the one
- * of its trigger asking soonest: a live warning is never said to be gone, and it names its own food.
+ * when it is there, by its key as sent or as the router hands it over, which decodes twice ("50%25 off").
+ * When it is not, an eating warning's door opens the one of its trigger asking soonest: a live warning is
+ * never said to be gone, and it names its own food.
  */
 export function cardOpenedBy(key: string, findings: readonly CachedFinding[], nowMs: number): CachedFinding | null {
-  const named = findings.filter((f) => warningCardKey(f.finding) === key);
+  const sent = findings.filter((f) => warningCardKey(f.finding) === key);
+  const named = sent.length > 0 ? sent : findings.filter((f) => decoded(warningCardKey(f.finding)) === key);
   const about = named.length > 0 ? named : findings.filter(({ finding: f }) => f.type === 'intake_decline' && `${key}:`.startsWith(`${findingIdentity(f)}:`));
   return about.length === 1 ? about[0] : soonestOf(about, nowMs);
 }

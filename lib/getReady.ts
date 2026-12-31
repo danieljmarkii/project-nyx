@@ -346,7 +346,7 @@ function sameLocalDecline(a: LocalIntakeDecline, b: LocalIntakeDecline): boolean
   if (a.trigger !== b.trigger) return false;
   if (a.trigger === 'consecutive_low') return (a.allRefused === true) === (b.allRefused === true);
   if (a.trigger !== 'refused_normal_food') return true;
-  return (a.refusedFoodLabel ?? '').trim().toLowerCase() === (b.refusedFoodLabel ?? '').trim().toLowerCase();
+  return foldLabel(a.refusedFoodLabel ?? '') === foldLabel(b.refusedFoodLabel ?? '');
 }
 
 /**
@@ -772,7 +772,7 @@ function intakeRank(trigger: IntakeDeclineTrigger | null): number {
  *     cache written by an older engine may lack the field entirely, and that must
  *     read as unnamed rather than crash the page.
  *
- * Labels compare trimmed and case-folded only (Class A). The two sides build them
+ * Labels compare by case and spacing only (`foldLabel`, Class A). The two sides build them
  * the same way from NOT NULL columns, so they differ only after a rename — and a
  * rename shows both rows, which is the safe direction.
  */

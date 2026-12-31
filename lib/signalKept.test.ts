@@ -332,6 +332,11 @@ describe('two eating warnings of one trigger', () => {
     it.each(pairs)('is the very one tapped: %s', (_name, one, two) => {
       for (const order of [[one, two], [two, one]]) for (const tapped of order) expect(open(warningCardKey(tapped as never), ...order)).toBe(tapped);
     });
+    it('by a food whose name the router decodes once more', () => {
+      const [off, chicken] = [turned('50%25 Off'), turned('Chicken', { lastGoodMealIso: iso(-30) })];
+      expect(open(decodeURIComponent(warningCardKey(off as never)), off, chicken)).toBe(off);
+      expect(open(warningCardKey(turned('100% Salmon') as never), turned('100% Salmon'), chicken)).toMatchObject({ refusedFoodLabel: '100% Salmon' });
+    });
     it('once that food has left the row, is the warning still standing, the one asking soonest of two', () => {
       const [salmon, chicken, duck] = [turned('Salmon'), turned('Chicken'), turned('Duck', { lastGoodMealIso: iso(-30) })];
       const key = warningCardKey(salmon as never);
