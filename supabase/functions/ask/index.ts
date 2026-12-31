@@ -206,7 +206,8 @@ type Saved = AskDataContext['engineFindingsRaw']
 
 /** The longest a reply waits for one more look at the saved warnings, once it has a read of them. */
 export const SECOND_READ_MS = 1_000
-/** The longest it waits in all, for a first read still on its way or for the only one. */
+/** The longest it waits in all, for a first read still on its way or for the only one, and for each count
+ *  read before a limit is decided. */
 export const ONLY_READ_MS = 4_000
 
 /** The longest a reply waits for its credit to be saved: a warning saved meanwhile is not in it (CUL-3673). */
@@ -294,7 +295,8 @@ async function recordUsage(client: SupabaseClient, functionKey: string): Promise
 // A use saved and counted, waited for only so long (CUL-3673). It is sent once and never cancelled or
 // retried: a cut-off save may already have counted, so a second one could charge twice. Past the limit the
 // runtime is asked to stay up until it lands, so a slow database does not leave use uncounted. A count that is
-// late reads as one that failed: this question goes through, and the next one meets the limit.
+// late reads as one that failed: this question goes through and is still counted, and the limit holds again
+// as soon as a count comes back in time.
 async function saveUsage(client: SupabaseClient, functionKey: string, ms: number): Promise<number | null> {
   const save = recordUsage(client, functionKey).catch((err) => {
     console.warn(`ask: ${functionKey} could not be saved:`, err instanceof Error ? err.message : String(err))

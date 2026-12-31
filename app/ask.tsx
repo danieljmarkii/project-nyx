@@ -162,7 +162,7 @@ export default function AskScreen() {
   }, []);
   const lastMessage = messages[messages.length - 1];
   // A warning is a symptom on the screen, so no Premium line may sit beside one, this reply's or an earlier one's (§16.1 #3).
-  const warned = !!capped?.safetyLead || messages.some((m) => (m.role === 'user' ? m.limitLead : m.body.safetyLead));
+  const warned = !!capped?.safetyLead || messages.some((m) => (m.role === 'user' ? m.limitLeads?.length : m.body.safetyLead));
   const answered = !thinking && (lastMessage?.role === 'assistant' || !!capped?.safetyLead);
   useEffect(() => {
     if (!answered && (messages.length > 0 || thinking)) {
@@ -302,7 +302,7 @@ export default function AskScreen() {
               onAsk={send}
               onTapThrough={goTapThrough}
               thinking={thinking}
-              limitNote={!!capped}
+              limitLead={capped?.safetyLead ?? null}
               onAnswerLayout={placeAnswer}
             />
           )}
@@ -444,15 +444,15 @@ function Conversation({
   onAsk,
   onTapThrough,
   thinking,
-  limitNote,
+  limitLead,
   onAnswerLayout,
 }: {
   petName: string;
   onAsk: (q: string, mayQuoteNotes: boolean) => void;
   onTapThrough: (nav: AskNav) => void;
   thinking: boolean;
-  /** The limit note is up, and draws the newest question's warning itself. */
-  limitNote: boolean;
+  /** The warning the limit note draws itself, so it is not drawn twice. */
+  limitLead: string | null;
   /** Where the newest message landed, when it is an answer. */
   onAnswerLayout: (id: string, y: number) => void;
 }) {
@@ -466,7 +466,7 @@ function Conversation({
             <View style={styles.qPill}>
               <Text style={styles.qText}>{m.text}</Text>
             </View>
-            {m.limitLead && !(limitNote && m === last) ? <AskSafetyLead text={m.limitLead} /> : null}
+            {m.limitLeads?.filter((lead) => lead !== limitLead).map((lead) => <AskSafetyLead key={lead} text={lead} />)}
           </Fragment>
         ) : (
           <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} onOpenVisitPage={openVisitPage} onLayout={m === last ? (e) => onAnswerLayout(m.id, e.nativeEvent.layout.y) : undefined} />

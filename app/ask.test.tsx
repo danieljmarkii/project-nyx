@@ -319,6 +319,23 @@ describe('Ask at its limit: the saved warning', () => {
     expect(screen.queryByText(WARNING)).toBeNull();
   });
 
+  // Left for the background and back with one question out, a second can be asked before the first is answered.
+  const OTHER = 'Nyx has had loose stool on 5 of the last 7 days.';
+  const reply = { outcome: 'answer' as const, headline: 'Chicken.', detail: '', substantive: true, component: null, provenance: null, safetyLead: null, readLine: null, followups: [], conversationCredited: true, generalMode: false };
+  it.each([
+    ['a limit with none', [() => useAskStore.getState().resolveCapped(limit(WARNING)), () => useAskStore.getState().resolveCapped(limit(null))], [WARNING]],
+    ['a limit with another', [() => useAskStore.getState().resolveCapped(limit(WARNING)), () => useAskStore.getState().resolveCapped(limit(OTHER))], [WARNING, OTHER]],
+    ['an answer first, then the limit', [() => useAskStore.getState().resolveAnswer(reply), () => useAskStore.getState().resolveCapped(limit(WARNING))], [WARNING]],
+  ])('two questions out: %s, and every warning stays through the next one', (_name, land, kept) => {
+    render(<AskScreen />);
+    act(() => useAskStore.getState().pushQuestion('What does Nyx eat?'));
+    act(() => useAskStore.getState().pushQuestion('And how often?'));
+    land.forEach((l) => act(l));
+    for (const w of kept) expect(screen.getAllByText(w)).toHaveLength(1);
+    act(() => useAskStore.getState().pushQuestion('How much?'));
+    for (const w of kept) expect(screen.getAllByText(w)).toHaveLength(1);
+  });
+
   it('with none, the note is as it was', () => {
     useAskStore.setState({ petId: 'p1', capped: limit(null, 'conversation'), lastQuestion: 'What does Nyx eat?' });
     render(<AskScreen />);

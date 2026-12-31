@@ -26,9 +26,9 @@ import type { AskAnswerBody, AskCapReached, AskTurn } from '../lib/ask';
 // A rendered message. A user turn is the owner's question; an assistant turn is the
 // full typed answer body (or a client-built offline deflection), which the card renders.
 export type AskMessage =
-  // `limitLead`: the warning its limit reply carried. Kept here because `capped` is replaced by the next
+  // `limitLeads`: the warnings limit replies carried. Kept here because `capped` is replaced by the next
   // question, and a warning once shown stays in the conversation as an answer's does (CUL-3672).
-  | { id: string; role: 'user'; text: string; mayQuoteNotes?: boolean; limitLead?: string }
+  | { id: string; role: 'user'; text: string; mayQuoteNotes?: boolean; limitLeads?: string[] }
   | { id: string; role: 'assistant'; body: AskAnswerBody };
 
 // Idle end-trigger (S7 provisional lean: ~30-min idle OR app background). Checked on
@@ -127,8 +127,12 @@ export const useAskStore = create<AskState>((set, get) => ({
   // there's no answer right now", never a silent drop.
   resolveCapped: (cap) =>
     set((s) => {
-      const last = s.messages[s.messages.length - 1];
-      const messages = cap.safetyLead && last?.role === 'user' ? [...s.messages.slice(0, -1), { ...last, limitLead: cap.safetyLead }] : s.messages;
+      // Two replies can be out at once (the app went to the background and came back), so the newest message may
+      // be an answer, or a question that already holds another reply's warning. Neither may cost this one.
+      const lead = cap.safetyLead;
+      const at = s.messages.map((m) => m.role).lastIndexOf('user');
+      const messages = s.messages.map((m, i) =>
+        lead && i === at && m.role === 'user' && !m.limitLeads?.includes(lead) ? { ...m, limitLeads: [...(m.limitLeads ?? []), lead] } : m);
       return { messages, thinking: false, capped: cap, lastActivityMs: Date.now() };
     }),
 
