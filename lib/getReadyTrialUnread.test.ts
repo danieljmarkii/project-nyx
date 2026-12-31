@@ -564,6 +564,20 @@ describe('the trial’s own row could not be read: the food note and a rise in v
     expect(out).toMatchObject({ rows: [], trialUnavailable: true });
   });
 
+  it.each([
+    ['replaced', { id: 't2' }, 'a rise'], ['ended', { status: 'completed', ended_at: '2026-07-12' }, 'a rise'], ['gone', null, 'a rise'],
+    ['replaced', { id: 't2' }, 'a fall'], ['ended', { status: 'completed', ended_at: '2026-07-12' }, 'a fall'], ['gone', null, 'a fall'],
+  ])('the same under a held refusal, the trial %s (case %#): its call stays and the old trial’s count does not come back', async (_n, over, counted) => {
+    rise('refused');
+    if (counted === 'a fall') mockDb.events = mockEvents;
+    await elsewhere();
+    mockDb.failFirstTrialRead = true;
+    mockDb.trial = over ? { ...mockDb.trial, ...over } : null;
+    const out = await build();
+    expect(said(out)).toContain(CALL);
+    expect(said(out)).not.toContain('Vomiting');
+  });
+
   it('the page was showing 1 vomit under a refusal, and another screen has since counted 7 and found a note', async () => {
     rise('refused');
     const all = mockDb.events;

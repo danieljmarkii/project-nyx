@@ -404,8 +404,9 @@ async function drawPage(
   const latest = pet ? latestFindings(pet.id) : null;
   const countLine = latest ? vomitingLine({ trialResponse: latest.counts, nowMs, keptRise: true }) : null;
   // CUL-3678: a refusal whose vomits this build could not read says the last count this phone has, with its date.
+  // Never one of a trial the page's other read says is no longer this one (CUL-3636).
   const countOwed =
-    latest !== null && countLine !== null && trialInput !== null && latest.trialId === trialInput.trial?.id &&
+    !replaced && latest !== null && countLine !== null && trialInput !== null && latest.trialId === trialInput.trial?.id &&
     (trialRowUnread(trialInput) || trialInput.unreadParts?.includes('vomiting') === true) &&
     lined?.kind === 'trial' && lined.forTheCall !== null && !lined.forTheCall.vomiting;
   const trialScreen =
