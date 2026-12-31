@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LayoutChangeEvent,
   type ScrollViewInstance,
@@ -162,7 +162,7 @@ export default function AskScreen() {
   }, []);
   const lastMessage = messages[messages.length - 1];
   // A warning is a symptom on the screen, so no Premium line may sit beside one, this reply's or an earlier one's (§16.1 #3).
-  const warned = !!capped?.safetyLead || messages.some((m) => (m.role === 'user' ? m.limitLeads?.length : m.body.safetyLead));
+  const warned = !!capped?.safetyLead || messages.some((m) => m.role === 'warning' || (m.role === 'assistant' && !!m.body.safetyLead));
   const answered = !thinking && (lastMessage?.role === 'assistant' || !!capped?.safetyLead);
   useEffect(() => {
     if (!answered && (messages.length > 0 || thinking)) {
@@ -462,12 +462,11 @@ function Conversation({
     <View style={styles.convo}>
       {messages.map((m) =>
         m.role === 'user' ? (
-          <Fragment key={m.id}>
-            <View style={styles.qPill}>
-              <Text style={styles.qText}>{m.text}</Text>
-            </View>
-            {m.limitLeads?.filter((lead) => lead !== limitLead).map((lead) => <AskSafetyLead key={lead} text={lead} />)}
-          </Fragment>
+          <View key={m.id} style={styles.qPill}>
+            <Text style={styles.qText}>{m.text}</Text>
+          </View>
+        ) : m.role === 'warning' ? (
+          m.text === limitLead ? null : <AskSafetyLead key={m.id} text={m.text} />
         ) : (
           <AskAnswerCard key={m.id} body={m.body} petName={petName} onAsk={onAsk} onTapThrough={onTapThrough} onOpenVisitQuote={openVisitQuote} onOpenVisitSummary={openVisitSummary} onOpenVisitPage={openVisitPage} onLayout={m === last ? (e) => onAnswerLayout(m.id, e.nativeEvent.layout.y) : undefined} />
         ),
