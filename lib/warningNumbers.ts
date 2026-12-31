@@ -7,7 +7,7 @@
 import type { SignalFinding } from './signal';
 import { daysOf, episodesOf } from './trialNumbers';
 
-type Read = (n: unknown) => number | null;
+type Read = (n: unknown, card: { trigger?: unknown }) => number | null;
 
 /** A count that cannot be none under a card that fired on it. */
 const some: Read = (n) => episodesOf(n) || null;
@@ -16,14 +16,18 @@ type Warning = Extract<SignalFinding, { priorityClass: 'safety' }>;
 /** `weight_loss` has no screen (it opens the readings), and its kilograms are read by `lib/weightFinding.ts`. */
 export type ScreenWarning = Exclude<Warning, { type: 'weight_loss' }>;
 
-/** Every number in `T`, however deep. A list is the server's own words (`lib/careContext.ts`), never read
- *  for its numbers. */
+/** The server's own sentences: never read for their numbers (`lib/careContext.ts`). */
+type Unread = 'careContext';
+type HoldsNumber<T> = true extends (
+  T extends number ? true : T extends readonly (infer U)[] ? HoldsNumber<U> : T extends object ? { [K in keyof T]-?: HoldsNumber<T[K]> }[keyof T] : false
+) ? true : false;
+/** A reader for every number in `T`, however deep. Numbers in a list have no reader yet, so a list of
+ *  them does not compile until it is given one. */
 type Readers<T> = {
-  [K in keyof T as NonNullable<T[K]> extends number ? K : NonNullable<T[K]> extends readonly unknown[] | string | boolean ? never : HoldsNumber<NonNullable<T[K]>> extends true ? K : never]-?: NonNullable<T[K]> extends number
-    ? Read
-    : Readers<NonNullable<T[K]>>;
+  [K in keyof T as K extends Unread ? never : HoldsNumber<T[K]> extends true ? K : never]-?: [Extract<T[K], number>] extends [never]
+    ? NonNullable<T[K]> extends readonly unknown[] ? never : Readers<NonNullable<T[K]>>
+    : Read;
 };
-type HoldsNumber<T> = true extends { [K in keyof T]-?: NonNullable<T[K]> extends number ? true : false }[keyof T] ? true : false;
 
 /** Typed from the findings, so a number added to one without a reader here does not compile. */
 export const WARNING_NUMBERS: { [T in ScreenWarning['type']]: Readers<Extract<ScreenWarning, { type: T }>> } = {
@@ -41,8 +45,8 @@ export const WARNING_NUMBERS: { [T in ScreenWarning['type']]: Readers<Extract<Sc
   symptom_burden: { count: some, days: some, runDays: some, daysSinceRunEnd: episodesOf, windowDays: daysOf },
   incident_red_flag: { flaggedIncidentCount: some, windowDays: daysOf },
   intake_decline: {
-    // None on the cards that never say it, and marking one there changes no words.
-    daysBelowBaseline: some,
+    // The engine writes none on the cards that never say it.
+    daysBelowBaseline: (n, card) => (card.trigger === 'consecutive_low' ? some(n, card) : episodesOf(n)),
     ratedMealsConsidered: episodesOf,
     refusedThenVomited: { episodeCount: some, dayCount: some, windowMinutes: some },
     sustainedRefusal: { meals: some, refused: episodesOf, picked: episodesOf, some: episodesOf, days: some, windowHours: some, refusedRun: episodesOf },
@@ -51,8 +55,10 @@ export const WARNING_NUMBERS: { [T in ScreenWarning['type']]: Readers<Extract<Sc
 
 type Table = { [field: string]: Read | Table };
 
-/** Optional numbers an older cache never had: absent is not lost, null or text is. */
-const MAY_BE_ABSENT: ReadonlySet<string> = new Set(['episodeWeeks', 'some', 'refusedRun']);
+/** Optional numbers an older cache never had: absent is not lost. A null reads as absent where the words
+ *  already fall back over one (`chronicityWeeks`, `floorRefusedLast`). */
+const absent = (field: string, was: unknown): boolean =>
+  was === undefined ? ['episodeWeeks', 'some', 'refusedRun'].includes(field) : was === null && ['episodeWeeks', 'refusedRun'].includes(field);
 
 function mark<T extends object>(held: T, table: Table): T {
   let out = held as Record<string, unknown>;
@@ -60,7 +66,7 @@ function mark<T extends object>(held: T, table: Table): T {
     const was = out[field];
     let now = was;
     if (typeof read === 'function') {
-      if (!(was === undefined && MAY_BE_ABSENT.has(field)) && read(was) === null) now = NaN;
+      if (!absent(field, was) && read(was, held) === null) now = NaN;
     } else if (was != null && typeof was === 'object') {
       now = mark(was, read);
     }
@@ -87,4 +93,16 @@ export function holdsLost(held: object): boolean {
  *  out. Asked of the finding too: a pet may be called NaN. */
 export function saysLost(finding: SignalFinding, words: string): boolean {
   return /\bNaN\b/.test(words) && holdsLost(finding);
+}
+
+/**
+ * The lines to read to a clinic without what could not be read: "5 episodes on NaN days" keeps its 5
+ * episodes, "NaN episodes on 4 days" its days. A line with nothing left to say goes.
+ */
+export function factsLessLost<F extends { label: string; value: string }>(finding: SignalFinding, facts: F[]): F[] {
+  return facts.flatMap((f) => {
+    if (!saysLost(finding, `${f.label} ${f.value}`)) return [f];
+    const value = f.value.replace(/ (?:on|across) [^·]*\bNaN\b[^·]*$/, '').replace(/^(?:at least )?NaN \w+ (?=(?:on|across) )/, '');
+    return saysLost(finding, `${f.label} ${value}`) ? [] : [{ ...f, value }];
+  });
 }

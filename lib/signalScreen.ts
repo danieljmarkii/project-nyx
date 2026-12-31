@@ -705,7 +705,8 @@ export function whyLines(
   // A composed sentence carries the chart's numbers (GC-4); the server's evidence restated the
   // engine's, so *Why* says instead what a bar and an episode are. Where the engine's sentence
   // stands, its own evidence stands with it.
-  const lines: string[] = [composed ? countedUnitLine() : evidenceText(finding, input.petName, input.nowMs)];
+  const evidence = composed ? countedUnitLine() : evidenceText(finding, input.petName, input.nowMs);
+  const lines: string[] = [saysLost(finding, evidence) ? NUMBERS_LOST_LINE : evidence];
   // A correlation's own window (CUL-1218): the matched days above come from the engine's
   // whole read, which the payload does not carry and nothing else on the screen states. No
   // chart sits under it to disagree — a correlation draws none (`signalChartSymptomOf`).
@@ -765,8 +766,11 @@ export function whyLines(
     lines.push('A diet change is one of several things that can move this.');
     lines.push(trialLine(input.trial));
   }
-  return lines.filter((l) => l.trim().length > 0 && !hasBannedSignalVocabulary(l) && !saysLost(finding, l));
+  return lines.filter((l) => l.trim().length > 0 && !hasBannedSignalVocabulary(l));
 }
+
+/** *Why*'s first line where its own would print a number that could not be read (CUL-3615). */
+export const NUMBERS_LOST_LINE = "Part of this couldn't be read, so some of its numbers are left out. What it asks you to do still stands.";
 
 /** The burden screen's two units, in words (CUL-1576 (a)). */
 export function burdenUnitLine(): string {
@@ -835,7 +839,7 @@ export function buildSignalScreenModel(given: SignalScreenInput): SignalScreenMo
       weeklyMask: null,
       compareMask: null,
       lanesMaskCaption: null,
-      scriptMasking: scriptMaskingOf(input),
+      scriptMasking: scriptMaskingOf(input, false),
       composed: null,
       trialLineShown: null,
     };
@@ -922,7 +926,7 @@ export function buildSignalScreenModel(given: SignalScreenInput): SignalScreenMo
     })
       ? { finding: counted, counts: statedCounts(counted, counts) }
       : null;
-  const scriptMasking = scriptMaskingOf(input);
+  const scriptMasking = scriptMaskingOf(input, composed != null);
   const priorStated = composed ? countedPriorStated(composed.finding, composed.counts, lineWithheld != null) : true;
   const why = whyLines(input, compare, withheld, compare ? compareMaskOf(input.masking, compare, specs) : null, composed != null);
 
@@ -1082,10 +1086,11 @@ function scriptCompareLost(f: SignalFinding, masked: boolean): boolean {
 /** The safety phone script's masking (D3): the rows naming each span on board, and whether its
  *  comparing row must stay quiet. The engine counted the script's windows at `generatedOn`; with
  *  no date, today stands in and the windows widen by a day toward it. */
-function scriptMaskingOf(input: SignalScreenInput): PhoneScriptMasking | null {
+function scriptMaskingOf(input: SignalScreenInput, composed: boolean): PhoneScriptMasking | null {
   const m = input.masking;
   const f = input.cached.finding;
-  if (scriptCompareLost(f, m != null)) return { rows: m ? maskScriptRows(m, input.today) : [], withholdCompare: true, recentOnly: false };
+  // A composed script compares the phone's own weeks, which no span touches (`countsMayCompose`).
+  if (scriptCompareLost(f, m != null)) return { rows: m ? maskScriptRows(m, input.today) : [], withholdCompare: !composed, recentOnly: false };
   if (!m) return null;
   const anchor = input.generatedOn ?? input.today;
   const slack = input.generatedOn ? 0 : 1;

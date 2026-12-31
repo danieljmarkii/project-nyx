@@ -75,7 +75,7 @@ import {
   worseningNewSampleLine,
   type PhoneScriptCounting,
 } from '../../lib/signalCopy';
-import { saysLost, withLostMarked } from '../../lib/warningNumbers';
+import { factsLessLost, holdsLost, withLostMarked } from '../../lib/warningNumbers';
 import type { PhoneScriptMasking } from '../../lib/screenMasking';
 import { DotLane, EvidenceBox, PhoneScript, StackedCompare } from './SignalReceipts';
 import { signalRailStyle } from '../surfaces/signal/railTint';
@@ -393,9 +393,10 @@ export function ExpandedReceipts({
       </EvidenceBox>
     );
   }
-  // A row that would print a number that could not be read is left out (CUL-3615).
+  // Nothing here prints a number that could not be read (CUL-3615).
   const marked = withLostMarked(finding);
-  const facts = phoneScript(marked, petName, withholdFallingVomit, masking, counting)?.filter((f) => !saysLost(marked, `${f.label} ${f.value}`));
+  const script = phoneScript(marked, petName, withholdFallingVomit, masking, counting);
+  const facts = script && factsLessLost(marked, script);
   if (facts) {
     // v1.1-b (CUL-787): a chronicity finding whose cache carries the counted 4-week halves
     // draws them ABOVE the script, in the same "Counted honestly" box the reflection lane
@@ -403,7 +404,9 @@ export function ExpandedReceipts({
     // clause. Expand-only: the face and the sentence stay exactly as shipped (§3.5), and an
     // old cache (no `compare`) renders the pre-v1.1-b expand byte-identically.
     const compare =
-      finding.type === 'symptom_chronicity' && masking?.withholdCompare !== true ? chronicityCompareExtras(finding, withholdFallingVomit) : null;
+      marked.type === 'symptom_chronicity' && masking?.withholdCompare !== true && !(marked.compare && holdsLost(marked.compare))
+        ? chronicityCompareExtras(marked, withholdFallingVomit)
+        : null;
     return (
       <>
         {compare ? (

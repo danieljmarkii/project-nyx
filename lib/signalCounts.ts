@@ -35,7 +35,7 @@ import type { WeeklyBucketsModel } from './chartModels';
 import { DEFAULT_MEAL_TIMING_CONFIG } from './mealTiming';
 import type { SignalFinding, SymptomChronicityFinding, SymptomWorseningFinding, ReflectionFinding } from './signal';
 import { chronicityWeeks, symptomWord } from './signalCopy';
-import { daysOf } from './trialNumbers';
+import { daysOf, episodesOf } from './trialNumbers';
 import { formatCalendarDate, formatTime, localDayIndexOf, toLocalDayKey } from './utils';
 
 /** The finding types whose title and sentence the screen composes from its own counts. */
@@ -203,15 +203,21 @@ export function countsMayCompose(
       // The newest episode may be no staler than the engine's newest, aged by the days since it
       // counted: a phone holding older backfill but not another device's latest log would
       // otherwise print "the most recent 20 days ago" under a course that is still going.
+      // One that was lost may have been today, so only an episode that fresh passes (CUL-3615).
+      const engineLast = episodesOf(finding.daysSinceLastEpisode) ?? 0;
       const freshEnough =
-        c.daysSinceLast != null && c.daysSinceLast <= finding.daysSinceLastEpisode + Math.max(0, Math.floor(context.elapsedDays));
+        c.daysSinceLast != null && c.daysSinceLast <= engineLast + Math.max(0, Math.floor(context.elapsedDays));
       // Weeks alone never refuse (CUL-3200): `statedCounts` lifts them to the number the engine's
       // sentence says. Refusing dropped the phone's newer episodes with them ("9 days ago" over a
       // vomit logged today). Only a count that cannot be said of the drawn weeks still refuses.
       return chronicityWeeks(finding) <= c.lookbackWeeks && c.lookbackEpisodes >= finding.episodeCount && c.lookbackEpisodes > 0 && freshEnough;
     }
-    case 'symptom_worsening':
-      return c.recent.episodes >= finding.currentCount && c.recent.days >= finding.currentDays && c.recent.episodes > 0;
+    case 'symptom_worsening': {
+      // Its days were at most one an episode and seven in all, so a lost one is bounded by those
+      // (CUL-3615). A lost episode count is bounded by nothing, and the engine's sentence stands.
+      const engineDays = daysOf(finding.currentDays) ?? Math.min(7, finding.currentCount);
+      return c.recent.episodes >= finding.currentCount && c.recent.days >= engineDays && c.recent.episodes > 0;
+    }
     case 'reflection':
       // A rise is not a reflection's to state: the engine routes a rise to a worsening, with an
       // ask; drawn in the insight register it would read a tripled count as a calm note.
