@@ -85,7 +85,7 @@ if (pr !== undefined) {
   else body = own.body ?? '';
 }
 
-const { afterReview, fixes, mainSince } = body !== null && head ? reviewEvidence(body, base, head, files) : { afterReview: {}, fixes: {}, mainSince: {} };
+const { afterReview, fixes, mainSince, back } = body !== null && head ? reviewEvidence(body, base, head, files) : { afterReview: {}, fixes: {}, mainSince: {}, back: {} };
 
 const planPath = opt('--plan');
 let plan: string | null = null;
@@ -111,6 +111,7 @@ const r = selfMerge({
   body,
   afterReview,
   fixes,
+  back,
   mainSince,
   head: at || undefined,
 });
