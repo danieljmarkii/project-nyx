@@ -301,6 +301,13 @@ const MUTANTS: Mutant[] = [
   { check: "a link's address asks for no review", file: 'scripts/steward/planRead.ts', from: '\\]\\([^)\\s]*\\)|https?:', to: 'https?:' },
   { check: 'nor does a bare one', file: 'scripts/steward/planRead.ts', from: '\\)|https?:\\/\\/[^\\s)>]+/g', to: '\\)/g' },
   { check: "a link's text still does", file: 'scripts/steward/planRead.ts', from: '/\\]\\([^)\\s]*\\)|', to: '/\\[[^\\]]*\\]\\([^)]*\\)|' },
+  // CUL-3708: a note that the reviewers did not change (#1949).
+  { check: 'a note that the reviewers did not change asks for none', file: 'scripts/steward/planRead.ts', from: 'if (SAME_READERS.test(s)) return false;', to: '' },
+  { check: 'that sentence whole, to its full stop', file: 'scripts/steward/planRead.ts', from: 'are unchanged)\\.$/;', to: 'are unchanged)/;' },
+  { check: 'and ended by it, since a line can go on below', file: 'scripts/steward/planRead.ts', from: 'are unchanged)\\.$/;', to: 'are unchanged)\\.?$/;' },
+  { check: 'from its first word', file: 'scripts/steward/planRead.ts', from: '/^The (?:(?:approach|', to: '/[Tt]he (?:(?:approach|' },
+  { check: 'about the plan\'s own parts, never somebody else', file: 'scripts/steward/planRead.ts', from: '(?:(?:approach|scope|files|file list|tests)(?:,? and', to: '(?:(?:[\\w ]+)(?:,? and' },
+  { check: 'and no kind of reviewer', file: 'scripts/steward/planRead.ts', from: ')*(?:reviews|reviewers) (?:did', to: ')*(?:\\w+ )?(?:reviews|reviewers) (?:did' },
   // CUL-3284: the native files a plan names (planRead.test.ts).
   { check: 'a plan names a native or plugin file (#1819\'s podspec and Swift module)', file: 'scripts/steward/planRead.ts', from: '|patch|swift|podspec|m|h|kt|gradle|plist)\\b/g;', to: '|patch)\\b/g;' },
   { check: 'a .swift file the plan does not name is still outside it', file: 'scripts/steward/planRead.ts', from: 'if (named(f)) return false;', to: "if (named(f) || f.endsWith('.swift')) return false;" },

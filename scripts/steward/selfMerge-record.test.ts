@@ -4,7 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { afterRounds, cutBody, goesRound, judge, labelAlone, placeLook, readAtHead, type RecordRow, spread } from './recordReplay.ts';
-import { lookLines } from './selfMerge.ts';
+import { lookLines, selfMerge } from './selfMerge.ts';
 
 const ROWS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/record-118.json'), 'utf8')) as RecordRow[];
 const numbers = (rows: RecordRow[]) => rows.map((r) => r.pr).sort((a, b) => a - b);
@@ -47,10 +47,36 @@ describe('Record: what the check opens', () => {
     for (const r of [...quiet, ...unclear]) expect([r.pr, readAtHead(r).verdict]).toEqual([r.pr, 'held']);
   });
   it('a change it newly opens had its look at the commit that merged, and nothing quieter left', () => {
-    for (const r of ROWS.filter((x) => x.before.verdict === 'held' && judge(x, 'today').verdict === 'open')) {
+    const opened = ROWS.filter((x) => x.before.verdict === 'held' && judge(x, 'today').verdict === 'open');
+    // The whole list, so a looser reading shows here by number. #1949 had no look (CUL-3708, below).
+    expect(numbers(opened)).toEqual([1901, 1923, 1932, 1949, 1963, 1970, 1985, 1988]);
+    for (const r of opened.filter((x) => x.pr !== 1949)) {
       expect([r.pr, ['louder', 'same'].includes(r.placed?.as ?? '')]).toEqual([r.pr, true]);
       for (const l of lookLines(placeLook(r, 'today')).lines) expect(r.input.head?.startsWith(l.to)).toBe(true);
     }
+  });
+});
+
+// CUL-3708: seven that passed every review and waited for the PM, each traced in its session.
+describe('Record: the seven held over paperwork', () => {
+  const row = (pr: number) => ROWS.find((r) => r.pr === pr) as RecordRow;
+  // The gate opened these on the day too. The app's permission check refused the merge call.
+  it.each([1912, 1916, 1948])('#%i was never held here', (pr) => {
+    expect([row(pr).before.verdict, judge(row(pr), 'today').verdict]).toEqual(['open', 'open']);
+  });
+  it('#1949 was misread, and opens with every plan comment read', () => {
+    const r = row(1949);
+    expect(r.before.reasons).toEqual(['rule 10: the plan names a review the gate cannot place: "The approach and the reviewers did not change."']);
+    expect(selfMerge({ ...r.input, plan: r.plans.join('\n\n') }).reasons).toEqual([]);
+    // The note alone names nobody, so it opens nothing by itself.
+    expect(selfMerge({ ...r.input, plan: r.plans[r.plans.length - 1] }).reasons.join('\n')).toMatch(/the plan names no review/);
+  });
+  it.each([
+    [1938, 'rule 10: review adversarial-reviewer read caa09c79f, and lib/trialDoorRow.ts, lib/trialScreenModel.ts changed after it'],
+    [1962, 'docs/legal/privacy-policy.md: a spec or doc over a App Store or legal (by name)'],
+    [1978, 'docs/legal/privacy-policy.md: a spec or doc over a App Store or legal (by name)'],
+  ])('#%i is really held', (pr, why) => {
+    expect(judge(row(pr), 'today').reasons).toEqual([why]);
   });
 });
 

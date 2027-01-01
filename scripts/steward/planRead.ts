@@ -83,8 +83,13 @@ const KIND = String.raw`\b(?:clinical|security|medical|legal|vet|design|copy|voi
 // One named by its kind and then its name, "clinical review (`adversarial-reviewer`)", is one review.
 const SAID_TWICE = new RegExp(String.raw`${KIND}(?: is (?:mandatory|required))? \([*\x60]*@@[*\x60]*\)(?! by\b)`, 'gi');
 const ANOTHER = new RegExp(String.raw`${AUDIT}|\bred[- ]team|\breview(?:s|ed)? by\b|${KIND}|\bsecond look\b|\bvet(?:['’]s)? read\b`, 'i');
+// A later note may say that who reads it stays as the plan had it ("The approach and the reviewers
+// did not change.", #1949), which asks for nobody new (CUL-3708). That sentence whole, to its full
+// stop: with a word more ("until the vet signs off") it is read like any other.
+const SAME_READERS = /^The (?:(?:approach|scope|files|file list|tests)(?:,? and |, )(?:the )?)*(?:reviews|reviewers) (?:did not change|have not changed|are unchanged)\.$/;
 export function unplacedReviews(plan: string): string[] {
   return sentences(untitled(plan)).filter((s) => {
+    if (SAME_READERS.test(s)) return false;
     const rest = s.replace(KNOWN, '@@');
     return rest === s ? REVIEW_WORD.test(unlinked(s)) : ANOTHER.test(unlinked(rest).replace(ITS_OWN, ' ').replace(SAID_TWICE, ' '));
   });

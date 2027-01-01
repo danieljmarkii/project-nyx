@@ -116,6 +116,34 @@ describe('planRead: the word review inside a file name or an address', () => {
   });
 });
 
+// CUL-3708: #1949 held on a note that said nobody new was asked for.
+describe('planRead: a note that the reviewers did not change', () => {
+  it.each(['The approach and the reviewers did not change. No shipped file was added.', 'The reviewers did not change.', 'The files, the approach and the reviews have not changed.', 'The scope, the tests, and the reviewers are unchanged.'])('asks for no review: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toEqual([]);
+  });
+
+  it.each([
+    'The reviewers did not change until the vet signed off.',
+    'The reviewers did not change, and the clinic reads it too.',
+    'The reviewers did not change; the vet reads it too.',
+    'The reviewers did not change: the vet reads it too.',
+    // A line that goes on, below it or above it.
+    'The reviewers did not change\nuntil the vet signs off.',
+    'If the vet agrees, the reviewers did not change.',
+    'The clinical reviewers did not change.',
+    'The vet and the reviewers did not change.',
+    'The reviewers did change.',
+    'The reviewers changed.',
+    'The reviewer did not change.',
+  ])('still holds: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
+  });
+
+  it('hides no other sentence', () => {
+    expect(unplacedReviews('The reviewers did not change. The clinical audit comes first.')).toEqual(['The clinical audit comes first.']);
+  });
+});
+
 describe('planRead: a review written against a file name, or beside one the gate knows', () => {
   const plan = (line: string) => unplacedReviews(`**Plan** (CUL-3380)\n**Files.** \`lib/weight.ts\`\n${line}`);
   // The word went with the file's name, so the gate opened on a review it never saw.
