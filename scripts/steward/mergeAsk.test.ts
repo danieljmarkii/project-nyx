@@ -8,11 +8,11 @@ import * as path from 'node:path';
 
 import { REQUIRED_CHECKS, SIM_CHECK } from './checks.ts';
 import { LATE, askCode, beforeAsking, type Checked, readCheck, readWord, recordLine, renderAsk, shortReasons, whoMerged, withRecord } from './mergeAsk.ts';
-import { selfMerge } from './selfMerge.ts';
+import { selfMerge, type SelfMergeInput } from './selfMerge.ts';
 
 const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9001122334';
 const NEXT = 'b1b2c3d4e5f60718293a4b5c6d7e8f9001122334';
-const GUARD = 'guards/x.test.ts: a guard (guards are held; only the instruction budget and filing guards open)';
+const GUARD = 'guards/x.test.ts: a guard test: it is over privacy';
 
 /** What merge-check.sh prints, as far as this reads it. */
 const printed = (held: string[], o: { at?: string; lines?: string[]; verdict?: string } = {}) =>
@@ -85,6 +85,22 @@ describe('what is put right before anybody is asked', () => {
     expect(beforeAsking(check(["#7's head on GitHub is b1b2c3d, not the head checked (a1b2c3d): push yours; no typed merge clears it"]))).toHaveLength(1);
   });
 
+  // CUL-3709: a new guard waits for its reader, not for the PM.
+  it('a guard nobody read, or read at another commit, is read before anybody is asked', () => {
+    const at = { files: ['lib/a.ts', 'guards/x.test.ts'], plan: '**Files.** `lib/a.ts`, `guards/x.test.ts`\n\n**Reviews.** `code-reviewer`', afterReview: { abc1234: [] }, guards: { 'guards/x.test.ts': null }, guardsSince: { fff9999: ['guards/x.test.ts'] } };
+    const PASS = 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1';
+    const line = (sha: string) => `Guard: guards/x.test.ts · adversarial-reviewer · PASS · at ${sha} · main fff9999 · passes now: none · planted: 1, caught: 1: a cause in the strip`;
+    const first = (o: Partial<SelfMergeInput>) => beforeAsking(check(gate({ ...at, head: SHA, ...o })));
+    expect(first({ body: PASS })).toEqual([expect.stringMatching(/^have a fresh adversarial-reviewer read that guard here.*has no `Guard:` line/)]);
+    expect(first({ body: `${PASS}\n${line('abc1234')}` })).toEqual([expect.stringMatching(/^have a fresh .* read abc1234/)]);
+    expect(first({ body: `${PASS}\n${line(SHA.slice(0, 9))}` })).toEqual([expect.stringMatching(/^have a fresh .*main has changed/)]);
+    expect(first({ body: `${PASS}\nGuard: fine` })).toEqual([expect.stringMatching(/^write it in the form/)]);
+    // Anything that is the PM's whatever a reader says asks at once: the read would clear nothing.
+    expect(first({ body: PASS, guards: { 'guards/x.test.ts': 'it is over privacy' } })).toEqual([]);
+    expect(first({ body: PASS, files: [...at.files, 'CLAUDE.md'] })).toEqual([]);
+    expect(first({ body: `${PASS}\n${line(SHA.slice(0, 9)).replace('· PASS', '· FAIL')}` })).toEqual([]);
+  });
+
   // CUL-3707: a failed look is the session's to fix and have read again, until the third.
   it('a look at a fix that failed goes round again before anybody is asked, and the last does not', () => {
     const look = (n: number) => {
@@ -125,7 +141,7 @@ describe('the ask', () => {
     expect(renderAsk([c])).toBe(
       [
         '**#1819 · Row 1819 ([CUL-12](https://linear.app/projectnyx/issue/CUL-12))**',
-        '- Held: a guard (guards are held; only the instruction budget and filing guards open): guards/x.test.ts',
+        '- Held: a guard test: it is over privacy: guards/x.test.ts',
         '- Checks: still running (App is in progress)',
         `- Asked at a1b2c3d, ask ${askCode(c)}`,
         '',
@@ -149,7 +165,7 @@ describe('the ask', () => {
     expect(shortReasons(why)).toEqual([
       'held: rule 10: review code-reviewer ended FAIL (pass 2 of 2)',
       "held: the gate's own files: scripts/f0.ts, scripts/f1.ts, scripts/f2.ts, and 2 more",
-      'held: a guard (guards are held; only the instruction budget and filing guards open): guards/x.test.ts',
+      'held: a guard test: it is over privacy: guards/x.test.ts',
     ]);
     expect(askCode(one(7, { held: gate(5) }))).not.toBe(askCode(one(7, { held: [...gate(4), "scripts/other.ts: the gate's own files"] })));
   });

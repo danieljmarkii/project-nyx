@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { namedReviews } from './planRead.ts';
-import { alongTheWay, lookLines, DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, reviewLines, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
+import { alongTheWay, guardLines, lookLines, DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, reviewLines, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
 
 const OPEN_RELEASE = { shipped: false, reconfirmed: null };
 const SHIPPED = { shipped: true, reconfirmed: null };
@@ -395,6 +395,96 @@ describe('A12: product paths open on their reviews and plan', () => {
     const r = selfMerge(reviewed({ files: [...files, f], plan: `${plan}\nAlso \`${f}\`.` }));
     expect(r.verdict).toBe('held');
     expect(r.reasons).toEqual([expect.stringMatching(why)]);
+  });
+
+  // CUL-3709. What the change did to the guard is guardChange.test.ts's; this is the rule over it.
+  describe('rule 12: a new guard, or one whose comments changed', () => {
+    const G = 'guards/signalLastWord.test.ts';
+    const HEAD = 'abc1234'.padEnd(40, '0');
+    const line = (o: { file?: string; verdict?: string; at?: string; main?: string; now?: string; planted?: string } = {}) =>
+      `Guard: ${o.file ?? G} · adversarial-reviewer · ${o.verdict ?? 'PASS'} · at ${o.at ?? 'abc1234'} · main ${o.main ?? 'fff9999'} · passes now: ${o.now ?? 'none'} · planted: ${o.planted ?? '2, caught: 2: a reader that never asks, a reader listed twice'}`;
+    const guard = (over: Partial<SelfMergeInput> = {}, lines = [line()]) =>
+      selfMerge(reviewed({ files: [...files, G], plan: `${plan}\nAlso \`${G}\`.`, body: body(PASS2, ...lines), head: HEAD, guards: { [G]: null }, guardsSince: { fff9999: [] }, ...over }));
+    const holds = (r: ReturnType<typeof selfMerge>, why: RegExp) => {
+      expect(r.verdict).toBe('held');
+      expect(r.reasons).toEqual([expect.stringMatching(why)]);
+    };
+
+    it('opens when its reader passed it at the commit that merges', () => {
+      const r = guard();
+      expect(r.reasons).toEqual([]);
+      expect(r.lifted).toContain(`${G}: a guard that is new, or changed in its comments alone, and its reader found nothing main caught passing now`);
+    });
+    it('a change the script half holds stays held whatever the line says', () => {
+      holds(guard({ guards: { [G]: 'it is deleted, or moved' } }), /a guard test: it is deleted, or moved$/);
+    });
+    it('a guard nobody compared holds', () => {
+      holds(guard({ guards: undefined }), /what changed in it was not read$/);
+      holds(guard({ guards: { 'guards/other.test.ts': null } }), /what changed in it was not read$/);
+    });
+    it('no line, or a line for another guard, holds', () => {
+      holds(guard({}, []), /has no `Guard:` line for it$/);
+      // A misspelled name beside a PASS may be the line that failed (adversarial pass 1).
+      for (const l of [[line({ file: 'guards/other.test.ts' })], [line(), line({ file: 'guards/signalLastWords.test.ts', verdict: 'FAIL' })]]) holds(guard({}, l), /names guards\/\w+\.test\.ts, which this does not change$/);
+    });
+    it('a line that fails, counts anything, or read another commit holds', () => {
+      holds(guard({}, [line({ verdict: 'FAIL' })]), /ended FAIL$/);
+      holds(guard({}, [line({ now: '2' })]), /says 2 it caught on main pass now$/);
+      holds(guard({}, [line({ at: 'abc9999' })]), /read abc9999, and abc123400 is what merges$/);
+      holds(guard({ head: undefined }), /the commit that merges was not read$/);
+      for (const two of [[line(), line({ verdict: 'FAIL' })], [line({ verdict: 'FAIL' }), line()]]) holds(guard({}, two), /ended FAIL$/);
+    });
+    it('a main that changed that guard or a shared helper since holds, and another guard there does not', () => {
+      holds(guard({ guardsSince: { fff9999: [G] } }), /compared with main at fff9999, and main has changed guards\/signalLastWord/);
+      holds(guard({ guardsSince: { fff9999: ['guards/blankComments.ts'] } }), /main has changed guards\/blankComments\.ts since$/);
+      holds(guard({ guardsSince: { fff9999: 'is not on main' } }), /compared with, fff9999, is not on main$/);
+      holds(guard({ guardsSince: {} }), /compared with, fff9999, was not read$/);
+      expect(guard({ guardsSince: { fff9999: ['guards/other.test.ts'] } }).reasons).toEqual([]);
+    });
+    it.each([
+      ['- ' + line()],
+      ['**Guard:** ' + line().slice(7)],
+      ['`' + line() + '`'],
+      ...['none', 'I did not plant anything in it', 'skipped, there was nothing to break', 'read only, tests were green', '0, caught: 0: nothing at all', '2: two causes', '2, caught: 2: <each thing planted>', '2, caught: 2: -'].map((planted) => [line({ planted })]),
+      [`Guards: ${G} · FAIL`],
+      [`Guard - ${G} · FAIL`],
+      [line({ now: '0' })],
+      [line().replace('adversarial-reviewer', 'code-reviewer')],
+      [line().replace(' · main fff9999', '')],
+      ['The guard passes now: none, as read.'],
+    ])('a line in any other form holds: %s', (l) => {
+      holds(guard({}, [l]), /a `Guard:` line the gate cannot read/);
+      holds(guard({}, [line(), l]), /a `Guard:` line the gate cannot read/);
+    });
+    it('any other words that say it failed hold, and a run that passed is only prose', () => {
+      for (const l of ['| guards/signalLastWord.test.ts | fail |', '(signalLastWord.test.ts): FAIL', 'guards/signalLastWord.test.ts failed the read: two cases pass now that did not', 'The signalLastWord guard FAILED its read', 'Guard read at abc1234: FAIL', 'The guard read did not pass.']) holds(guard({}, [line(), l]), /the body says it failed: /);
+      expect(guard({}, [line(), 'Ran `guards/signalLastWord.test.ts`: PASS.', '`guards/other.test.ts` fails on main.']).reasons).toEqual([]);
+    });
+    it('fewer caught than planted holds', () => {
+      holds(guard({}, [line({ planted: '3, caught: 2: a reader that never asks' })]), /caught 2 of the 3 planted$/);
+    });
+    it('and it answers to the plan and its reviews, alone in a PR too', () => {
+      holds(guard({ plan }), /rule 11: outside the plan's files: guards\/signalLastWord/);
+      const alone = { files: [G], plan: `**Plan** Edit \`${G}\`. **Reviews.** \`adversarial-reviewer\`.` };
+      expect(guard(alone).reasons).toEqual([]);
+      holds(guard({ ...alone, body: body(line()) }), /is named in the plan and the body has no `Review:` line/);
+      holds(guard({ ...alone, body: null }), /PR body was not read|no body/);
+    });
+    it('every guard a landing changes needs its own', () => {
+      const H = 'guards/haptics.test.ts';
+      const two = { files: [...files, G, H], plan: `${plan}\nAlso \`${G}\` and \`${H}\`.`, guards: { [G]: null, [H]: null } };
+      holds(guard(two), /^guards\/haptics\.test\.ts: a guard test: it is new, or its comments alone changed, and the body has no/);
+      expect(guard(two, [line(), line({ file: H })]).reasons).toEqual([]);
+    });
+    it('never lifts a file of the gate, whatever it is handed', () => {
+      const M = 'guards/mergeCheck.test.ts';
+      holds(guard({ files: [...files, M], guards: { [M]: null } }, [line({ file: M })]), /the gate's own files/);
+    });
+    it('reads the line as the steward skill writes it', () => {
+      const form = /`(Guard: <file>[^`]*)`/.exec(fs.readFileSync(path.resolve(__dirname, '../../.claude/skills/steward/SKILL.md'), 'utf8'))?.[1] ?? '';
+      const l = form.replace('<file>', G).replace('PASS|FAIL', 'PASS').replace('<sha>', 'abc1234').replace('<sha>', 'fff9999').replace('none|<n>', 'none').replace('<n>, caught: <n>', '3, caught: 3').replace(/<each[^>]*>/, 'one cause in the strip');
+      expect(guardLines(l)).toEqual({ lines: [{ file: G, verdict: 'PASS', at: 'abc1234', main: 'fff9999', passes: 0, planted: 3, caught: 3 }], bad: [] });
+    });
   });
 
   it('the 1.2.0 checkpoint and an unread deploy hold whatever the reviews say', () => {

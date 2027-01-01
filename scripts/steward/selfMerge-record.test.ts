@@ -3,7 +3,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { afterRounds, cutBody, goesRound, judge, labelAlone, placeLook, readAtHead, type RecordRow, spread } from './recordReplay.ts';
+import { afterRounds, cutBody, goesRound, guardsRead, judge, labelAlone, placeLook, readAtHead, type RecordRow, spread } from './recordReplay.ts';
 import { lookLines, selfMerge } from './selfMerge.ts';
 
 const ROWS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/record-118.json'), 'utf8')) as RecordRow[];
@@ -99,6 +99,33 @@ describe('Record: fixed and read again', () => {
     const took = ROWS.flatMap((r) => r.roundMin ?? []);
     expect(took).toHaveLength(73);
     expect(spread(took)).toEqual({ half: 10, quarter: 16 });
+  });
+});
+
+// CUL-3709: 21 of the 118 touched a guard. Each was read by hand in the row's PR, its diff whole.
+describe('Record: the guards', () => {
+  const touched = ROWS.filter((r) => r.input.files.some((f) => f.startsWith('guards/')));
+  const fresh = (r: RecordRow) => Object.values(r.input.guards ?? {}).every((why) => why === null);
+  it('each of the 21 was compared with its guard on main', () => {
+    expect(touched).toHaveLength(21);
+    for (const r of touched) expect([r.pr, Object.keys(r.input.guards ?? {})]).toEqual([r.pr, r.input.files.filter((f) => f.startsWith('guards/'))]);
+  });
+  it('three were new, and no other kept the code main had', () => {
+    expect(numbers(touched.filter(fresh))).toEqual([1875, 1883, 1941]);
+  });
+  // An entry more in a list of what may pass (#1891 and #1955 to #1961), a count from 9 to 7 (#1930),
+  // a list let past a case that read one (#1899): a reader's PASS opens none of them.
+  it('none that loosened one opens, its reader passing it or not', () => {
+    for (const pr of [1887, 1888, 1891, 1899, 1930, 1955, 1956, 1961]) {
+      const r = ROWS.find((x) => x.pr === pr) as RecordRow;
+      expect([pr, fresh(r), guardsRead(r).verdict]).toEqual([pr, false, 'held']);
+      const own = { ...r, input: { ...r.input, files: r.input.files.filter((f) => f.startsWith('guards/')) } };
+      expect([pr, guardsRead(own).reasons.join('\n')]).toEqual([pr, expect.stringMatching(/: a guard test: (line \d+ |it is over )/)]);
+    }
+  });
+  it('a reader opens one, and with no line not even that', () => {
+    expect(numbers(touched.filter((r) => guardsRead(r).verdict === 'open'))).toEqual([1875]);
+    expect(touched.filter((r) => judge(r, 'today').verdict === 'open')).toEqual([]);
   });
 });
 

@@ -106,6 +106,14 @@ export function afterRounds(row: RecordRow, rounds: ('PASS' | 'FAIL')[]): SelfMe
   return judge({ ...row, input: { ...row.input, body: whole } }, 'today', { fixes, back, afterReview: { ...row.input.afterReview, [head]: [] } });
 }
 
+/** The same row, had a reader passed each guard it changed at the commit that merged, with main's
+ *  guards as they were (CUL-3709). Nothing else about it changes: the most the guard rule opens. */
+export function guardsRead(row: RecordRow): SelfMerge {
+  const head = (row.input.head ?? '').slice(0, 9);
+  const lines = Object.keys(row.input.guards ?? {}).map((f) => `Guard: ${f} · adversarial-reviewer · PASS · at ${head} · main ${row.mainAt} · passes now: none · planted: 4, caught: 4: each kind the issue names`);
+  return judge({ ...row, input: { ...row.input, body: [row.input.body ?? '', ...lines].join('\n') } }, 'today', { guardsSince: { [row.mainAt]: [] } });
+}
+
 /** The middle and the upper quarter of some minutes. */
 export function spread(minutes: number[]): { half: number; quarter: number } {
   const s = [...minutes].sort((a, b) => a - b);

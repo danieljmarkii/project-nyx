@@ -1,20 +1,18 @@
 ---
 name: steward
-description: Use when a Nyx branch needs `main` brought in, a PR shows a merge conflict, a session is about to merge its own PR (`/wrap`, or a `/dispatch` child), or a project is being split into PRs that will run as parallel sessions. Loads the branch rules: when to update a branch and how, how each kind of conflict is resolved, the check that proves the result (`scripts/steward/merge-check.sh`), the one gate every session merges its own PR on, the second look at a failed review's fix, and which files parallel lanes must not share. Cloud sessions that own a PR read this file before working its CI and review events.
+description: Use when a Nyx branch needs `main` brought in, a PR shows a merge conflict, a session is about to merge its own PR (`/wrap`, or a `/dispatch` child), or a project is being split into parallel PRs. Loads when and how to update a branch, how each kind of conflict is resolved, the check that proves it (`scripts/steward/merge-check.sh`), the one merge gate, the second look at a failed review's fix, and the files parallel lanes must not share. Cloud sessions that own a PR read this file before working its CI and review events.
 ---
 
 # Steward: branches, conflicts and merges
 
 ## 1. The model
 
-- **Each part branches off `main` and merges back on its own**, one PR per session. No project branch: unfinished work ships dark behind its flag, Edge Functions deploy on merge, and migrations apply live, so `main` has to stay the truth.
+- **Each part branches off `main` and merges back on its own**, one PR per session. No project branch: unfinished work ships dark behind its flag, Edge Functions deploy on merge, and migrations apply live, so `main` stays the truth.
 - **Don't stack** (part 2 cut from part 1's branch). If part 2 cannot wait, ask the PM. A stack is the one place this repo rebases: once part 1 squash merges, `git rebase --onto origin/main <part 1's last commit> <your branch>` and `git push --force-with-lease`, only on your own branch, and say so: anyone holding a checkout of it (the PM's phone included) must reset, not pull.
 
 ## 2. When to update a branch
 
-**Only when it conflicts with `main`, or when it needs code that landed there.** Behind is fine.
-
-To know, run §5's check.
+**Only when it conflicts with `main`, or when it needs code that landed there.** Behind is fine. §5's check tells you.
 
 ## 3. How to update
 
@@ -22,26 +20,26 @@ To know, run §5's check.
 git fetch origin main && git merge origin/main
 ```
 
-A merge commit, never a rebase of a pushed branch (but §1's stack). The merge commit's message names what conflicted and how each file was resolved.
+A merge commit, never a rebase of a pushed branch (but §1's stack). Its message names what conflicted and how each file was resolved.
 
 ## 4. Resolving, by kind
 
 | What conflicted | Resolution |
 |---|---|
 | Both sides added entries to one list: a guard's registry (`SURFACES`, `REGISTERED`, `ALWAYS_SCANNED`, an allow set), an index file's exports, `app/settings/beta.tsx`, a flag key set, an import block | Keep both, in the list's own order, then run the guard or test that owns the list. |
-| `CLAUDE.md` | Keep both sides' rules and merge on meaning, never two versions of one rule. Then `npx jest guards/claudeMdBudget.test.ts`; over budget, compact your own addition, never the other side's. |
+| `CLAUDE.md` | Keep both sides' rules and merge on meaning, never two versions of one rule. Then `npx jest guards/claudeMdBudget.test.ts`; over budget, compact your own addition only. |
 | `STATUS.md` | Re-read both sides and merge on meaning; never keep both (`/wrap` step 3c). |
-| A living doc's header version and its changelog row (both sides bumped the spec to the same number) | The number goes to the side that landed first. Yours takes the next one, with its own changelog row; both rows stay, and the header's status sentence names both changes. |
+| A living doc's header version and its changelog row (both sides bumped the spec to the same number) | The side that landed first keeps the number. Yours takes the next, with its own row; both rows stay, and the header's status names both. |
 | `supabase/functions/deploy-manifest.json` | Every hold either side has stays: a hold is a person's decision. Then `npx jest guards/edgeFunctionDeploy.test.ts` and update any fingerprint it names. |
-| A lockfile (`package-lock.json`, `deno.lock`) | Take `main`'s file and regenerate with the tool that writes it (`npm install` for the npm lock). Never hand merge a lockfile. |
-| A session record (`docs/sessions/*.md`) | One file per session cannot conflict, so someone edited another session's record. Restore `main`'s version. |
-| Code where the two intents combine (one side renamed, the other added a branch) | Combine them by hand, then run the tests for that file from both PRs. |
-| Code where the two intents compete (both changed one rule, threshold, string or query, differently) | **Stop.** No merge: a decision brief to the PM naming both PRs (CLAUDE.md § Presenting decisions). |
+| A lockfile (`package-lock.json`, `deno.lock`) | Take `main`'s file and regenerate with the tool that writes it (`npm install` for the npm lock). Never hand merge one. |
+| A session record (`docs/sessions/*.md`) | Someone edited another session's record. Restore `main`'s. |
+| Code where the two intents combine (one side renamed, the other added a branch) | Combine them by hand, then run both PRs' tests for that file. |
+| Code where the two intents compete (both changed one rule, threshold, string or query) | **Stop.** No merge: a decision brief to the PM naming both PRs (CLAUDE.md § Presenting decisions). |
 | Clinically or statistically load-bearing code (`generate-signal/`, `analyze-*`, `generate-report/`, `lib/dietTrial*.ts`, anything feeding the vet report) | Never mechanical. Rerun that code's whole suite, and if both sides changed logic, stop as above. |
 
-**Outside the lockfile and session record rows, never resolve a file both sides changed by taking one side wholesale** (`git checkout --ours` / `--theirs`, or "accept current" over a whole file). It reverts merged work, the hunks that never conflicted included.
+**Outside the lockfile and session record rows, never resolve a file both sides changed by taking one side wholesale** (`git checkout --ours` / `--theirs`, or "accept current" over a whole file). It reverts merged work.
 
-Two new migrations with the same number never conflict as text; the script reports it, against `main` and against every open PR you name, and the required `migration-numbers` CI job checks every open PR on each push. The job fails both PRs of a clash; the one opened later renumbers, and the other re-runs its check once that lands. A number already on `main` always wins. The live database keys a migration by apply timestamp and name, never by number, so renaming an unmerged file is safe even after `apply_migration`.
+Two new migrations with one number never conflict as text; the script reports it, against `main` and every open PR you name, and the required `migration-numbers` CI job fails both PRs. The one opened later renumbers, and the other re-runs its check once that lands. A number on `main` always wins. Renaming an unmerged file is safe even after `apply_migration`: the database keys it by time and name.
 
 ## 5. The check, and how to read it
 
@@ -49,20 +47,20 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
 
 - **`CLEAN`**: proceed.
 - **`CONFLICT`**: resolve (§3, §4), then run it again.
-- **`REVIEW`**: expected after any conflict resolution. It lists every line `main` added after your fork point that the result no longer has, outright deletions first (`--all` for more than 20); every line `main` DELETED after your fork point that the result brings back (`back`); any duplicate migration number, with `main` or with an open PR you named (and any PR you named that it could not read); any conflict marker left in; and `main`'s own CI when it is red or could not be read. Read each line:
-  - `deleted` (nothing stands in its place): restore it, unless you moved it to another file on purpose.
-  - `replaced` (your resolution rewrote it): confirm `main`'s intent survived in the replacement. Read the line itself, never the tag: reverting `main`'s value to your branch's old one is also a replacement.
+- **`REVIEW`**: expected after any conflict resolution. It lists every line `main` added after your fork point that the result no longer has, outright deletions first (`--all` for more than 20); every line `main` DELETED since that the result brings back (`back`); any duplicate migration number, and any PR you named that it could not read; any conflict marker; and `main`'s own CI when red or unread. Read each line:
+  - `deleted` (nothing in its place): restore it, unless you moved it on purpose.
+  - `replaced` (your resolution rewrote it): confirm `main`'s intent survived in the replacement. Read the line, not the tag: reverting `main`'s value is a replacement too.
   - `back` (main deleted it, your resolution returned it): delete it again, unless your branch needs that exact line.
-  - A duplicate migration number: renumber as in §4. A conflict marker: finish the resolution.
-  - `production:` (landing deploys an Edge Function, or edits the production gate, the deploy path or this check; CUL-1654): **never cleared in writing.** Only the PM's typed `merge` clears it (§7). The lines under it name the functions and why each deploys (`shipping code changed`, `new function`, `hold released`, or `could not tell`, which counts as deploying) and the gate files.
+  - A duplicate migration number: §4. A conflict marker: finish the resolution.
+  - `production:` (landing deploys an Edge Function, or edits the production gate, the deploy path or this check; CUL-1654): **never cleared in writing.** Only the PM's typed `merge` clears it (§7). The lines under it name the gate files, and each function and why it deploys (`could not tell` counts as deploying).
   - `main's CI: RED`: do not land on it. Wait for the fix, or be it: a branch that contains the red commit, touches a file changed since `main` was last green, and has its own CI passed on that head reads as the fix and stays `CLEAN`. A fix the check cannot see (a date-pinned test, nothing changed) is cleared in writing. `could not read` is never green: read `main`'s latest CI run with `actions_list` and say what it was.
 
-  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit message or the PR body says which lines were rewritten or moved on purpose. Doubt a `deleted` line first.
+  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit or PR body says which lines changed on purpose. Doubt a `deleted` line first.
 - **Exit 3 is never a pass**, the check could not run: a shallow clone (`git fetch --unshallow origin`), a file name it refuses, an unknown ref.
 
 ## 6. Proving it before the push
 
-`npx tsc --noEmit` and the tests for every file in the conflict set plus your own changes; the pre-push hook runs both in full. For a `supabase/functions/` file in the conflict set, run that function's Deno suite (the command is in `.github/workflows/ci.yml`).
+`npx tsc --noEmit` and the tests for every file in the conflict set plus your own changes. For a `supabase/functions/` file in the conflict set, run that function's Deno suite (command in `.github/workflows/ci.yml`).
 
 ## 7. Merging your own PR
 
@@ -92,18 +90,24 @@ Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · main
 
 **A look that fails goes round again by itself, twice at most**: fix what it found, in code, then a fresh look, given the whole fix since the review failed and all every look left. Its line goes under the last, its `<from>` that one's `<to>`. After a third fails, ask the PM, with the reviewer's sentence; sooner only when what is left takes a ruling (`mergeAsk-cli.ts` `--no-round <n>`). A PASS earns no other: a push or `main` moving after it is the PM's `merge`. Never delete a line, and tell a look nowhere else in the body.
 
+**A new guard test, or one whose comments alone changed, merges itself (CUL-3709)**, once a reader passes it. The check prints `a guard test: it is new`; any other reason is the PM's. Last before the merge, a fresh `adversarial-reviewer` gets its diff, `origin/main`'s sha and this:
+
+> In a scratch copy, break the app each way this guard should catch, and run it. What gets by? Does it change a file or anything another guard reads, or stand in for one weakened here? Count what `main`'s guards caught and pass now, unsure included, and what you planted and it caught.
+
+Its line, one a guard: `Guard: <file> · adversarial-reviewer · PASS|FAIL · at <sha> · main <sha> · passes now: none|<n> · planted: <n>, caught: <n>: <each thing planted>`, at the commit that merges. A push means a new read, its line in place of the PASS; a FAIL stays, and is the PM's.
+
 **The sequence:**
 
 1. Everything that rides in the PR is committed and pushed, the session record included with its learning line (`/wrap` writes both before the merge).
 2. At the first push, run the check with the head branches of the other open PRs updated in the last 7 days (`list_pull_requests`); when your PR adds a migration, pass every open PR's head branch, since a parked PR still holds its number. `CONFLICT` sends you through §3 to §6 and back here.
 3. Mark the PR ready, run the check with `--pr`, `--plan`, `--labels` and `--all`, ask if it is held, then wait for the checks: in a cloud session, subscribe to the PR's activity and end the turn; elsewhere, a Monitor until-loop on the check runs. On each wake run `scripts/steward/checks-cli.ts <n>` and do what its first line says: `READY` goes on to step 4; `WAITING` ends the turn again; `UNREAD`, run it again; `FAILED` is yours: fix it, or run the command it prints; `NO MACHINE` means the PR changes native iPhone code and GitHub had no Mac free to compile it, so run the command it prints, three tries, then ask (again), for that head alone. Never wait on a check it lists under `never holds`. The website's PR takes `--repo danieljmarkii/culprit-web`. GitHub wakes you when every check is over, and can say nothing when no Mac comes: a `/dispatch` child's missed wake is the dispatcher's note (`dispatch.md` step 9.9), and any other session with a native change arms one check-in, 60 minutes out. Never a bare sleep or auto merge (it skips step 4).
 4. **Immediately before the merge, run the check again with those flags and `--verify`**: when `main` moved since CI ran, it type checks the simulated landing (`tsc`, and CI's `deno check` steps at CI's pinned Deno), the conflict git cannot see. A broken landing is `CONFLICT` (§3); exit 3 is never a pass. Then the fresh read, the gate, the record (`mergeAsk-cli.ts record`: who said the word, written in the PR's description, or `REFUSED`; if missed, run it after), the squash merge of that commit (name its sha in the call, so GitHub refuses a head that moved), title unchanged.
-5. **Report.** Run the check again with `--head origin/main` and the same branch list, and give the PM one line naming each open PR that now conflicts with `main`.
+5. **Report.** Run the check with `--head origin/main` and the same branch list, and give the PM one line naming each open PR that now conflicts.
 6. `/wrap` step 4's read-back of every issue the PR named.
 
 ## 8. Planning parallel parts
 
-When a project's run order splits work into PRs that run as parallel sessions, **the files more than one PR touches decide what can run side by side.** Real conflicts hit these shapes:
+**The files more than one PR touches decide what can run side by side.** Real ones:
 
 - an index file that re-exports a namespace (`components/designV2/index.ts`)
 - the beta shelf, `app/settings/beta.tsx`
@@ -112,7 +116,7 @@ When a project's run order splits work into PRs that run as parallel sessions, *
 - a screen several parts edit (`app/(tabs)/history.tsx`)
 - the shared sync module (`lib/sync.ts`)
 
-`/dispatch` keeps the files in the list one at a time across the whole repo, beside migrations, `CLAUDE.md`, `STATUS.md`, guard registries and `supabase/functions/generate-signal/pipeline.ts`, reading every open PR's changed files from GitHub (a parked PR keeps holding its files). When writing the run order, either give every shared file to part 0, which adds each later part's entry up front, or put the parts that share a file in strict order.
+`/dispatch` keeps the files in the list one at a time repo-wide, beside migrations, `CLAUDE.md`, `STATUS.md`, guard registries and `supabase/functions/generate-signal/pipeline.ts`, reading every open PR's changed files from GitHub (a parked PR keeps holding its files). In the run order, give every shared file to part 0, which adds each later entry up front, or put the parts that share one in strict order.
 
 ## 9. Rollback
 
@@ -121,5 +125,5 @@ When a project's run order splits work into PRs that run as parallel sessions, *
 ## Never
 
 - Rebase or force-push a branch someone else created, or rebase any branch after pushing it (§1's stack excepted).
-- Merge another session's PR (the dispatcher's `merge #<n>` excepted), or past a gate condition that failed.
+- Merge another session's PR (§7's dispatcher excepted), or past a gate condition that failed.
 - Skip, disable or quarantine a test, push an empty commit, or close and reopen a PR to get green.
