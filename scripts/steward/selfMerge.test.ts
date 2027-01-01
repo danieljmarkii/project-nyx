@@ -457,7 +457,7 @@ describe('A12: product paths open on their reviews and plan', () => {
       holds(guard({}, [line(), l]), /a `Guard:` line the gate cannot read/);
     });
     it('any other words that say it failed hold, and a run that passed is only prose', () => {
-      for (const l of ['| guards/signalLastWord.test.ts | fail |', '(signalLastWord.test.ts): FAIL', 'guards/signalLastWord.test.ts failed the read: two cases pass now that did not']) holds(guard({}, [line(), l]), /the body says it failed: /);
+      for (const l of ['| guards/signalLastWord.test.ts | fail |', '(signalLastWord.test.ts): FAIL', 'guards/signalLastWord.test.ts failed the read: two cases pass now that did not', 'The signalLastWord guard FAILED its read', 'Guard read at abc1234: FAIL', 'The guard read did not pass.']) holds(guard({}, [line(), l]), /the body says it failed: /);
       expect(guard({}, [line(), 'Ran `guards/signalLastWord.test.ts`: PASS.', '`guards/other.test.ts` fails on main.']).reasons).toEqual([]);
     });
     it('fewer caught than planted holds', () => {

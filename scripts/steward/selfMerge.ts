@@ -484,8 +484,8 @@ function guardGap(f: string, input: SelfMergeInput): string | null {
   const stray = lines.find((l) => !input.files.includes(l.file));
   if (stray) return `a \`Guard:\` line names ${stray.file}, which this does not change`;
   const own = lines.filter((l) => l.file === f);
-  const name = f.slice('guards/'.length);
-  const told = input.body.split('\n').find((l) => l.includes(name) && /\bfail|\bbroken\b/i.test(l) && !GUARD_LINE.test(l.trimEnd()));
+  const name = f.slice('guards/'.length).split('.')[0];
+  const told = input.body.split('\n').find((l) => (l.includes(name) || /\bguard read\b/i.test(l)) && /\bfail|\bbroken\b|\bnot pass\b/i.test(l) && !GUARD_LINE.test(l.trimEnd()));
   if (told) return `the body says it failed: "${told.trim().slice(0, 120)}"`;
   if (!own.length) return 'it is new, or its comments alone changed, and the body has no `Guard:` line for it';
   // Every line counts, so one that failed is never answered by another beside it.

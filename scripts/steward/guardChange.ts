@@ -2,7 +2,8 @@
 // a script can see. selfMerge.ts holds the rule; its other half is a reader's `Guard:` line.
 //
 // THE READING. A guard opens when it is new, since a new file takes nothing away from main, or when
-// its comments alone changed: both versions are parsed, and every token of code must be the same.
+// its comments alone changed: both versions are parsed, and every token of code must be the same
+// (never in a `.tsx` one, where a comment can change what every tag calls).
 // So a guard deleted or renamed, a case removed, skipped or edited, a list longer or shorter, a
 // changed number, and a case added too, all hold.
 //
@@ -16,7 +17,7 @@
 //
 // STATED BLIND SPOTS (C-38), which the `Guard:` line is for:
 //   - a new guard over privacy, the database or money that uses none of the words below
-//     (`examCopySweep.test.ts` uses none). It still takes nothing from main;
+//     (`examCopySweep.test.ts` uses none, so it is named). It still takes nothing from main;
 //   - a new guard that changes files as it runs, which any new test could do to the suites beside it;
 //   - a list, a helper or a constant a guard imports from outside guards/, edited there. That file
 //     goes by its own rule, as it did before this one.
@@ -30,7 +31,7 @@ import { guardLines } from './selfMerge.ts';
 // ---- which guards ---------------------------------------------------------------------------
 const NAMED: [RegExp, string][] = [
   [/^guards\/(blankComments|clockSkew|fixture\w*|mergeCheck)\b/, 'the gate or the guards themselves'],
-  [/link|photo|consent|account|storage|share|export|delet|removal|auth|email|privacy|policy|owner/i, 'privacy'],
+  [/link|photo|consent|account|storage|share|export|delet|removal|auth|email|privacy|policy|owner|examCopySweep|reportCareState/i, 'privacy'],
 ];
 // Read in the code alone: a comment names the script that proves a guard, or the rule it holds.
 const GATE = /\.claude\b|\.github\b|\.githooks\b|\bscripts\/|CLAUDE\.md|package(-lock)?\.json|jest\.config|deploy-manifest|\beas\.json|\bapp\.(json|config)/;
@@ -69,8 +70,10 @@ export function guardChange(f: string, was: string | null, now: string | null): 
   const kept = over(f, after) ?? (before && over(f, before));
   if (kept) return `it is over ${kept}`;
   if (before === null) return null;
-  // One comment does change what runs: Jest reads the first for the suite's environment.
-  if (/@jest-/.test(now) || /@jest-/.test(was as string)) return 'it sets the environment its suite runs in';
+  // Some comments change what runs: Jest reads one for the suite's environment, and Babel one for what
+  // every tag calls. In a `.tsx` guard a space can change what is drawn, too, so none of those open.
+  if (f.endsWith('x')) return 'it draws, and a comment or a space can change what it draws';
+  if (/@jest-|@jsx/.test(now) || /@jest-|@jsx/.test(was as string)) return 'a comment in it sets what its suite runs in';
   const old = before.statements.map(said);
   const all = after.statements.map(said);
   let i = 0;

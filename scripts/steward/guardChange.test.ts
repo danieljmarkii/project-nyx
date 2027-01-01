@@ -109,8 +109,15 @@ describe('code added to a guard main has: each holds', () => {
     expect(read(edit('toBeGreaterThanOrEqual(9)', 'toBeGreaterThanOrEqual(3)'))).toMatch(/^line 21 on main is changed, gone or no longer next: describe\('the scan'/);
   });
   it('the environment a suite runs in is set by a comment, and holds', () => {
-    expect(read(`/** @jest-environment ./loose */\n${MAIN}`)).toBe('it sets the environment its suite runs in');
-    expect(read(MAIN, `/** @jest-environment jsdom */\n${MAIN}`)).toBe('it sets the environment its suite runs in');
+    expect(read(`/** @jest-environment ./loose */\n${MAIN}`)).toBe('a comment in it sets what its suite runs in');
+    expect(read(MAIN, `/** @jest-environment jsdom */\n${MAIN}`)).toBe('a comment in it sets what its suite runs in');
+    expect(read(`/** @jsxImportSource ../lib/calm */\n${MAIN}`)).toBe('a comment in it sets what its suite runs in');
+  });
+  // The second look: `@jsxImportSource` made a guard that drew a strip pass what it caught on main.
+  it('a guard that draws holds whatever changed in it, and a new one is for the reader', () => {
+    const was = "it('draws', () => {\n  expect(<T>a</T>).toBeTruthy();\n});\n";
+    for (const now of [`/** @jsxImportSource ../lib/calm */\n${was}`, was.replace('<T>a', '<T> a'), `// Why.\n${was}`]) expect(read(now, was, 'guards/strip.test.tsx')).toMatch(/^it draws, /);
+    expect(read(was, null, 'guards/strip.test.tsx')).toBeNull();
   });
 });
 
@@ -165,7 +172,7 @@ describe('which guards stay with the PM', () => {
   // The repository's own, as if each were new: these never open by a change of their words alone.
   it("today's guards over the gate, the database and privacy all hold", () => {
     const text = (f: string) => fs.readFileSync(path.resolve(__dirname, `../../guards/${f}.test.ts`), 'utf8');
-    for (const f of ['mergeCheck', 'mergeGateParity', 'productionGate', 'reviewerFindings', 'wrapCloseLoop', 'linearWrites', 'ciShape', 'edgeFunctionDeploy', 'fixtureRoot', 'blankComments', 'aiConsent', 'vetReportsPolicy', 'vetReportPathShape', 'petPhotoSignedOnly', 'photoLibraryAsk', 'eventLinksReaders', 'petOwnerImmutable', 'petIdsNeverReused', 'foodIdNeverReused', 'migrationNumbers', 'sweepOrphanedStorageSchedule', 'samePetStoredRow', 'reportPullPagination', 'reportNoEntitlement', 'intakeChecks', 'medAdminEmbedHint']) {
+    for (const f of ['mergeCheck', 'mergeGateParity', 'productionGate', 'reviewerFindings', 'wrapCloseLoop', 'linearWrites', 'ciShape', 'edgeFunctionDeploy', 'fixtureRoot', 'blankComments', 'aiConsent', 'vetReportsPolicy', 'vetReportPathShape', 'petPhotoSignedOnly', 'photoLibraryAsk', 'eventLinksReaders', 'petOwnerImmutable', 'petIdsNeverReused', 'foodIdNeverReused', 'migrationNumbers', 'sweepOrphanedStorageSchedule', 'samePetStoredRow', 'reportPullPagination', 'reportNoEntitlement', 'intakeChecks', 'medAdminEmbedHint', 'examCopySweep', 'reportCareState']) {
       expect([f, guardChange(`guards/${f}.test.ts`, null, text(f))]).toEqual([f, expect.stringMatching(/^it is over /)]);
     }
     expect(guardChange('guards/signalLastWord.test.ts', null, text('signalLastWord'))).toBeNull();
