@@ -327,7 +327,7 @@ const MUTANTS: Mutant[] = [
   // CUL-3709: a new guard, or one whose comments changed (guardChange.test.ts, and end to end in mergeCheck).
   { check: 'guard: a guard nobody compared holds', file: S, from: '  if (change === undefined) return \'what changed in it was not read\';\n', to: '  if (change === undefined) return null;\n' },
   { check: 'guard: a change the script half holds stays held', file: S, from: '  if (change !== null) return change;\n', to: '' },
-  { check: 'guard: a guard needs its line', file: S, from: '  if (!own.length) return \'it was only added to, and the body has no `Guard:` line for it\';\n', to: '' },
+  { check: 'guard: a guard needs its line', file: S, from: '  if (!own.length) return \'it is new, or its comments alone changed, and the body has no `Guard:` line for it\';\n', to: '' },
   { check: 'guard: a line that failed holds', file: S, from: '    if (l.verdict !== \'PASS\') return `its \\`Guard:\\` line ended ${l.verdict}`;\n', to: '' },
   { check: 'guard: a line that counts anything holds', file: S, from: '    if (l.passes) return `its', to: '    if (l.passes > 2) return `its' },
   { check: 'guard: every line for a guard counts', file: S, from: '  for (const l of own) {\n    if (l.verdict', to: '  for (const l of own.slice(-1)) {\n    if (l.verdict' },
