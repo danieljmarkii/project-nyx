@@ -449,6 +449,7 @@ describe('A12: product paths open on their reviews and plan', () => {
       [line({ planted: 'n/a' })],
       [line({ planted: 'nothing was planted here' })],
       [line({ planted: 'TODO: fill this in' })],
+      [line({ planted: 'two things' })],
       [line({ planted: '<what it broke to check>' })],
       [`Guards: ${G} · FAIL`],
       [`Guard - ${G} · FAIL`],
