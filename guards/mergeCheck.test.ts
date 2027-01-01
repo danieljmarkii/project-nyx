@@ -1511,6 +1511,12 @@ describe('scripts/steward/merge-check.sh', () => {
         expect(t.run(t.from, one)).toContain(failed(t.from));
         t.put(fn('monitor', 'call now', 'f'));
         expect(t.run(t.from, one)).toContain('self-merge: open');
+        // Its neighbours rewritten too, the count alone tells.
+        const calls = (l: string, p: string, n: string) => `p1();\nbad();\np2();\n${p}();\n${l}();\n${n}();\n`;
+        const u = start('count', calls('bad', 'q', 'r'));
+        const two = u.put(calls('good', 'q', 'r'));
+        u.put(calls('bad', 'q2', 'r2'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
       });
       it('as an order put back, or a guard gone, beside a real change', () => {
         const order = (mid: string, last: string) => `export const a = 1;\n${mid}export const z = '${last}';\n`;
