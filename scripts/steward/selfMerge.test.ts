@@ -424,7 +424,8 @@ describe('A12: product paths open on their reviews and plan', () => {
     });
     it('no line, or a line for another guard, holds', () => {
       holds(guard({}, []), /has no `Guard:` line for it$/);
-      holds(guard({}, [line({ file: 'guards/other.test.ts' })]), /has no `Guard:` line for it$/);
+      // A misspelled name beside a PASS may be the line that failed (adversarial pass 1).
+      for (const l of [[line({ file: 'guards/other.test.ts' })], [line(), line({ file: 'guards/signalLastWords.test.ts', verdict: 'FAIL' })]]) holds(guard({}, l), /names guards\/\w+\.test\.ts, which this does not change$/);
     });
     it('a line that fails, counts anything, or read another commit holds', () => {
       holds(guard({}, [line({ verdict: 'FAIL' })]), /ended FAIL$/);
@@ -446,6 +447,12 @@ describe('A12: product paths open on their reviews and plan', () => {
       ['`' + line() + '`'],
       [line({ planted: 'none' })],
       [line({ planted: 'n/a' })],
+      [line({ planted: 'nothing was planted here' })],
+      [line({ planted: 'TODO: fill this in' })],
+      [line({ planted: '<what it broke to check>' })],
+      [`Guards: ${G} · FAIL`],
+      [`Guard - ${G} · FAIL`],
+      [`${G}: FAIL, a case is gone`],
       [line({ now: '0' })],
       [line().replace('adversarial-reviewer', 'code-reviewer')],
       [line().replace(' · main fff9999', '')],

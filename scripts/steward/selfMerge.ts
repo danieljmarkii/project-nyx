@@ -454,6 +454,9 @@ function lookGap(looks: LookLine[], failed: ReviewLine, lines: ReviewLine[], inp
 export type GuardLine = { file: string; verdict: 'PASS' | 'FAIL'; at: string; main: string; passes: number; planted: string };
 const GUARD_LINE = /^Guard: (guards\/[\w.-]+) · adversarial-reviewer · (PASS|FAIL) · at ([0-9a-f]{7,40}) · main ([0-9a-f]{7,40}) · passes now: (none|[1-9]\d*) · planted: (\S.*)$/;
 
+// A slot left as the form has it, or that says nobody broke anything.
+const NOTHING = /^\W*(?:none|nothing|no|not|n\/?a|todo|tbd|nil|pending)\b|</i;
+
 /** Every `Guard:` line of a body; `bad` is each that opens with the word, whatever marks it, or
  *  gives a guard a verdict, and does not parse. One that names nothing planted is bad. */
 export function guardLines(body: string): { lines: GuardLine[]; bad: string[] } {
@@ -462,9 +465,9 @@ export function guardLines(body: string): { lines: GuardLine[]; bad: string[] } 
   for (const raw of body.split('\n')) {
     const l = raw.replace(/\r$/, '').trimEnd();
     const plain = unmarked(l);
-    if (!/^\W*(?:\d+\W+)?guard\s*:/i.test(plain) && !(/\bguards?\b/i.test(l) && /passes now/i.test(plain))) continue;
+    if (!/^\W*(?:\d+\W+)?guards?\s*[:·—–-]/i.test(plain) && !(/\bguards?\b/i.test(l) && /passes now/i.test(plain)) && !(/(?<![\w/])guards\//.test(l) && /\b(?:PASS|FAIL|BROKEN)\b/.test(l))) continue;
     const m = GUARD_LINE.exec(l);
-    if (!m || (m[6].match(/[a-z]{2,}/gi) ?? []).length < 3) bad.push(l.trim());
+    if (!m || NOTHING.test(m[6]) || (m[6].match(/[a-z]{2,}/gi) ?? []).length < 3) bad.push(l.trim());
     else lines.push({ file: m[1], verdict: m[2] as GuardLine['verdict'], at: m[3], main: m[4], passes: count(m[5]), planted: m[6] });
   }
   return { lines, bad };
@@ -478,6 +481,9 @@ function guardGap(f: string, input: SelfMergeInput): string | null {
   if (input.body === null || input.body === undefined) return 'the PR body was not read (--pr), so no `Guard:` line is';
   const { lines, bad } = guardLines(input.body);
   if (bad.length) return `a \`Guard:\` line the gate cannot read: "${bad[0].slice(0, 120)}"`;
+  // A line for a guard nobody changed is a name misspelled, and may be the one that failed.
+  const stray = lines.find((l) => !input.files.includes(l.file));
+  if (stray) return `a \`Guard:\` line names ${stray.file}, which this does not change`;
   const own = lines.filter((l) => l.file === f);
   if (!own.length) return 'it was only added to, and the body has no `Guard:` line for it';
   // Every line counts, so one that failed is never answered by another beside it.

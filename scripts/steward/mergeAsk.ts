@@ -55,7 +55,7 @@ const ROUND = /^held: rule 10: the second look at \S+'s fix (?:ended|left) .*\(l
 const GUARD_READ = /^held: \S+: a guard test: (?:it was only added to, and the body has no|its `Guard:` line (?:read|compared with main at) )/;
 const FIRST: [RegExp, string][] = [
   [GUARD_READ, 'have a fresh adversarial-reviewer read that guard here, and write its line'],
-  [/^held: \S+: a guard test: a `Guard:` line the gate cannot read/, 'write it in the form the steward skill §7 reads'],
+  [/^held: \S+: a guard test: a `Guard:` line (?:the gate cannot read|names )/, 'write it in the form the steward skill §7 reads'],
   [/; no typed merge clears it$/, 'do what it says'],
   [/^held: rule 10: review \S+ is named in the plan and the body has no `Review:` line/, 'run that review'],
   // One that failed gets its second pass before anybody is asked (§7). A third adversarial is the PM's.

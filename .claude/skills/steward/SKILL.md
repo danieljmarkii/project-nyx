@@ -31,8 +31,8 @@ A merge commit, never a rebase of a pushed branch (but §1's stack). Its message
 | `STATUS.md` | Re-read both sides and merge on meaning; never keep both (`/wrap` step 3c). |
 | A living doc's header version and its changelog row (both sides bumped the spec to the same number) | The side that landed first keeps the number. Yours takes the next, with its own row; both rows stay, and the header's status names both. |
 | `supabase/functions/deploy-manifest.json` | Every hold either side has stays: a hold is a person's decision. Then `npx jest guards/edgeFunctionDeploy.test.ts` and update any fingerprint it names. |
-| A lockfile (`package-lock.json`, `deno.lock`) | Take `main`'s file and regenerate with the tool that writes it (`npm install` for the npm lock). |
-| A session record (`docs/sessions/*.md`) | Someone edited another session's record. Restore `main`'s version. |
+| A lockfile (`package-lock.json`, `deno.lock`) | Take `main`'s file and regenerate with the tool that writes it (`npm install` for the npm lock). Never hand merge one. |
+| A session record (`docs/sessions/*.md`) | Someone edited another session's record. Restore `main`'s. |
 | Code where the two intents combine (one side renamed, the other added a branch) | Combine them by hand, then run both PRs' tests for that file. |
 | Code where the two intents compete (both changed one rule, threshold, string or query) | **Stop.** No merge: a decision brief to the PM naming both PRs (CLAUDE.md § Presenting decisions). |
 | Clinically or statistically load-bearing code (`generate-signal/`, `analyze-*`, `generate-report/`, `lib/dietTrial*.ts`, anything feeding the vet report) | Never mechanical. Rerun that code's whole suite, and if both sides changed logic, stop as above. |
@@ -60,7 +60,7 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
 
 ## 6. Proving it before the push
 
-`npx tsc --noEmit` and the tests for every file in the conflict set plus your own changes; the pre-push hook runs both in full. For a `supabase/functions/` file in the conflict set, run that function's Deno suite (command in `.github/workflows/ci.yml`).
+`npx tsc --noEmit` and the tests for every file in the conflict set plus your own changes. For a `supabase/functions/` file in the conflict set, run that function's Deno suite (command in `.github/workflows/ci.yml`).
 
 ## 7. Merging your own PR
 
@@ -107,7 +107,7 @@ Its line, one a guard: `Guard: <file> · adversarial-reviewer · PASS|FAIL · at
 
 ## 8. Planning parallel parts
 
-**The files more than one PR touches decide what can run side by side.** Real conflicts hit these shapes:
+**The files more than one PR touches decide what can run side by side.** Real ones:
 
 - an index file that re-exports a namespace (`components/designV2/index.ts`)
 - the beta shelf, `app/settings/beta.tsx`
@@ -125,5 +125,5 @@ Its line, one a guard: `Guard: <file> · adversarial-reviewer · PASS|FAIL · at
 ## Never
 
 - Rebase or force-push a branch someone else created, or rebase any branch after pushing it (§1's stack excepted).
-- Merge past a gate condition that failed.
+- Merge another session's PR (§7's dispatcher excepted), or past a gate condition that failed.
 - Skip, disable or quarantine a test, push an empty commit, or close and reopen a PR to get green.

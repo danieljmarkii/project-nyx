@@ -110,8 +110,8 @@ describe('Record: the guards', () => {
     expect(touched).toHaveLength(21);
     for (const r of touched) expect([r.pr, Object.keys(r.input.guards ?? {})]).toEqual([r.pr, r.input.files.filter((f) => f.startsWith('guards/'))]);
   });
-  it('four only added to theirs', () => {
-    expect(numbers(touched.filter(added))).toEqual([1875, 1883, 1897, 1941]);
+  it('three only added to theirs', () => {
+    expect(numbers(touched.filter(added))).toEqual([1875, 1883, 1941]);
   });
   // An entry more in a list of what may pass (#1891 and #1955 to #1961), a count from 9 to 7 (#1930),
   // a list let past a case that read one (#1899): a reader's PASS opens none of them.
@@ -120,7 +120,7 @@ describe('Record: the guards', () => {
       const r = ROWS.find((x) => x.pr === pr) as RecordRow;
       expect([pr, added(r), guardsRead(r).verdict]).toEqual([pr, false, 'held']);
       const own = { ...r, input: { ...r.input, files: r.input.files.filter((f) => f.startsWith('guards/')) } };
-      expect([pr, guardsRead(own).reasons.join('\n')]).toEqual([pr, expect.stringMatching(/: a guard test: (line \d+ on main is gone or changed|it is over )/)]);
+      expect([pr, guardsRead(own).reasons.join('\n')]).toEqual([pr, expect.stringMatching(/: a guard test: (line \d+ on main is gone or changed|it is over |it is not one placed)/)]);
     }
   });
   it('a reader opens one, and with no line not even that', () => {
