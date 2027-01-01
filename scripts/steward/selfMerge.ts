@@ -96,9 +96,9 @@
 //   - `applied` is the session's statement that the PM typed `apply <NNN>` and that
 //     `list_migrations` shows it applied; the check cannot read the database.
 //   - The plan is prose. The gate reads it loud: every review it mentions, in plain words
-//     too, is required; a sentence speaking of a review it cannot place holds, but for one
-//     that says only that the reviewers did not change (CUL-3708; whether they did is the
-//     session's word); and a sentence with a negation or a read word names no file.
+//     too, is required; a sentence speaking of a review it cannot place holds, but for a
+//     later comment's that the reviewers did not change, the plan naming them passed too
+//     (CUL-3708; that they did not is the session's word); and a sentence with a negation or a read word names no file.
 //   - A `Review:` line, like the plan, is the authoring session's own text: the gate checks
 //     its form, that its sha is a commit on this branch, and that nothing but tests moved
 //     after it, never that a reviewer wrote it. Which reviews a row needs is what its plan

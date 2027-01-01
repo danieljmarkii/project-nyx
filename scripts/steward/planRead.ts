@@ -83,13 +83,23 @@ const KIND = String.raw`\b(?:clinical|security|medical|legal|vet|design|copy|voi
 // One named by its kind and then its name, "clinical review (`adversarial-reviewer`)", is one review.
 const SAID_TWICE = new RegExp(String.raw`${KIND}(?: is (?:mandatory|required))? \([*\x60]*@@[*\x60]*\)(?! by\b)`, 'gi');
 const ANOTHER = new RegExp(String.raw`${AUDIT}|\bred[- ]team|\breview(?:s|ed)? by\b|${KIND}|\bsecond look\b|\bvet(?:['’]s)? read\b`, 'i');
-// A later note may say that who reads it stays as the plan had it ("The approach and the reviewers
-// did not change.", #1949), which asks for nobody new (CUL-3708). That sentence whole, to its full
-// stop: with a word more ("until the vet signs off") it is read like any other.
-const SAME_READERS = /^The (?:(?:approach|scope|files|file list|tests)(?:,? and |, )(?:the )?)*(?:reviews|reviewers) (?:did not change|have not changed|are unchanged)\.$/;
+// A later comment may say that who reads it stays as the plan had it ("The approach and the
+// reviewers did not change.", #1949), which asks for nobody new (CUL-3708). It points at a list
+// somewhere else, so it is left out only when that list was passed too: an earlier comment's
+// Reviews part, with this one's own `**Plan` head between. And only as a paragraph of its own, since
+// a line beside it can take it back, and in a plan that speaks of no person or sign-off, since no
+// pattern here places a person, and this sentence was all that held such a plan (adversarial pass 1).
+const SAME_READERS = /(^|\n[ \t]*\n)The (?:(?:approach|scope|files|file list|tests)(?:,? and |, )(?:the )?)*reviewers (?:did not change|have not changed|are unchanged)\.(?: No [\w ]+ was added\.)?(?=\s*$|[ \t]*\n[ \t]*\n)/g;
+const A_PERSON = /\b(?:vets?|clinics?|clinicians?|doctors?|dr|chen|lawyers?|sign(?:s|ed|ing)?[- ]?offs?|approv\w*)\b/i;
+function sameReaders(plan: string): string {
+  if (A_PERSON.test(plan)) return plan;
+  return plan.replace(SAME_READERS, (said: string, before: string, at: number) => {
+    const note = plan.slice(0, at).lastIndexOf('\n**Plan');
+    return note >= 0 && namedReviews(reviewsPart(plan.slice(0, note))).length ? before : said;
+  });
+}
 export function unplacedReviews(plan: string): string[] {
-  return sentences(untitled(plan)).filter((s) => {
-    if (SAME_READERS.test(s)) return false;
+  return sentences(untitled(sameReaders(plan))).filter((s) => {
     const rest = s.replace(KNOWN, '@@');
     return rest === s ? REVIEW_WORD.test(unlinked(s)) : ANOTHER.test(unlinked(rest).replace(ITS_OWN, ' ').replace(SAID_TWICE, ' '));
   });
