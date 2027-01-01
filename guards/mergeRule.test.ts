@@ -52,9 +52,9 @@ function world(): World {
 }
 
 type Answer = { decision: string | null; reason: string };
-function ask(w: World, command: string, cwd = w.project, hooks = HOOKS, extra: Record<string, unknown> = {}): Answer {
+function ask(w: World, command: string, cwd = w.project, hooks = HOOKS, extra: Record<string, unknown> = {}, tool = 'Bash'): Answer {
   const r = spawnSync('node', ['--experimental-strip-types', '--no-warnings', path.join(hooks, 'run-production-gate.ts')], {
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command, ...extra }, cwd }),
+    input: JSON.stringify({ tool_name: tool, tool_input: { command, ...extra }, cwd }),
     encoding: 'utf8',
     env: { ...process.env, CLAUDE_PROJECT_DIR: w.project, PATH: `${w.bin}:${process.env.PATH}` },
   });
@@ -64,7 +64,7 @@ function ask(w: World, command: string, cwd = w.project, hooks = HOOKS, extra: R
   return { decision: h.permissionDecision, reason: h.permissionDecisionReason };
 }
 
-type Row = { name: string; command?: string; before?: (w: World) => void; cwd?: (w: World) => string; extra?: Record<string, unknown>; expect: 'deny' | null; why?: RegExp };
+type Row = { name: string; command?: string; before?: (w: World) => void; cwd?: (w: World) => string; extra?: Record<string, unknown>; tool?: string; expect: 'deny' | null; why?: RegExp };
 const edit = (file: string) => (w: World): void => {
   writeFixture(w.project, file, 'a weaker one\n');
 };
@@ -165,7 +165,7 @@ const ROWS: Record<string, Row> = {
       edit('scripts/edge-deploy/node_modules/typescript/index.js')(w);
     },
     expect: 'deny',
-    why: /node_modules\/typescript\/index\.js is not what main has now/,
+    why: /node_modules\/typescript\/index\.js is not on main: remove it/,
   },
   linkedFolder: {
     name: 'a folder of the gate swapped for a link to the same bytes: what they import is beside the target',
@@ -187,6 +187,9 @@ const ROWS: Record<string, Row> = {
   },
   host: { name: 'a call that runs it on another machine', extra: { _host: 'laptop' }, expect: 'deny', why: /also sets _host/ },
   background: { name: 'a call that leaves the session free to edit while it runs', extra: { run_in_background: true }, expect: 'deny', why: /also sets run_in_background/ },
+  monitor: { name: "the Monitor tool, which takes Bash's allow rules and runs in the background", tool: 'Monitor', expect: 'deny', why: /Monitor runs it, and only Bash may/ },
+  monitorOther: { name: 'the Monitor tool on anything else', tool: 'Monitor', command: 'tail -f /tmp/log', expect: null },
+  off: { name: 'a call that says it is not in the background', extra: { run_in_background: false }, expect: null },
   plainCall: { name: 'a call with a timeout and a description', extra: { timeout: 600000, description: 'Merge' }, expect: null },
   labels: { name: 'labels with an emoji, parentheses and an apostrophe', command: GOOD.replace('Live harm', "🚧 Owner's (old)"), expect: null },
 
@@ -234,7 +237,7 @@ function answer(key: string, hooks = HOOKS): Answer {
   const row = ROWS[key];
   const w = world();
   row.before?.(w);
-  return ask(w, row.command ?? GOOD, row.cwd?.(w), hooks, row.extra);
+  return ask(w, row.command ?? GOOD, row.cwd?.(w), hooks, row.extra, row.tool);
 }
 const holds = (key: string, hooks?: string): boolean => {
   const got = answer(key, hooks);
@@ -301,6 +304,8 @@ const MUTANTS: [row: string, from: string, to: string][] = [
   ['added', 'of new Set([...held.keys(), ...here])', 'of held.keys()'],
   ['tests', 'if (NEVER_RUN.test(file)) continue;', ''],
   ['host', 'if (extra) return', 'if (false) return'],
+  ['monitor', "if (input.tool_name !== 'Bash') return", 'if (false) return'],
+  ['off', ' && input.tool_input[k] !== false', ''],
   ['background', "'timeout']", "'timeout', 'run_in_background']"],
   ['labels', String.raw`[^"$`+'`'+String.raw`\\!\r\n]`, String.raw`[\w :/,.&-]`],
   ['scripts/steward/selfMerge.ts', "['scripts/steward', ", `['${SCRIPT}', `],
@@ -327,6 +332,9 @@ describe('every condition is proven by mutation', () => {
     // Dead by its answer, never by a copy that no longer runs.
     expect(got.decision).not.toBe('crashed');
     expect(got.decision).not.toBe(ROWS[row].expect);
+  });
+  it('dies when the gate no longer hands it a Monitor call', () => {
+    expect(answer('monitor', copyHooks('productionGate.ts', " || input.tool_name === 'Monitor'", '')).decision).toBeNull();
   });
   it('dies when the gate no longer calls the rule', () => {
     expect(answer('edited', copyHooks('productionGate.ts', '  if (merge) return merge;\n', '')).decision).toBeNull();

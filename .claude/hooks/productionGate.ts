@@ -116,7 +116,7 @@ export function decideGate(input: HookInput): Decision | null {
   if (tool === 'execute_sql') return askUnlessRead(input);
   if (tool && ASK_TOOLS.has(tool)) return askProjectWrite(tool, input);
   if (FILE_TOOLS.has(input.tool_name)) return askIfGateFile(input);
-  const merge = input.tool_name === 'Bash' ? decideMerge(input, projectDirOf(input)) : null;
+  const merge = input.tool_name === 'Bash' || input.tool_name === 'Monitor' ? decideMerge(input, projectDirOf(input)) : null;
   if (merge) return merge;
   if (input.tool_name === 'Bash') return refuseIfGateCommand(input);
   return null;

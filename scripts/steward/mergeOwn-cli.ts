@@ -31,8 +31,10 @@ import { gateHolds, notOurs, readCall, REPO } from './mergeOwn.ts';
 import { type Pull, readPull } from './pull.ts';
 
 // For this and everything it starts. A replace ref shows the gate another commit's files under
-// the sha GitHub merges; the rest would point git or gh at another repository.
+// the sha GitHub merges, and a graft another history; the rest would point git or gh at another
+// repository.
 process.env.GIT_NO_REPLACE_OBJECTS = '1';
+process.env.GIT_GRAFT_FILE = '/dev/null';
 for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GH_HOST', 'GH_REPO']) delete process.env[k];
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-own-'));
@@ -72,6 +74,11 @@ function ours(head: string): Pull {
   return why.length ? stop(1, why) : pull;
 }
 
+// A clone's private attributes can hide a file's lines from every diff the gate reads, and no
+// variable turns them off.
+const attributes = read('git', 'rev-parse', '--git-path', 'info/attributes');
+if (fs.existsSync(attributes) && fs.statSync(attributes).size > 0) stop(1, [`${attributes} changes how this clone reads files: look at it, and empty it`]);
+
 const sha = read('git', 'rev-parse', 'HEAD');
 ours(sha);
 
@@ -96,6 +103,6 @@ if (merged.status !== 0) {
   // A lost answer is not a refusal: GitHub says which it was.
   const now = readPull(REPO, pr);
   if (typeof now === 'string') stop(3, [`the merge call failed (${merged.out.slice(0, 200)}) and #${pr} could not be read: look at it on GitHub`]);
-  if (!now.merged) stop(1, [`GitHub refused: ${merged.out.slice(0, 300)}`]);
+  if (!now.merged || now.head.sha !== sha) stop(1, [`GitHub refused: ${merged.out.slice(0, 300)}`]);
 }
 console.log(`MERGED: #${pr} at ${sha}\n${merged.out}`);

@@ -70,7 +70,7 @@ describe('the call', () => {
 
 // The shell, with the gate's two scripts and `gh` stubbed: what each is asked, what reaches
 // GitHub, and when.
-type Options = { check?: string; exit?: number; record?: number; pulls?: Record<string, unknown>[]; main?: string; put?: string; replace?: boolean; edit?: [string, string] };
+type Options = { check?: string; exit?: number; record?: number; pulls?: Record<string, unknown>[]; main?: string; put?: string; replace?: boolean; graft?: boolean; attributes?: string; edit?: [string, string] };
 type Ran = { status: number | null; out: string; puts: string[]; checked: string; recorded: string; left: string[] };
 
 describe('the command', () => {
@@ -94,7 +94,7 @@ describe('the command', () => {
       writeFixture(root, f, `#!/bin/sh\n${sh}\n`);
       fs.chmodSync(path.join(root, f), 0o755);
     };
-    bin('repo/scripts/steward/merge-check.sh', `echo "$@" > ${root}/checked; git show HEAD:what >> ${root}/checked; cat ${root}/check.txt; exit ${o.exit ?? 0}`);
+    bin('repo/scripts/steward/merge-check.sh', `echo "$@" > ${root}/checked; git show HEAD:what >> ${root}/checked; git rev-list --count HEAD >> ${root}/checked; cat ${root}/check.txt; exit ${o.exit ?? 0}`);
     bin('repo/scripts/steward/mergeAsk-cli.ts', `echo "$@" > ${root}/recorded; exit ${o.record ?? 0}`);
     writeFixture(root, 'repo/what', 'the real change\n');
     git('init', '-q', '-b', 'claude/mine');
@@ -108,6 +108,8 @@ describe('the command', () => {
       git('reset', '-q', '--hard', sha);
       git('replace', sha, decoy);
     }
+    if (o.graft) writeFixture(root, 'repo/.git/info/grafts', `${sha} ${git('commit-tree', `${sha}^{tree}`, '-m', 'made up')}\n`);
+    if (o.attributes !== undefined) writeFixture(root, 'repo/.git/info/attributes', o.attributes);
     // The nth read of the PR answers the nth of these, and the last one after that.
     const pulls = (o.pulls ?? [{}]).map((p) => ({ ...PULL, number: 12, head: { ...PULL.head, sha }, ...p }));
     pulls.forEach((p, i) => writeFixture(root, `pull${i}.json`, JSON.stringify(p)));
@@ -126,7 +128,7 @@ describe('the command', () => {
   }
 
   const PUT = `api -X PUT repos/${REPO}/pulls/12/merge -f merge_method=squash -f sha=SHA -f commit_title=Record: x (CUL-1) (#12)`;
-  const ASKED = '--verify --all --pr 12 --plan /p.md --labels Live harm,Gate: clinical\nthe real change\n';
+  const ASKED = '--verify --all --pr 12 --plan /p.md --labels Live harm,Gate: clinical\nthe real change\n1\n';
   const RECORDED = `record 12=TMP/check.txt --gate --repo ${REPO}\n`;
   const good = (r: Ran): boolean => r.status === 0 && r.puts.join() === PUT && r.checked === ASKED && r.recorded === RECORDED;
 
@@ -141,6 +143,12 @@ describe('the command', () => {
   it('shows the gate the commit GitHub merges, past a replace ref', () => {
     expect(run({ replace: true }).checked).toBe(ASKED);
   });
+  it('shows the gate the history GitHub merges, past a graft', () => {
+    expect(run({ graft: true }).checked).toBe(ASKED);
+  });
+  it('runs where the private attributes file is there and empty', () => {
+    expect(good(run({ attributes: '' }))).toBe(true);
+  });
   it('says it merged when only the answer was lost', () => {
     const r = run({ put: 'exit 1', pulls: [{}, {}, { merged: true, state: 'closed' }] });
     expect(r.status).toBe(0);
@@ -151,6 +159,11 @@ describe('the command', () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain('GitHub refused: moved');
   });
+  it('does not claim a merge of another commit', () => {
+    const r = run({ put: 'exit 1', pulls: [{}, {}, { merged: true, head: { ...PULL.head, sha: 'd'.repeat(40) } }] });
+    expect(r.status).toBe(1);
+    expect(r.out).not.toContain('MERGED: #');
+  });
   it.each<[string, Options, number]>([
     ['held', { check: HELD, exit: 2 }, 1],
     ['a check that says nothing', { check: '', exit: 3 }, 1],
@@ -159,6 +172,7 @@ describe('the command', () => {
     ['a refused record', { record: 1 }, 1],
     ['an unread record', { record: 3 }, 3],
     ["another session's PR", { pulls: [{ body: '' }] }, 1],
+    ['private attributes that hide a diff', { attributes: '* -diff\n' }, 1],
     ['a draft again by the last read', { pulls: [{}, { draft: true }] }, 1],
     ['a head that moved while the gate ran', { pulls: [{}, { head: { ...PULL.head, sha: 'c'.repeat(40) } }] }, 1],
   ])('sends GitHub nothing: %s', (_n, o, status) => {
@@ -177,6 +191,8 @@ describe('the command', () => {
     ['no --gate', "'--gate', ", ''],
     ['no pinned sha', "`sha=${sha}`", "'sha='"],
     ['replace refs seen', "process.env.GIT_NO_REPLACE_OBJECTS = '1';", '', { replace: true }],
+    ['grafts seen', "process.env.GIT_GRAFT_FILE = '/dev/null';", '', { graft: true }],
+    ['private attributes ignored', 'if (fs.existsSync(attributes) && ', 'if (false && ', { attributes: '* -diff\n' }],
     ['the second read dropped', 'const { title } = ours(sha);', "const title = 'Record: x (CUL-1)';", { pulls: [{}, { draft: true }] }],
     ['the holds ignored', 'if (holds.length) stop(1, holds);', '', { check: HELD, exit: 2 }],
     ['the exit ignored', 'if (check.status !== 0 && !holds.length)', 'if (false)', { exit: 3 }],

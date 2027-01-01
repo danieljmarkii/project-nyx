@@ -609,7 +609,7 @@ type HookEntry = { matcher?: string; hooks: { type: string; command: string }[] 
 const GATED_TOOLS = ['apply_migration', 'execute_sql', 'deploy_edge_function', 'merge_branch', 'reset_branch', 'rebase_branch', 'delete_branch', 'pause_project', 'restore_project'];
 const GATE_NAMES = [
   ...GATED_TOOLS.flatMap((t) => [`mcp__Supabase__${t}`, `mcp__${UUID_SERVER}__${t}`]),
-  'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash',
+  'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'Monitor',
 ];
 const RELAY_NAMES = ['mcp__claude-code-remote__send_message', `mcp__${UUID_SERVER}__send_message`];
 
@@ -979,7 +979,8 @@ type SettingsMutant = { rule: string; from: string; to: string };
 const SETTINGS_MUTANTS: SettingsMutant[] = [
   { rule: 'io.fallback', from: "|| printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"ask\\\"", to: "|| printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"allow\\\"" },
   { rule: 'io.fallback', from: "|| printf '%s' '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"deny\\\"", to: "; true '{\\\"hookSpecificOutput\\\":{\\\"hookEventName\\\":\\\"PreToolUse\\\",\\\"permissionDecision\\\":\\\"deny\\\"" },
-  { rule: 'wiring.matcher', from: '|NotebookEdit|Bash"', to: '|NotebookEdit"' },
+  { rule: 'wiring.matcher', from: '|NotebookEdit|Bash|Monitor"', to: '|NotebookEdit|Monitor"' },
+  { rule: 'wiring.matcher', from: '|NotebookEdit|Bash|Monitor"', to: '|NotebookEdit|Bash"' },
   { rule: 'wiring.matcher', from: 'deploy_edge_function|merge_branch', to: 'merge_branch' },
   { rule: 'wiring.matcher', from: '"matcher": "mcp__.*__send_message"', to: '"matcher": "mcp__claude-code-remote__send_messages"' },
   { rule: 'wiring.matcher', from: '"matcher": "mcp__.*__(apply_migration', to: '"matcher": "mcp__Supabase__(apply_migration' },

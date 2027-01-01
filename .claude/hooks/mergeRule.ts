@@ -24,8 +24,6 @@
 //    shell profile, `env` in a local settings file).
 //  - Its own files. An edit to .claude/hooks asks the PM, and productionGate.ts's header lists
 //    the shell tricks that do not. One made that way, then put back, leaves no trace here.
-//  - The Monitor tool shares Bash's allow rules, and reaches this hook only from Claude Code
-//    2.1.314 on.
 //  - The plan and labels passed are the session's word, as for merge-check.sh.
 
 import { spawnSync } from 'node:child_process';
@@ -51,7 +49,8 @@ const refuse = (why: string): Decision => ({
   reason:
     `Not run (CUL-3718): ${why}. Nobody was asked and nothing is waiting. The one form is, alone, in the foreground and from the project's root: ` +
     'scripts/steward/mergeOwn-cli.ts <pr> --plan </full/path> --labels "<labels>"|none. To only mention it in a message or a commit, ' +
-    'put the text in a file with the Write tool. A merge this refuses goes the way the steward skill §7 says; do not reach it another way.',
+    'put the text in a file with the Write tool. Put right what this names and run it again, never around it; the steward skill §7 ' +
+    'step 4 names the merges that have another route.',
 });
 
 /** The command, when it has anything to do with the merge script; null leaves the other rules to judge it. */
@@ -66,9 +65,12 @@ export function decideMerge(input: HookInput, project: string): Decision | null 
     }
     return refuse('this command names the merge script and is neither a plain read nor its one form');
   }
+  // Monitor takes Bash's allow rules and runs in the background.
+  if (input.tool_name !== 'Bash') return refuse(`${input.tool_name.slice(0, 40)} runs it, and only Bash may`);
   // `_host` runs it on another machine, whose files are not the ones read here; the background
-  // leaves the session free to change them while it runs. An input not known here is neither.
-  const extra = Object.keys(input.tool_input).find((k) => !INPUTS.has(k));
+  // leaves the session free to change them while it runs. An input not known here is refused
+  // like them; one that is off changes nothing.
+  const extra = Object.keys(input.tool_input).find((k) => !INPUTS.has(k) && input.tool_input[k] !== false);
   if (extra) return refuse(`the call also sets ${extra.slice(0, 40)}`);
   try {
     const root = fs.realpathSync(project);
@@ -104,8 +106,9 @@ function notMains(root: string): string | null {
   for (const file of new Set([...held.keys(), ...here])) {
     if (NEVER_RUN.test(file)) continue;
     const at = path.join(root, file);
+    if (!held.has(file)) return `${file} is not on main: remove it, or if this branch adds it the merge is the PM's`;
     // realpath: a linked folder holds the same bytes, and what they import is beside the link's target.
-    if (!held.has(file) || !here.has(file) || fs.realpathSync(at) !== at || blob(fs.readFileSync(at)) !== held.get(file)) {
+    if (!here.has(file) || fs.realpathSync(at) !== at || blob(fs.readFileSync(at)) !== held.get(file)) {
       return `${file} is not what main has now. If main moved on, bring it in; if this branch changes it, the merge is the PM's`;
     }
   }
