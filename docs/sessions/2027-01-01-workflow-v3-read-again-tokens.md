@@ -25,7 +25,7 @@ The fourth read of #1999 left four ways round. Each rule before it had closed on
 
 ## What it costs
 
-Over 22 real runs of three commits to one file, the old check held 2 and the new one holds 3. The extra one is a false alarm: a common line of SQL taken out in one place and written in another. The old check held nothing the new one lets through.
+More asks. Over 245 real runs of three commits to one file, the old check held 9 and the new one holds 27. These were ordinary edits with nothing failed in them, so most of the extra 18 are likely false alarms, though nobody read them one by one. Each costs the PM one typed word, and only on a second or third round. Nothing the old check held gets past the new one.
 
 The first version took 107 seconds on a wide branch. It read every other file again for each line it asked about. That was fixed before review. A very wide branch (60 files, every line rewritten) takes about 15 seconds, against 2 before.
 
@@ -33,7 +33,9 @@ The first version took 107 seconds on a wide branch. It read every other file ag
 
 The first build replaced the line by line reading. Its reader made up 6,121 cases and ran the old and new checks on each. The new one let through 256 that the old one held. The commonest: a fix puts `if (ok)` in front of a failed line, and the next round takes it off again. The failed line stands whole inside the longer one, so the new reading thought it had never left.
 
-So the old reading stayed and the new one went beside it. On 20,546 fresh cases, none got past the new check that the old one held, and about one in seven was held that the old one let through.
+So the old reading stayed and the new one went beside it. A second reader found nothing that got past the new check and not the old one. It did find all four ways still open in some other form, the plainest being a safety check taken out again after its own fix had changed the line beside it. Those were closed too. The fix for merges took code away: three attempts to work out whose change was whose had each been got round, so a file `main` edited is now no fix.
+
+On 18,301 made up cases since, the new check let through nothing the old one held, and held about one in seven that the old one let through.
 
 ## Teach
 

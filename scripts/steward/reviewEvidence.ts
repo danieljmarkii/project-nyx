@@ -150,11 +150,13 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
         const n = (k: string, run: string) => count(flow(k, f), run);
         const [was, then, now] = [s, c, z].map((k) => said(k, f) as Token[]);
         const cut = diff(s, c, f);
+        // Where the fix added words: one line put in another's place, and dropped later, is no return.
+        const grown = cut.filter((h) => words(then, h.b0, h.b1) > words(was, h.a0, h.a1));
         return (
           takenOut(was, cut).some((run) => n(c, run) < n(s, run) && (n(z, run) > n(c, run) || elsewhere(run))) ||
           reordered(was, then, now, cut, (k, run) => n([s, c, z][k], run)) ||
           movedPast(then, now, (k, run) => n([s, c, z][k], run)) ||
-          addedAndGone(then, now, [...cut.filter((h) => h.a0 === h.a1).map((h) => [h.b0, h.b1]), ...runs(then).filter((u) => n(c, u.run) > n(s, u.run)).map((u) => [u.a, u.b])], diff(c, z, f))
+          addedAndGone(then, now, [...grown.filter((h) => h.a0 === h.a1).map((h) => [h.b0, h.b1]), ...runs(then).filter((u) => n(c, u.run) > n(s, u.run) && grown.some((h) => h.b0 < u.b && u.a < h.b1)).map((u) => [u.a, u.b])], diff(c, z, f))
         );
       });
     };

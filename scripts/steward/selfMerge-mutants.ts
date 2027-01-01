@@ -181,7 +181,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a run is found wherever its lines break', file: EV, from: 'n(c, run) < n(s, run) && (n(z, run) > n(c, run) || elsewhere(run))', to: 'false' },
   { check: 'in another file too', file: EV, from: '(n(z, run) > n(c, run) || elsewhere(run))', to: '(n(z, run) > n(c, run))' },
   { check: 'a guard gone is back, its neighbours rewritten', file: EV, from: 'return added.some(([from, to]) => {', to: 'return ([] as number[][]).some(([from, to]) => {' },
-  { check: 'nor a word of a line', file: EV, from: '...cut.filter((h) => h.a0 === h.a1).map((h) => [h.b0, h.b1]), ', to: '' },
+  { check: 'nor a word of a line', file: EV, from: '...grown.filter((h) => h.a0 === h.a1).map((h) => [h.b0, h.b1]), ', to: '' },
   { check: 'but not one said another way', file: EV, from: 'lost * 2 >= all && ', to: '' },
   { check: 'the words put in go to the neighbours first', file: EV, from: 'total((x) => words(then, x.a0, x.a1)) - lost;', to: '0;' },
   { check: 'an order put back is back, whatever is between', file: EV, from: 'if (!moved.length) return false;', to: 'return false;' },
