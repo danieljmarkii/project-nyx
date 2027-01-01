@@ -105,8 +105,8 @@
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
 //     it was handed (what earlier looks left included), that each thing left was placed right
-//     against main, that a fix between two looks is more than a token one, that a bad line is not back reworded, or a guard a fix added not gone
-//     again beside another change in its file (the reader is given every case; no text shows it), and that no look was
+//     against main, that a fix between two looks is more than a token one, and that what failed is not back in other words (the reader is given
+//     every case; no text shows it), and that no look was
 //     deleted with the next one's start rewritten are unread, and so is a `main` sha later than the one
 //     the reviewer was given. A fix that landed on main outside the product folders is not seen
 //     (a guard, a doc, a script, modules/, plugins/, patches/, a root file). On

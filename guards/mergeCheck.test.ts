@@ -1489,6 +1489,50 @@ describe('scripts/steward/merge-check.sh', () => {
         t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
         expect(t.run(from, one)).toContain(failed(from));
       });
+      // The third look's ways round: another comment, and a like line elsewhere in the file.
+      it('beside a comment written any other way', () => {
+        const body = file('a1', 'b', 'c', 'd', 'e');
+        const t = start('jsx', body);
+        const one = t.put(`${body}if (v0) throw v1;\n`);
+        for (const x of ['{/* x */}\n', ';// x\n', ';\n']) {
+          t.put(body + x);
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+        }
+        t.put(body.replace("'e';", "'e'; /* x */"));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(body.replace('v4 = ', 'v4 =\n  '));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('where a like line stands all along, and a real change goes with it', () => {
+        const fn = (a: string, b: string, c: string) => `if (v0) {\n  throw '${a}';\n}\nif (v1) {\n  throw '${b}';\n}\nexport const end = '${c}';\n`;
+        const t = start('like', fn('monitor', 'monitor', 'e'));
+        const one = t.put(fn('monitor', 'urgent', 'e'));
+        t.put(fn('monitor', 'monitor', 'f'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(fn('monitor', 'call now', 'f'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+      });
+      it('as an order put back, or a guard gone, beside a real change', () => {
+        const order = (mid: string, last: string) => `export const a = 1;\n${mid}export const z = '${last}';\n`;
+        const t = start('order', order('save();\ncheck();\n', 'e'));
+        const one = t.put(order('check();\nsave();\n', 'e'));
+        t.put(order('save();\ncheck();\n', 'f'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        const u = start('gone', order('', 'e'));
+        const two = u.put(order('guard();\n', 'e2'));
+        u.put(order('', 'e3').replace('= 1', '= 2'));
+        expect(u.run(u.from, two)).toContain('self-merge: open'); // both neighbours rewritten: no text shows it
+        u.put(`${order('', 'e')}export const more = 1;\n`);
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+      });
+      it('and a comment over a merge of main is no fix either', () => {
+        const t = start('over', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('STILL BAD', 'b', 'c', 'd', 'e'));
+        t.main({ [F]: file('a', 'b', 'c', 'd', 'from main') });
+        t.put(`// x\n${file('STILL BAD', 'b', 'c', 'd', 'from main')}`);
+        expect(t.merges()).toBe('1');
+        expect(t.run(t.from, one)).toContain('the fix look 2 read changes no code of this PR but tests and session records');
+      });
       it('but a like line another file had all along is not it', () => {
         const t = start('along', file('BUG', 'b', 'c', 'd', 'e'));
         const from = t.put("export const v0 = 'BUG';\n", 'lib/moved.ts');
@@ -1499,7 +1543,7 @@ describe('scripts/steward/merge-check.sh', () => {
       it('and a comment, or a space, is no fix to read again', () => {
         const t = start('comment', file('BUG', 'b', 'c', 'd', 'e'));
         const one = t.put(file('STILL BAD', 'b', 'c', 'd', 'e'));
-        for (const x of ['// x\n', '/* x\n y */\n', '\n\n']) {
+        for (const x of ['// x\n', '/* x\n y */\n', '\n\n', '{/* x */}\n', ';// x\n', ';\n']) {
           t.put(`${file('STILL BAD', 'b', 'c', 'd', 'e')}${x}`);
           expect(t.run(t.from, one)).toContain('the fix look 2 read changes no code of this PR but tests and session records');
         }
