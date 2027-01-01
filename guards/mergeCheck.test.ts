@@ -1439,6 +1439,9 @@ describe('scripts/steward/merge-check.sh', () => {
         const one = t.put(file('a', 'b', 'c', 'd', 'e2'));
         t.put(file('a', 'b', 'c', 'd', 'e3').replace("export const v2 = 'c';\n", ''));
         expect(t.run(t.from, one)).toContain(failed(t.from));
+        // Its neighbours rewritten too, the line itself tells.
+        t.put(file('a', 'b2', 'c', 'd2', 'e3').replace("export const v2 = 'c';\n", ''));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
       });
       it('what the first pass failed, after the second', () => {
         const t = start('pass1', file('BUG1', 'b', 'c', 'd', 'e'));
