@@ -5,13 +5,13 @@
 // and exits 0, and it prints nothing the harness could read as a decision. Cloud only: at
 // the PM's own terminal the prompt is already in front of them.
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { gqlWithin } from '../../scripts/linear/transport.ts';
-import { EMPTY, alertFor, bodyOf, mustSend, next, sessionName, titleOf, type Alert, type Payload, type State } from './stuckAlert.ts';
+import { AGAIN_MS, EMPTY, alertFor, bodyOf, mustSend, next, sessionName, titleOf, type Alert, type Payload, type State } from './stuckAlert.ts';
 
 // The settings file gives a hook 30 seconds, and a killed hook logs nothing, so the longest
 // road ends inside that: a wait for another send, then two requests.
@@ -117,66 +117,137 @@ function writeState(file: string, s: State): void {
   fs.renameSync(part, file);
 }
 
+const DIR = path.join(os.tmpdir(), 'stuck-alert');
+const log = (line: string): void => {
+  try {
+    fs.mkdirSync(DIR, { recursive: true });
+    fs.appendFileSync(path.join(DIR, 'log.txt'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // A full disk must not become the session's problem.
+  }
+};
+const whyOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+const change = (file: string, f: (s: State) => State): Promise<State> =>
+  locked(`${file}.lock`, () => {
+    const s = f(readState(file));
+    writeState(file, s);
+    return s;
+  });
+
+const dueOf = (s: State): Alert | null | undefined => {
+  const alert = alertFor(s, Date.now());
+  return mustSend(s, alert) ? alert : undefined;
+};
+
+/** Sends what the state calls for until nothing is left to send. Throws when Linear does not answer. */
+async function sendDue(file: string, name: string, began: number, event: string): Promise<void> {
+  await locked(`${file}.send.lock`, async () => {
+    // Read again after each send, so an event that landed meanwhile does not depend on its
+    // own hook still waiting. Another hook may equally have sent this one's already.
+    for (let failed = 0; ; ) {
+      const s = readState(file);
+      const alert = dueOf(s);
+      if (alert === undefined || !s.issueId) return;
+      if (Date.now() - began > LAST_SEND_MS) throw new Error('no time left to send');
+      // Until Linear answers, what it holds is unknown. Saying so first means a lost answer
+      // or a killed hook is sent again at the next event, never taken as an alert in place.
+      await change(file, (latest) => ({ ...latest, sent: { mark: 'unknown', due: 0 } }));
+      try {
+        await send(s.issueId, alert, name);
+      } catch (e) {
+        failed += 1;
+        if (failed > 1) throw e; // one more try now; past that, `again` below
+        continue;
+      }
+      await change(file, (latest) => ({ ...latest, sent: alert && { mark: alert.mark, due: alert.due } }));
+      log(`${event} → ${alert ? `${alert.headline.slice(0, 40)} due ${new Date(alert.due).toISOString()}` : 'cleared'}`);
+    }
+  });
+}
+
+// ---- a send that failed (CUL-3703) ------------------------------------------------------------
+// A frozen session has no next event, so a prompt that opened while Linear was slow was told to
+// nobody. The hook has 30 seconds; a process it leaves behind has as long as the machine.
+
+const AGAIN = '--again';
+const [verb, stateFile = '', sessionTitle = ''] = process.argv.slice(2);
+// Set by the test alone: the waits in milliseconds, or `none`.
+const waits = process.env.STUCK_ALERT_AGAIN_MS ? process.env.STUCK_ALERT_AGAIN_MS.split(',').map(Number).filter(Number.isFinite) : AGAIN_MS;
+
+const isAlive = (pid: number): boolean => {
+  try {
+    return pid > 0 && process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+const pidIn = (file: string): number => {
+  try {
+    return Number(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return 0;
+  }
+};
+
+/** Leaves that process, one a session, named by the file that holds its id. Whether one is at work. */
+async function leaveOne(file: string, name: string): Promise<boolean> {
+  if (!waits.length) return false;
+  const mine = `${file}.again`;
+  return locked(`${mine}.lock`, () => {
+    if (isAlive(pidIn(mine))) return true;
+    const left = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(import.meta.dirname, 'run-stuck-alert.ts'), AGAIN, file, name], { detached: true, stdio: 'ignore' });
+    left.on('error', (e) => log(`again NOT STARTED ${whyOf(e)}`));
+    left.unref();
+    if (!left.pid) return false;
+    fs.writeFileSync(mine, String(left.pid));
+    return true;
+  });
+}
+
+async function again(file: string, name: string): Promise<void> {
+  for (const wait of waits) {
+    await new Promise((go) => setTimeout(go, wait));
+    try {
+      await sendDue(file, name, Date.now(), 'again');
+      break;
+    } catch (e) {
+      log(`again FAILED ${whyOf(e)}`);
+    }
+  }
+  const mine = `${file}.again`;
+  if (pidIn(mine) === process.pid) fs.rmSync(mine, { force: true });
+}
+
 async function main(): Promise<void> {
   if (process.env.CLAUDE_CODE_REMOTE !== 'true') return;
-  const dir = path.join(os.tmpdir(), 'stuck-alert');
-  const log = (line: string): void => {
-    try {
-      fs.mkdirSync(dir, { recursive: true });
-      fs.appendFileSync(path.join(dir, 'log.txt'), `${new Date().toISOString()} ${line}\n`);
-    } catch {
-      // A full disk must not become the session's problem.
-    }
-  };
+  if (verb === AGAIN) return again(stateFile, sessionTitle);
   let event = 'unread';
+  let failed: { file: string; name: string } | undefined;
   try {
     const p = JSON.parse(fs.readFileSync(0, 'utf8')) as Payload;
     event = String(p.hook_event_name);
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `${String(p.session_id).replace(/[^\w-]/g, '')}.json`);
-    const change = (f: (s: State) => State): Promise<State> =>
-      locked(`${file}.lock`, () => {
-        const s = f(readState(file));
-        writeState(file, s);
-        return s;
-      });
-    const due = (s: State): Alert | null | undefined => {
-      const alert = alertFor(s, Date.now());
-      return mustSend(s, alert) ? alert : undefined;
-    };
+    fs.mkdirSync(DIR, { recursive: true });
+    const file = path.join(DIR, `${String(p.session_id).replace(/[^\w-]/g, '')}.json`);
 
     // The event is on record before anything waits on the network, so a slow Linear can delay
     // an alert and never lose one: whoever sends next reads the state fresh.
     const now = Date.now();
-    if (due(await change((s) => ({ ...next(s, p, now), issueId: s.issueId ?? randomUUID() }))) === undefined) return;
+    if (dueOf(await change(file, (s) => ({ ...next(s, p, now), issueId: s.issueId ?? randomUUID() }))) === undefined) return;
     const name = nameOf(p);
-    await locked(`${file}.send.lock`, async () => {
-      // Read again after each send, so an event that landed meanwhile does not depend on its
-      // own hook still waiting. Another hook may equally have sent this one's already.
-      for (let failed = 0; ; ) {
-        const s = readState(file);
-        const alert = due(s);
-        if (alert === undefined || !s.issueId) return;
-        if (Date.now() - now > LAST_SEND_MS) throw new Error('no time left to send');
-        // Until Linear answers, what it holds is unknown. Saying so first means a lost answer
-        // or a killed hook is sent again at the next event, never taken as an alert in place.
-        await change((latest) => ({ ...latest, sent: { mark: 'unknown', due: 0 } }));
-        try {
-          await send(s.issueId, alert, name);
-        } catch (e) {
-          failed += 1;
-          if (failed > 1) throw e; // a frozen session has no next event, so one more try now
-          continue;
-        }
-        await change((latest) => ({ ...latest, sent: alert && { mark: alert.mark, due: alert.due } }));
-        log(`${event} ${String(p.tool_name ?? '')} → ${alert ? `${alert.headline.slice(0, 40)} due ${new Date(alert.due).toISOString()}` : 'cleared'}`);
-      }
-    });
+    failed = { file, name };
+    await sendDue(file, name, now, `${event} ${String(p.tool_name ?? '')}`);
   } catch (e) {
-    const why = e instanceof Error ? e.message : String(e);
+    const why = whyOf(e);
     log(`${event} FAILED ${why}`);
+    let left = false;
+    try {
+      left = !!failed && (await leaveOne(failed.file, failed.name));
+    } catch (x) {
+      log(`${event} NOT TRIED AGAIN ${whyOf(x)}`);
+    }
     // This event's plain stdout is read by the session, so a broken alert is not a silent one.
-    if (event === 'UserPromptSubmit') process.stdout.write(`The stuck session alert could not be set (${why.slice(0, 200)}). If this session freezes, nobody is told. Say so in your next message.`);
+    if (event === 'UserPromptSubmit') process.stdout.write(`The stuck session alert could not be set (${why.slice(0, 200)}). If this session freezes, nobody is told${left ? ' until a retry, now running, sets it' : ''}. Say so in your next message.`);
   }
 }
 

@@ -67,21 +67,21 @@
 
 import * as fs from 'node:fs';
 
-import { asksFor, renderBoard, validateBoard, type BoardGo, type BoardShape } from './board.ts';
+import { asksFor, renderBoard, unrecorded, validateBoard, type BoardGo, type BoardShape } from './board.ts';
 import { allowlistKeysFromCode, factsOnMain, productionLibFromCode } from './codeFacts.ts';
 import { checkFacts, createdHere, everyLaunch, nameKey, rowOf, type Checked, type Facts } from './facts.ts';
 import { findingsLine, heldRows, unreadSurfaces } from './findingsCap.ts';
 import { goState, isFresh, isHeldByPause, isPaused, LOOK_AGAIN_MIN, lookAhead, morningOf, nextAt, notLanded, pausesOf, startsNow, type GoState, type Look, type Pauses, type Starts } from './go.ts';
 import { offerBlock, projectKey, readOffer, type ProjectRef } from './offer.ts';
 import { aliasOf, parsePage, slugOf } from './page.ts';
-import { askedAfter, findPrompts, promptLine, unread } from './permission.ts';
+import { askedAfter, findPrompts, promptLine, unread, type Since } from './permission.ts';
 import { launchesOf, planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
 import { kickoff, readout, renderKickoff, whyNoOffer, type Kickoff } from './preflight.ts';
 import { cyclesFrom, holdsFromPlan, localTime, nextFromPlan, nextFromQueued, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
-import { ownSession, readOwnRecord, unreadFrom, utc, type SessionRecord } from './record.ts';
+import { gapOf, ownSession, READ_AGAIN, readOwnRecord, utc, type SessionRecord } from './record.ts';
 import { LIVE_HARM } from './sort.ts';
 import { waveLines } from './wave.ts';
-import { checksOf, CI_WAIT_CHECK_IN_MIN, findStalls, movesOf, type Stall, type StallInput } from './stall.ts';
+import { checksOf, CI_WAIT_CHECK_IN_MIN, findStalls, movesOf, rowLabel, type Stall, type StallInput } from './stall.ts';
 import { checkInFrom, closingLine, closingLines, due, memoryCheck, parseLaunchLines, prSafe, runPosts, titleOf, validateStatusUpdate, type Closing, type Post } from './status.ts';
 import { asksForList } from './typed.ts';
 import { PUBLIC_BUILD_SHIPPED } from '../steward/selfMerge.ts';
@@ -224,12 +224,11 @@ function readAgain(f: Loaded): string[] {
   const { shown } = f.record ?? {};
   if (shown === undefined || !f.state.owner.mine) return [];
   const files = ['dispatch.md', ...(nameKey(f.project.name) === nameKey(LOOSE_ENDS) ? ['sweep.md'] : [])];
-  const gaps = files.flatMap((name) => {
-    const from = unreadFrom(shown, fs.readFileSync(new URL(`../../.claude/commands/${name}`, import.meta.url), 'utf8'));
-    return from ? [`.claude/commands/${name} from line ${from} to its end`] : [];
-  });
-  return gaps.length ? [`Read again: this chat was shortened, and its rules did not all come back. Read ${gaps.join(', and ')} before you do anything else.`] : [];
+  const gaps = files.flatMap((name) => gapOf(shown, name, fs.readFileSync(new URL(`../../.claude/commands/${name}`, import.meta.url), 'utf8')));
+  return gaps.length ? [`Read again: ${READ_AGAIN(gaps)}`] : [];
 }
+// So no note is printed to send before they are back (CUL-3703): one went out first in 12 of 77.
+const WITHHELD = 'its note is printed once the rules are read (Read again, above)';
 
 // The go, first in the output: what it covers, what stops it, and what starts now.
 // `wave`: the same of the fixes with no row that follow the core (wave.ts).
@@ -360,7 +359,34 @@ function lookLines(f: Loaded, p: Plan, look?: Look): string[] {
 // What a session of this project asks once its row has merged, when no line about the row is left.
 function laterOf(f: Loaded, p: Plan) {
   const going = new Set(notLanded(p.alias, f, p));
-  return askedAfter({ launches: f.launches.filter((l) => l.project === p.alias && !going.has(l)), sessions: f.sessions, needsAction: f.needsAction ?? {}, titles: f.titles });
+  return askedAfter({ launches: f.launches.filter((l) => l.project === p.alias && !going.has(l)), sessions: f.sessions, needsAction: f.needsAction ?? {}, titles: f.titles, since: sinceThen(f) });
+}
+// The merges and the database changes that are done, whatever a session still says it waits for.
+// A number an open pull request adds too is not known to be done: two can share one until the later renumbers.
+const numbersOf = (files: string[]) => files.flatMap((x) => /(?:^|\/)(\d{3})_/.exec(x)?.[1] ?? []);
+const sinceThen = (f: Loaded): Since => {
+  const openPrs = f.prs.filter((x) => x.state === 'open');
+  const coming = numbersOf(openPrs.flatMap((x) => (x.files ?? []).filter((y) => y.startsWith('supabase/migrations/'))));
+  return { merged: f.prs.filter((x) => x.state === 'merged').map((x) => x.number), applied: openPrs.some((x) => !x.files) ? [] : numbersOf(f.mainMigrations).filter((n) => !coming.includes(n)) };
+};
+
+// This project's merges since the last update, or in the last day, that do not say who approved them.
+function unrecordedLines(f: Loaded, p: Plan, short: boolean): string[] {
+  const own = f.launches.filter((l) => l.project === p.alias);
+  const from = Math.min(ms(f.clock) - 24 * 3600_000, ms(f.runs[0]?.at) || Infinity);
+  const rows = p.verdicts.flatMap((v) => (v.state.kind === 'merged' ? [v.state.pr] : []));
+  const merged = f.prs.filter((x) => x.state === 'merged' && ms(x.mergedAt) > from && (rows.includes(x.number) || own.some((l) => l.branch === x.headRef)));
+  const { none, unread } = unrecorded(merged.map((x) => ({ number: x.number, body: x.body, head: f.headShas?.[x.number] })));
+  const lines = none.flatMap((n) => {
+    const l = own.find((x) => x.branch === merged.find((m) => m.number === n)!.headRef);
+    const note = l && `/dispatch note · ${rowLabel(l)} · #${n} merged at ${f.headShas![n].slice(0, 7)} and its description has no Merged by line`;
+    // By its own words: a note that its checks were over went out for the same commit.
+    const told = f.record?.sent.some((x) => x.session === l?.session && x.message.trim() === note);
+    const says = `#${n} merged and no \`Merged by:\` line says who approved it`;
+    if (!l?.session || f.sessions[l.session] === 'gone' || !f.record || told) return [` - ${says}`];
+    return short ? [` - ${says}; ${WITHHELD}`] : [` - ${says}: send_message to ${l.session}, once:`, `    ${note}`];
+  });
+  return [...lines, ...(unread.length ? [` - not read, so nobody knows who approved ${unread.map((n) => `#${n}`).join(', ')}: each one's \`body\`, and its head in \`headShas\``] : [])];
 }
 
 // What the PM is asked about the whole project: the kickoff, where there is no go, or one that only
@@ -404,7 +430,8 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   const out: string[] = [];
   const say = (s = '') => out.push(s);
   say(`/dispatch · ${p.alias} · facts as of ${f.now} (dry run: nothing is written)`);
-  readAgain(f).forEach((l) => say(l));
+  const again = readAgain(f);
+  again.forEach((l) => say(l));
   const section = goSection(f, p);
   section.lines.forEach((l) => say(l));
   const closing = () => {
@@ -497,6 +524,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
       else if (s.kind === 'unread') say(` ${s.row} #${s.pr} — idle, and ${s.why}: add it to the facts and run plan again`);
       else if (s.heldBy) say(` ${s.row} #${s.pr} — stalled; the note is held: ${s.heldBy}`);
       else if (s.notedAt) say(` ${s.row} #${s.pr} — stalled; this head was noted at ${s.notedAt}, so nothing is sent again`);
+      else if (again.length) say(` ${s.row} #${s.pr} — stalled; ${WITHHELD}`);
       else {
         say(` ${s.row} #${s.pr} — stalled: send_message to ${s.session}${f.notes ? '' : ' (no `notes` in the facts: only if none went out for this head)'}:`);
         say(`    ${s.note}`);
@@ -507,7 +535,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   say();
   if (!f.needsAction) say('Permission prompts (Needs you): not read; add needsAction from get_session for every launched child');
   else {
-    const prompts = findPrompts({ alias: p.alias, launches: f.launches, sessions: f.sessions, needsAction: f.needsAction, titles: f.titles, applies: Object.fromEntries(p.verdicts.flatMap((v) => (v.applies ? [[`PR-${v.row}`, v.applies]] : []))), wakes: f.wakes ?? [] });
+    const prompts = findPrompts({ alias: p.alias, launches: f.launches, sessions: f.sessions, needsAction: f.needsAction, titles: f.titles, applies: Object.fromEntries(p.verdicts.flatMap((v) => (v.applies ? [[`PR-${v.row}`, v.applies]] : []))), since: sinceThen(f), wakes: f.wakes ?? [] });
     const missing = unread({ alias: p.alias, launches: notLanded(p.alias, f, p), sessions: f.sessions, needsAction: f.needsAction });
     say(`Permission prompts (Needs you): ${prompts.length || missing.length ? '' : 'none'}`);
     for (const x of prompts) say(` ${promptLine(x)}`);
@@ -518,12 +546,14 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
     for (const x of later.asked) say(` ${x.row} — "${x.asks}" in "${x.title}" (${x.session})`);
   }
   say();
+  const silent = unrecordedLines(f, p, again.length > 0);
   if (!f.branches) say('Memory against GitHub: not compared (no `branches` in the facts)');
   else {
     const d = memoryCheck({ slugs: f.slugs, updates: f.runs.map((r) => r.body), branches: f.branches, prs: f.prs, mergedRows: merged, now: f.now, since: f.updatesSince === 'all' ? f.runs.at(-1)?.at ?? f.now : f.updatesSince ?? after(f.now, -14 * 24 * 60) });
-    say(`Memory against GitHub: ${d.length ? '' : 'agrees'}`);
+    say(`Memory against GitHub: ${d.length || silent.length ? '' : 'agrees'}`);
     for (const x of d) say(` - ${x}`);
   }
+  silent.forEach((l) => say(l));
   closing();
   say();
   const board = renderBoard({ plan: p, now: f.now, shape, unblock: f.unblock, index: f.index, go });

@@ -5,7 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { FIRST, MIDDLE, OLD, SELF, callLines, fileLine, givenBackLine, id, meterEvent, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, shortenedLine, summaryLine, typedLine, webEvent } from './fixtures/record.ts';
-import { eventKey, ownRecordFile, ownSession, parseRecord, readOwnRecord, textOf, unreadFrom, utc } from './record.ts';
+import { eventKey, ownRecordFile, ownSession, parseRecord, READ_AGAIN, readOwnRecord, rulesUnread, textOf, unreadFrom, utc } from './record.ts';
 
 const AT = '2026-12-24T15:00:00Z';
 const turns = (...lines: string[]) => parseRecord(lines).turns.map((t) => `${t.who}: ${t.text}`);
@@ -188,6 +188,17 @@ describe('what a shortening left out of the rules', () => {
     expect(from(typedLine(1, AT, FILE, { ...MIDDLE, isMeta: true }))).toBe(undefined);
   });
 
+  // CUL-3703: what holds a session's writes asks only the one that runs the command.
+  it('is asked of a session that runs the command, and of no other', () => {
+    const left = (...lines: string[]) => rulesUnread(parseRecord(lines), (name) => (name === 'dispatch.md' ? FILE : '# Another command\n'));
+    expect(left(...SHORTENED)).toBe(READ_AGAIN(['.claude/commands/dispatch.md from line 7 to its end']));
+    expect(left(...SHORTENED, fileLine(AT, REST))).toBe(undefined);
+    expect(left(FRESH, fileLine(AT, read(4, 6)))).toBe(undefined);
+    // One that looked into the file, and one that runs something else.
+    expect(left(FRESH, shortenedLine(AT), fileLine(AT, FILE.slice(0, 200)))).toBe(undefined);
+    expect(left(FRESH, shortenedLine(AT), givenBackLine(AT, 'Another command.'), fileLine(AT, FILE.slice(0, 200)))).toBe(undefined);
+  });
+
   it('never waits for a line too short to say anything', () => {
     expect(unreadFrom('', '# A title\n\nToo short to matter.\n')).toBe(undefined); // 20 characters
     expect(unreadFrom('', '# A title\n\nLong enough to count.\n')).toBe(3);
@@ -312,5 +323,5 @@ it('reads text from a string or from blocks, and from nothing else', () => {
 it('keeps what was sent to another session, less what was refused (CUL-3228)', () => {
   const send = (n: number, message: string) => JSON.stringify({ type: 'assistant', uuid: id(n), timestamp: AT, message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${n}`, name: 'mcp__claude-code-remote__send_message', input: { session_id: OLD, message } }] } });
   const back = (n: number, over: object) => JSON.stringify({ type: 'user', uuid: id(n + 50), timestamp: AT, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'x', ...over }] } });
-  expect(parseRecord([send(1, 'one'), back(1, {}), send(2, 'two'), back(2, { is_error: true }), send(3, 'three')]).sent).toEqual([{ session: OLD, message: 'one' }, { session: OLD, message: 'three' }]);
+  expect(parseRecord([send(1, 'one'), back(1, {}), send(2, 'two'), back(2, { is_error: true }), send(3, 'three')]).sent).toEqual([{ session: OLD, message: 'one', at: AT }, { session: OLD, message: 'three', at: AT }]);
 });

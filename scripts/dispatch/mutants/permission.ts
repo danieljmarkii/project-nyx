@@ -30,4 +30,11 @@ export const PERMISSION: Mutant[] = [
   { check: 'and where to type it', file: F, from: ', typed here and not in its own session:', to: ':' },
   { check: 'anything it says of a database change but that it is ready is answered in its session', file: F, from: 'if (words && isReady(p.needsAction)) return', to: 'if (words) return' },
   { check: 'and the number is still typed here', file: F, from: "${words ? `. ${words} itself is typed here, never there` : ''}", to: '' },
+  // What is asked for is done already (CUL-3703).
+  { check: 'a merge that is done is asked for by nobody', file: F, from: "const asks = isPast(said, input.since) ? '' : said;", to: 'const asks = said;' },
+  { check: 'nor by a title', file: F, from: " && !isPast(titleAsks(title) ?? '', input.since);", to: ';' },
+  { check: 'nor as a prompt', file: F, from: '    if (isPast(text, input.since)) continue;\n', to: '' },
+  { check: 'one that asks for more still asks', file: F, from: 'return isReady(rest) || /^(?:merge|apply (?:migration )?\\d{3})$/i.test(rest);', to: 'return true;' },
+  { check: 'one that names no number is not known to be done', file: F, from: 'if (!named.length || !done) return false;', to: 'if (!done) return false;' },
+  { check: 'nor is one that has not merged', file: F, from: 'if (!named.length || !done) return false;', to: 'if (!named.length) return false;' },
 ];

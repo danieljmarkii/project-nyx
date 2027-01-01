@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { REQUIRED_CHECKS, SIM_CHECK } from './checks.ts';
-import { askCode, beforeAsking, type Checked, readCheck, readWord, recordLine, renderAsk, shortReasons, whoMerged, withRecord } from './mergeAsk.ts';
+import { LATE, askCode, beforeAsking, type Checked, readCheck, readWord, recordLine, renderAsk, shortReasons, whoMerged, withRecord } from './mergeAsk.ts';
 import { selfMerge } from './selfMerge.ts';
 
 const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9001122334';
@@ -201,6 +201,11 @@ describe("the PM's words", () => {
     ['merge. go back', [1819]],
     ["don't merge 1819", [1819]],
     ['merge 1821', [1819]],
+    ['answer 7358 a', [1819]],
+    ['answer 7358 not yet and merge 1819', [1819]],
+    ['answer 7358 b, hold the merge', [1819]],
+    ['answer 7358 a and merge 1819 tomorrow', [1819]],
+    ['wait and merge 1819', [1819]],
     ['merge it', [1819, 1820]],
     ['merge 1819 tomorrow', [1819]],
     ['merge 1819, merge 1820 tomorrow', [1819, 1820]],
@@ -209,6 +214,11 @@ describe("the PM's words", () => {
     ['', [1819]],
   ])('"%s" is asked about, never guessed', (text, asked) => {
     expect(typeof readWord(text, asked)).toBe('string');
+  });
+
+  // #1974: refused, and it merged with no record of a word the PM had typed.
+  it.each([['answer 7358 a and merge 1974'], ['merge 1974 and answer 7358 a'], ['answer 7358 go, then merge'], ['answer 7358 a\nanswer 2170 b\nmerge #1974']])('an answer beside it changes nothing: %j', (text) => {
+    expect(readWord(text, [1974])).toEqual([1974]);
   });
 });
 
@@ -347,6 +357,29 @@ process.stdout.write(fs.readFileSync(f));
     expect(asked.err).toMatch(/record 7=.* --no-round 7$/m);
     expect(asked.err).not.toContain('--no-round 8');
     expect(cli('ask', pr(8, [GUARD]), '--no-round', '8').out).not.toContain('takes your ruling');
+  });
+
+  // CUL-3703: #1994 merged when the record had failed, and the command refused a closed one.
+  it('records one that merged without it, for that commit alone, and says it came after', () => {
+    const closed = (arg: string, over: object = {}) => {
+      const p = `repos/${REPO}/pulls/7`;
+      put(p, { ...JSON.parse(fs.readFileSync(path.join(dir, `${p.replace(/\//g, '_')}.json`), 'utf8')), state: 'closed', merged: true, ...over });
+      return arg;
+    };
+    const ask = codeIn(cli('ask', pr(7, [GUARD])).out);
+    const word = ['--typed', 'answer 7358 a and merge 7', ...PM, '--ask', ask];
+    const merged = closed(pr(7, [GUARD]));
+    expect(cli('record', merged, '--gate').code).toBe(1);
+    expect(cli('record', merged, ...word)).toMatchObject({ code: 0, out: expect.stringContaining('It merged already') });
+    expect(whoMerged(bodyOf(7), SHA)).toBe('pm');
+    expect(bodyOf(7)).toContain(`${LATE}\n\nMerged by: PM word`);
+    // One that holds its record keeps it.
+    expect(cli('record', merged, ...word)).toMatchObject({ code: 1, out: expect.stringContaining('which stands') });
+    expect(cli('record', closed(pr(7, [GUARD], { sha: NEXT, at: SHA })), ...word).code).toBe(3);
+    // Closed and never merged, and an ask about one that merged.
+    expect(cli('record', closed(pr(7, [GUARD]), { merged: false }), ...word).code).toBe(3);
+    expect(cli('ask', closed(pr(7, [GUARD]))).code).toBe(3);
+    expect(bodyOf(7)).toBe('Why.');
   });
 
   it('the gate alone records an open one, and never a held one', () => {

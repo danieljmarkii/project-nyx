@@ -191,6 +191,36 @@ export function asksRead(rec: Pick<SessionRecord, 'events'>, self: string): Aske
   return [...newest.values()];
 }
 
+// An ask a session made and never said (CUL-3703): `answerCli.ts ask` prints the block for it to say, and
+// four times on Record it stayed in the command's output, which the PM is not shown and nobody can answer.
+// The platform keeps the command and not what it answered, so it is found by that, and what is said of it
+// is only that: a refused one looks the same. `at`: when it ran. `on`: the session has gone on since, so
+// the block is not simply the next thing it says.
+const ASK_RUN = /(?:^|[\n;&|(])\s*(?:node\s[^\n;&|]*?)?["']?(?:[\w.$~{}-]*\/)*answerCli\.ts["']?\s+ask\s+(?:plan|ruling)\s+(?:"[^"]*"|'[^']*'|\S+)\s+["']?(PR-\d{2}[a-z]?|CUL-\d+)?/;
+export type Unsaid = { session: string; at: string; row?: string; on: boolean };
+export function asksUnsaid(rec: Pick<SessionRecord, 'events'>, self: string): Unsaid[] {
+  const newest = new Map<string, Unsaid>();
+  for (const [key, ev] of rec.events) {
+    const session = key.split(' ')[0];
+    const said = ev.assistant?.internal_anthropic_catchall;
+    if (!said || session === self || said.parent_tool_use_id || !ev.created_at || !Array.isArray(said.message?.content)) continue;
+    for (const b of said.message.content as { type?: string; name?: string; input?: { command?: unknown } }[]) {
+      const m = b?.type === 'tool_use' && b.name === 'Bash' ? ASK_RUN.exec(String(b.input?.command ?? '')) : null;
+      if (m && !(ms(newest.get(session)?.at) >= ms(ev.created_at))) newest.set(session, { session, at: ev.created_at, on: false, ...(m[1] ? { row: m[1] } : {}) });
+    }
+  }
+  for (const [key, ev] of rec.events) {
+    const u = newest.get(key.split(' ')[0]);
+    const said = ev.assistant?.internal_anthropic_catchall;
+    const did = Array.isArray(said?.message?.content) && (said.message.content as { type?: string }[]).some((b) => b?.type === 'tool_use');
+    if (u && said && !said.parent_tool_use_id && ms(ev.created_at) > ms(u.at) && (did || textOf(said.message?.content).trim())) u.on = true;
+  }
+  const asked = asksRead(rec, self);
+  return [...newest.values()].filter((u) => !asked.some((a) => a.session === u.session && ms(a.at) >= ms(u.at)));
+}
+// Facts only: the relay form refuses any word that could be an answer (guards/productionGate.test.ts).
+export const unsaidNote = (row: string) => `/dispatch note · ${row} · answerCli.ts ask ran here and no whole ask block followed it in this chat, so nobody can answer one`;
+
 export const noteOf = (row: string, code: string, p?: Pointer) => `/dispatch note · ${row} · answer ${code}: ${p ? `${p.session} ${p.shown} ${p.answer}` : ''}`;
 
 export type ToPass = Asked & { state: 'shared' | 'show' | 'waits' | 'unclear' | 'read' | 'lost' | 'send' | 'sent'; answer?: string; why?: string; words?: string; note?: string; since?: string[]; again?: true; out?: 'yes' | 'maybe'; slip?: true };

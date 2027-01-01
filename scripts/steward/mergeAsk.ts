@@ -150,6 +150,9 @@ const GREEN = /\s+(?:when|once|as soon as|after|if)\s+(?:it|its|it's|they|they'r
 // What may stand beside a merge: a row started by its number, or thanks. Never `skip`: "skip the last
 // one" and "skip PR-02" can each leave out a change this asked about.
 const OTHER = /^(?:(?:go|start|launch)(?:\s+(?:and\s+)?(?:pr-\d+[a-z]?|cul-\d+|\d\d[a-z]?))+|please|thanks|thank you|yes|ok|okay)$/;
+// An answer to an ask (`answer 7358 a`), typed beside the merge it does not touch (CUL-3703, #1974): one
+// option's letter or `go`, and no word more, since any other could hold the merge back.
+const ANSWER = /^answer\s+#?\d{4}\s+(?:[a-h]|go)$/;
 const LIST = /^#?\d+(?:(?:\s*(?:and|&|\+)\s*|\s+)#?\d+)*$/;
 
 /**
@@ -161,9 +164,9 @@ export function readWord(text: string, asked: number[]): number[] | string {
   const said = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[`*"“”]/g, '').trim();
   const got = new Set<number>();
   // `merge 18, 19 and 20`: a comma between two numbers is no new clause.
-  for (const raw of said.replace(/(\d)\s*,\s*(?:and\s+)?(?=#?\d)/g, '$1 ').split(/[,.;!\n]+|\s+(?:and|then)\s+(?=(?:go|start|launch)\b)/)) {
+  for (const raw of said.replace(/(\d)\s*,\s*(?:and\s+)?(?=#?\d)/g, '$1 ').split(/[,.;!\n]+|\s+(?:and|then)\s+(?=(?:go|start|launch|answer|merge)\b)/)) {
     const clause = raw.trim();
-    if (!clause || OTHER.test(clause)) continue;
+    if (!clause || OTHER.test(clause) || ANSWER.test(clause)) continue;
     const m = /^(?:please\s+|yes\s+|ok(?:ay)?\s+)?merge(?=\s|$)\s*(.*)$/.exec(clause);
     if (!m) return `"${clause}" is not a merge, and may change what one covers`;
     const what = ` ${m[1]}`.replace(GREEN, '').trim().replace(/^(?:prs?|pull requests?)\s+(?=#?\d)/, '').replace(/\s+(?:please|now)$/, '');
@@ -184,6 +187,9 @@ const RECORD = /^Merged by: (?:(session gate \(self-merge: open\))|PM word, type
 
 export const recordLine = (who: By, sha: string): string =>
   `Merged by: ${who.by === 'self' ? 'session gate (self-merge: open)' : `PM word, typed in ${who.session}`} · at ${sha}`;
+
+/** Said above a record written once its change had merged: nobody could have been stopped by it. */
+export const LATE = 'Written after the merge, which went through with no record:';
 
 /** The body with this record in it, in place of any before it. */
 export function withRecord(body: string, line: string): string {

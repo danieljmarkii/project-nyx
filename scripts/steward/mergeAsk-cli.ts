@@ -12,7 +12,8 @@
 //   scripts/steward/mergeAsk-cli.ts record <pr>=<file> --typed "<the PM's words>" --in <session id> [--ask <code> --asked <pr,pr>]
 //       Immediately before the merge, on that run's output: writes who said the word into the PR's
 //       description, once its checks are green. A held one needs the code of the ask the PM answered, and is refused when it
-//       is no longer the code. Exit 0 when GitHub holds the record, 1 when refused.
+//       is no longer the code. One that merged without it is recorded by the same call, on the check that
+//       read the commit that merged, and the line says it came after. Exit 0 when GitHub holds the record, 1 when refused.
 //
 // Exit 3: something could not be read, or the call is wrong. Never a pass.
 
@@ -20,7 +21,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { askCode, beforeAsking, type By, type Change, readCheck, readWord, recordLine, renderAsk, roundLeft, whoMerged, withNoMac, withRecord } from './mergeAsk.ts';
+import { askCode, beforeAsking, type By, type Change, LATE, readCheck, readWord, recordLine, renderAsk, roundLeft, whoMerged, withNoMac, withRecord } from './mergeAsk.ts';
 import { type Pull, readPull } from './pull.ts';
 
 function fail(msg: string): never {
@@ -72,7 +73,7 @@ function open(arg: string): { pull: Pull; change: Omit<Change, 'checks'> } {
   if (typeof check === 'string') return fail(`#${pr}: ${check}`);
   const pull = readPull(repo, pr);
   if (typeof pull === 'string') return fail(`#${pr}: ${pull}`);
-  if (pull.state !== 'open') return fail(`#${pr} is ${pull.state}`);
+  if (pull.state !== 'open' && !(verb === 'record' && pull.merged === true)) return fail(`#${pr} is ${pull.state}`);
   if (!pull.head.sha.startsWith(check.head)) return fail(`#${pr} is at ${pull.head.sha.slice(0, 7)} on GitHub and the check read ${check.head}: run the check again`);
   return { pull, change: { pr, title: pull.title, sha: pull.head.sha, check } };
 }
@@ -144,13 +145,15 @@ if (verb === 'record') {
     }
   }
   const line = recordLine(who, sha);
-  const body = withRecord(pull.body ?? '', line);
+  const late = pull.merged === true;
+  if (late && whoMerged(pull.body, sha)) refuse(`#${pr} merged with its record, which stands`);
+  const body = withRecord(pull.body ?? '', late ? `${LATE}\n\n${line}` : line);
   const w = spawnSync('gh', ['api', '-X', 'PATCH', `repos/${repo}/pulls/${pr}`, '--input', '-'], { input: JSON.stringify({ body }), encoding: 'utf8', maxBuffer: 1 << 26 });
   if (w.error || w.status !== 0) fail(`#${pr}'s description was not written (${(w.stderr || w.error?.message || '').trim().slice(0, 160)})`);
   const after = readPull(repo, pr);
   if (typeof after === 'string') fail(`#${pr}: ${after}`);
   if (whoMerged(after.body, after.head.sha) !== who.by) fail(`#${pr} does not hold the record: its head moved, or the write did not land`);
-  console.log(`${line}\nMerge that commit, naming its sha in the call.`);
+  console.log(`${line}\n${late ? 'It merged already, and the record says so.' : 'Merge that commit, naming its sha in the call.'}`);
   process.exit(0);
 }
 

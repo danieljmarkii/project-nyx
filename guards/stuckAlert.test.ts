@@ -190,7 +190,7 @@ describe('the shell', () => {
     return spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(HOOKS, 'run-stuck-alert.ts')], {
       input: payload,
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: root, CLAUDE_CODE_REMOTE: 'true', CLAUDE_PROJECT_DIR: ROOT, ...env },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: root, CLAUDE_CODE_REMOTE: 'true', CLAUDE_PROJECT_DIR: ROOT, STUCK_ALERT_AGAIN_MS: 'none', ...env },
     });
   }
   /** Every request in order: what it did, to which issue, and how far out it set the reminder. */
@@ -253,6 +253,63 @@ describe('the shell', () => {
     const turn = hook(at(ev('UserPromptSubmit')), 'exit 7');
     expect(turn.status).toBe(0);
     expect(turn.stdout).toContain('could not be set');
+  });
+
+  // CUL-3703: on Dec 30 and 31 a prompt opened while Linear timed out, and no later event tried again.
+  describe('a send Linear did not answer', () => {
+    const SOON = { STUCK_ALERT_AGAIN_MS: '300,300,300,300,300,300,300,300,300,300' };
+    const waiting = () => fs.existsSync(path.join(root, 'stuck-alert', 's.json.again'));
+    const until = async (what: () => boolean) => {
+      for (let i = 0; i < 200 && !what(); i += 1) await new Promise((go) => setTimeout(go, 50));
+      expect(what()).toBe(true);
+    };
+    const answer = (line: string) => fs.writeFileSync(path.join(root, 'bin', 'curl'), `#!/bin/bash\nREQ=$(cat)\necho "$REQ" >> "${root}/asked.txt"\n${line}\n`, { mode: 0o755 });
+
+    it('is tried again with no other event, until it is set, and then no more', async () => {
+      expect(hook(at(bash('PermissionRequest', 'a')), 'exit 28', SOON).status).toBe(0);
+      await until(() => did().length >= 4); // two at once, and at least one more round
+      answer(YES);
+      await until(() => !waiting());
+      const { sent } = JSON.parse(fs.readFileSync(path.join(root, 'stuck-alert', 's.json'), 'utf8')) as Alert.State;
+      expect(sent?.mark).toMatch(/^wait\|/);
+      expect(new Set(asked().map((a) => a.id)).size).toBe(1);
+      expect(did().at(-1)).toBe('issueUnarchive 8');
+      const n = did().length;
+      await new Promise((go) => setTimeout(go, 700));
+      expect(did()).toHaveLength(n);
+    }, 20_000);
+
+    it('leaves one process, however many fail, and it ends when all its tries do', async () => {
+      const SLOW = { STUCK_ALERT_AGAIN_MS: '2500' };
+      hook(at(bash('PermissionRequest', 'a')), 'exit 28', SLOW);
+      hook(at(bash('PermissionRequest', 'b')), 'exit 28', SLOW);
+      expect(waiting()).toBe(true);
+      await until(() => !waiting());
+      expect(did()).toHaveLength(6); // two for each hook, and one round for the pair
+    }, 20_000);
+
+    it('takes the place of one that was killed, and says it is trying only when it is', async () => {
+      fs.mkdirSync(path.join(root, 'stuck-alert'));
+      const dead = spawnSync('true').pid;
+      fs.writeFileSync(path.join(root, 'stuck-alert', 's.json.again'), String(dead));
+      expect(hook(at(ev('UserPromptSubmit')), 'exit 28', { STUCK_ALERT_AGAIN_MS: '1000' }).stdout).toContain('nobody is told until a retry, now running, sets it.');
+      await until(() => !waiting());
+      expect(did()).toHaveLength(4);
+      expect(hook(at(ev('UserPromptSubmit')), 'exit 28').stdout).toContain('If this session freezes, nobody is told.');
+    }, 20_000);
+
+    it('is let go when what it was for is over', async () => {
+      hook(at(bash('PermissionRequest', 'a')), 'exit 28', { STUCK_ALERT_AGAIN_MS: '1500' });
+      hook(at(ev('Stop')), YES);
+      await until(() => !waiting());
+      expect(did()).toEqual(['issueUnarchive 8', 'issueUnarchive 8', 'issueDelete']);
+    }, 20_000);
+
+    it('waits about an hour and a half in all, the first of them short', () => {
+      const { AGAIN_MS } = load(SOURCE);
+      expect(AGAIN_MS[0]).toBeLessThanOrEqual(30_000);
+      expect(AGAIN_MS.reduce((a, b) => a + b) / MIN).toBeCloseTo(90.75);
+    });
   });
 
   it('sends a prompt that opens while another send is slow', async () => {

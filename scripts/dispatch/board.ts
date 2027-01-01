@@ -17,6 +17,7 @@ import type { Starts } from './go.ts';
 import { normRow, type RowId } from './page.ts';
 import { plainText, questionIn, type Plan, type Verdict } from './plan.ts';
 import type { PrMove } from './stall.ts';
+import { whoMerged } from '../steward/mergeAsk.ts';
 
 export type BoardShape = 'table' | 'digest';
 
@@ -213,6 +214,15 @@ export function movesForPm(plan: Plan, moves: PrMove[] = []): { now: string[]; g
     put(moveLine(m, v), v);
   }
   return out;
+}
+
+// A merge that does not say who approved it (CUL-3230's `Merged by:` line, for the commit that merged).
+// Eight of Record's 121 had none, and nothing noticed. The session that merged writes it, and can skip
+// it; this is the one look after. `unread`: its description or its head is not in the facts.
+export type MergedFact = { number: number; body?: string | null; head?: string };
+export function unrecorded(merged: MergedFact[]): { none: number[]; unread: number[] } {
+  const read = merged.filter((m) => m.body !== undefined && !!m.head);
+  return { none: read.filter((m) => !whoMerged(m.body, m.head)).map((m) => m.number), unread: merged.filter((m) => !read.includes(m)).map((m) => m.number) };
 }
 
 function startOf(r: RowId, go?: BoardGo): string {

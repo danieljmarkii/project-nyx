@@ -17,8 +17,8 @@
 
 import * as fs from 'node:fs';
 
-import { blockOf, makeAsk, prove, toPass } from './answer.ts';
-import { eventKey, ownSession, readOwnRecord, type Listing, type SessionRecord } from './record.ts';
+import { asksUnsaid, blockOf, makeAsk, prove, toPass, unsaidNote } from './answer.ts';
+import { eventKey, ownSession, readOwnRecord, rulesUnread, type Listing, type SessionRecord } from './record.ts';
 
 // The page of a session's own words to read before its ask is known, or nothing. What it asks now,
 // never what it asked when somebody last looked: the list is made for this run, and it goes back to the
@@ -27,6 +27,7 @@ import { eventKey, ownSession, readOwnRecord, type Listing, type SessionRecord }
 const FRESH_MS = 2 * 60_000;
 const DAY_MS = 24 * 3600_000;
 const PAGES = 8;
+const SETTLED_MS = 5 * 60_000; // long enough for a session to say its ask, or to check an answer it was pointed at
 function nextPage(l: Listing | undefined, known?: string): { limit: number; before?: string } | 'too large' | undefined {
   const ago = (iso?: string) => Date.parse(now) - Date.parse(iso ?? '');
   if (!l || !(ago(l.at) < FRESH_MS)) return { limit: 10 };
@@ -56,12 +57,17 @@ if (command === 'ask' && args.length === 4) {
   const [kind, alias, row, file] = args;
   const made = makeAsk({ kind, alias, row, body: fs.readFileSync(file, 'utf8') });
   if ('why' in made) end(1, `REFUSED: ${made.why}`);
+  // Beside the block and not in it: what is said is the block alone.
+  process.stderr.write("The PM is not shown this output. Put the block in your next message, whole and unchanged, before you send your stop.\n");
   end(0, made.block);
 }
 
 if (command === 'show' && args.length) {
   const { rec, self } = record();
+  const left = rulesUnread(rec, (name) => fs.readFileSync(new URL(`../../.claude/commands/${name}`, import.meta.url), 'utf8'));
+  if (left) end(3, `Read again: ${left} Then run this again: until then it prints no note to send.`);
   const all = toPass(rec, self);
+  const unsaid = asksUnsaid(rec, self);
   const lines: string[] = [];
   let reads = 0;
   for (const session of args) {
@@ -70,6 +76,20 @@ if (command === 'show' && args.length) {
     // An answer the PM has typed to the ask known here is told all the same.
     if (page === 'too large') lines.push(`${session}: what it said cannot be read here, so what it asks is answered in that session`);
     if (page === 'too large' && (!x || x.state === 'show' || x.state === 'waits' || x.state === 'shared')) continue;
+    // An ask it ran since and never showed is said beside an older one, whose own line always
+    // follows: until it says another, that one is still its ask. It waits while an answer is on its way there:
+    // told first, the session would say the newer ask, and the answer to the older would count for nothing.
+    const u = page ? undefined : unsaid.find((y) => y.session === session);
+    const sentAt = x?.state === 'sent' ? rec.sent.findLast((y) => y.session === session && y.message.trim() === x.note)?.at : undefined;
+    const onItsWay = x?.state === 'read' || x?.state === 'send' || Date.parse(now) - Date.parse(sentAt ?? '') < SETTLED_MS;
+    if (u && !onItsWay) {
+      const told = u.row && rec.sent.some((y) => y.session === session && y.message.trim() === unsaidNote(u.row!) && Date.parse(y.at) > Date.parse(u.at));
+      if (!u.on && Date.parse(now) - Date.parse(u.at) < SETTLED_MS) (reads++, lines.push(`${session}: it ran an ask at ${u.at} and has said nothing since. In a minute, list_events · session_id ${session} · kinds ["assistant"] · limit 10, then run this again at once`));
+      else if (!u.row) lines.push(`${session}: it ran an ask at ${u.at} and showed no block after it, and its command names no row. Tell the PM to answer it in that session`);
+      else if (told) lines.push(`${session}: it ran an ask at ${u.at} and has shown no block since the note. Tell the PM to answer it in that session`);
+      else lines.push(`${session}: it ran an ask at ${u.at} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:`, `  ${unsaidNote(u.row)}`);
+      if (!x) continue;
+    }
     if (page && page !== 'too large') {
       reads++;
       lines.push(`${session}: list_events · session_id ${session} · kinds ["assistant"] · limit ${page.limit}${page.before ? ` · before_id ${page.before}` : ''}, then run this again at once`);

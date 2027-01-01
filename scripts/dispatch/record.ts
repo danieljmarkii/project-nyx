@@ -78,13 +78,14 @@ export type SessionRecord = {
   whole: boolean; // it begins where the session did
   from?: string; // its first line's time
   shown?: string;
+  given?: string; // of `shown`, the commands the platform gave back: what this session was started to do
   events: Map<string, RawEvent>; // `${session} ${uuid}`
   missing: Set<string>; // the same key, for a read the platform answered with nothing
   listed: Map<string, Listing>; // its user messages
   listedSaid: Map<string, Listing>; // what it said
   turns: Turn[]; // in order, each later than the one before it
   created: Created[];
-  sent: { session: string; message: string }[];
+  sent: { session: string; message: string; at: string }[];
   meters: Meter[];
   metersAt?: string;
 };
@@ -170,6 +171,24 @@ function shownIn(raw: string): string[] {
   return results.length ? results.map((r) => textOf(r.content)) : l.isMeta ? [textOf(l.message?.content)] : [];
 }
 
+// What a shortened session has yet to read again of the command it runs, in words, or nothing. A file it
+// only looked into is not one it runs. STATED BLIND SPOT: one whose command did not come back at all.
+export const READ_AGAIN = (gaps: string[]) => `this chat was shortened, and its rules did not all come back. Read ${gaps.join(', and ')} before you do anything else.`;
+export const gapOf = (shown: string, name: string, file: string): string[] => {
+  const from = unreadFrom(shown, file);
+  return from ? [`.claude/commands/${name} from line ${from} to its end`] : [];
+};
+export function rulesUnread(rec: Pick<SessionRecord, 'shown' | 'given'>, read: (name: string) => string): string | undefined {
+  const { shown, given } = rec;
+  if (shown === undefined || !given) return undefined;
+  const gaps = ['dispatch.md', 'sweep.md'].flatMap((name) => {
+    const file = read(name);
+    const title = file.split('\n').find((l) => l.startsWith('# '));
+    return title && given.split('\n').includes(title) ? gapOf(shown, name, file) : [];
+  });
+  return gaps.length ? READ_AGAIN(gaps) : undefined;
+}
+
 // The first line of a rule file that `shown` does not hold whole, so where to read on from: the
 // line the platform's copy was cut in, as a rule. A command comes without the lines above its
 // title, and a line too short to say a rule is no sign of anything.
@@ -183,7 +202,7 @@ export function unreadFrom(shown: string, file: string): number | undefined {
 export function parseRecord(lines: Iterable<string>): SessionRecord {
   const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), listedSaid: new Map(), turns: [], created: [], sent: [], meters: [] };
   const calls = new Map<string, { session?: string; event?: string; before?: string; limit?: number; users: boolean; said: boolean; create?: Record<string, unknown> }>();
-  const sends = new Map<string, { session: string; message: string }>();
+  const sends = new Map<string, { session: string; message: string; at: string }>();
   let begun = false;
   let last = -1;
   let since: string[] | undefined; // the lines after the last shortening that may hold what it was shown
@@ -225,7 +244,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     }
     if (l.type === 'assistant') {
       for (const b of (Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]) {
-        if (b.type === 'tool_use' && b.id && b.name === SENDS) sends.set(b.id, { session: String(b.input?.session_id ?? ''), message: String(b.input?.message ?? '') });
+        if (b.type === 'tool_use' && b.id && b.name === SENDS) sends.set(b.id, { session: String(b.input?.session_id ?? ''), message: String(b.input?.message ?? ''), at });
         if (b.type !== 'tool_use' || !b.id || !READS.test(b.name ?? '')) continue;
         const kinds = b.input?.kinds;
         calls.set(b.id, { ...(b.name!.endsWith('create_session') ? { create: b.input ?? {} } : {}), session: b.input?.session_id as string | undefined, event: b.input?.event_uuid as string | undefined, before: b.input?.before_id as string | undefined, limit: b.input?.limit as number | undefined, users: !Array.isArray(kinds) || kinds.includes('user'), said: !Array.isArray(kinds) || kinds.includes('assistant') });
@@ -281,7 +300,10 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     }
   }
   rec.sent = [...sends.values()];
-  if (since) rec.shown = since.flatMap(shownIn).join('\n');
+  if (since) {
+    rec.shown = since.flatMap(shownIn).join('\n');
+    rec.given = since.filter((l) => l.includes('"invoked_skills"')).flatMap(shownIn).join('\n');
+  }
   return rec;
 }
 

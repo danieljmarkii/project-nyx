@@ -6,7 +6,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { callLines, FIRST, id, readLines, saidEvent, saidLine, SELF, typedLine, webEvent } from './fixtures/record.ts';
+import { checkMessage } from '../../.claude/hooks/relayForm.ts';
+import { callLines, fileLine, FIRST, givenBackLine, id, readLines, saidEvent, saidLine, SELF, shortenedLine, typedLine, webEvent } from './fixtures/record.ts';
 
 const CHILD = 'session_01Child';
 const at = (min: number) => new Date(Date.parse('2026-12-28T15:00:00Z') + min * 60_000).toISOString();
@@ -123,4 +124,94 @@ it('says an earlier answer went out, and stops after eight pages', () => {
   expect(run(SELF, late, 'show', CHILD).text).toMatch(/^.*cannot be read here.*\n.*an earlier answer went out already/);
   expect(run(SELF, [first, ...pages(7)], 'show', CHILD)).toEqual({ status: 3, text: readAgain('limit 10 · before_id e6') });
   expect(run(SELF, [first, ...pages(8)], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: what it said cannot be read here, so what it asks is answered in that session` });
+});
+
+// CUL-3703: asks 7470, 2170, 3146 and 7358 stayed in a command's output, where the PM sees nothing.
+describe('an ask a session made and never said', () => {
+  const ran = (n: number, min: number, command: string, over: object = {}) =>
+    saidEvent(n, at(min), '', { message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Bash', input: { command } }] }, ...over });
+  const RUN = 'cd /repo; scripts/dispatch/answerCli.ts ask ruling "Fixture go" PR-07 /tmp/q.md';
+  const first = saidLine(9, at(0), 'Hello', FIRST);
+  const show = (...evs: object[]) => run(SELF, [first, ...listed(evs)], 'show', CHILD);
+  const NOTE = '/dispatch note · PR-07 · answerCli.ts ask ran here and no whole ask block followed it in this chat, so nobody can answer one';
+  const said = () => run(CHILD, null, 'ask', 'ruling', 'Fixture go', 'PR-07', body('a or b?')).text;
+
+  it('is found by the command, and its session is told once', () => {
+    const told = { status: 0, text: `${CHILD}: it ran an ask at ${at(1)} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:\n  ${NOTE}` };
+    const quiet = show(ran(1, 58, RUN));
+    expect(quiet.status).toBe(3);
+    expect(quiet.text).toContain('has said nothing since. In a minute, list_events');
+    expect(show(ran(1, 1, RUN), ran(3, 2, 'ls'))).toEqual(told);
+    // One that stopped there says nothing more, and is not waited for without end.
+    expect(show(ran(1, 1, RUN))).toEqual(told);
+    expect(show(ran(1, 58, RUN), ran(3, 59, 'ls')).text).toContain(NOTE);
+    expect(show(ran(1, 1, RUN), saidEvent(2, at(2), 'I need your word on ask 7358.'))).toEqual(told);
+    expect(checkMessage(NOTE)).toBe(null);
+    const sent = callLines('list_events', { session_id: CHILD, message: NOTE }, 'ok', at(3)).map((l) => l.replace('__list_events', '__send_message'));
+    expect(run(SELF, [first, ...sent, ...listed([ran(1, 1, RUN), saidEvent(2, at(2), 'Waiting.')])], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: it ran an ask at ${at(1)} and has shown no block since the note. Tell the PM to answer it in that session` });
+  });
+
+  it('is none once it is said, and is one again when a newer one is not', () => {
+    const block = said();
+    expect(show(ran(1, 1, RUN), saidEvent(2, at(2), block)).text).toContain('show the PM this, whole and unchanged');
+    expect(show(saidEvent(2, at(1), block), ran(1, 2, RUN), saidEvent(3, at(3), 'Waiting.')).text).toContain('showed no block after it');
+  });
+
+  it('never keeps back an answer the PM has typed', () => {
+    const block = said();
+    const code = block.slice(6, 10);
+    const typed = [first, ...listed([saidEvent(1, at(1), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')]), saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`), ...readLines(SELF, webEvent(3, at(10), `answer ${code} b`))];
+    expect(run(SELF, typed, 'show', CHILD).text).toContain(`/dispatch note · PR-07 · answer ${code}: `);
+    // Told of the newer ask first, the session would say it, and this answer would count for nothing.
+    expect(run(SELF, typed, 'show', CHILD).text).not.toContain(NOTE);
+    const send = (min: number) => callLines('list_events', { session_id: CHILD, message: `/dispatch note · PR-07 · answer ${code}: ${SELF} ${id(2)} ${id(3)}` }, 'ok', at(min)).map((l) => l.replace('__list_events', '__send_message'));
+    expect(run(SELF, [...typed, ...send(58)], 'show', CHILD).text).not.toContain(NOTE);
+    expect(run(SELF, [...typed, ...send(50)], 'show', CHILD).text).toContain(NOTE);
+  });
+
+  // A refused second ask looks the same, and the first is still the one the PM can answer.
+  it('never keeps back an older ask that waits to be shown', () => {
+    const { text } = show(saidEvent(1, at(1), said()), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.'));
+    expect(text).toContain(NOTE);
+    expect(text).toContain(`show the PM this, whole and unchanged:\n\n${said()}`);
+  });
+
+  // Review pass 2: the older ask's state hid the newer one for good, and one note stood for both.
+  it('is not hidden by an older ask that is answered, nor by the note an older one got', () => {
+    const block = said();
+    const code = block.slice(6, 10);
+    const send = (message: string, min: number) => callLines('list_events', { session_id: CHILD, message }, 'ok', at(min)).map((l) => l.replace('__list_events', '__send_message'));
+    const answered = [first, saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`), ...readLines(SELF, webEvent(3, at(10), `answer ${code} b`)), ...send(`/dispatch note · PR-07 · answer ${code}: ${SELF} ${id(2)} ${id(3)}`, 11)];
+    const both = run(SELF, [...answered, ...listed([saidEvent(1, at(1), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')])], 'show', CHILD).text;
+    expect(both).toContain(`  ${NOTE}\n`);
+    expect(both).toContain(`ask ${code} was answered, and the note went out`);
+    const noted = (min: number) => run(SELF, [first, ...send(NOTE, min), ...listed([ran(1, 1, RUN), saidEvent(6, at(6), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')])], 'show', CHILD).text;
+    expect(noted(4)).toContain(`  ${NOTE}`);
+    expect(noted(25)).toContain('has shown no block since the note');
+  });
+
+  it.each(['node --experimental-strip-types scripts/dispatch/answerCli.ts ask', 'B=$(scripts/dispatch/answerCli.ts ask', 'cd /repo && ./answerCli.ts ask'])('is found however it is run: %s', (how) => {
+    expect(show(ran(1, 1, `${how} ruling 'Fixture go' PR-07 q.md`), saidEvent(2, at(2), 'Waiting.')).text).toContain(NOTE);
+  });
+
+  it('is only one its own chat made, by the command itself', () => {
+    const none = `${CHILD}: it prints no ask, so what it asks is answered in that session`;
+    for (const ev of [ran(1, 1, 'echo "run answerCli.ts ask ruling x PR-07"'), ran(1, 1, 'cat scripts/dispatch/answerCli.ts'), ran(1, 1, 'scripts/dispatch/answerCli.ts check a b c'), ran(1, 1, RUN, { parent_tool_use_id: 'toolu_1' }), saidEvent(1, at(1), RUN)]) expect(show(ev).text).toBe(none);
+    expect(show(ran(1, 1, 'scripts/dispatch/answerCli.ts ask plan "$P" "$ROW" q.md'), saidEvent(2, at(2), 'Waiting.')).text).toMatch(/names no row\. Tell the PM to answer it in that session$/);
+  });
+
+  it('is what `ask` itself warns of, beside the block and not in it', () => {
+    const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(__dirname, 'answerCli.ts'), 'ask', 'ruling', 'Fixture go', 'PR-07', body('a or b?')], { encoding: 'utf8' });
+    expect(r.stderr).toMatch(/^The PM is not shown this output\. Put the block in your next message/);
+    expect(r.stdout.trimEnd()).toBe(said());
+  });
+});
+
+// CUL-3703: a note went out before the rules were back.
+it('prints no note while a shortened chat has its rules to read', () => {
+  const RULES = fs.readFileSync(path.join(__dirname, '../../.claude/commands/dispatch.md'), 'utf8');
+  const cut = [shortenedLine(at(2)), givenBackLine(at(2), RULES.slice(RULES.indexOf('# /dispatch'), 60_000))];
+  const lines = [saidLine(9, at(0), 'Hello', FIRST), ...cut, ...listed([saidEvent(1, at(3), 'Done.')])];
+  expect(run(SELF, lines, 'show', CHILD)).toMatchObject({ status: 3, text: expect.stringMatching(/^Read again: this chat was shortened.* from line \d+ to its end before you do anything else\. Then run this again/) });
+  expect(run(SELF, [...lines, fileLine(at(4), RULES)], 'show', CHILD).status).toBe(0);
 });

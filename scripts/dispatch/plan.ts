@@ -63,6 +63,7 @@ export type PrFact = {
   files?: string[];
   mergeable?: boolean | null;
   draft?: boolean;
+  body?: string | null; // a merged one's description: where the session that merged it says who approved it
 };
 
 export type IssueFact = {

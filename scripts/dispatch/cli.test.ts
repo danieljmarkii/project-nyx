@@ -9,6 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
+import { checkMessage } from '../../.claude/hooks/relayForm.ts';
 import type { Facts as FactsFile } from './facts.ts';
 import { FIRST, OLD, SELF, id, meterEvent, callLines, fileLine, givenBackLine, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, SEEDED, shortenedLine, summaryLine, typedLine, webEvent } from './fixtures/record.ts';
 import { REQUIRED_CHECKS, SIM_CHECK } from '../steward/checks.ts';
@@ -397,6 +398,48 @@ describe('what holds a start, with a go or with none', () => {
   });
 
   // CUL-3228: no row holds it any more, so the Board said "Needs you: nothing".
+  // CUL-3703: Record's Board held twelve of these, and the PM was told to ignore it.
+  it('one whose old title or last words ask for what is done is on no line', () => {
+    const f = { prs: [merged('01')], mainMigrations: ['140_a.sql'], launches: [started('01', 's1')], titles: { s1: 'Needs you · merge #901 · Fixture PR-01' } };
+    for (const x of [{ sessions: { s1: 'review_ready' }, needsAction: { s1: null } }, { sessions: { s1: 'blocked' }, needsAction: { s1: 'type `apply 140` in dispatch' } }]) {
+      const over = plan(facts({ ...f, ...x }), WITH_GO);
+      expect(over.text).not.toContain('Asked after its row merged');
+      expect(over.text).toContain('\nPermission prompts (Needs you): none\n');
+      expect(board(over.text, 'Needs you')).not.toMatch(/PR-01/);
+      expect(progress(facts({ ...f, ...x }), WITH_GO)).not.toContain('its session asks');
+    }
+    // Another file of that number is still to be applied.
+    const twin = { ...f, prs: [merged('01'), pull('07', { files: ['supabase/migrations/140_b.sql'] })], sessions: { s1: 'blocked' }, needsAction: { s1: 'type `apply 140` in dispatch' } };
+    expect(plan(facts(twin), WITH_GO).text).toContain('type `apply 140` in dispatch');
+    // And while nobody read what an open one adds, no number is known to be done.
+    expect(plan(facts({ ...twin, prs: [merged('01'), pull('07', { files: undefined })] }), WITH_GO).text).toContain('type `apply 140` in dispatch');
+  });
+
+  // CUL-3703: eight of Record's 121 merges said nothing of who approved them, and nothing noticed.
+  it('a merge that does not say who approved it is named, with one note to its session', () => {
+    const SHA = 'a'.repeat(40);
+    const of = (over: Facts, pr: object = {}, record = WITH_GO) => plan(facts({ prs: [merged('01', { mergedAt: '2026-12-24T17:30:00Z', body: 'Built.', ...pr })], launches: [started('01', 's1')], sessions: { s1: 'completed' }, needsAction: { s1: null }, titles: { s1: 'One' }, headShas: { 901: SHA }, notes: [], ...over }), record).text;
+    const NONE = ' - #901 merged and no `Merged by:` line says who approved it';
+    const NOTE = `/dispatch note · PR-01 · #901 merged at aaaaaaa and its description has no Merged by line`;
+    expect(of({})).toContain(`${NONE}: send_message to s1, once:\n    ${NOTE}\n`);
+    expect(checkMessage(NOTE)).toBe(null);
+    // Sent once, and to nobody who is gone. A note about its checks, for the same commit, is another one.
+    expect(of({ sessions: { s1: 'gone' } })).toContain(`${NONE}\n`);
+    const sent = callLines('list_events', { session_id: 's1', message: NOTE }, 'ok', LATER).map((l) => l.replace('__list_events', '__send_message'));
+    expect(of({}, {}, [...WITH_GO, ...sent])).toContain(`${NONE}\n`);
+    expect(of({ notes: [{ session: 's1', sha: SHA, at: LATER }] })).toContain(NOTE);
+    for (const who of ['session gate (self-merge: open)', 'PM word, typed in session_01A']) expect(of({}, { body: `x\n\nMerged by: ${who} · at ${SHA}\n` })).not.toContain('Merged by');
+    // For another commit it says nothing of this one.
+    expect(of({}, { body: `Merged by: session gate (self-merge: open) · at ${'b'.repeat(40)}` })).toContain(NONE);
+    expect(of({}, { body: undefined })).toContain(' - not read, so nobody knows who approved #901');
+    expect(of({ headShas: {} })).toContain(' - not read, so nobody knows who approved #901');
+    // One of a day ago was named by the runs since. One from before the last update still is.
+    const old = { mergedAt: '2026-12-22T17:00:00Z' };
+    const post = (at: string) => ({ updates: [update(at, AFTER_GO)] });
+    expect(of(post('2026-12-23T00:00:00Z'), old)).not.toContain('says who approved it');
+    expect(of(post('2026-12-22T16:00:00Z'), old)).toContain(NONE);
+  });
+
   it('a session that asks after its row merged is on the Board, and holds nothing', () => {
     const f = { prs: [merged('01')], launches: [started('01', 's1')], sessions: { s1: 'review_ready' }, titles: { s1: 'The first printer' } };
     const p = plan(facts({ ...f, needsAction: { s1: 'Needs your ruling: A or B?' } }), WITH_GO);
@@ -1144,7 +1187,7 @@ describe('what GitHub and the updates say, over the list the dispatcher wrote', 
       updates: [update('2026-12-24T17:10:00Z', { ...AFTER_GO, Queued: 'PR-01 (2026-12-24T16:30:00Z)' }, launchLine('01', 'session_01'))], updatesSince: '2026-12-12T00:00:00Z',
     });
     const p = plan(f, WITH_GO).text;
-    expect(part(p, 'Memory against GitHub', '\n\nArm one check-in')).toBe(`Memory against GitHub: \n - ${headRef('07')} has no launch line: a launch never recorded\n - ${long} has no launch line: a launch never recorded\n - Queued: still names PR-01, merged as #901`);
+    expect(part(p, 'Memory against GitHub', '\n\nArm one check-in')).toBe(`Memory against GitHub: \n - ${headRef('07')} has no launch line: a launch never recorded\n - ${long} has no launch line: a launch never recorded\n - Queued: still names PR-01, merged as #901\n - not read, so nobody knows who approved #901: each one's \`body\`, and its head in \`headShas\``);
     // Read whole, they reach back to the oldest one; with nothing said of how far, two weeks.
     const OLDER = `\n - ${earlier.headRef} (#880, merged) has no launch line: a launch never recorded\n`;
     expect(plan({ ...f, updates: [...(f.updates as object[]), bare('2026-12-11T08:00:00Z')], updatesSince: 'all' }, WITH_GO).text).toContain(OLDER);
@@ -1404,6 +1447,23 @@ describe('the size of the session never stops a launch', () => {
     expect(plan(f, [...WITH_GO, ...SHORTENED, fileLine(LATER, REST)]).text).toBe(p.text.replace(`${p.lines[1]}\n`, ''));
     const moved = plan(facts({ updates: [update('2026-12-24T17:00:00Z', { Dispatcher: NEXT })], sessions: { [NEXT]: 'working' } }), [HELLO, ...SHORTENED]);
     expect(moved.lines[1]).toMatch(/^Moved: /);
+  });
+
+  // CUL-3703: in 12 of 77 a note or a post went out before the rules were back.
+  it('just shortened, it prints no note to send until they are', () => {
+    const due = REQUIRED_CHECKS.map((name) => ({ name, status: 'completed', conclusion: 'success', completed_at: '2026-12-24T17:20:00Z' }));
+    const f = facts({
+      prs: [pull('07', { mergeable: true, lastCommitAt: '2026-12-24T16:40:00Z' }), merged('01', { body: 'No record.', mergedAt: '2026-12-24T17:30:00Z' })],
+      launches: [started('01', 's1'), started('07', 's7')], sessions: { s1: 'completed', s7: 'completed' }, needsAction: { s1: null, s7: null }, titles: { s1: 'One' },
+      headShas: { 907: 'eee', 901: 'abcdef1234' }, checkRuns: { 907: due }, wakes: [], notes: [],
+    });
+    const cut = plan(f, [...WITH_GO, ...SHORTENED]).text;
+    expect(cut).not.toContain('/dispatch note');
+    expect(cut).toContain('stalled; its note is printed once the rules are read (Read again, above)');
+    expect(cut).toContain('says who approved it; its note is printed once the rules are read (Read again, above)');
+    const whole = plan(f, [...WITH_GO, ...SHORTENED, fileLine(LATER, REST)]).text;
+    expect(whole).toContain('    /dispatch note · PR-07 · ');
+    expect(whole).toContain('    /dispatch note · PR-01 · ');
   });
 
   it('on the loose ends the rules of the sweep are asked for too', () => {

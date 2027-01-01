@@ -25,10 +25,11 @@
 // Quiet, no notice:
 //   - A session that ended its turn is not watched: idle is not stuck. That includes work a
 //     background subagent does after it, though a prompt that subagent opens is still told.
-//   - A send gets two tries of 5 seconds. If Linear answers neither as a prompt opens or an
-//     error lands, what was set before stands: the 45 minute reminder, or none if this was
-//     the first. The next prompt the session is given says so (`run-stuck-alert.ts`). A hook
-//     killed while sending blocks the next sends for up to 35 seconds, with the same cost.
+//   - A send gets two tries of 5 seconds. If Linear answers neither, a process left behind
+//     tries again for about an hour and a half (AGAIN_MS), since a frozen session has no next
+//     event to do it (CUL-3703). A machine that dies in that time, or a Linear that is down for
+//     all of it, leaves what was set before: the 45 minute reminder, or none if this was the
+//     first. A hook killed while sending blocks the next sends for up to 35 seconds.
 //   - An alert the PM trashes by hand comes back at its next change or push, not before.
 // Loud again: a machine that restarts forgets its alert issue, so the old one still fires.
 
@@ -39,6 +40,8 @@ export const WAITING_MS = 8 * 60_000;
 /** A running session moves its reminder only when that buys this much, so most tools cost no call. */
 export const PUSH_STEP_MS = 10 * 60_000;
 const MIN_LEAD_MS = 60_000;
+/** The wait before each new try at a send Linear did not answer. */
+export const AGAIN_MS = [15_000, 30_000, 60_000, 120_000, 240_000, 480_000, 900_000, 1_800_000, 1_800_000];
 
 export type Wait = { key: string; agent: string; what: string; at: number };
 export type State = {

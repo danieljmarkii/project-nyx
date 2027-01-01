@@ -18,6 +18,26 @@ import { rowLabel, type Wake } from './stall.ts';
 // this does not know still shows as `blocked`, beside a stop that goes on.
 export const PERMISSION = /^\s*approve or deny\b/i;
 
+// What has happened since a session last spoke: pull requests merged, database changes on main (one
+// merges only once it is applied). Its title and its last words stay as they were until it is woken,
+// and a dispatcher carries both from an earlier read, so each can ask for a thing already done
+// (CUL-3703: twelve such lines stood on Record's Board, and the PM was told to ignore it).
+export type Since = { merged?: number[]; applied?: string[] };
+const ASKS_ONE = /\b(?:merge (?:PR )?#?|apply (?:migration )?)(\d{3,})\b/gi;
+const TAIL = /[\s,]*(?:(?:once|when|after) (?:its|the|all) checks (?:are green|pass)|in (?:dispatch|(?:this|that|its|the dispatcher['’]?s?) (?:session|chat)))\.?$/i;
+// Only a text that asks for nothing else is over: "merge 1955, and is A or B right?" still asks. One
+// that names no number is not known to be done.
+export function isPast(asks: string, since: Since = {}): boolean {
+  const named = [...asks.matchAll(ASKS_ONE)];
+  const done = named.every((m) => (/^merge/i.test(m[0]) ? !!since.merged?.includes(Number(m[1])) : !!since.applied?.includes(m[1])));
+  if (!named.length || !done) return false;
+  let rest = asks.trim();
+  while (TAIL.test(rest)) rest = rest.replace(TAIL, '');
+  rest = rest.replace(/\bmerge (?:PR )?#?\d+/gi, 'merge');
+  return isReady(rest) || /^(?:merge|apply (?:migration )?\d{3})$/i.test(rest);
+}
+const titleAsks = (title: string) => /^\s*Needs you · ((?:merge|apply) [^·]+?)\s*(?:·|$)/.exec(title)?.[1];
+
 export type PromptInput = {
   alias: string;
   launches: Launch[];
@@ -25,6 +45,7 @@ export type PromptInput = {
   needsAction: Record<string, string | null | undefined>; // session → post_turn_summary.needs_action, raw
   titles?: Record<string, string>; // session → its title, so the PM can find it
   applies?: Record<string, string[]>; // `PR-07` → the numbers of the migrations its open PR adds, not applied yet
+  since?: Since;
   wakes: Wake[]; // kept for the caller's shape; a wake never hides a prompt (a stop predates the dialog)
 };
 
@@ -54,6 +75,7 @@ export function findPrompts(input: PromptInput): Prompt[] {
     const bucket = input.sessions[session]; // nobody read it: plan.ts asks for it, and it may wait
     if (!mayWait(bucket)) continue;
     const text = (input.needsAction[session] ?? '').trim();
+    if (isPast(text, input.since)) continue;
     const base = { row: rowLabel(l), session, title: input.titles?.[session] ?? session, needsAction: text || '(none read)' };
     if (text && PERMISSION.test(text)) out.push({ ...base, kind: 'permission' });
     // Blocked on a wording this does not know, or on none: the child may be on a dialog the
@@ -88,18 +110,21 @@ export function promptLine(p: Prompt): string {
 // A session that asks something after its row has merged (CUL-3228). Its row is done, so no other line
 // holds it, and the Board said "Needs you: nothing" over it. `launches`: the ones that landed. Its own
 // words say it, or the title it gives itself while it waits. Where neither says so and one of the two
-// facts was not read, it is `unread`: a missing fact is never "asks nothing".
+// facts was not read, it is `unread`: a missing fact is never "asks nothing". What asks for a merge or an
+// apply already done is over. A title that names neither (`ruling`) always asks: nothing here says it was answered.
 export const WAITS_TITLE = /^\s*Needs you\b/;
 export type Later = { row: string; session: string; title: string; asks: string };
-export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'needsAction' | 'titles'>): { asked: Later[]; unread: string[] } {
+export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'needsAction' | 'titles' | 'since'>): { asked: Later[]; unread: string[] } {
   const asked: Later[] = [];
   const unread: string[] = [];
   for (const session of new Set(input.launches.flatMap((l) => l.session ?? []))) {
     const bucket = input.sessions[session];
     if (!mayWait(bucket)) continue;
-    const asks = (input.needsAction[session] ?? '').trim();
+    const said = (input.needsAction[session] ?? '').trim();
+    const asks = isPast(said, input.since) ? '' : said;
     const title = input.titles?.[session] ?? '';
-    if (asks || WAITS_TITLE.test(title)) asked.push({ row: rowLabel(input.launches.find((l) => l.session === session)!), session, title: title || session, asks: asks || 'it does not say what' });
+    const waits = WAITS_TITLE.test(title) && !isPast(titleAsks(title) ?? '', input.since);
+    if (asks || waits) asked.push({ row: rowLabel(input.launches.find((l) => l.session === session)!), session, title: title || session, asks: asks || 'it does not say what' });
     else if (!bucket || !(session in input.needsAction) || !title) unread.push(session);
   }
   return { asked, unread };
