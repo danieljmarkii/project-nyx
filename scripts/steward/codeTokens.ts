@@ -54,19 +54,22 @@ const DOUBLE = String.raw`"(?:\\.|[^"\\\n])*"`;
 const SINGLE = String.raw`(?<![\p{L}\p{N}_])'(?:\\.|[^'\\\n])*'`;
 /** Any other language: its strings, then its comments, whichever opens first. */
 function scanned(text: string, f: string): Piece[] {
-  const [strings, comments] = /\.(md|txt|html?|xml|plist|svg)$/.test(f) ? ['', '<!--[^]*?-->']
+  // A line that goes on after a backslash is one line.
+  const said = text.replace(/\\\n/g, '  ');
+  const [strings, comments] = /\.(md|txt|xml|plist|svg)$/.test(f) ? ['', '<!--[^]*?-->']
+    : /\.html?$/.test(f) ? ['', String.raw`<!--[^]*?-->|(?<!:)//.*|/\*[^]*?\*/`]
     : /\.sql$/.test(f) ? [String.raw`"[^"\n]*"|'(?:''|[^'\n])*'`, String.raw`--.*|/\*[^]*?\*/`]
-    : /\.(sh|bash|zsh|ya?ml)$|(^|\/)Dockerfile$/.test(f) ? [`${DOUBLE}|${SINGLE}`, String.raw`(?<![^\s;&|(])#.*`]
+    : /\.(sh|bash|zsh|ya?ml)$|(^|\/)Dockerfile$/.test(f) || (text.startsWith('#!') && !/\.\w+$/.test(f)) ? [`${DOUBLE}|${SINGLE}`, String.raw`(?<![^\s;&|(])#.*`]
     : /\.(py|rb|toml|podspec|properties)$|(^|\/)(Podfile|Gemfile|Makefile)$/.test(f) ? [`${DOUBLE}|${SINGLE}`, '#.*']
     : [`${DOUBLE}|${SINGLE}`, String.raw`//.*|/\*[^]*?\*/|<!--[^]*?-->`];
   const out: Piece[] = [];
   let at = 0;
-  for (const m of text.matchAll(new RegExp(`${strings ? `(?<string>${strings})|` : ''}(?:${comments})`, 'gu'))) {
-    out.push({ text: text.slice(at, m.index), start: at, literal: false });
+  for (const m of said.matchAll(new RegExp(`${strings ? `(?<string>${strings})|` : ''}(?:${comments})`, 'gu'))) {
+    out.push({ text: said.slice(at, m.index), start: at, literal: false });
     if (m.groups?.string) out.push({ text: m[0], start: m.index, literal: true });
     at = m.index + m[0].length;
   }
-  out.push({ text: text.slice(at), start: at, literal: false });
+  out.push({ text: said.slice(at), start: at, literal: false });
   return out;
 }
 
@@ -118,11 +121,11 @@ export function count(where: string, run: string): number {
 }
 
 export type Unit = { a: number; b: number; run: string };
-/** The run from token `a` up to `b`, the spaces at a string's line ends aside. */
+/** The run from token `a` up to `b`, the spaces at a string's line ends and a list's last comma aside. */
 export function unit(of: Token[], a: number, b: number): Unit | null {
   let [x, y] = [a, b];
   while (x < y && of[x].t === ' ') x += 1;
-  while (y > x && of[y - 1].t === ' ') y -= 1;
+  while (y > x && /^[ ,]$/.test(of[y - 1].t)) y -= 1;
   return x < y ? { a: x, b: y, run: `\n${of.slice(x, y).map((k) => `${k.t}\n`).join('')}` } : null;
 }
 
@@ -173,7 +176,3 @@ export function hunks(a: Token[], b: Token[]): Hunk[] {
     return { a0, a1, b0, b1 };
   });
 }
-
-/** `mine` with what `theirs` changed since `base` merged in; where both changed one place, mine stands, or both do. */
-export const merged = (mine: string[], base: string[], theirs: string[], clash: 'ours' | 'union') =>
-  onDisk([mine, base, theirs], ([x, y, z]) => git(['merge-file', '-p', '--quiet', `--${clash}`, x, y, z], 127));

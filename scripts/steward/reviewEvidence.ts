@@ -7,7 +7,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process';
 
-import { count, hunks, isWord, merged as mergedIn, stream, tokens, unit, units, type Hunk, type Token, type Unit } from './codeTokens.ts';
+import { count, hunks, isWord, stream, tokens, unit, units, type Hunk, type Token, type Unit } from './codeTokens.ts';
 import { isTest } from './planRead.ts';
 import { lookKey, lookLines, PRODUCT, reviewLines } from './selfMerge.ts';
 
@@ -89,19 +89,9 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
     if (binary(a, f) || binary(b, f)) return true;
     const [x, y] = [said(a, f), said(b, f)];
     if (!x || !y || flow(a, f) === flow(b, f)) return false;
-    if (!merged) return true;
-    // Over a merge: what main's edits alone make of the first commit is no fix. Merged token by token,
-    // so an edit beside the branch's own is no clash; where both changed one place, the branch's side
-    // kept is none, nor both kept. Nor is any other way of keeping both: the very words of the first
-    // commit, with what main put in and without what it took out, in whatever order.
-    const [m, n] = [said(fork(a), f), said(fork(b), f)];
-    if (!m || !n) return false;
-    const [first, was, main] = [x, m, n].map((l) => l.map((k) => k.t));
-    const now = y.map((k) => k.t);
-    if ([mergedIn(first, was, main, 'ours'), mergedIn(first, was, main, 'union'), mergedIn(main, was, first, 'union')].includes(now.map((t) => `${t}\n`).join(''))) return false;
-    const bag = new Map<string, number>();
-    for (const [l, by] of [[now, 1], [first, -1], [main, -1], [was, 1]] as const) for (const t of l) bag.set(t, (bag.get(t) ?? 0) + by);
-    return [...bag.values()].some(Boolean);
+    // Over a merge, a file main edited too is no fix: nobody can say whose change is whose, and each
+    // way of working it out was got round by how a clash was settled. `back` reads it the same way.
+    return !merged || blob(fork(a), f) === blob(fork(b), f);
   };
 
   const fixes: Evidence['fixes'] = {};
@@ -127,8 +117,8 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
   // main's that a fix put back and the end lacks; and where main itself edited the file in between, nobody can say whose line
   // is whose, so that counts as back too. In tokens: a line or a statement of it, or three words or
   // more a fix took out together, however its lines break; two lines a fix turned round that stand in
-  // the failed order again, whatever is between; what a fix only added, gone with nothing in its place;
-  // and a file its language's parser cannot read.
+  // the failed order again, whatever is between; what a fix added, gone with nothing in its place, or
+  // moved past a line that was there before it; and a file its language's parser cannot read.
   const back: Evidence['back'] = {};
   const end = looks[looks.length - 1];
   const failed = [...new Set([...reviewLines(body).lines.filter((l) => l.verdict !== 'PASS' && l.review === end?.review).map((l) => l.sha), ...looks.slice(0, -1).flatMap((l) => [l.from, l.to])])];
@@ -163,7 +153,8 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
         return (
           takenOut(was, cut).some((run) => n(c, run) < n(s, run) && (n(z, run) > n(c, run) || elsewhere(run))) ||
           reordered(was, then, now, cut, (k, run) => n([s, c, z][k], run)) ||
-          addedAndGone(then, now, cut, diff(c, z, f))
+          movedPast(then, now, (k, run) => n([s, c, z][k], run)) ||
+          addedAndGone(then, now, [...cut.filter((h) => h.a0 === h.a1).map((h) => [h.b0, h.b1]), ...runs(then).filter((u) => n(c, u.run) > n(s, u.run)).map((u) => [u.a, u.b])], diff(c, z, f))
         );
       });
     };
@@ -237,20 +228,32 @@ function reordered(was: Token[], then: Token[], now: Token[], cut: Hunk[], times
     all.some((r) => side(a, u.run, r) && side(b, u.run, r) === -side(a, u.run, r) && side(c, u.run, r) === side(a, u.run, r) && once(r)));
 }
 
+/** A line or statement a fix put in, now on the other side of one that was there before it: a check after what it checks. */
+function movedPast(then: Token[], now: Token[], times: (at: 0 | 1 | 2, run: string) => number): boolean {
+  const places = (of: Token[]) => new Map(runs(of).map((u) => [u.run, u.a]));
+  const [b, c] = [places(then), places(now)];
+  const both = [...b.keys()].filter((r) => c.has(r) && times(1, r) === 1 && times(2, r) === 1);
+  const added = both.filter((r) => !times(0, r));
+  const before = both.filter((r) => times(0, r));
+  const side = (m: Map<string, number>, r: string, q: string) => Math.sign((m.get(r) as number) - (m.get(q) as number));
+  return added.some((r) => before.some((q) => side(b, r, q) * side(c, r, q) < 0));
+}
+
 /**
- * What a fix only added, and the end dropped with nothing in its place. Where a neighbour was
+ * What a fix added, as the stretches `added` of its tokens, and the end dropped with nothing in its
+ * place. A whole line counts where the fix changed the line beside it too. Where a neighbour was
  * rewritten too, the new words are laid to the neighbours first: only more of them than the
  * neighbours lost can be the added code said another way.
  */
-function addedAndGone(then: Token[], now: Token[], cut: Hunk[], on: Hunk[]): boolean {
-  return cut.filter((h) => h.a0 === h.a1).some((h) => {
-    const all = words(then, h.b0, h.b1);
-    const inside = (x: Hunk) => words(then, Math.max(x.a0, h.b0), Math.min(x.a1, h.b1));
-    const first = on.findIndex((x) => x.a0 < h.b1 && x.a1 > h.b0 && inside(x));
+function addedAndGone(then: Token[], now: Token[], added: number[][], on: Hunk[]): boolean {
+  return added.some(([from, to]) => {
+    const all = words(then, from, to);
+    const inside = (x: Hunk) => words(then, Math.max(x.a0, from), Math.min(x.a1, to));
+    const first = on.findIndex((x) => x.a0 < to && x.a1 > from && inside(x));
     if (!all || first < 0) return false;
     // The changes side by side with it: no word they both kept lies between.
     let [i, j] = [first, first];
-    while (j + 1 < on.length && (on[j + 1].a0 < h.b1 || !words(then, on[j].a1, on[j + 1].a0))) j += 1;
+    while (j + 1 < on.length && (on[j + 1].a0 < to || !words(then, on[j].a1, on[j + 1].a0))) j += 1;
     while (i > 0 && !words(then, on[i - 1].a1, on[i].a0)) i -= 1;
     const near = on.slice(i, j + 1);
     const total = (of: (x: Hunk) => number) => near.reduce((sum, x) => sum + of(x), 0);

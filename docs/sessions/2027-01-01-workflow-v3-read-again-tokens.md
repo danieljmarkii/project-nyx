@@ -19,7 +19,7 @@ The fourth read of #1999 left four ways round. Each rule before it had closed on
 ## What it does now
 
 - TypeScript's own parser splits a file into its words and signs, so comments and line breaks drop out and what strings say stays. Other languages get one pass that knows their strings.
-- Over a merge, a change is no fix when the words at the end are the failed version's own with `main`'s edits added.
+- Over a merge, a file `main` edited too is no fix, whatever changed in it.
 - What failed is looked for as a run of words, wherever the lines break.
 - Something counts as a fix only when both readings see it. Something counts as back when either does.
 
