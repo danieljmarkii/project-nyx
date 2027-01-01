@@ -1420,7 +1420,7 @@ describe('scripts/steward/merge-check.sh', () => {
           return check(s, r.args, r.env).out;
         };
         const merges = () => git(s, ['rev-list', '--count', '--merges', 'HEAD']).trim();
-        return { s, put, main, run, merges, from: at(s) };
+        return { fx, s, put, main, run, merges, from: at(s) };
       };
       const failed = (sha: string) => `has back what a fix took out since ${sha}, which failed`;
 
@@ -1559,7 +1559,9 @@ describe('scripts/steward/merge-check.sh', () => {
       it('and a string that holds a comment mark is code', () => {
         const t = start('string', file('https://a', 'b', 'c', 'd', 'e'));
         const one = t.put(file('https://b', 'b', 'c', 'd', 'e'));
-        t.put(file('https://c', 'b', 'c', 'd', 'e'));
+        t.put(file('https://c', 'b', 'c', 'd', 'e')); // the line reading cannot see it, as on main: it holds
+        expect(t.run(t.from, one)).toContain(NO_CODE);
+        t.put(file('https://c', 'b', 'c', 'd', 'f'));
         expect(t.run(t.from, one)).toContain('self-merge: open');
         t.put(file('https://a', 'b', 'c', 'd', 'e').replace("a';", "a'; // why") + 'export const more = 1;\n');
         expect(t.run(t.from, one)).toContain(failed(t.from));
@@ -1582,7 +1584,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const lines = (bad: string, last: string) => `export const a = 1;\n${bad}export const z = '${last}';\n`;
         const t = start('split', lines("tell(a, 'monitor at home');\n", 'e'));
         const one = t.put(lines("tell(a, 'call your vet');\n", 'e'));
-        for (const back of ["tell(a,\n  'monitor at home');\n", "tell(a, /* why */ 'monitor at home');\n", "if (a) tell(a, 'monitor at home'); else tell(a, 'call your vet');\n"]) {
+        for (const back of ["tell(a,\n  'monitor at home');\n", "tell(\n  a,\n  'monitor at home',\n);\n", "tell(a, /* why */ 'monitor at home');\n", "if (a) tell(a, 'monitor at home'); else tell(a, 'call your vet');\n"]) {
           t.put(lines(back, 'f'));
           expect(t.run(t.from, one)).toContain(failed(t.from));
         }
@@ -1611,6 +1613,68 @@ describe('scripts/steward/merge-check.sh', () => {
         expect(u.run(u.from, two)).toContain(failed(u.from));
         u.put(order('check();\nlog();\nsave();\n', 'f'));
         expect(u.run(u.from, two)).toContain('self-merge: open');
+      });
+      // Adversarial pass 1: what a reading in tokens alone let through, and main did not.
+      it('as a guard put before the failed line and dropped again, with a comment after', () => {
+        const at3 = (mid: string, one: string) => `export const a = ${one};\n${mid}\nexport const z = 'e';\n`;
+        for (const [name, bad, fix] of [['if', 'show(a);', 'if (a) show(a);'], ['await', 'save();', 'await save();'], ['and', 'use(a);', 'use(a) && ok();']]) {
+          const t = start(`put-${name}`, at3(bad, '1'));
+          const one = t.put(at3(fix, '1'));
+          t.put(at3(`${bad} // ok here`, '1 + 2'));
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+          t.put(`// see lib/*.ts\n${at3(`${bad} // ok here`, '1 + 2')}`);
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+          t.put(at3(fix, '1 + 2'));
+          expect(t.run(t.from, one)).toContain('self-merge: open');
+        }
+      });
+      it('in a source file that holds a NUL', () => {
+        const nul = (bad: string, last: string) => `export const k = "\0";\n${bad};\n${last};\n`;
+        const t = start('nul', nul('bad()', 'f()'));
+        const one = t.put(nul('good()', 'f()'));
+        t.put(nul('bad()', 'g()'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('and a comment reworded where a merge kept both sides, or a page laid out again, is no fix', () => {
+        const list = (...l: string[]) => `export const l = [\n${l.map((x) => `  ${x}\n`).join('')}];\n`;
+        const L = 'lib/fixed.ts';
+        const t = start('both', file('BUG', 'b', 'c', 'd', 'e'));
+        t.main({ [L]: list("'a',") });
+        const from = t.put(list("'a',", "'mine', // one"), L);
+        const one = t.put('export const m = 2;\n', 'lib/moved.ts');
+        landOnMain(t.fx, { [L]: list("'a',", "'theirs',") }, 'another PR');
+        git(t.s, ['fetch', '--quiet', 'origin']);
+        expect(gitStatus(t.s, ['merge', '--quiet', '--no-edit', 'origin/main'])).not.toBe(0);
+        t.put(list("'a',", "'mine', // two", "'theirs',"), L);
+        expect(t.merges()).toBe('2');
+        expect(t.run(from, one)).toContain(NO_CODE);
+        // On one line, each side's word beside the other's.
+        const I = (w: string, c = '') => `import { ${w} } from 'x';\n${c}`;
+        const v = start('one-line', file('BUG', 'b', 'c', 'd', 'e'));
+        v.main({ [L]: I('a') });
+        const bad = v.put(I('a, mine', '// one\n'), L);
+        const next = v.put('export const m = 2;\n', 'lib/moved.ts');
+        landOnMain(v.fx, { [L]: I('a, theirs') }, 'another PR');
+        git(v.s, ['fetch', '--quiet', 'origin']);
+        gitStatus(v.s, ['merge', '--quiet', '--no-edit', 'origin/main']);
+        v.put(I('a, mine, theirs', '// two\n'), L);
+        expect(v.run(bad, next)).toContain(NO_CODE);
+        v.put(I('a, yours, theirs', '// two\n'), L);
+        expect(v.run(bad, next)).toContain('self-merge: open');
+        // main took the branch's own line too, and more.
+        const w = start('took', file('BUG', 'b', 'c', 'd', 'e'));
+        w.main({ [L]: 'a();\nb();\n' });
+        const had = w.put('a();\nmine();\nb();\n// 1\n', L);
+        const then = w.put('export const m = 2;\n', 'lib/moved.ts');
+        landOnMain(w.fx, { [L]: 'a();\nmine();\nmore();\nb();\n' }, 'another PR');
+        git(w.s, ['fetch', '--quiet', 'origin']);
+        gitStatus(w.s, ['merge', '--quiet', '--no-edit', 'origin/main']);
+        w.put('a();\nmine();\nmore();\nb();\n// 2\n', L);
+        expect(w.run(had, then)).toContain(NO_CODE);
+        const u = start('page', 'export const p = `<div><p>x</p></div>`;\n');
+        const two = u.put('export const p = `<div><p>y</p></div>`;\n');
+        u.put('export const p = `<div>\n  <p>y</p>\n</div>`;\n');
+        expect(u.run(u.from, two)).toContain(NO_CODE);
       });
       it('in a file that is not TypeScript, by its own comments and strings', () => {
         const sql = (v: string, tail = '') => `select '${v}' as tier; ${tail}\nselect 1;\n`;

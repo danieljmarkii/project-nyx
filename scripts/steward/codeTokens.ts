@@ -8,7 +8,7 @@
 // other language in one left to right pass that knows its strings.
 //
 // READ LOUD. Wherever two writings say the same, they are one here: quotes, a semicolon, an empty
-// pair of braces, how wide a space in a string is, and a whole `/* */` or `<!-- -->` inside a string
+// pair of braces, a comma before a closing bracket, how wide a space in a string is, and a whole `/* */` or `<!-- -->` inside a string
 // (a page's or a query's own comment). A change this cannot see is no fix, and only holds a merge.
 
 import { spawnSync } from 'node:child_process';
@@ -98,6 +98,7 @@ export function tokens(text: string, f: string): Token[] | null {
       cut = true;
       continue;
     }
+    if (code && t === ',' && next?.code && /^[)\]}]$/.test(next.t)) continue;
     const brace = code && (t === '{' || t === '}');
     out.push({ t, line: l, cut: cut || brace });
     cut = brace;
@@ -173,6 +174,6 @@ export function hunks(a: Token[], b: Token[]): Hunk[] {
   });
 }
 
-/** `mine` with what `theirs` changed since `base` merged in, mine standing where both changed one place. */
-export const merged = (mine: string[], base: string[], theirs: string[]) =>
-  onDisk([mine, base, theirs], ([x, y, z]) => git(['merge-file', '-p', '--quiet', '--ours', x, y, z], 127));
+/** `mine` with what `theirs` changed since `base` merged in; where both changed one place, mine stands, or both do. */
+export const merged = (mine: string[], base: string[], theirs: string[], clash: 'ours' | 'union') =>
+  onDisk([mine, base, theirs], ([x, y, z]) => git(['merge-file', '-p', '--quiet', `--${clash}`, x, y, z], 127));
