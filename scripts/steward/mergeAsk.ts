@@ -48,6 +48,8 @@ export function readCheck(out: string): Checked | string {
 // What a session puts right before anybody is asked. Each is a thing it can do without the PM;
 // a reason this does not know is the PM's, as today.
 const NO_PLAN = /^held: rule 10: no plan was passed/;
+// A look at a fix that failed with a round left: not the last one, `look 3 of 3` (CUL-3707).
+const ROUND = /^held: rule 10: the second look at \S+'s fix (?:ended|left) .*\(look (\d+) of (?!\1\))\d+\)$/;
 const FIRST: [RegExp, string][] = [
   [/; no typed merge clears it$/, 'do what it says'],
   [/^held: rule 10: review \S+ is named in the plan and the body has no `Review:` line/, 'run that review'],
@@ -58,6 +60,7 @@ const FIRST: [RegExp, string][] = [
   [/^held: rule 10: review (?!adversarial-reviewer )\S+ read \S+, and (?!docs\/sessions\/[^\s,]+ changed after it$).* changed after it$/, 'have it read this commit'],
   [/^held: rule 10: review \S+'s commit \S+ is not a commit this clone holds/, 'fetch the branch, or name the commit it read'],
   [/^held: rule 10: a `Review:` line the gate cannot read/, 'write it in the form the steward skill §7 reads'],
+  [ROUND, 'fix what it found and have a fresh one read that fix, or say with --no-round that what is left takes a ruling'],
   [NO_PLAN, 'pass the plan comment with --plan, or say with --no-plan that its issue has none'],
   [/^held: rule 10: the PR body was not read/, 'pass the PR with --pr, its head pushed'],
 ];
@@ -65,12 +68,13 @@ const FIRST: [RegExp, string][] = [
 /**
  * What the session does before it asks, one line each; none when the ask can go out. `noPlan`: no
  * plan was ever posted on its issue, so there is none to pass, and that hold is the PM's.
+ * `noRound`: what a failed look left takes the PM's ruling, not a fix, so no round can clear it.
  */
-export function beforeAsking(c: Checked, noPlan = false): string[] {
+export function beforeAsking(c: Checked, noPlan = false, noRound = false): string[] {
   const out = c.verdict === 'CONFLICT' ? ['it conflicts with its base: bring that in (the steward skill §3)'] : [];
   for (const w of c.why) {
     const first = FIRST.find(([is]) => is.test(w));
-    if (first && !(noPlan && first[0] === NO_PLAN)) out.push(`${first[1]}: ${w.replace(/^held: /, '')}`);
+    if (first && !(noPlan && first[0] === NO_PLAN) && !(noRound && first[0] === ROUND)) out.push(`${first[1]}: ${w.replace(/^held: /, '')}`);
   }
   return out;
 }
@@ -78,13 +82,16 @@ export function beforeAsking(c: Checked, noPlan = false): string[] {
 // ---- the ask -----------------------------------------------------------------------------------
 
 /** `checks`: where they stand, `green` when nothing is left to wait for. */
-export type Change = { pr: number; title: string; sha: string; checks: string; check: Checked };
+export type Change = { pr: number; title: string; sha: string; checks: string; check: Checked; noRound?: boolean };
 
 /**
  * A native change GitHub had no Mac for, three tries over, is the PM's word too, and a word typed
  * before that was known does not cover it: so it is one of the reasons, and moves the code.
  */
 export const withNoMac = (c: Checked, line: string): Checked => ({ ...c, held: true, open: false, why: [...c.why, `held: ${line}`] });
+
+/** Whether a failed look still had a round, which `--no-round` passed by. */
+export const roundLeft = (c: Checked): boolean => c.why.some((w) => ROUND.test(w));
 
 /** What the PM's word rests on: this commit of this PR, held for these reasons. */
 export function askCode(c: Pick<Change, 'pr' | 'sha'> & { check: Pick<Checked, 'why'> }): string {
@@ -126,6 +133,7 @@ export function renderAsk(changes: Change[]): string {
     ...changes.flatMap((c) => [
       `**#${c.pr} · ${linked(c.title)}**`,
       ...shortReasons(c.check.why).map((w) => `- ${linked(w.replace(/^./, (x) => x.toUpperCase()))}`),
+      ...(c.noRound ? ['- The session says what is left takes your ruling, not a fix, so it stopped before its last look'] : []),
       `- Checks: ${c.checks}`,
       `- Asked at ${c.sha.slice(0, 7)}, ask ${askCode(c)}`,
       '',

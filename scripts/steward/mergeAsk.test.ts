@@ -85,6 +85,23 @@ describe('what is put right before anybody is asked', () => {
     expect(beforeAsking(check(["#7's head on GitHub is b1b2c3d, not the head checked (a1b2c3d): push yours; no typed merge clears it"]))).toHaveLength(1);
   });
 
+  // CUL-3707: a failed look is the session's to fix and have read again, until the third.
+  it('a look at a fix that failed goes round again before anybody is asked, and the last does not', () => {
+    const look = (n: number) => {
+      const shas = ['abc1234', 'aaa1111', 'bbb2222', 'ccc3333', 'ddd4444', 'eee5555'];
+      const lines = Array.from({ length: n }, (_, i) => `Second look: code-reviewer · FAIL · fix ${shas[i]}..${shas[i + 1]} · main fff9999 · quieter: 1 · louder: none · same: none`);
+      return check(gate({ body: ['Review: code-reviewer · FAIL · at abc1234 · pass 2 of 2', ...lines].join('\n') }));
+    };
+    for (const n of [1, 2]) {
+      expect(beforeAsking(look(n))).toEqual([expect.stringMatching(/^fix what it found and have a fresh one read that fix.*ended FAIL/), expect.stringMatching(/left 1 quieter/)]);
+      expect(beforeAsking(look(n), false, true)).toEqual([]);
+    }
+    expect(look(3).why.join('\n')).toContain('ended FAIL (look 3 of 3)');
+    // A fourth or a fifth is past the last too (adversarial pass 1: it went round without end).
+    for (const n of [3, 4, 5]) expect(beforeAsking(look(n))).toEqual([]);
+    expect(beforeAsking(check(gate({ body: null })), false, true)).toHaveLength(2);
+  });
+
   it('a review that failed, and a file the plan left out, are the PM\'s', () => {
     const failed = gate({ body: 'Review: code-reviewer · FAIL · at abc1234 · pass 2 of 2' });
     const outside = gate({ files: ['lib/a.ts', 'lib/b.ts'], body: 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1' });
@@ -314,6 +331,22 @@ process.stdout.write(fs.readFileSync(f));
     const word = ['--typed', 'merge', ...PM, '--ask', codeIn(asked.out)];
     expect(cli('record', held, ...word).code).toBe(1);
     expect(cli('record', held, ...word, '--no-plan', '7').code).toBe(0);
+  });
+
+  it('--no-round names the ones whose look left what only a ruling settles, in the ask and in the record', () => {
+    const held = pr(7, ["rule 10: the second look at code-reviewer's fix ended FAIL (look 1 of 3)"]);
+    expect(cli('ask', held)).toMatchObject({ code: 1, out: '' });
+    expect(cli('ask', held, '--no-round', '8').code).toBe(1);
+    const asked = cli('ask', held, pr(8, [GUARD]), '--no-round', '7');
+    expect(asked).toMatchObject({ code: 0, out: expect.stringContaining('Merge #7 and #8?') });
+    expect(asked.out.match(/takes your ruling, not a fix/g)).toHaveLength(1);
+    const word = ['--typed', 'merge', ...PM, '--ask', codeIn(asked.out)];
+    expect(cli('record', held, ...word).code).toBe(1);
+    expect(cli('record', held, ...word, '--no-round', '7').code).toBe(0);
+    // The command it prints carries the flag, and a flag with no round left behind it says nothing.
+    expect(asked.err).toMatch(/record 7=.* --no-round 7$/m);
+    expect(asked.err).not.toContain('--no-round 8');
+    expect(cli('ask', pr(8, [GUARD]), '--no-round', '8').out).not.toContain('takes your ruling');
   });
 
   it('the gate alone records an open one, and never a held one', () => {

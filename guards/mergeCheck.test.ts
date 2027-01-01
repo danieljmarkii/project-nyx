@@ -1359,6 +1359,214 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(FAIL, look(from, to))).toContain(`does not answer it: it read ${to}, and ${git(s, ['rev-parse', 'HEAD']).trim().slice(0, 9)} is what merges`);
     });
 
+    // CUL-3707, on real commits: a failed look is fixed and read again, and unchanged code is not.
+    it('a second look that failed is answered by the next one, at a real fix', () => {
+      const s = session(withFns(), 'claude/look-again', { 'lib/signalCopy.ts': "export const tier = 'Worth a look';\n" });
+      const main = git(s, ['rev-parse', 'origin/main']).trim().slice(0, 9);
+      const step = (text: string) => {
+        write(s, 'lib/signalCopy.ts', `export const tier = '${text}';\n`);
+        commitAll(s, text);
+        return at(s);
+      };
+      const from = at(s);
+      const one = step('Call your vet');
+      const look = (v: string, a: string, b: string) => `Second look: adversarial-reviewer · ${v} · fix ${a}..${b} · main ${main} · quieter: ${v === 'PASS' ? 'none' : 1} · louder: none · same: none`;
+      const run = (...lines: string[]) => {
+        const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, ...lines], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
+        return check(s, r.args, r.env).out;
+      };
+      expect(run(look('FAIL', from, one))).toContain('ended FAIL (look 1 of 3)');
+      expect(run(look('FAIL', from, one), look('PASS', one, one))).toContain('the fix look 2 read changes no code of this PR but tests and session records');
+      const two = step('Call your vet today');
+      expect(run(look('FAIL', from, one), look('PASS', one, two))).toContain('self-merge: open');
+      // Adversarial pass 1: the fix backed out is the code that failed, whatever each step changed.
+      const back = step('Worth a look');
+      expect(run(look('FAIL', from, one), look('PASS', one, back))).toContain(`lib/signalCopy.ts at ${back} has back what a fix took out since ${from}, which failed`);
+      // Nor does another file changed beside it hide that, or make a round by itself (pass 2).
+      write(s, 'docs/open-questions.md', 'a line\n');
+      commitAll(s, 'a doc');
+      expect(run(look('FAIL', from, one), look('PASS', one, at(s)))).toContain(`took out since ${from}, which failed`);
+      const three = step('Call your vet now');
+      write(s, 'docs/open-questions.md', 'two lines\n');
+      commitAll(s, 'a doc again');
+      expect(run(look('FAIL', from, one), look('FAIL', one, three), look('PASS', three, at(s)))).toContain('the fix look 3 read changes no code, only prose and tests');
+      expect(run(look('PASS', one, two))).toContain(`its fix starts at ${one}, and the failed pass read ${from}`);
+    });
+
+    // Four reviews' ways to bring back code a reader failed, each on real commits (CUL-3707).
+    describe('code a reader failed comes back', () => {
+      const F = 'lib/signalCopy.ts';
+      const file = (...l: string[]) => `${l.map((x, i) => `export const v${i} = '${x}';`).join('\n')}\n`;
+      const start = (name: string, first: string) => {
+        const fx = withFns();
+        landOnMain(fx, { [F]: file('a', 'b', 'c', 'd', 'e'), 'lib/other.ts': 'export const o = 1;\n' }, 'five lines');
+        const s = session(fx, `claude/back-${name}`, { [F]: first });
+        const put = (text: string | null, rel = F) => {
+          if (text === null) git(s, ['rm', '--quiet', rel]);
+          else write(s, rel, text);
+          commitAll(s, 'a step');
+          return at(s);
+        };
+        const main = (files: Record<string, string>) => {
+          landOnMain(fx, files, 'another PR');
+          git(s, ['fetch', '--quiet', 'origin']);
+          gitStatus(s, ['merge', '--quiet', '--no-edit', 'origin/main']);
+        };
+        // The review failed at `from`, look 1 failed at `one`, and look 2 passes at the head.
+        const run = (from: string, one: string, first?: string) => {
+          const m = git(s, ['rev-parse', 'origin/main']).trim().slice(0, 9);
+          const look = (v: string, a: string, b: string) => `Second look: adversarial-reviewer · ${v} · fix ${a}..${b} · main ${m} · quieter: ${v === 'PASS' ? 'none' : 1} · louder: none · same: none`;
+          const r = reviewed(s, [...(first ? [`Review: adversarial-reviewer · FAIL · at ${first} · pass 1 of 2`] : []), `Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, look('FAIL', from, one), look('PASS', one, at(s))], '**Plan** Edit `lib/signalCopy.ts`, `lib/moved.ts` and `lib/fixed.ts`. **Reviews.** `adversarial-reviewer`.');
+          return check(s, r.args, r.env).out;
+        };
+        const merges = () => git(s, ['rev-list', '--count', '--merges', 'HEAD']).trim();
+        return { s, put, main, run, merges, from: at(s) };
+      };
+      const failed = (sha: string) => `has back what a fix took out since ${sha}, which failed`;
+
+      it('one bad line of two, or with a line beside it', () => {
+        const t = start('part', file('BUG1', 'b', 'c', 'd', 'BUG2'));
+        const one = t.put(file('FIX1', 'b', 'c', 'd', 'FIX2'));
+        t.put(file('BUG1', 'b', 'c', 'd', 'FIX2'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(`${file('BUG1', 'b', 'c', 'd', 'FIX2')}// a word\n`);
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(file('FIX3', 'b', 'c', 'd', 'FIX2'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+      });
+      it('a line of main the failed code had dropped, put back and dropped again', () => {
+        const t = start('cut', file('a', 'b', 'c', 'd', 'e').replace("export const v2 = 'c';\n", ''));
+        const one = t.put(file('a', 'b', 'c', 'd', 'e2'));
+        t.put(file('a', 'b', 'c', 'd', 'e3').replace("export const v2 = 'c';\n", ''));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        // Its neighbours rewritten too, the line itself tells.
+        t.put(file('a', 'b2', 'c', 'd2', 'e3').replace("export const v2 = 'c';\n", ''));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('what the first pass failed, after the second', () => {
+        const t = start('pass1', file('BUG1', 'b', 'c', 'd', 'e'));
+        const two = t.put(file('BUG2', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.put(file('BUG1', 'b', 'c', 'd', 'e'));
+        expect(t.run(two, one, t.from)).toContain(failed(t.from));
+      });
+      it('in a file of another name', () => {
+        const t = start('moved', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        write(t.s, 'lib/moved.ts', file('BUG', 'b', 'c', 'd', 'e'));
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('joined with an edit main made to the same file', () => {
+        const t = start('joined', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.main({ [F]: file('main', 'b', 'c', 'd', 'e') });
+        t.put(file('main BUG', 'b', 'c', 'd', 'e'));
+        expect(t.merges()).toBe('1');
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      // The PR first touches lib/fixed.ts in a fix, and the next one puts it back.
+      it('in a file the fix was the first to touch', () => {
+        const t = start('new', file('BUG', 'b', 'c', 'd', 'e'));
+        t.main({ 'lib/fixed.ts': 'export const check = false;\n' });
+        const from = t.put(file('BUG', 'b', 'c', 'd', 'e2'));
+        write(t.s, 'lib/fixed.ts', 'export const check = true;\n');
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e2'));
+        t.put('export const check = false;\n', 'lib/fixed.ts');
+        expect(t.run(from, one)).toContain(`lib/fixed.ts at ${at(t.s)} ${failed(from)}`);
+      });
+      it('by dropping what a fix added, or its order, with only a comment beside it', () => {
+        const guard = "if (v0) throw v1;\n";
+        const t = start('guard', file('a1', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('a1', 'b', 'c', 'd', 'e') + guard);
+        t.put(`${file('a1', 'b', 'c', 'd', 'e')}// x\n`);
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(`${file('a1', 'b', 'c', 'd', 'e')}if (v0) throw v2;\n`);
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+      });
+      it('in another file that was there already', () => {
+        const t = start('there', file('BUG', 'b', 'c', 'd', 'e'));
+        const from = t.put('export const m = 1;\n', 'lib/moved.ts');
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        write(t.s, 'lib/moved.ts', "export const m = 1;\nexport const v0 = 'BUG';\n");
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.run(from, one)).toContain(failed(from));
+      });
+      // The third look's ways round: another comment, and a like line elsewhere in the file.
+      it('beside a comment written any other way', () => {
+        const body = file('a1', 'b', 'c', 'd', 'e');
+        const t = start('jsx', body);
+        const one = t.put(`${body}if (v0) throw v1;\n`);
+        for (const x of ['{/* x */}\n', ';// x\n', ';\n']) {
+          t.put(body + x);
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+        }
+        t.put(body.replace("'e';", "'e'; /* x */"));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(body.replace('v4 = ', 'v4 =\n  '));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('where a like line stands all along, and a real change goes with it', () => {
+        const fn = (a: string, b: string, c: string) => `if (v0) {\n  throw '${a}';\n}\nif (v1) {\n  throw '${b}';\n}\nexport const end = '${c}';\n`;
+        const t = start('like', fn('monitor', 'monitor', 'e'));
+        const one = t.put(fn('monitor', 'urgent', 'e'));
+        t.put(fn('monitor', 'monitor', 'f'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(fn('monitor', 'call now', 'f'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+        // Its neighbours rewritten too, the count alone tells.
+        const calls = (l: string, p: string, n: string) => `p1();\nbad();\np2();\n${p}();\n${l}();\n${n}();\n`;
+        const u = start('count', calls('bad', 'q', 'r'));
+        const two = u.put(calls('good', 'q', 'r'));
+        u.put(calls('bad', 'q2', 'r2'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+      });
+      it('as an order put back, or a guard gone, beside a real change', () => {
+        const order = (mid: string, last: string) => `export const a = 1;\n${mid}export const z = '${last}';\n`;
+        const t = start('order', order('save();\ncheck();\n', 'e'));
+        const one = t.put(order('check();\nsave();\n', 'e'));
+        t.put(order('save();\ncheck();\n', 'f'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        const u = start('gone', order('', 'e'));
+        const two = u.put(order('guard();\n', 'e2'));
+        u.put(order('', 'e3').replace('= 1', '= 2'));
+        expect(u.run(u.from, two)).toContain('self-merge: open'); // both neighbours rewritten: no text shows it
+        u.put(`${order('', 'e')}export const more = 1;\n`);
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+      });
+      it('and a comment over a merge of main is no fix either', () => {
+        const t = start('over', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('STILL BAD', 'b', 'c', 'd', 'e'));
+        t.main({ [F]: file('a', 'b', 'c', 'd', 'from main') });
+        t.put(`// x\n${file('STILL BAD', 'b', 'c', 'd', 'from main')}`);
+        expect(t.merges()).toBe('1');
+        expect(t.run(t.from, one)).toContain('the fix look 2 read changes no code of this PR but tests and session records');
+      });
+      it('but a like line another file had all along is not it', () => {
+        const t = start('along', file('BUG', 'b', 'c', 'd', 'e'));
+        const from = t.put("export const v0 = 'BUG';\n", 'lib/moved.ts');
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.run(from, one)).toContain('self-merge: open');
+      });
+      it('and a comment, or a space, is no fix to read again', () => {
+        const t = start('comment', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('STILL BAD', 'b', 'c', 'd', 'e'));
+        for (const x of ['// x\n', '/* x\n y */\n', '\n\n', '{/* x */}\n', ';// x\n', ';\n']) {
+          t.put(`${file('STILL BAD', 'b', 'c', 'd', 'e')}${x}`);
+          expect(t.run(t.from, one)).toContain('the fix look 2 read changes no code of this PR but tests and session records');
+        }
+      });
+      it('and a real fix over a merge of main that left the file alone is none of these', () => {
+        const t = start('clean', file('BUG', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
+        t.main({ 'lib/other.ts': 'export const o = 2;\n' });
+        t.put(file('FIX 2', 'b', 'c', 'd', 'e'));
+        expect(t.merges()).toBe('1');
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+      });
+    });
+
     // CUL-3706, adversarial pass 1: "the same as main" stops being true when main is fixed.
     it('a look with something the same as main left holds once product code lands on main, and only then', () => {
       const fx = withFns();

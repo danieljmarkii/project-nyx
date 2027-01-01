@@ -3,7 +3,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { cutBody, judge, labelAlone, placeLook, readAtHead, type RecordRow } from './recordReplay.ts';
+import { afterRounds, cutBody, goesRound, judge, labelAlone, placeLook, readAtHead, type RecordRow, spread } from './recordReplay.ts';
 import { lookLines } from './selfMerge.ts';
 
 const ROWS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/record-118.json'), 'utf8')) as RecordRow[];
@@ -51,6 +51,28 @@ describe('Record: what the check opens', () => {
       expect([r.pr, ['louder', 'same'].includes(r.placed?.as ?? '')]).toEqual([r.pr, true]);
       for (const l of lookLines(placeLook(r, 'today')).lines) expect(r.input.head?.startsWith(l.to)).toBe(true);
     }
+  });
+});
+
+// CUL-3707: a failed look goes round again, at most twice, and only a passing one opens.
+describe('Record: fixed and read again', () => {
+  const round = ROWS.filter(goesRound);
+  it('every one of the 33 goes round, and the 11 the readout let by', () => {
+    expect(round).toHaveLength(45);
+    for (const r of [...quiet, ...unclear, ...ROWS.filter((x) => x.placed?.as === 'quieter')]) expect(round).toContain(r);
+  });
+  it('none opens on rounds that fail, however many', () => {
+    for (const r of round) {
+      for (const v of [['FAIL'], ['FAIL', 'FAIL'], ['FAIL', 'FAIL', 'PASS']] as const) expect([r.pr, v, afterRounds(r, [...v]).verdict]).toEqual([r.pr, v, 'held']);
+    }
+  });
+  it('a round that passes frees 27 at most, the first or the second', () => {
+    for (const v of [['PASS'], ['FAIL', 'PASS']] as const) expect(round.filter((r) => afterRounds(r, [...v]).verdict === 'open')).toHaveLength(27);
+  });
+  it('a round took ten minutes, by the commits', () => {
+    const took = ROWS.flatMap((r) => r.roundMin ?? []);
+    expect(took).toHaveLength(73);
+    expect(spread(took)).toEqual({ half: 10, quarter: 16 });
   });
 });
 
