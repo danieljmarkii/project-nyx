@@ -157,7 +157,7 @@ describe('an ask a session made and never said', () => {
     expect(show(saidEvent(2, at(1), block), ran(1, 2, RUN), saidEvent(3, at(3), 'Waiting.')).text).toContain('showed no block after it');
   });
 
-  it('never comes before an answer the PM has typed', () => {
+  it('never keeps back an answer the PM has typed', () => {
     const block = said();
     const code = block.slice(6, 10);
     const typed = [first, ...listed([saidEvent(1, at(1), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')]), saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`), ...readLines(SELF, webEvent(3, at(10), `answer ${code} b`))];

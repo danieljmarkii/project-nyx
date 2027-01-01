@@ -76,10 +76,10 @@ if (command === 'show' && args.length) {
     // An answer the PM has typed to the ask known here is told all the same.
     if (page === 'too large') lines.push(`${session}: what it said cannot be read here, so what it asks is answered in that session`);
     if (page === 'too large' && (!x || x.state === 'show' || x.state === 'waits' || x.state === 'shared')) continue;
-    // An ask it ran since and never showed is said beside an older one that is over. An answer the PM has
-    // typed and nobody has passed on goes first, and the next run says the rest.
+    // An ask it ran since and never showed is said beside an older one that is answered or
+    // over, whose own line still follows: an answer the PM typed is always passed on.
     const u = page ? undefined : unsaid.find((y) => y.session === session);
-    if (u && x?.state !== 'read' && x?.state !== 'send') {
+    if (u) {
       const told = u.row && rec.sent.some((y) => y.session === session && y.message.trim() === unsaidNote(u.row!) && Date.parse(y.at) > Date.parse(u.at));
       if (!u.on && Date.parse(now) - Date.parse(u.at) < SETTLED_MS) (reads++, lines.push(`${session}: it ran an ask at ${u.at} and has said nothing since. In a minute, list_events · session_id ${session} · kinds ["assistant"] · limit 10, then run this again at once`));
       else if (!u.row) lines.push(`${session}: it ran an ask at ${u.at} and showed no block after it, and its command names no row. Tell the PM to answer it in that session`);
