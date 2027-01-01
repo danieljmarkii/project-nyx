@@ -5,7 +5,9 @@
 // hold (a clinical path, a label, an unapplied migration, the 1.2.0 pause), and one that
 // holds what must open (a deploying copy change on open paths).
 //
-//   node --experimental-strip-types scripts/steward/selfMerge-mutants.ts
+//   node --experimental-strip-types scripts/steward/selfMerge-mutants.ts [<text>]
+//
+// With a text, only the mutants whose check holds it.
 //
 // Exit 0 when every mutant is killed; 1 when one survives or an anchor no longer matches
 // exactly once (fix the mutant, never skip it).
@@ -18,6 +20,7 @@ const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../.
 type Mutant = { check: string; file: string; from: string; to: string };
 
 const S = 'scripts/steward/selfMerge.ts';
+const G = 'scripts/steward/guardChange.ts';
 const MC = 'scripts/steward/merge-check.sh';
 const CLI = 'scripts/steward/selfMerge-cli.ts';
 const EV = 'scripts/steward/reviewEvidence.ts';
@@ -321,6 +324,61 @@ const MUTANTS: Mutant[] = [
   { check: 'a .swift file the plan does not name is still outside it', file: 'scripts/steward/planRead.ts', from: 'if (named(f)) return false;', to: "if (named(f) || f.endsWith('.swift')) return false;" },
   { check: 'a modules/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|docs|modules|plugins|', to: '|docs|plugins|' },
   { check: 'a plugins/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|modules|plugins|', to: '|modules|' },
+  // CUL-3709: a guard that was only added to (guardChange.test.ts, and end to end in mergeCheck).
+  { check: 'guard: a guard nobody compared holds', file: S, from: '  if (change === undefined) return \'what changed in it was not read\';\n', to: '  if (change === undefined) return null;\n' },
+  { check: 'guard: a change the script half holds stays held', file: S, from: '  if (change !== null) return change;\n', to: '' },
+  { check: 'guard: a guard needs its line', file: S, from: '  if (!own.length) return \'it was only added to, and the body has no `Guard:` line for it\';\n', to: '' },
+  { check: 'guard: a line that failed holds', file: S, from: '    if (l.verdict !== \'PASS\') return `its \\`Guard:\\` line ended ${l.verdict}`;\n', to: '' },
+  { check: 'guard: a line that counts anything holds', file: S, from: '    if (l.passes) return `its', to: '    if (l.passes > 2) return `its' },
+  { check: 'guard: every line for a guard counts', file: S, from: '  for (const l of own) {\n    if (l.verdict', to: '  for (const l of own.slice(-1)) {\n    if (l.verdict' },
+  { check: 'guard: the line read the commit that merges', file: S, from: '    if (!input.head.startsWith(l.at)) return `its', to: '    if (!input.head.startsWith(l.at.slice(0, 1))) return `its' },
+  { check: 'guard: main has not changed that guard since', file: S, from: 'x === f || !isTest(x)', to: '!isTest(x)' },
+  { check: 'guard: nor a helper', file: S, from: 'x === f || !isTest(x)', to: 'x === f' },
+  { check: 'guard: a main nobody could place holds', file: S, from: '    if (!Array.isArray(since)) return `the main its', to: '    if (since === undefined) return `the main its' },
+  { check: 'guard: a line in another form holds', file: S, from: '  if (bad.length) return `a \\`Guard:\\` line', to: '  if (bad.length > 9) return `a \\`Guard:\\` line' },
+  { check: 'guard: a line says what it planted', file: S, from: 'if (!m || (m[6].match(/[a-z]{2,}/gi) ?? []).length < 3)', to: 'if (!m)' },
+  { check: 'guard: a guard is one the plan names', file: S, from: ' || heldFile(f)?.why === GUARD_HELD);', to: ');' },
+  { check: 'guard: a guard that opens answers to the reviews', file: S, from: '      if (gap === null) lifted.push(', to: '      if (gap === null) [].push(' },
+  { check: 'guard: a gate guard is never lifted', file: S, from: '^guards\\/(mergeCheck|fixtureRoot|fixtureDiscipline)\\b|^supabase', to: '^supabase' },
+  { check: 'guard: a deleted guard holds', file: G, from: '  if (now === null) return \'it is deleted, or moved\';\n', to: '  if (now === null) return null;\n' },
+  { check: 'guard: a shared helper holds', file: G, from: '  if (!/^guards\\/[\\w.-]+\\.test\\.tsx?$/.test(f)) return \'it is a helper or data that other guards read\';\n', to: '' },
+  { check: 'guard: what main has must all be there', file: G, from: 'return i < was.length ?', to: 'return i < 0 ?' },
+  { check: 'guard: a group is the same only when its head is', file: G, from: 'a.head === b.head', to: 'true' },
+  { check: 'guard: what is gone inside a group counts', file: G, from: '      if (inside) return inside;\n', to: '' },
+  { check: 'guard: an import keeps its names', file: G, from: ' && x.names.every((n) => y.names.includes(n))', to: '' },
+  { check: 'guard: an import keeps its module', file: G, from: 'x.from === y.from && ', to: '' },
+  { check: 'guard: shape counts, not the tokens alone', file: G, from: '`${n.kind}(${kids.map(said).join(\' \')})`', to: 'kids.map(said).join(\' \')' },
+  { check: 'guard: a second name of main\'s holds', file: G, from: '  if (shadow) return', to: '  if (shadow === \'\') return' },
+  { check: 'guard: also one added to an import main has', file: G, from: '[...added.names, ...declared', to: '[...declared' },
+  { check: 'guard: also inside a group', file: G, from: 'return g ? declared(g.body) : [];', to: 'return [];' },
+  { check: 'guard: a word that reaches the others holds', file: G, from: 'if (NEVER.has(n.text) || FILE_WRITE.test(n.text)) no(', to: 'if (FILE_WRITE.test(n.text)) no(' },
+  { check: 'guard: a file written holds', file: G, from: 'if (NEVER.has(n.text) || FILE_WRITE.test(n.text)) no(', to: 'if (NEVER.has(n.text)) no(' },
+  { check: 'guard: only a plain read of files', file: G, from: 'if (n.text === \'fs\' && !(', to: 'if (n.text === \'fs2\' && !(' },
+  { check: 'guard: only a case, a helper, a type or an import', file: G, from: 'if (!call && !names', to: 'if (s.kind < 0 && !call && !names' },
+  { check: 'guard: a change to what it did not make holds', file: G, from: 'MUTATES.has(c.name.text) && !mine(c.expression) && !fresh(c.expression)) no(', to: 'MUTATES.has(c.name.text) && c.expression.kind < 0) no(' },
+  { check: 'guard: a second name for main\'s list is not its own', file: G, from: '(fresh(n.initializer) ||', to: '(true ||' },
+  { check: 'guard: nor one it is given later', file: G, from: 'bind([n.left.text], false)', to: 'bind([n.left.text], true)' },
+  { check: 'guard: nor one that main has too', file: G, from: 'ok && !mains.has(n) && own', to: 'ok && own' },
+  { check: 'guard: a parameter is not its own', file: G, from: 'bind(bound(n.name), false);', to: 'bind(bound(n.name), true);' },
+  { check: 'guard: an entry written in holds', file: G, from: '<= ts.SyntaxKind.LastAssignment && !target(n.left)) no(', to: '<= ts.SyntaxKind.LastAssignment && n.pos < 0) no(' },
+  { check: 'guard: a count moved holds', file: G, from: 'n.operator === ts.SyntaxKind.MinusMinusToken) && !target(n.operand)) no(', to: 'n.operator === ts.SyntaxKind.MinusMinusToken) && n.pos < 0) no(' },
+  { check: 'guard: main\'s own count is not local', file: G, from: 'names.filter((n) => !mains.has(n))', to: 'names.concat([...mains])' },
+  { check: 'guard: a deletion holds', file: G, from: 'if (ts.isDeleteExpression(n) && !target(n.expression)) no(', to: 'if (ts.isDeleteExpression(n) && n.pos < 0) no(' },
+  { check: 'guard: a loop over main\'s own count holds', file: G, from: '&& !ts.isVariableDeclarationList(n.initializer)) no(', to: '&& n.pos < 0) no(' },
+  { check: 'guard: a call by a computed name holds', file: G, from: 'if (ts.isElementAccessExpression(c)) no(', to: 'if (n.pos < 0) no(' },
+  { check: 'guard: a method held by itself holds', file: G, from: '!(ts.isCallExpression(n.parent) && n.parent.expression === n)) no(', to: 'n.pos < 0) no(' },
+  { check: 'guard: an import as it runs holds', file: G, from: 'if (c.kind === ts.SyntaxKind.ImportKeyword) no(', to: 'if (n.pos < 0) no(' },
+  { check: 'guard: a guard over privacy, the gate, the database or money holds', file: G, from: '  if (kept) return `it is over ${kept}`;\n', to: '' },
+  { check: 'guard: as main has it too', file: G, from: 'over(f, after) ?? (before && over(f, before))', to: 'over(f, after)' },
+  { check: 'guard: by its name too', file: G, from: '  if (named) return named[1];\n', to: '' },
+  { check: 'guard: one that does not parse holds', file: G, from: '  if (broken(after) || (before && broken(before))) return \'it could not be parsed\';\n', to: '' },
+  { check: 'guard: a link is no guard', file: G, from: '/^100(644|755) blob /', to: '/ blob /' },
+  { check: 'guard: the environment a suite runs in holds', file: G, from: '  if (pragmas(was as string) !== pragmas(now)) return', to: '  if (was === \'\') return' },
+  { check: 'guard: a main that is not main holds', file: G, from: 'else if (!ok([\'merge-base\', \'--is-ancestor\', main, base])) guardsSince[main] = \'is not on main\';', to: 'else if (main === \'\') guardsSince[main] = \'is not on main\';' },
+  { check: 'guard: only what main changed under guards', file: G, from: 'main, base, \'--\', \'guards/\'])', to: 'main, main, \'--\', \'guards/\'])' },
+  { check: 'guard: a new helper still opens', file: G, from: ' && !ts.isFunctionDeclaration(s)', to: '' },
+  { check: 'guard: a list of its own may be changed', file: G, from: '&& !mine(c.expression) && !fresh', to: '&& !fresh' },
+  { check: 'guard: the cli reads the guards', file: CLI, from: 'if (files.some((f) => f.startsWith(\'guards/\'))) {', to: 'if (files.length < 0) {' },
   // Holds what must open.
   { check: 'a PR that could not be read holds no ordinary merge', file: CLI, from: "const verdict = elsewhere ? 'held'", to: "const verdict = bodyUnread ? 'held'" },
   { check: 'a deploying copy change for an opened function qualifies', file: S, from: 'if (input.deployUnread) reasons.push(', to: 'if (deploys) reasons.push(' },
@@ -336,7 +394,9 @@ const MUTANTS: Mutant[] = [
 const run = (args: string[]) => spawnSync('npx', ['jest', '--silent', ...args], { cwd: ROOT, encoding: 'utf8' });
 
 let survived = 0;
-for (const m of MUTANTS) {
+const PICKED = MUTANTS.filter((m) => m.check.includes(process.argv[2] ?? ''));
+if (!PICKED.length) throw new Error(`no mutant says ${process.argv[2]}`);
+for (const m of PICKED) {
   const abs = path.join(ROOT, m.file);
   const original = fs.readFileSync(abs, 'utf8');
   if (original.split(m.from).length !== 2) {
@@ -347,7 +407,7 @@ for (const m of MUTANTS) {
   fs.writeFileSync(abs, original.replace(m.from, m.to));
   try {
     // The pure suite first (seconds); the end to end cases only when it stays green.
-    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/selfMerge-record.test.ts', 'scripts/steward/dodFormat.test.ts', 'scripts/steward/planRead.test.ts']);
+    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/guardChange.test.ts', 'scripts/steward/selfMerge-record.test.ts', 'scripts/steward/dodFormat.test.ts', 'scripts/steward/planRead.test.ts']);
     const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another|a pipe that can close early|a changed path git quotes']).status !== 0;
     if (killed) console.log(`✓ killed   ${m.check}`);
     else {
@@ -358,5 +418,5 @@ for (const m of MUTANTS) {
     fs.writeFileSync(abs, original);
   }
 }
-console.log(survived ? `${survived} of ${MUTANTS.length} survived` : `all ${MUTANTS.length} killed`);
+console.log(survived ? `${survived} of ${PICKED.length} survived` : `all ${PICKED.length} killed`);
 process.exit(survived ? 1 : 0);

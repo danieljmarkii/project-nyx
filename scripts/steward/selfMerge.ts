@@ -19,7 +19,8 @@
 //   2. a migration or any SQL, unless the PM typed `apply <NNN>` for exactly that number
 //      and the PR is that one migration (plus its session record): `apply` is the word;
 //   5. CLAUDE.md, .claude/rules/ and .claude/agents/, every skill, the docs a reviewer or
-//      rule names as the standard (CUL-3002), every guard but the budget and filing ones,
+//      rule names as the standard (CUL-3002), every guard but the budget and filing ones and a
+//      guard that was only added to (rule 12),
 //      research briefs, a doc named for a clinical or privacy surface, code or data under
 //      docs/, and supabase/ outside functions and migrations: what future clinical work is
 //      held to, or what the list cannot place;
@@ -81,6 +82,18 @@
 //       body's `## Along the way`, or a test beside a named file in its folder, counts as
 //       named only when rule 10 found nothing (every named review PASS at the head, or
 //       tests only after it, or its FAIL answered by a second look).
+//   12. A GUARD THAT WAS ONLY ADDED TO (CUL-3709; PM, 2026-12-31, "Yes on all 4"). Every guard
+//       held whatever it changed: 21 of Record's 118 merges touched one. Now one in guards/ is
+//       lifted, and answers to rules 10 and 11 like product code, when both are true:
+//       - everything main has in it is still there, untouched, and nothing added can reach it
+//         (guardChange.ts). So a deleted guard, a case removed, skipped or edited, a list
+//         longer or shorter, and a changed number always hold, as do the guards over the gate,
+//         privacy, the database and money, and the helpers guards share;
+//       - a reader says so, on a line of its own for each guard, at the very commit that merges:
+//           Guard: <file> · adversarial-reviewer · PASS|FAIL · at <sha> · main <sha> · passes now: none|<n> · planted: <what it broke to check>
+//         `passes now` counts what the guard caught at that main and no longer does. Held: no
+//         line; any line for that guard that fails; a line that does not parse; a main that
+//         has changed that guard, or a helper, since.
 
 // THE 1.2.0 CHECKPOINT (the amendment's fix 1). The check after a self merged deploy
 // (CUL-2885) catches a function that stops answering, not one that answers wrongly, and
@@ -116,6 +129,8 @@
 //   - The plan is the file the session passes (--plan), its copy of the plan comment on the
 //     issue; the check cannot read Linear. A bare file name in a plan names the one changed
 //     file carrying it, wherever it sits.
+//   - A `Guard:` line is the session's text too: that a fresh reader wrote it, and that what it
+//     says it planted was planted, are unread. What the script half misses is in guardChange.ts.
 //   - Labels, clinical words and imports now only decide whether rules 10 and 11 apply;
 //     NAME_STEMS still names a clinical or privacy doc for rule 5.
 //   - PUBLIC_BUILD_SHIPPED is flipped by a person at release. A release that forgets the
@@ -158,6 +173,12 @@ export type SelfMergeInput = {
   // Per commit the looks' reviewer failed: the files where what a later fix took out is back at
   // the last look's end, or may be, or why that could not be read. Read for two looks or more.
   back?: Record<string, string[] | string>;
+  // Per guard the landing changes: why it holds whatever a reader says, or null when it was only
+  // added to (guardChange.ts). A guard with no entry was not read, so it holds.
+  guards?: Record<string, string | null>;
+  // Per main a `Guard:` line compared with: the files under guards/ main has changed since, or why
+  // it could not be placed.
+  guardsSince?: Record<string, string[] | string>;
 };
 
 // `reasons` hold. `lifted` are the A12-lifted hits that sent the landing to rules 10 and 11.
@@ -210,7 +231,8 @@ export const OPEN_FUNCTIONS: Record<string, string> = {};
 const GUARDIANS = /^CLAUDE\.md$|^\.claude\/(rules|agents)\/|^\.claude\/skills\/|^docs\/(personas|engineering-lessons|nyx-chart-standard)\.md$|^docs\/nyx-design-principles[^/]*\.md$|^docs\/clinical-[^/]*\.(md|html)$/;
 const REQUIREMENTS = /^docs\/[^/]*-requirements[^/]*\.md$|^docs\/nyx-[^/]*spec[^/]*\.md$|^docs\/(culprit-icon-brand-direction|nyx-competitive-landscape-refresh-2026-06|nyx-research-v1_0)\.md$/;
 // Guards are held, unsure counting as protected, but for the budget and filing guards,
-// which read instruction text, not product code.
+// which read instruction text, not product code, and one rule 12 lifts.
+const GUARD_HELD = 'a guard test';
 const OPEN_GUARDS = new Set(['guards/claudeMdBudget.test.ts', 'guards/filingRule.test.ts', 'guards/styleLiteralBudget.test.ts']);
 
 // ---- 6. product code: none opens ---------------------------------------------------------
@@ -287,7 +309,7 @@ export function heldFile(f: string): { why: string; kept: boolean } | null {
   if (fn) return { why: FUNCTIONS[fn[1]] ?? `an Edge Function the list does not name (${fn[1]})`, kept: false };
   if (f.startsWith('supabase/')) return kept('server configuration the list does not place (supabase/)');
   if (GUARDIANS.test(f)) return kept('a rule, reviewer or skill that clinical or privacy work is held to');
-  if (f.startsWith('guards/')) return OPEN_GUARDS.has(f) ? null : kept('a guard (guards are held; only the instruction budget and filing guards open)');
+  if (f.startsWith('guards/')) return OPEN_GUARDS.has(f) ? null : kept(GUARD_HELD);
   if (f.startsWith('docs/research/')) return kept('a clinical research brief');
   // Docs that are not prose can be test fixtures (a vet report snapshot a test imports).
   if (/^docs\/.+\.(tsx?|jsx?|mjs|json|py|sh|sql)$/.test(f)) return kept('code or data under docs/ (a test can import it)');
@@ -428,6 +450,50 @@ function lookGap(looks: LookLine[], failed: ReviewLine, lines: ReviewLine[], inp
   return since.length && look.louder + look.same ? `it placed what is left against main at ${look.main}, and main has changed ${since.slice(0, 4).join(', ')}${since.length > 4 ? `, and ${since.length - 4} more` : ''} since` : null;
 }
 
+// ---- 12. a guard that was only added to (CUL-3709) ------------------------------------------------
+export type GuardLine = { file: string; verdict: 'PASS' | 'FAIL'; at: string; main: string; passes: number; planted: string };
+const GUARD_LINE = /^Guard: (guards\/[\w.-]+) · adversarial-reviewer · (PASS|FAIL) · at ([0-9a-f]{7,40}) · main ([0-9a-f]{7,40}) · passes now: (none|[1-9]\d*) · planted: (\S.*)$/;
+
+/** Every `Guard:` line of a body; `bad` is each that opens with the word, whatever marks it, or
+ *  gives a guard a verdict, and does not parse. One that names nothing planted is bad. */
+export function guardLines(body: string): { lines: GuardLine[]; bad: string[] } {
+  const lines: GuardLine[] = [];
+  const bad: string[] = [];
+  for (const raw of body.split('\n')) {
+    const l = raw.replace(/\r$/, '').trimEnd();
+    const plain = unmarked(l);
+    if (!/^\W*(?:\d+\W+)?guard\s*:/i.test(plain) && !(/\bguards?\b/i.test(l) && /passes now/i.test(plain))) continue;
+    const m = GUARD_LINE.exec(l);
+    if (!m || (m[6].match(/[a-z]{2,}/gi) ?? []).length < 3) bad.push(l.trim());
+    else lines.push({ file: m[1], verdict: m[2] as GuardLine['verdict'], at: m[3], main: m[4], passes: count(m[5]), planted: m[6] });
+  }
+  return { lines, bad };
+}
+
+/** Why this guard holds, or null when it was only added to and a reader passed it here. */
+function guardGap(f: string, input: SelfMergeInput): string | null {
+  const change = input.guards?.[f];
+  if (change === undefined) return 'what changed in it was not read';
+  if (change !== null) return change;
+  if (input.body === null || input.body === undefined) return 'the PR body was not read (--pr), so no `Guard:` line is';
+  const { lines, bad } = guardLines(input.body);
+  if (bad.length) return `a \`Guard:\` line the gate cannot read: "${bad[0].slice(0, 120)}"`;
+  const own = lines.filter((l) => l.file === f);
+  if (!own.length) return 'it was only added to, and the body has no `Guard:` line for it';
+  // Every line counts, so one that failed is never answered by another beside it.
+  for (const l of own) {
+    if (l.verdict !== 'PASS') return `its \`Guard:\` line ended ${l.verdict}`;
+    if (l.passes) return `its \`Guard:\` line says ${l.passes} it caught on main pass now`;
+    if (!input.head) return 'the commit that merges was not read';
+    if (!input.head.startsWith(l.at)) return `its \`Guard:\` line read ${l.at}, and ${input.head.slice(0, 9)} is what merges`;
+    const since = input.guardsSince?.[l.main];
+    if (!Array.isArray(since)) return `the main its \`Guard:\` line compared with, ${l.main}, ${since ?? 'was not read'}`;
+    const moved = since.filter((x) => x === f || !isTest(x));
+    if (moved.length) return `its \`Guard:\` line compared with main at ${l.main}, and main has changed ${moved.slice(0, 4).join(', ')} since`;
+  }
+  return null;
+}
+
 /** The body's `## Along the way` section, or '' when it has none. */
 export function alongTheWay(body: string): string {
   const out: string[] = [];
@@ -514,7 +580,7 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   if (plan !== null) {
     const atHead = out.length === 0;
     // Every file a lifted rule placed, product or not (`index.ts`, `app.json`; pass 1).
-    const product = files.filter((f) => PRODUCT.test(f) || heldFile(f)?.kept === false);
+    const product = files.filter((f) => PRODUCT.test(f) || heldFile(f)?.kept === false || heldFile(f)?.why === GUARD_HELD);
     let outside = outsidePlan(product, plan, atHead ? 'gate' : 'none', true);
     if (atHead && body !== null && outside.length) outside = outsidePlan(outside, alongTheWay(body), 'none', true);
     if (outside.length) out.push(`rule 11: outside the plan's files: ${outside.slice(0, 6).join(', ')}${outside.length > 6 ? `, and ${outside.length - 6} more` : ''}`);
@@ -552,6 +618,12 @@ export function selfMerge(input: SelfMergeInput): SelfMerge {
   for (const f of files) {
     if (applyCovers && MIGRATION.test(f)) continue;
     const h = heldFile(f);
+    if (h?.why === GUARD_HELD) {
+      const gap = guardGap(f, input);
+      if (gap === null) lifted.push(`${f}: a guard that was only added to, and its reader found nothing it caught on main passing now`);
+      else reasons.push(`${f}: ${GUARD_HELD}: ${gap}`);
+      continue;
+    }
     if (h) (h.kept ? reasons : lifted).push(`${f}: ${h.why}`);
   }
 

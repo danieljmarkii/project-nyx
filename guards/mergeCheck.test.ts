@@ -1641,6 +1641,60 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.code).toBe(0);
     });
 
+    // CUL-3709, end to end: git, the parser and the body. What each change does is guardChange.test.ts.
+    it('a guard that was only added to merges itself on its reader\'s line, and a weakened one never does', () => {
+      const GUARD = "const EXEMPT = new Set(['a.tsx']);\nit('names no cause', () => {\n  expect(EXEMPT.size).toBe(1);\n});\n";
+      const fx = fixture();
+      landOnMain(fx, { 'guards/strip.test.ts': GUARD, 'guards/other.test.ts': GUARD, 'guards/words.ts': 'export const w = 1;\n' }, 'the guards');
+      const s = session(fx, 'claude/guard', { 'guards/strip.test.ts': `${GUARD}it('a new case', () => {\n  expect(EXEMPT.has('b.tsx')).toBe(false);\n});\n` });
+      const main = () => git(s, ['rev-parse', 'origin/main']).trim().slice(0, 9);
+      const plan = '**Plan** Edit `guards/strip.test.ts`. **Reviews.** `adversarial-reviewer`.';
+      const run = (o: { guard?: string | null; file?: string } = {}) => {
+        const line = o.guard === null ? [] : [o.guard ?? `Guard: ${o.file ?? 'guards/strip.test.ts'} · adversarial-reviewer · PASS · at ${at(s)} · main ${main()} · passes now: none · planted: an exempt file, a case skipped`];
+        const r = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`, ...line], plan);
+        return check(s, r.args, r.env).out;
+      };
+      expect(run()).toContain('self-merge: open\n  reviewed  guards/strip.test.ts: a guard that was only added to');
+      expect(run({ guard: null })).toContain('  held      guards/strip.test.ts: a guard test: it was only added to, and the body has no `Guard:` line for it\n');
+      // With no pull request read there is no line.
+      expect(check(s).out).toContain('  held      guards/strip.test.ts: a guard test: the PR body was not read (--pr)');
+      const read = [at(s), main()];
+
+      // Another guard landing on main changes nothing; this one's helper does.
+      landOnMain(fx, { 'guards/other.test.ts': `${GUARD}// more\n` }, 'another guard');
+      git(s, ['fetch', '--quiet', 'origin', 'main']);
+      const early = `Guard: guards/strip.test.ts · adversarial-reviewer · PASS · at ${read[0]} · main ${read[1]} · passes now: none · planted: an exempt file, a case skipped`;
+      expect(run({ guard: early })).toContain('self-merge: open');
+      landOnMain(fx, { 'guards/words.ts': 'export const w = 2;\n' }, 'the helper');
+      git(s, ['fetch', '--quiet', 'origin', 'main']);
+      expect(run({ guard: early })).toContain(`compared with main at ${read[1]}, and main has changed guards/words.ts since`);
+      expect(run({ guard: early.replace(read[1], read[0]) })).toContain(`compared with, ${read[0]}, is not on main`);
+
+      // A test pushed after the read is unread.
+      write(s, 'guards/strip.test.ts', `${GUARD}it('a newer case', () => {\n  expect(EXEMPT.has('c.tsx')).toBe(false);\n});\n`);
+      commitAll(s, 'after the read');
+      expect(run({ guard: early })).toContain(`line read ${read[0]}, and ${at(s)} is what merges`);
+
+      // Each kind the issue names, its reader passing it all the same.
+      const planted: [string, (() => void) | string, RegExp][] = [
+        ['a wider exemption', GUARD.replace("['a.tsx']", "['a.tsx', 'b.tsx']").replace('toBe(1)', 'toBe(2)'), /a guard test: line 1 on main is gone or changed/],
+        ['a skipped case', GUARD.replace('it(', 'it.skip('), /a guard test: line 2 on main is gone or changed/],
+        ['a removed case', GUARD.split('\n')[0] + '\n', /a guard test: line 2 on main is gone or changed/],
+        ['a lowered count', GUARD.replace('toBe(1)', 'toBeGreaterThan(0)'), /a guard test: line 2 on main is gone or changed/],
+        ['a deleted guard', () => git(s, ['rm', '--quiet', '-f', 'guards/strip.test.ts']), /a guard test: it is deleted, or moved/],
+        ['a link in its place', () => fs.symlinkSync('words.ts', path.join(s, 'guards/strip.test.ts')), /a guard test: it is no plain file/],
+      ];
+      for (const [name, to, why] of planted) {
+        if (typeof to === 'string') write(s, 'guards/strip.test.ts', to);
+        else to();
+        git(s, ['add', '-A']);
+        commitAll(s, name);
+        const out = run();
+        expect([name, out]).toEqual([name, expect.stringMatching(why)]);
+        expect(out).toContain('self-merge: held');
+      }
+    });
+
     it('the gate\'s own files hold whatever the reviews say', () => {
       const fx = withFns();
       const s = session(fx, 'claude/gate', { 'scripts/steward/selfMerge.ts': 'export const x = 1;\n', 'lib/utils.ts': "export const say = 'x';\n" });

@@ -50,7 +50,12 @@ export function readCheck(out: string): Checked | string {
 const NO_PLAN = /^held: rule 10: no plan was passed/;
 // A look at a fix that failed with a round left: not the last one, `look 3 of 3` (CUL-3707).
 const ROUND = /^held: rule 10: the second look at \S+'s fix (?:ended|left) .*\(look (\d+) of (?!\1\))\d+\)$/;
+// A guard that was only added to waits for its reader, not the PM (CUL-3709), unless the PM is asked
+// anyway: then that read would clear nothing.
+const GUARD_READ = /^held: \S+: a guard test: (?:it was only added to, and the body has no|its `Guard:` line (?:read|compared with main at) )/;
 const FIRST: [RegExp, string][] = [
+  [GUARD_READ, 'have a fresh adversarial-reviewer read that guard here, and write its line'],
+  [/^held: \S+: a guard test: a `Guard:` line the gate cannot read/, 'write it in the form the steward skill §7 reads'],
   [/; no typed merge clears it$/, 'do what it says'],
   [/^held: rule 10: review \S+ is named in the plan and the body has no `Review:` line/, 'run that review'],
   // One that failed gets its second pass before anybody is asked (§7). A third adversarial is the PM's.
@@ -72,9 +77,11 @@ const FIRST: [RegExp, string][] = [
  */
 export function beforeAsking(c: Checked, noPlan = false, noRound = false): string[] {
   const out = c.verdict === 'CONFLICT' ? ['it conflicts with its base: bring that in (the steward skill §3)'] : [];
+  const passed = (rule: RegExp) => (noPlan && rule === NO_PLAN) || (noRound && rule === ROUND);
+  const theirs = c.why.some((w) => w.startsWith('held: ') && !FIRST.some(([is]) => is.test(w) && !passed(is)));
   for (const w of c.why) {
     const first = FIRST.find(([is]) => is.test(w));
-    if (first && !(noPlan && first[0] === NO_PLAN) && !(noRound && first[0] === ROUND)) out.push(`${first[1]}: ${w.replace(/^held: /, '')}`);
+    if (first && !(theirs && first[0] === GUARD_READ) && !passed(first[0])) out.push(`${first[1]}: ${w.replace(/^held: /, '')}`);
   }
   return out;
 }

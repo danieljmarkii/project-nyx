@@ -87,6 +87,18 @@ if (pr !== undefined) {
 
 const { afterReview, fixes, mainSince, back } = body !== null && head ? reviewEvidence(body, base, head, files) : { afterReview: {}, fixes: {}, mainSince: {}, back: {} };
 
+// Rule 12 (CUL-3709). It parses TypeScript, so it loads only for a landing that changes a guard:
+// every other one is read with no package installed, as before. Unread, a guard holds.
+let guards: Record<string, string | null> = {};
+let guardsSince: Record<string, string[] | string> = {};
+if (files.some((f) => f.startsWith('guards/'))) {
+  try {
+    ({ guards, guardsSince } = (await import('./guardChange.ts')).guardEvidence(files, base, landed, body));
+  } catch (e) {
+    console.error(`selfMerge: the guards could not be read (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
+  }
+}
+
 const planPath = opt('--plan');
 let plan: string | null = null;
 if (planPath !== undefined) {
@@ -113,6 +125,8 @@ const r = selfMerge({
   fixes,
   back,
   mainSince,
+  guards,
+  guardsSince,
   head: at || undefined,
 });
 const verdict = elsewhere ? 'held' : r.verdict;
