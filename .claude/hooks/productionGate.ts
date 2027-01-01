@@ -23,6 +23,9 @@
 //    edit the gate out without the dialog. A shell command never asks (PM ruling
 //    2026-12-26, CUL-3388): it runs, unless it names those files and is not a proven read
 //    (shellRead.ts), and then it is refused with the reason.
+//  - scripts/steward/mergeOwn-cli.ts, which the settings let run with no check of the app's
+//    own → refused unless it stands alone and the gate's files are main's (mergeRule.ts,
+//    PM ruling 2027-01-01, CUL-3718).
 //
 // Every quoted value is escaped (control, format and bidirectional characters become
 // visible `\u{…}`), every cut line or list says how much it cut, and the dialog names
@@ -68,6 +71,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { Decision, HookInput } from './hookIo.ts';
+import { decideMerge } from './mergeRule.ts';
 import { classifyShell, splitChain } from './shellRead.ts';
 import type { Link } from './shellRead.ts';
 import { classifySql } from './sqlRead.ts';
@@ -112,6 +116,8 @@ export function decideGate(input: HookInput): Decision | null {
   if (tool === 'execute_sql') return askUnlessRead(input);
   if (tool && ASK_TOOLS.has(tool)) return askProjectWrite(tool, input);
   if (FILE_TOOLS.has(input.tool_name)) return askIfGateFile(input);
+  const merge = input.tool_name === 'Bash' ? decideMerge(input, projectDirOf(input)) : null;
+  if (merge) return merge;
   if (input.tool_name === 'Bash') return refuseIfGateCommand(input);
   return null;
 }

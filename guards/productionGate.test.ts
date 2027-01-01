@@ -34,7 +34,7 @@ const DRIVER = path.join(ROOT, 'guards', 'hookDriver.ts');
 const NODE_FLAGS = ['--experimental-strip-types', '--no-warnings'];
 const PROD = 'aigchluqluzuhtbfllgh';
 const UUID_SERVER = '354c8bb4-6f1e-4b8a-9d0c-1a2b3c4d5e6f';
-const HOOK_FILES = ['hookIo.ts', 'productionGate.ts', 'relayForm.ts', 'shellRead.ts', 'sqlRead.ts', 'run-production-gate.ts', 'run-relay-form.ts'];
+const HOOK_FILES = ['hookIo.ts', 'mergeRule.ts', 'productionGate.ts', 'relayForm.ts', 'shellRead.ts', 'sqlRead.ts', 'run-production-gate.ts', 'run-relay-form.ts'];
 
 type Expect = 'ask' | 'deny' | null;
 type Row = { rule: string; name: string; hook: 'gate' | 'relay'; input: Record<string, unknown>; expect: Expect; reason?: RegExp };

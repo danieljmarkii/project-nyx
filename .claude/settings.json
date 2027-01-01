@@ -22,7 +22,8 @@
       "Bash(git log *)",
       "Bash(git log)",
       "Bash(scripts/steward/merge-check.sh *)",
-      "Bash(scripts/steward/merge-check.sh)"
+      "Bash(scripts/steward/merge-check.sh)",
+      "Bash(scripts/steward/mergeOwn-cli.ts *)"
     ],
     "deny": [
       "Read(./.env)",
