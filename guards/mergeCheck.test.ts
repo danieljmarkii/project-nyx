@@ -1557,6 +1557,13 @@ describe('scripts/steward/merge-check.sh', () => {
         t.put(`// see lib/*.ts\n${body}`);
         expect(t.run(one, guarded)).toContain(failed(one));
       });
+      it('beside a comment only the parser can tell', () => {
+        const quote = (v: string, c = '') => `export const q = /"/;${c}\n${file(v, 'b', 'c', 'd', 'e')}export const end = 1; /* the end */\n`;
+        const t = start('quote', quote('BUG'));
+        const one = t.put(quote('STILL BAD'));
+        t.put(quote('STILL BAD', ' // see "lib/*.ts'));
+        expect(t.run(t.from, one)).toContain(NO_CODE);
+      });
       it('and a string that holds a comment mark is code', () => {
         const t = start('string', file('https://a', 'b', 'c', 'd', 'e'));
         const one = t.put(file('https://b', 'b', 'c', 'd', 'e'));
@@ -1631,7 +1638,7 @@ describe('scripts/steward/merge-check.sh', () => {
         expect(d.run(d.from, five)).toContain(failed(d.from));
         const u = start('order2', order('save();\ncheck();\n', 'e'));
         const two = u.put(order('check();\nsave();\n', 'e'));
-        u.put(order('save();\nlog();\ncheck();\n', 'f'));
+        u.put(order('save();\nlog();\ncheck();\n', 'f').replace('= 1', '= 2'));
         expect(u.run(u.from, two)).toContain(failed(u.from));
         u.put(order('check();\nlog();\nsave();\n', 'f'));
         expect(u.run(u.from, two)).toContain('self-merge: open');
@@ -1666,14 +1673,27 @@ describe('scripts/steward/merge-check.sh', () => {
       });
       // Each of these is caught by one rule alone.
       it('as that line where its neighbours grew, a like one stands elsewhere, or it is in another file', () => {
-        const near = (mid: string, p: string, n: string) => `show(a);\none();\ntwo();\n${p}\n${mid}\n${n}\n`;
+        const near = (mid: string, p: string, n: string) => `show(a);\none();\ntwo();\n${p}\n${mid}\n${n}\n/* k */\n`;
         const t = start('grew', near('show(a);', 'p(1);', 'n(1);'));
         const one = t.put(near('if (a) show(a);', 'p(1);', 'n(1);'));
         t.put(near('show(a); // c', 'p(1, b, c, d, e);', 'm(b, c, d, e, f);'));
         expect(t.run(t.from, one)).toContain(failed(t.from));
+        // The line reading blind as well, by a comment that runs on to the next `*/`.
+        t.put(`// see lib/*.ts\n${near('show(a); // c', 'p(1, b, c, d, e);', 'm(b, c, d, e, f);')}`);
+        expect(t.run(t.from, one)).toContain(failed(t.from));
         write(t.s, 'lib/moved.ts', 'export function g() {\n  show(a); // c\n}\n');
         t.put(near('if (a) show(a);', 'p(2);', 'n(1);'));
         expect(t.run(t.from, one)).toContain(failed(t.from));
+        const v = start('split-there', near("tell(a, 'monitor at home');", 'p(1);', 'n(1);'));
+        const three = v.put(near("tell(a, 'call your vet');", 'p(1);', 'n(1);'));
+        write(v.s, 'lib/moved.ts', "export function g() {\n  tell(a,\n    'monitor at home');\n}\n");
+        v.put(near("tell(a, 'call your vet');", 'p(2);', 'n(1);'));
+        expect(v.run(v.from, three)).toContain(failed(v.from));
+        // A word less of what a fix added is not the whole of it gone.
+        const w = start('less', near('go();', 'p(1);', 'n(1);'));
+        const four = w.put(near('guard(a, b, now);\ngo();', 'p(1);', 'n(1);'));
+        w.put(near('guard(a, b);\ngo();', 'p(1);', 'n(1);'));
+        expect(w.run(w.from, four)).toContain('self-merge: open');
         const u = start('part-gone', near('if (a) go(x);', 'p(1);', 'n(1);'));
         const two = u.put(near('if (a && safe) go(x);', 'p(1);', 'n(1);'));
         u.put(near('if (a) go(x, 1);', 'p(1);', 'n(1);'));
@@ -1720,6 +1740,12 @@ describe('scripts/steward/merge-check.sh', () => {
         const one = t.put(nul('good()', 'f()'));
         t.put(nul('bad()', 'g()'));
         expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(nul('good()', 'f() // why'));
+        expect(t.run(t.from, one)).toContain(NO_CODE);
+        // Nor is code no parser can read a fix.
+        const two = t.put('export const m = 1;\n', 'lib/moved.ts');
+        t.put('export const m = (;\n', 'lib/moved.ts');
+        expect(t.run(t.from, two)).toContain(NO_CODE);
       });
       it('and a comment reworded where a merge kept both sides, or a page laid out again, is no fix', () => {
         const list = (...l: string[]) => `export const l = [\n${l.map((x) => `  ${x}\n`).join('')}];\n`;
