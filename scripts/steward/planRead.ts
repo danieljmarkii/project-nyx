@@ -83,20 +83,24 @@ const KIND = String.raw`\b(?:clinical|security|medical|legal|vet|design|copy|voi
 // One named by its kind and then its name, "clinical review (`adversarial-reviewer`)", is one review.
 const SAID_TWICE = new RegExp(String.raw`${KIND}(?: is (?:mandatory|required))? \([*\x60]*@@[*\x60]*\)(?! by\b)`, 'gi');
 const ANOTHER = new RegExp(String.raw`${AUDIT}|\bred[- ]team|\breview(?:s|ed)? by\b|${KIND}|\bsecond look\b|\bvet(?:['’]s)? read\b`, 'i');
-// A later comment may say that who reads it stays as the plan had it ("The approach and the
-// reviewers did not change.", #1949), which asks for nobody new (CUL-3708). It points at a list
-// somewhere else, so it is left out only when that list was passed too: an earlier comment's
-// Reviews part, with this one's own `**Plan` head between. And only as a paragraph of its own, since
-// a line beside it can take it back, and in a plan that speaks of no person or sign-off, since no
-// pattern here places a person, and this sentence was all that held such a plan (adversarial pass 1).
-const SAME_READERS = /(^|\n[ \t]*\n)The (?:(?:approach|scope|files|file list|tests)(?:,? and |, )(?:the )?)*reviewers (?:did not change|have not changed|are unchanged)\.(?: No [\w ]+ was added\.)?(?=\s*$|[ \t]*\n[ \t]*\n)/g;
-const A_PERSON = /\b(?:vets?|clinics?|clinicians?|doctors?|dr|chen|lawyers?|sign(?:s|ed|ing)?[- ]?offs?|approv\w*)\b/i;
+// A later comment may end by saying that who reads it stays as the plan had it ("The approach and
+// the reviewers did not change.", #1949), which asks for nobody new (CUL-3708). It is left out only
+// where nothing can make it ask for somebody (adversarial passes 1 and 2):
+//   - it points at a list somewhere else, so the text opens on the plan itself, never an amended
+//     one, and that first comment's Reviews part names its reviewers;
+//   - it is the last paragraph, under no heading or colon, so nothing beside it takes it back;
+//   - the plan speaks of no person, sign-off or merge. No pattern here places a person, and this
+//     sentence was all that held such a plan. A person in words this misses, in a plan that never
+//     speaks of its merge ("Nick reads the copy."), opens, as it does on a plan without the note.
+const SAME_READERS = /\n[ \t]*\nThe (?:(?:approach|scope|files|file list|tests)(?:,? and |, )(?:the )?)*reviewers (?:did not change|have not changed|are unchanged)\.(?: No [\w ]+ was added\.)?\s*$/;
+const SOMEBODY = /\b(?:pm|humans?|persons?|people|somebody|someone|vets?|veterinar\w*|clinic\w*|doctors?|dr|chen|lawyers?|attorneys?|counsel|designers?|experts?|sign\w*[- ](?:\w+ )?offs?|signoffs?|approv\w*|merg\w*)\b|```|~~~|<!--(?! comment )/i;
 function sameReaders(plan: string): string {
-  if (A_PERSON.test(plan)) return plan;
-  return plan.replace(SAME_READERS, (said: string, before: string, at: number) => {
-    const note = plan.slice(0, at).lastIndexOf('\n**Plan');
-    return note >= 0 && namedReviews(reviewsPart(plan.slice(0, note))).length ? before : said;
-  });
+  const note = SAME_READERS.exec(plan);
+  if (!note || !/^\s*\*\*Plan\.?\*\*/.test(plan) || SOMEBODY.test(plan)) return plan;
+  const before = plan.slice(0, note.index);
+  const later = before.indexOf('\n**Plan');
+  if (later < 0 || /(?::|\*\*)\s*$/.test(before)) return plan;
+  return namedReviews(reviewsPart(before.slice(0, later))).length ? before : plan;
 }
 export function unplacedReviews(plan: string): string[] {
   return sentences(untitled(sameReaders(plan))).filter((s) => {

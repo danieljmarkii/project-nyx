@@ -118,9 +118,11 @@ describe('planRead: the word review inside a file name or an address', () => {
 
 // CUL-3708: #1949 held on a note that said nobody new was asked for.
 describe('planRead: a later note that the reviewers did not change', () => {
-  const FIRST = '**Plan** (CUL-3380)\n\n**Files.** `lib/weight.ts`\n\n**Reviews.** `adversarial-reviewer`, `code-reviewer`\n\n**Approach.** One helper.';
+  const FILES = '**Files.** `lib/weight.ts`';
+  const FIRST = `**Plan** (CUL-3380)\n\n${FILES}\n\n**Reviews.** \`adversarial-reviewer\`, \`code-reviewer\`\n\n**Approach.** One helper.`;
+  const SAID = 'The reviewers did not change.';
   const noted = (note: string, first = FIRST) => unplacedReviews(`${first}\n\n**Plan history.** One file was added.\n\n${note}`);
-  it.each(['The approach and the reviewers did not change. No shipped file was added.', 'The reviewers did not change.', 'The files, the approach and the reviewers have not changed.', 'The scope, the tests, and the reviewers are unchanged.\n\nOne more paragraph.\n'])('asks for no review: %s', (note) => {
+  it.each(['The approach and the reviewers did not change. No shipped file was added.', SAID, 'The files, the approach and the reviewers have not changed.', 'The scope, the tests, and the reviewers are unchanged.\n'])('asks for no review: %s', (note) => {
     expect(noted(note)).toEqual([]);
   });
 
@@ -128,14 +130,21 @@ describe('planRead: a later note that the reviewers did not change', () => {
     'The reviewers did not change until the end.',
     'The reviewers did not change, and Sam reads it too.',
     'The reviewers did not change: Sam reads it too.',
-    'The reviewers did not change. Sam reads it too.',
+    `${SAID} Sam reads it too.`,
     'The reviewers did not change\nuntil Sam reads it.',
-    'The reviewers did not change.\nUntil Sam reads it, nothing merges.',
-    'Do not merge if\nThe reviewers did not change.',
-    'Sam reads it first. The reviewers did not change.',
+    `${SAID}\nUntil Sam reads it, nothing lands.`,
+    `${SAID}\n\nThat was true until today: Sam reads it as well.`,
+    `Not before this is true:\n${SAID}`,
+    `Nothing lands until Sam agrees that\n${SAID}`,
+    `What the last note said, now wrong:\n\n${SAID}`,
+    `**What is no longer true.**\n\n${SAID}`,
+    `Sam reads it first. ${SAID}`,
     'If Sam agrees, the reviewers did not change.',
-    '* The reviewers did not change.',
-    '> The reviewers did not change.',
+    `* ${SAID}`,
+    `> ${SAID}`,
+    `\`\`\`\n\n${SAID}`,
+    `~~~\n\n${SAID}`,
+    `<!-- old\n\n${SAID}`,
     'The senior reviewers did not change.',
     'Sam and the reviewers did not change.',
     'The reviewers did change.',
@@ -145,20 +154,33 @@ describe('planRead: a later note that the reviewers did not change', () => {
     expect(noted(note)).toHaveLength(1);
   });
 
-  // The list it points at is the one the gate has to have read.
-  it('holds when the plan it points at was not passed', () => {
-    const note = '**Plan, amended.** One test file added.\n\n**Files.** `lib/weight.ts`\n\nThe approach and the reviewers did not change.\n\nThe code-reviewer reads the new file too.';
-    expect(unplacedReviews(note)).toHaveLength(1);
-    expect(unplacedReviews(`**Plan** (CUL-3380)\n\n**Files.** \`lib/weight.ts\`\n\n${note}`)).toHaveLength(1);
-    // Its own list is no proof either: the plan before it may have named one more.
-    expect(unplacedReviews('**Plan, amended.**\n\n**Reviews.** `code-reviewer`\n\n**Files.** `lib/weight.ts`\n\nThe reviewers did not change.')).toHaveLength(1);
-    expect(unplacedReviews(`${FIRST}\n\n${note}`)).toEqual([]);
+  // The list it points at is the first plan's, and the gate has to have read it there.
+  it.each([
+    ['alone', `**Plan, amended.** One test file added.\n\n${FILES}`],
+    ['alone, with a list of its own', `**Plan, amended.**\n\n${FILES}\n\n**Reviews.** \`code-reviewer\``],
+    ['behind an earlier note with a list', `**Plan, amended.**\n\n${FILES}\n\n**Reviews.** \`code-reviewer\`\n\n**Plan history.** One file.`],
+    ['in the plan itself', FIRST],
+    ['behind a plan that names nobody', `**Plan** (CUL-3380)\n\n${FILES}\n\n**Plan history.** One file.`],
+    ['behind one, with a list of its own', `**Plan** (CUL-3380)\n\n${FILES}\n\n**Plan, amended.**\n\n**Reviews.** \`code-reviewer\`\n\n${FILES}`],
+  ])('holds %s', (_, before) => {
+    expect(unplacedReviews(`${before}\n\n${SAID}`)).toHaveLength(1);
   });
 
-  // No pattern here places a person, and the sentence was all that held such a plan.
-  it.each(['Dr. Chen reads the wording.', 'The clinic has to read it too.', 'The vet reads it first.', 'Nothing merges before the sign-off.', 'It waits for approval.'])('holds beside a person anywhere in the plan: %s', (who) => {
-    expect(noted(`The reviewers did not change.\n\n${who}`)).toHaveLength(1);
-    expect(noted('The reviewers did not change.', `${FIRST} ${who}`)).toHaveLength(1);
+  // No pattern here places a person, and the sentence was all that held such a plan. The first four
+  // are lines from Record's plans.
+  it.each([
+    '**Plan, waiting on the PM.**',
+    "It deploys generate-signal, so it is the PM's.",
+    'The rules allow no further read of this, so the merge is the PM’s.',
+    'It may wait for a typed word, so nothing merges yet.',
+    ...['A human', 'A person', 'Somebody', 'Someone', 'The vet', 'A veterinarian', 'The clinic', 'A clinician', 'A doctor', 'Dr. Ito', 'Chen', 'A lawyer', 'An attorney', 'Counsel', 'The designer', 'An expert'].map((who) => `${who} reads the wording.`),
+    'Two people read the wording.',
+    'Nothing lands before the sign-off.',
+    'Sam has to sign this off.',
+    'It needs a signoff.',
+    'It waits for approval.',
+  ])('holds beside %s', (line) => {
+    expect(noted(SAID, `${FIRST}\n\n${line}`)).toHaveLength(1);
   });
 });
 
