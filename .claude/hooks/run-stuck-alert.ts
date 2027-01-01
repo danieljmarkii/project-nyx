@@ -247,7 +247,7 @@ async function main(): Promise<void> {
       log(`${event} NOT TRIED AGAIN ${whyOf(x)}`);
     }
     // This event's plain stdout is read by the session, so a broken alert is not a silent one.
-    if (event === 'UserPromptSubmit') process.stdout.write(`The stuck session alert could not be set (${why.slice(0, 200)}). ${left ? 'It is being tried again; until it is set, a freeze here is told to nobody.' : 'If this session freezes, nobody is told.'} Say so in your next message.`);
+    if (event === 'UserPromptSubmit') process.stdout.write(`The stuck session alert could not be set (${why.slice(0, 200)}). If this session freezes, nobody is told${left ? ' until a retry, now running, sets it' : ''}. Say so in your next message.`);
   }
 }
 

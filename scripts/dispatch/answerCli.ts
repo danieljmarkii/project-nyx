@@ -27,7 +27,7 @@ import { eventKey, ownSession, readOwnRecord, rulesUnread, type Listing, type Se
 const FRESH_MS = 2 * 60_000;
 const DAY_MS = 24 * 3600_000;
 const PAGES = 8;
-const SETTLED_MS = 5 * 60_000; // past this, a session that said nothing after its ask is not about to
+const SETTLED_MS = 5 * 60_000; // long enough for a session to say its ask, or to check an answer it was pointed at
 function nextPage(l: Listing | undefined, known?: string): { limit: number; before?: string } | 'too large' | undefined {
   const ago = (iso?: string) => Date.parse(now) - Date.parse(iso ?? '');
   if (!l || !(ago(l.at) < FRESH_MS)) return { limit: 10 };
@@ -76,16 +76,19 @@ if (command === 'show' && args.length) {
     // An answer the PM has typed to the ask known here is told all the same.
     if (page === 'too large') lines.push(`${session}: what it said cannot be read here, so what it asks is answered in that session`);
     if (page === 'too large' && (!x || x.state === 'show' || x.state === 'waits' || x.state === 'shared')) continue;
-    // An ask it ran since and never showed is said beside an older one that is answered or
-    // over, whose own line still follows: an answer the PM typed is always passed on.
+    // An ask it ran since and never showed is said beside an older one, whose own line always
+    // follows: until it says another, that one is still its ask. It waits while an answer is on its way there:
+    // told first, the session would say the newer ask, and the answer to the older would count for nothing.
     const u = page ? undefined : unsaid.find((y) => y.session === session);
-    if (u) {
+    const sentAt = x?.state === 'sent' ? rec.sent.findLast((y) => y.session === session && y.message.trim() === x.note)?.at : undefined;
+    const onItsWay = x?.state === 'read' || x?.state === 'send' || Date.parse(now) - Date.parse(sentAt ?? '') < SETTLED_MS;
+    if (u && !onItsWay) {
       const told = u.row && rec.sent.some((y) => y.session === session && y.message.trim() === unsaidNote(u.row!) && Date.parse(y.at) > Date.parse(u.at));
       if (!u.on && Date.parse(now) - Date.parse(u.at) < SETTLED_MS) (reads++, lines.push(`${session}: it ran an ask at ${u.at} and has said nothing since. In a minute, list_events · session_id ${session} · kinds ["assistant"] · limit 10, then run this again at once`));
       else if (!u.row) lines.push(`${session}: it ran an ask at ${u.at} and showed no block after it, and its command names no row. Tell the PM to answer it in that session`);
       else if (told) lines.push(`${session}: it ran an ask at ${u.at} and has shown no block since the note. Tell the PM to answer it in that session`);
       else lines.push(`${session}: it ran an ask at ${u.at} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:`, `  ${unsaidNote(u.row)}`);
-      if (!x || x.state === 'show' || x.state === 'waits') continue;
+      if (!x) continue;
     }
     if (page && page !== 'too large') {
       reads++;

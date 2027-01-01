@@ -162,6 +162,18 @@ describe('an ask a session made and never said', () => {
     const code = block.slice(6, 10);
     const typed = [first, ...listed([saidEvent(1, at(1), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')]), saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`), ...readLines(SELF, webEvent(3, at(10), `answer ${code} b`))];
     expect(run(SELF, typed, 'show', CHILD).text).toContain(`/dispatch note · PR-07 · answer ${code}: `);
+    // Told of the newer ask first, the session would say it, and this answer would count for nothing.
+    expect(run(SELF, typed, 'show', CHILD).text).not.toContain(NOTE);
+    const send = (min: number) => callLines('list_events', { session_id: CHILD, message: `/dispatch note · PR-07 · answer ${code}: ${SELF} ${id(2)} ${id(3)}` }, 'ok', at(min)).map((l) => l.replace('__list_events', '__send_message'));
+    expect(run(SELF, [...typed, ...send(58)], 'show', CHILD).text).not.toContain(NOTE);
+    expect(run(SELF, [...typed, ...send(50)], 'show', CHILD).text).toContain(NOTE);
+  });
+
+  // A refused second ask looks the same, and the first is still the one the PM can answer.
+  it('never keeps back an older ask that waits to be shown', () => {
+    const { text } = show(saidEvent(1, at(1), said()), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.'));
+    expect(text).toContain(NOTE);
+    expect(text).toContain(`show the PM this, whole and unchanged:\n\n${said()}`);
   });
 
   // Review pass 2: the older ask's state hid the newer one for good, and one note stood for both.

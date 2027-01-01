@@ -411,10 +411,8 @@ describe('what holds a start, with a go or with none', () => {
     // Another file of that number is still to be applied.
     const twin = { ...f, prs: [merged('01'), pull('07', { files: ['supabase/migrations/140_b.sql'] })], sessions: { s1: 'blocked' }, needsAction: { s1: 'type `apply 140` in dispatch' } };
     expect(plan(facts(twin), WITH_GO).text).toContain('type `apply 140` in dispatch');
-    // A bare title over a session that said it merged is over too.
-    const ruling = { ...f, titles: { s1: 'Needs you · ruling · Fixture PR-01' }, sessions: { s1: 'completed' }, needsAction: { s1: null } };
-    expect(plan(facts({ ...ruling, wakes: [] }), WITH_GO).text).toContain('Asked after its row merged');
-    expect(plan(facts({ ...ruling, wakes: [{ session: 's1', kind: 'merged', at: '2026-12-24T17:40:00Z' }] }), WITH_GO).text).not.toContain('Asked after its row merged');
+    // And while nobody read what an open one adds, no number is known to be done.
+    expect(plan(facts({ ...twin, prs: [merged('01'), pull('07', { files: undefined })] }), WITH_GO).text).toContain('type `apply 140` in dispatch');
   });
 
   // CUL-3703: eight of Record's 121 merges said nothing of who approved them, and nothing noticed.

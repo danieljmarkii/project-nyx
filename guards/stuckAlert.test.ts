@@ -292,7 +292,7 @@ describe('the shell', () => {
       fs.mkdirSync(path.join(root, 'stuck-alert'));
       const dead = spawnSync('true').pid;
       fs.writeFileSync(path.join(root, 'stuck-alert', 's.json.again'), String(dead));
-      expect(hook(at(ev('UserPromptSubmit')), 'exit 28', { STUCK_ALERT_AGAIN_MS: '1000' }).stdout).toContain('It is being tried again');
+      expect(hook(at(ev('UserPromptSubmit')), 'exit 28', { STUCK_ALERT_AGAIN_MS: '1000' }).stdout).toContain('nobody is told until a retry, now running, sets it.');
       await until(() => !waiting());
       expect(did()).toHaveLength(4);
       expect(hook(at(ev('UserPromptSubmit')), 'exit 28').stdout).toContain('If this session freezes, nobody is told.');

@@ -359,12 +359,16 @@ function lookLines(f: Loaded, p: Plan, look?: Look): string[] {
 // What a session of this project asks once its row has merged, when no line about the row is left.
 function laterOf(f: Loaded, p: Plan) {
   const going = new Set(notLanded(p.alias, f, p));
-  return askedAfter({ launches: f.launches.filter((l) => l.project === p.alias && !going.has(l)), sessions: f.sessions, needsAction: f.needsAction ?? {}, titles: f.titles, since: sinceThen(f), wakes: f.wakes });
+  return askedAfter({ launches: f.launches.filter((l) => l.project === p.alias && !going.has(l)), sessions: f.sessions, needsAction: f.needsAction ?? {}, titles: f.titles, since: sinceThen(f) });
 }
 // The merges and the database changes that are done, whatever a session still says it waits for.
 // A number an open pull request adds too is not known to be done: two can share one until the later renumbers.
 const numbersOf = (files: string[]) => files.flatMap((x) => /(?:^|\/)(\d{3})_/.exec(x)?.[1] ?? []);
-const sinceThen = (f: Loaded): Since => ({ merged: f.prs.filter((x) => x.state === 'merged').map((x) => x.number), applied: numbersOf(f.mainMigrations).filter((n) => !numbersOf(f.prs.filter((x) => x.state === 'open').flatMap((x) => (x.files ?? []).filter((y) => y.startsWith('supabase/migrations/')))).includes(n)) });
+const sinceThen = (f: Loaded): Since => {
+  const openPrs = f.prs.filter((x) => x.state === 'open');
+  const coming = numbersOf(openPrs.flatMap((x) => (x.files ?? []).filter((y) => y.startsWith('supabase/migrations/'))));
+  return { merged: f.prs.filter((x) => x.state === 'merged').map((x) => x.number), applied: openPrs.some((x) => !x.files) ? [] : numbersOf(f.mainMigrations).filter((n) => !coming.includes(n)) };
+};
 
 // This project's merges since the last update, or in the last day, that do not say who approved them.
 function unrecordedLines(f: Loaded, p: Plan, short: boolean): string[] {

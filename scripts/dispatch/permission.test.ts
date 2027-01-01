@@ -180,17 +180,9 @@ describe('a question asked after its row merged', () => {
     expect(findPrompts(base({ needsAction: { [S]: 'merge #1955' } }))).toHaveLength(1);
   });
 
-  it('a title with no words under it is over once the session has sent its last wake', () => {
-    const wake = (kind: 'stopped' | 'merged' | 'done', at = '2026-11-22T16:00:00Z') => ({ session: S, kind, at });
-    const old = { needsAction: { [S]: null }, titles: { [S]: 'Needs you · ruling · Fixture PR-15' } };
-    expect(asked({ ...old, wakes: [wake('merged')] })).toEqual({ asked: [], unread: [] });
-    // `done` can leave its pull request to the PM, and a title can name a merge that is still to come.
-    const next = { ...old, titles: { [S]: 'Needs you · merge #1999 · Fixture PR-15' }, since: { merged: [1955] } };
-    expect(asked({ ...next, wakes: [wake('merged')] }).asked).toHaveLength(1);
-    for (const wakes of [[wake('done')], [wake('stopped')], [wake('merged'), wake('stopped', '2026-11-22T17:00:00Z')], [{ ...wake('done'), session: 'session_01Other' }]]) expect(asked({ ...old, wakes }).asked).toHaveLength(1);
-    expect(asked({ ...old, sessions: { [S]: 'blocked' }, wakes: [wake('merged')] }).asked).toHaveLength(1);
-    expect(asked({ ...old, needsAction: {}, wakes: [wake('merged')] }).asked).toHaveLength(1);
-    expect(asked({ needsAction: { [S]: 'A or B?' }, wakes: [wake('merged')] }).asked).toHaveLength(1);
+  // Nothing says a ruling was given, and a title can name a merge still to come.
+  it('a title that names nothing done always asks', () => {
+    for (const title of ['Needs you · ruling · Fixture PR-15', 'Needs you · go · Fixture PR-15', 'Needs you · merge #1999 · Fixture PR-15']) expect(asked({ needsAction: { [S]: null }, titles: { [S]: title }, since: { merged: [1955] } }).asked).toHaveLength(1);
   });
 
   it('one that asks nothing, is at work or is gone is not', () => {
