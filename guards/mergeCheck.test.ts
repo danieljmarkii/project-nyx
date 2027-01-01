@@ -1530,7 +1530,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const u = start('gone', order('', 'e'));
         const two = u.put(order('guard();\n', 'e2'));
         u.put(order('', 'e3').replace('= 1', '= 2'));
-        expect(u.run(u.from, two)).toContain('self-merge: open'); // both neighbours rewritten: no text shows it
+        expect(u.run(u.from, two)).toContain(failed(u.from)); // both neighbours rewritten (CUL-3716)
         u.put(`${order('', 'e')}export const more = 1;\n`);
         expect(u.run(u.from, two)).toContain(failed(u.from));
       });
@@ -1541,6 +1541,89 @@ describe('scripts/steward/merge-check.sh', () => {
         t.put(`// x\n${file('STILL BAD', 'b', 'c', 'd', 'from main')}`);
         expect(t.merges()).toBe('1');
         expect(t.run(t.from, one)).toContain('the fix look 2 read changes no code of this PR but tests and session records');
+      });
+      // CUL-3716: the ways left once text was read line by line, each found by PR #1999's fourth read.
+      const NO_CODE = 'the fix look 2 read changes no code of this PR but tests and session records';
+      it('beside a comment that only looks like the start of another', () => {
+        const body = `${file('a1', 'b', 'c', 'd', 'e')}export const end = 1; /* the end */\n`;
+        const t = start('glob', body);
+        const one = t.put(body.replace("'a1'", "'STILL BAD'"));
+        for (const x of ['// see lib/*.ts\n', "// it's `odd`\n", '/* // */\n']) {
+          t.put(x + body.replace("'a1'", "'STILL BAD'"));
+          expect(t.run(t.from, one)).toContain(NO_CODE);
+        }
+        const guarded = t.put(body + 'if (v0) throw v1;\n');
+        t.put(`// see lib/*.ts\n${body}`);
+        expect(t.run(one, guarded)).toContain(failed(one));
+      });
+      it('and a string that holds a comment mark is code', () => {
+        const t = start('string', file('https://a', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('https://b', 'b', 'c', 'd', 'e'));
+        t.put(file('https://c', 'b', 'c', 'd', 'e'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+        t.put(file('https://a', 'b', 'c', 'd', 'e').replace("a';", "a'; // why") + 'export const more = 1;\n');
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('and a reworded comment over a merge of main that edited the file is no fix', () => {
+        const doc = (word: string, last: string, tail = '') => `/**\n * ${word}\n */\n${file('a', 'b', 'c', 'd', last).replace("'b';", `'b';${tail}`)}`;
+        const fx = start('doc', file('a', 'b', 'STILL BAD', 'd', 'e'));
+        fx.main({ [F]: doc('One word.', 'e') });
+        const from = at(fx.s);
+        const one = fx.put('export const m = 2;\n', 'lib/moved.ts');
+        fx.main({ [F]: doc('One word.', 'from main') });
+        for (const [word, tail] of [['Another word.', ''], ['One word.', ' // why']]) {
+          fx.put(doc(word, 'from main', tail).replace("'c'", "'STILL BAD'"));
+          expect(fx.run(from, one)).toContain(NO_CODE);
+        }
+        fx.put(doc('One word.', 'from main').replace("'c'", "'FIXED'"));
+        expect(fx.run(from, one)).toContain('self-merge: open');
+      });
+      it('split over two lines, joined into one, or with a word between that is a comment', () => {
+        const lines = (bad: string, last: string) => `export const a = 1;\n${bad}export const z = '${last}';\n`;
+        const t = start('split', lines("tell(a, 'monitor at home');\n", 'e'));
+        const one = t.put(lines("tell(a, 'call your vet');\n", 'e'));
+        for (const back of ["tell(a,\n  'monitor at home');\n", "tell(a, /* why */ 'monitor at home');\n", "if (a) tell(a, 'monitor at home'); else tell(a, 'call your vet');\n"]) {
+          t.put(lines(back, 'f'));
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+        }
+        t.put(lines("tell(a, 'call your vet now');\n", 'f'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+        const u = start('join', lines("const t =\n  quiet(a);\n", 'e'));
+        const two = u.put(lines('const t =\n  loud(a);\n', 'e'));
+        u.put(lines('const t = quiet(a);\n', 'f'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+      });
+      it('as a guard gone, its neighbours rewritten, or an order put back with a line between', () => {
+        const order = (mid: string, last: string) => `export const a = 1;\n${mid}export const z = '${last}';\n`;
+        const t = start('gone2', order('', 'e'));
+        const one = t.put(order('guard(a);\n', 'e2'));
+        t.put(order('', 'e3').replace('= 1', '= 2')); // both rewritten
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(order('guard(a, 2);\n', 'e3').replace('= 1', '= 2')); // still there, changed
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+        const n = start('gone3', order('show(a);\n', 'e'));
+        const three = n.put(order('guard(a);\nshow(a);\n', 'e'));
+        n.put(order('print(b);\n', 'e')); // the neighbour is another call now
+        expect(n.run(n.from, three)).toContain(failed(n.from));
+        const u = start('order2', order('save();\ncheck();\n', 'e'));
+        const two = u.put(order('check();\nsave();\n', 'e'));
+        u.put(order('save();\nlog();\ncheck();\n', 'f'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+        u.put(order('check();\nlog();\nsave();\n', 'f'));
+        expect(u.run(u.from, two)).toContain('self-merge: open');
+      });
+      it('in a file that is not TypeScript, by its own comments and strings', () => {
+        const sql = (v: string, tail = '') => `select '${v}' as tier; ${tail}\nselect 1;\n`;
+        const t = start('sql', file('a1', 'b', 'c', 'd', 'e'));
+        const Q = 'lib/moved.sql';
+        const from = t.put(sql('a -- b'), Q);
+        const one = t.put(sql('STILL -- BAD'), Q);
+        for (const x of ['-- why', "-- it's lib/*", '/* why */']) {
+          t.put(sql('STILL -- BAD', x), Q);
+          expect(t.run(from, one)).toContain(NO_CODE);
+        }
+        t.put(sql('a -- b', '-- why') + 'select 2;\n', Q);
+        expect(t.run(from, one)).toContain(`${Q} at ${at(t.s)} ${failed(from)}`);
       });
       it('but a like line another file had all along is not it', () => {
         const t = start('along', file('BUG', 'b', 'c', 'd', 'e'));
