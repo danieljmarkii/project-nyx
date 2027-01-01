@@ -112,6 +112,8 @@ describe('what is added can reach what main has: each holds', () => {
     ['an entry taken out', after("it('new', () => {\n  delete COUNTS['components/strip/New.tsx'];\n});"), made],
     ['entries merged in', after("it('new', () => {\n  Object.assign(COUNTS, { x: 1 });\n});"), unknown],
     ["main's own count moved", after("it('new', () => {\n  seen++;\n});"), made],
+    ["main's own count moved beside a helper that has one by that name", after("function mine() {\n  let seen = 0;\n  seen += 1;\n  return seen;\n}\nit('new', () => {\n  seen = 5;\n});"), made],
+    ['the process it runs in', after('const env = process.env;'), reach],
     ["main's own count set by a loop", after("it('new', () => {\n  for (seen of [1, 2]) expect(1).toBe(1);\n});"), made],
     ["main's own count set by taking one apart", after("it('new', () => {\n  [seen] = [4];\n});"), made],
     ['a new case that runs alone', after("it.only('new', () => {});"), unknown],
@@ -163,6 +165,12 @@ describe('what is added can reach what main has: each holds', () => {
   ])('%s', (_, now, why) => {
     expect(read(now)).toMatch(why);
   });
+});
+
+it.each(['writeFileSync as put', 'writeFileSync', 'promises', 'rmSync as r'])('a file write taken by an import main has holds: %s', (name) => {
+  const was = `import { readFileSync } from 'node:fs';\n${MAIN}`;
+  expect(read(was.replace('{ readFileSync }', `{ readFileSync, ${name} }`), was)).toMatch(/adds an import of `\w+`, which is no plain read/);
+  expect(read(was.replace('{ readFileSync }', '{ readFileSync, statSync }'), was)).toBeNull();
 });
 
 describe('only added to: each is for the reader', () => {
