@@ -27,6 +27,7 @@ import { eventKey, ownSession, readOwnRecord, rulesUnread, type Listing, type Se
 const FRESH_MS = 2 * 60_000;
 const DAY_MS = 24 * 3600_000;
 const PAGES = 8;
+const SETTLED_MS = 5 * 60_000; // past this, a session that said nothing after its ask is not about to
 function nextPage(l: Listing | undefined, known?: string): { limit: number; before?: string } | 'too large' | undefined {
   const ago = (iso?: string) => Date.parse(now) - Date.parse(iso ?? '');
   if (!l || !(ago(l.at) < FRESH_MS)) return { limit: 10 };
@@ -75,17 +76,20 @@ if (command === 'show' && args.length) {
     // An answer the PM has typed to the ask known here is told all the same.
     if (page === 'too large') lines.push(`${session}: what it said cannot be read here, so what it asks is answered in that session`);
     if (page === 'too large' && (!x || x.state === 'show' || x.state === 'waits' || x.state === 'shared')) continue;
+    // An ask it ran since and never showed is said beside an older one that is over. An answer the PM has
+    // typed and nobody has passed on goes first, and the next run says the rest.
+    const u = page ? undefined : unsaid.find((y) => y.session === session);
+    if (u && x?.state !== 'read' && x?.state !== 'send') {
+      const told = u.row && rec.sent.some((y) => y.session === session && y.message.trim() === unsaidNote(u.row!) && Date.parse(y.at) > Date.parse(u.at));
+      if (!u.on && Date.parse(now) - Date.parse(u.at) < SETTLED_MS) (reads++, lines.push(`${session}: it ran an ask at ${u.at} and has said nothing since. In a minute, list_events · session_id ${session} · kinds ["assistant"] · limit 10, then run this again at once`));
+      else if (!u.row) lines.push(`${session}: it ran an ask at ${u.at} and showed no block after it, and its command names no row. Tell the PM to answer it in that session`);
+      else if (told) lines.push(`${session}: it ran an ask at ${u.at} and has shown no block since the note. Tell the PM to answer it in that session`);
+      else lines.push(`${session}: it ran an ask at ${u.at} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:`, `  ${unsaidNote(u.row)}`);
+      if (!x || x.state === 'show' || x.state === 'waits') continue;
+    }
     if (page && page !== 'too large') {
       reads++;
       lines.push(`${session}: list_events · session_id ${session} · kinds ["assistant"] · limit ${page.limit}${page.before ? ` · before_id ${page.before}` : ''}, then run this again at once`);
-    } else if ((!x || x.state === 'show' || x.state === 'waits') && unsaid.some((u) => u.session === session)) {
-      // An answer the PM has typed is passed on first, whatever that session ran since.
-      const { row, at, on } = unsaid.find((u) => u.session === session)!;
-      const told = row && rec.sent.some((s) => s.session === session && s.message.trim() === unsaidNote(row));
-      if (!on) (reads++, lines.push(`${session}: it ran an ask at ${at} and has said nothing since. In a minute, list_events · session_id ${session} · kinds ["assistant"] · limit 10, then run this again at once`));
-      else if (!row) lines.push(`${session}: it ran an ask at ${at} and showed no block after it, and its command names no row. Tell the PM to answer it in that session`);
-      else if (told) lines.push(`${session}: it ran an ask at ${at} and has shown no block since the note. Tell the PM to answer it in that session`);
-      else lines.push(`${session}: it ran an ask at ${at} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:`, `  ${unsaidNote(row)}`);
     } else if (!x) lines.push(`${session}: it prints no ask, so what it asks is answered in that session`);
     else if (x.state === 'shared') lines.push(`${session}: its ask shares the number ${x.ask.code} with another session's, so neither is answered here. Tell the PM to answer both in their own sessions`);
     else if (x.slip) lines.push(`${session}: ask ${x.ask.code} waits, and the PM answered a number no ask here has ("${x.why}"). Give them the number`);

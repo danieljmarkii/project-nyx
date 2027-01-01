@@ -138,10 +138,13 @@ describe('an ask a session made and never said', () => {
 
   it('is found by the command, and its session is told once', () => {
     const told = { status: 0, text: `${CHILD}: it ran an ask at ${at(1)} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:\n  ${NOTE}` };
-    const quiet = show(ran(1, 1, RUN));
+    const quiet = show(ran(1, 58, RUN));
     expect(quiet.status).toBe(3);
     expect(quiet.text).toContain('has said nothing since. In a minute, list_events');
     expect(show(ran(1, 1, RUN), ran(3, 2, 'ls'))).toEqual(told);
+    // One that stopped there says nothing more, and is not waited for without end.
+    expect(show(ran(1, 1, RUN))).toEqual(told);
+    expect(show(ran(1, 58, RUN), ran(3, 59, 'ls')).text).toContain(NOTE);
     expect(show(ran(1, 1, RUN), saidEvent(2, at(2), 'I need your word on ask 7358.'))).toEqual(told);
     expect(checkMessage(NOTE)).toBe(null);
     const sent = callLines('list_events', { session_id: CHILD, message: NOTE }, 'ok', at(3)).map((l) => l.replace('__list_events', '__send_message'));
@@ -159,6 +162,20 @@ describe('an ask a session made and never said', () => {
     const code = block.slice(6, 10);
     const typed = [first, ...listed([saidEvent(1, at(1), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')]), saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`), ...readLines(SELF, webEvent(3, at(10), `answer ${code} b`))];
     expect(run(SELF, typed, 'show', CHILD).text).toContain(`/dispatch note · PR-07 · answer ${code}: `);
+  });
+
+  // Review pass 2: the older ask's state hid the newer one for good, and one note stood for both.
+  it('is not hidden by an older ask that is answered, nor by the note an older one got', () => {
+    const block = said();
+    const code = block.slice(6, 10);
+    const send = (message: string, min: number) => callLines('list_events', { session_id: CHILD, message }, 'ok', at(min)).map((l) => l.replace('__list_events', '__send_message'));
+    const answered = [first, saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`), ...readLines(SELF, webEvent(3, at(10), `answer ${code} b`)), ...send(`/dispatch note · PR-07 · answer ${code}: ${SELF} ${id(2)} ${id(3)}`, 11)];
+    const both = run(SELF, [...answered, ...listed([saidEvent(1, at(1), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')])], 'show', CHILD).text;
+    expect(both).toContain(`  ${NOTE}\n`);
+    expect(both).toContain(`ask ${code} was answered, and the note went out`);
+    const noted = (min: number) => run(SELF, [first, ...send(NOTE, min), ...listed([ran(1, 1, RUN), saidEvent(6, at(6), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')])], 'show', CHILD).text;
+    expect(noted(4)).toContain(`  ${NOTE}`);
+    expect(noted(25)).toContain('has shown no block since the note');
   });
 
   it.each(['node --experimental-strip-types scripts/dispatch/answerCli.ts ask', 'B=$(scripts/dispatch/answerCli.ts ask', 'cd /repo && ./answerCli.ts ask'])('is found however it is run: %s', (how) => {

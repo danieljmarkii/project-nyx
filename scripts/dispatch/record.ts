@@ -85,7 +85,7 @@ export type SessionRecord = {
   listedSaid: Map<string, Listing>; // what it said
   turns: Turn[]; // in order, each later than the one before it
   created: Created[];
-  sent: { session: string; message: string }[];
+  sent: { session: string; message: string; at: string }[];
   meters: Meter[];
   metersAt?: string;
 };
@@ -202,7 +202,7 @@ export function unreadFrom(shown: string, file: string): number | undefined {
 export function parseRecord(lines: Iterable<string>): SessionRecord {
   const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), listedSaid: new Map(), turns: [], created: [], sent: [], meters: [] };
   const calls = new Map<string, { session?: string; event?: string; before?: string; limit?: number; users: boolean; said: boolean; create?: Record<string, unknown> }>();
-  const sends = new Map<string, { session: string; message: string }>();
+  const sends = new Map<string, { session: string; message: string; at: string }>();
   let begun = false;
   let last = -1;
   let since: string[] | undefined; // the lines after the last shortening that may hold what it was shown
@@ -244,7 +244,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     }
     if (l.type === 'assistant') {
       for (const b of (Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]) {
-        if (b.type === 'tool_use' && b.id && b.name === SENDS) sends.set(b.id, { session: String(b.input?.session_id ?? ''), message: String(b.input?.message ?? '') });
+        if (b.type === 'tool_use' && b.id && b.name === SENDS) sends.set(b.id, { session: String(b.input?.session_id ?? ''), message: String(b.input?.message ?? ''), at });
         if (b.type !== 'tool_use' || !b.id || !READS.test(b.name ?? '')) continue;
         const kinds = b.input?.kinds;
         calls.set(b.id, { ...(b.name!.endsWith('create_session') ? { create: b.input ?? {} } : {}), session: b.input?.session_id as string | undefined, event: b.input?.event_uuid as string | undefined, before: b.input?.before_id as string | undefined, limit: b.input?.limit as number | undefined, users: !Array.isArray(kinds) || kinds.includes('user'), said: !Array.isArray(kinds) || kinds.includes('assistant') });
