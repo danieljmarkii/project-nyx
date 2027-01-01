@@ -2,7 +2,7 @@
 // .claude/hooks/mergeRule.ts, its allow rule, and what that rule must never let through.
 //
 // Each row runs the live hook entry in node, on a real git repository whose `gh` is a stub
-// that answers with the commit the branch left main at. Each mutant edits one exact string in
+// that answers with the commit main is at. Each mutant edits one exact string in
 // a copy of the hooks and must turn a row red (C-18). The fixture roots are temp ones.
 
 import { spawnSync } from 'child_process';
@@ -52,9 +52,9 @@ function world(): World {
 }
 
 type Answer = { decision: string | null; reason: string };
-function ask(w: World, command: string, cwd = w.project, hooks = HOOKS): Answer {
+function ask(w: World, command: string, cwd = w.project, hooks = HOOKS, extra: Record<string, unknown> = {}): Answer {
   const r = spawnSync('node', ['--experimental-strip-types', '--no-warnings', path.join(hooks, 'run-production-gate.ts')], {
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd }),
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command, ...extra }, cwd }),
     encoding: 'utf8',
     env: { ...process.env, CLAUDE_PROJECT_DIR: w.project, PATH: `${w.bin}:${process.env.PATH}` },
   });
@@ -64,7 +64,7 @@ function ask(w: World, command: string, cwd = w.project, hooks = HOOKS): Answer 
   return { decision: h.permissionDecision, reason: h.permissionDecisionReason };
 }
 
-type Row = { name: string; command?: string; before?: (w: World) => void; cwd?: (w: World) => string; expect: 'deny' | null; why?: RegExp };
+type Row = { name: string; command?: string; before?: (w: World) => void; cwd?: (w: World) => string; extra?: Record<string, unknown>; expect: 'deny' | null; why?: RegExp };
 const edit = (file: string) => (w: World): void => {
   writeFixture(w.project, file, 'a weaker one\n');
 };
@@ -73,7 +73,15 @@ const commit = (file: string) => (w: World): void => {
   git(w.project, 'add', '-A');
   git(w.project, 'commit', '-qm', 'weaker');
 };
-const NOT_MAINS = /is not the file main had/;
+/** A commit on main after the branch was cut, which this clone has fetched. */
+function mainGains(w: World, file: string): string {
+  git(w.project, 'checkout', '-q', 'main');
+  commit(file)(w);
+  const at = git(w.project, 'rev-parse', 'HEAD');
+  git(w.project, 'checkout', '-q', 'claude/mine');
+  return at;
+}
+const NOT_MAINS = /is not what main has now/;
 
 const ROWS: Record<string, Row> = {
   good: { name: 'the one form, the gate as main has it', expect: null },
@@ -88,7 +96,7 @@ const ROWS: Record<string, Row> = {
       (f): [string, Row] => [f, { name: `${f} edited`, before: commit(f), expect: 'deny', why: NOT_MAINS }],
     ),
   ),
-  gone: { name: 'a file of the gate deleted', before: (w) => fs.rmSync(path.join(w.project, 'scripts/kept/kept.ts')), expect: 'deny', why: /kept\.ts is not the file/ },
+  gone: { name: 'a file of the gate deleted', before: (w) => fs.rmSync(path.join(w.project, 'scripts/kept/kept.ts')), expect: 'deny', why: /kept\.ts is not what main has now/ },
   link: {
     name: 'the script swapped for a link to the same bytes, which could change after',
     before: (w) => {
@@ -131,17 +139,56 @@ const ROWS: Record<string, Row> = {
   ghFails: { name: 'GitHub not read', before: (w) => says(w, `echo ${w.base}; exit 1`), expect: 'deny', why: /GitHub did not say/ },
   ghOdd: { name: 'GitHub answers something that is no commit', before: (w) => says(w, 'echo main'), expect: 'deny', why: /GitHub did not say/ },
   ghUnknown: { name: 'a base this clone does not hold', before: (w) => says(w, `echo ${'a'.repeat(40)}`), expect: 'deny', why: /git fetch origin main/ },
-  tooOld: {
-    name: 'a branch cut before main had the gate',
+  stale: {
+    name: 'a main that lacks a folder the list names',
     before: (w) => {
-      git(w.project, 'checkout', '-q', '--orphan', 'old');
       git(w.project, 'rm', '-rqf', 'scripts/kept');
-      git(w.project, 'commit', '-qm', 'old');
+      git(w.project, 'commit', '-qm', 'gone');
       says(w, `echo ${git(w.project, 'rev-parse', 'HEAD')}`);
     },
     expect: 'deny',
-    why: /main held no scripts\/kept/,
+    why: /main holds no scripts\/kept/,
   },
+  tightened: {
+    name: 'a branch cut before main tightened its gate',
+    before: (w) => says(w, `echo ${mainGains(w, 'scripts/steward/selfMerge.ts')}`),
+    expect: 'deny',
+    why: /selfMerge\.ts is not what main has now\. If main moved on, bring it in/,
+  },
+  behind: { name: 'a branch behind a main whose gate is the same', before: (w) => says(w, `echo ${mainGains(w, 'app/b.ts')}`), expect: null },
+  newRule: { name: 'a branch cut before main gained a file of the gate', before: (w) => says(w, `echo ${mainGains(w, 'scripts/steward/new.ts')}`), expect: 'deny', why: /new\.ts is not what main has now/ },
+  tests: { name: "a test of the gate's own that differs, which nothing runs", before: edit('scripts/steward/selfMerge.test.ts'), expect: null },
+  added: {
+    name: 'a file added beside them where git is told not to look',
+    before: (w) => {
+      fs.writeFileSync(path.join(w.project, '.git', 'info', 'exclude'), 'node_modules\n');
+      edit('scripts/edge-deploy/node_modules/typescript/index.js')(w);
+    },
+    expect: 'deny',
+    why: /node_modules\/typescript\/index\.js is not what main has now/,
+  },
+  linkedFolder: {
+    name: 'a folder of the gate swapped for a link to the same bytes: what they import is beside the target',
+    before: (w) => {
+      fs.renameSync(path.join(w.project, 'scripts/steward'), path.join(w.bin, 'steward'));
+      fs.symlinkSync(path.join(w.bin, 'steward'), path.join(w.project, 'scripts/steward'));
+    },
+    expect: 'deny',
+    why: NOT_MAINS,
+  },
+  linkedParent: {
+    name: 'the folder above them swapped for a link',
+    before: (w) => {
+      fs.renameSync(path.join(w.project, 'scripts'), path.join(w.bin, 'scripts'));
+      fs.symlinkSync(path.join(w.bin, 'scripts'), path.join(w.project, 'scripts'));
+    },
+    expect: 'deny',
+    why: NOT_MAINS,
+  },
+  host: { name: 'a call that runs it on another machine', extra: { _host: 'laptop' }, expect: 'deny', why: /also sets _host/ },
+  background: { name: 'a call that leaves the session free to edit while it runs', extra: { run_in_background: true }, expect: 'deny', why: /also sets run_in_background/ },
+  plainCall: { name: 'a call with a timeout and a description', extra: { timeout: 600000, description: 'Merge' }, expect: null },
+  labels: { name: 'labels with an emoji, parentheses and an apostrophe', command: GOOD.replace('Live harm', "🚧 Owner's (old)"), expect: null },
 
   elsewhere: {
     name: 'run from a folder with its own script of that name',
@@ -187,7 +234,7 @@ function answer(key: string, hooks = HOOKS): Answer {
   const row = ROWS[key];
   const w = world();
   row.before?.(w);
-  return ask(w, row.command ?? GOOD, row.cwd?.(w), hooks);
+  return ask(w, row.command ?? GOOD, row.cwd?.(w), hooks, row.extra);
 }
 const holds = (key: string, hooks?: string): boolean => {
   const got = answer(key, hooks);
@@ -201,11 +248,10 @@ describe("the merge that runs without the app's check (CUL-3718)", () => {
     expect(got.reason).toMatch(ROWS[k].why ?? /^$/);
   });
 
-  it('asks GitHub about this repository, and the commit this clone is at', () => {
+  it('asks GitHub what main of this repository is', () => {
     const w = world();
     ask(w, GOOD);
-    const head = git(w.project, 'rev-parse', 'HEAD');
-    expect(fs.readFileSync(path.join(w.bin, 'calls'), 'utf8')).toBe(`api repos/danieljmarkii/project-nyx/compare/main...${head} --jq .merge_base_commit.sha\n`);
+    expect(fs.readFileSync(path.join(w.bin, 'calls'), 'utf8')).toBe('api repos/danieljmarkii/project-nyx/git/ref/heads/main --jq .object.sha\n');
   });
 
   it('is allowed by exactly one rule, which covers no other command', () => {
@@ -239,18 +285,24 @@ describe("the merge that runs without the app's check (CUL-3718)", () => {
 const MUTANTS: [row: string, from: string, to: string][] = [
   ['edited', 'return why ? refuse(why) : null;', 'return null;'],
   ['form0', 'if (!FORM.test(cmd)) {', 'if (false) {'],
-  ['form1', String.raw`[\w :/,.&-]+")$/;`, String.raw`[\w :/,.&-]+")/;`],
+  ['form1', String.raw`\\!\r\n]+")$/;`, String.raw`\\!\r\n]+")/;`],
   ['form6', 'const FORM = /^scripts', 'const FORM = /scripts'],
   ['form18', String.raw` && !NAMES.test(cmd.replace(/\\\n|['"\\]/g, ''))`, ''],
   ['read', 'if (classifyShell(cmd).read) return null;', ''],
-  ['elsewhere', 'if (fs.realpathSync(input.cwd) !== fs.realpathSync(project))', 'if (false)'],
+  ['elsewhere', 'if (fs.realpathSync(input.cwd) !== root)', 'if (false)'],
   ['replaced', "'--no-replace-objects', ", ''],
-  ['movedRef', "out('gh', ['api', `repos/${MERGE_REPO}/compare/main...${head}`, '--jq', '.merge_base_commit.sha'], project)", "git('merge-base', 'HEAD', 'origin/main')"],
+  ['movedRef', "out('gh', ['api', `repos/${MERGE_REPO}/git/ref/heads/main`, '--jq', '.object.sha'], root)", "out('git', ['rev-parse', 'origin/main'], root)"],
   ['ghFails', 'r.error || r.status !== 0 ? null : r.stdout', 'r.stdout'],
   ['ghUnknown', 'if (tree === null) return', 'if (tree === null) return null; if (false) return'],
-  ['tooOld', 'if (gone) return', 'if (false) return'],
-  ['link', 'fs.lstatSync(at', 'fs.statSync(at'],
-  ['gone', '!fs.lstatSync(at, { throwIfNoEntry: false })?.isFile() || ', 'fs.existsSync(at) && '],
+  ['stale', 'if (gone) return', 'if (false) return'],
+  ['link', 'fs.realpathSync(at) !== at || ', ''],
+  ['linkedParent', 'fs.realpathSync(at) !== at || ', ''],
+  ['gone', 'of new Set([...held.keys(), ...here])', 'of here'],
+  ['added', 'of new Set([...held.keys(), ...here])', 'of held.keys()'],
+  ['tests', 'if (NEVER_RUN.test(file)) continue;', ''],
+  ['host', 'if (extra) return', 'if (false) return'],
+  ['background', "'timeout']", "'timeout', 'run_in_background']"],
+  ['labels', String.raw`[^"$`+'`'+String.raw`\\!\r\n]`, String.raw`[\w :/,.&-]`],
   ['scripts/steward/selfMerge.ts', "['scripts/steward', ", `['${SCRIPT}', `],
   ['scripts/kept/kept.ts', "'scripts/kept', ", ''],
   ['scripts/edge-deploy/cli.ts', "'scripts/edge-deploy', ", ''],

@@ -6,20 +6,26 @@
 // a branch that edits the script would run its own version of the gate. Nothing inside the
 // script can stop that. This rule runs before the command, and refuses it unless:
 //
-//  - the command is that script and nothing else, in its one form, from the project's root: no
-//    chain, redirect, variable, wrapper or second directory holding a file of the same name;
-//  - every file of the gate (TRUSTED) is, byte for byte, the one on main at the commit this
-//    branch left it. GitHub says which commit that is: the clone's own `origin/main` is a name
-//    any session can move.
+//  - the command is that script and nothing else, in its one form, on this machine, in the
+//    foreground, from the project's root: no chain, redirect, variable, wrapper, or second
+//    directory holding a file of the same name;
+//  - every file of the gate (TRUSTED) is, byte for byte, the one on main NOW, in its own place
+//    and with none added. So a branch cut before main tightened its gate brings main in first.
+//    GitHub says what main is: the clone's own `origin/main` is a name any session can move.
+//    Tests and fixtures are left out, since nothing here runs them.
 //
 // It never approves. It refuses, or has no opinion and the allow rule stands.
 //
 // Blind spots, stated so they do not read as coverage:
-//  - A file swapped between this read and the script's start, by a process already running.
-//  - What the gate runs from outside the repository's files: node_modules, git's local config,
-//    the `gh`, `git` and `node` on the PATH.
+//  - A file swapped after this read and before the script ends, a minute or more, by a process
+//    already running.
+//  - What the gate runs from outside these files: node_modules, git's local config, the `gh`,
+//    `git` and `node` on the PATH, and an environment set before the command (`NODE_OPTIONS`, a
+//    shell profile, `env` in a local settings file).
 //  - Its own files. An edit to .claude/hooks asks the PM, and productionGate.ts's header lists
 //    the shell tricks that do not. One made that way, then put back, leaves no trace here.
+//  - The Monitor tool shares Bash's allow rules, and reaches this hook only from Claude Code
+//    2.1.314 on.
 //  - The plan and labels passed are the session's word, as for merge-check.sh.
 
 import { spawnSync } from 'node:child_process';
@@ -33,14 +39,17 @@ import { classifyShell } from './shellRead.ts';
 export const MERGE_REPO = 'danieljmarkii/project-nyx';
 /** Everything mergeOwn-cli.ts runs, and this. guards/mergeRule.test.ts walks the imports. */
 export const TRUSTED = ['scripts/steward', 'scripts/kept', 'scripts/edge-deploy', 'scripts/deploy-edge.sh', '.claude/hooks', '.claude/settings.json'];
+const NEVER_RUN = /\.test\.ts$|^scripts\/steward\/fixtures\//;
 
 const NAMES = /mergeOwn-cli/i;
-const FORM = /^scripts\/steward\/mergeOwn-cli\.ts [1-9]\d{0,6} --plan \/[\w./-]+ --labels (?:none|"[\w :/,.&-]+")$/;
+// Inside double quotes only these can end the string or run something.
+const FORM = /^scripts\/steward\/mergeOwn-cli\.ts [1-9]\d{0,6} --plan \/[\w./-]+ --labels (?:none|"[^"$`\\!\r\n]+")$/;
+const INPUTS = new Set(['command', 'description', 'timeout']);
 
 const refuse = (why: string): Decision => ({
   decision: 'deny',
   reason:
-    `Not run (CUL-3718): ${why}. Nobody was asked and nothing is waiting. The one form is, alone and from the project's root: ` +
+    `Not run (CUL-3718): ${why}. Nobody was asked and nothing is waiting. The one form is, alone, in the foreground and from the project's root: ` +
     'scripts/steward/mergeOwn-cli.ts <pr> --plan </full/path> --labels "<labels>"|none. To only mention it in a message or a commit, ' +
     'put the text in a file with the Write tool. A merge this refuses goes the way the steward skill §7 says; do not reach it another way.',
 });
@@ -57,9 +66,14 @@ export function decideMerge(input: HookInput, project: string): Decision | null 
     }
     return refuse('this command names the merge script and is neither a plain read nor its one form');
   }
+  // `_host` runs it on another machine, whose files are not the ones read here; the background
+  // leaves the session free to change them while it runs. An input not known here is neither.
+  const extra = Object.keys(input.tool_input).find((k) => !INPUTS.has(k));
+  if (extra) return refuse(`the call also sets ${extra.slice(0, 40)}`);
   try {
-    if (fs.realpathSync(input.cwd) !== fs.realpathSync(project)) return refuse(`it is run from ${path.resolve(input.cwd)}, not the project's root`);
-    const why = notMains(project);
+    const root = fs.realpathSync(project);
+    if (fs.realpathSync(input.cwd) !== root) return refuse(`it is run from ${path.resolve(input.cwd)}, not the project's root (a worktree is not the root)`);
+    const why = notMains(root);
     return why ? refuse(why) : null;
   } catch (e) {
     return refuse(`the gate's files could not be compared with main (${String(e).slice(0, 120)})`);
@@ -71,30 +85,38 @@ function out(cmd: string, args: string[], cwd: string): string | null {
   return r.error || r.status !== 0 ? null : r.stdout;
 }
 
-/** Why the gate's files here are not the ones main had where this branch left it, or null. */
-function notMains(project: string): string | null {
-  // --no-replace-objects: a replace ref would answer for a commit with another's files.
-  const git = (...args: string[]) => out('git', ['--no-replace-objects', '-c', 'core.quotePath=false', ...args], project);
-  const head = git('rev-parse', 'HEAD')?.trim() ?? '';
-  if (!/^[0-9a-f]{40}$/.test(head)) return 'the commit this clone is at could not be read';
-  const base = out('gh', ['api', `repos/${MERGE_REPO}/compare/main...${head}`, '--jq', '.merge_base_commit.sha'], project)?.trim() ?? '';
-  if (!/^[0-9a-f]{40}$/.test(base)) return 'GitHub did not say where this branch left main (is its head pushed?)';
-  const tree = git('ls-tree', '-r', '-z', base, '--', ...TRUSTED);
-  if (tree === null) return `this clone does not hold ${base.slice(0, 7)}: git fetch origin main`;
+/** Why the gate's files here are not the ones main has, or null. */
+function notMains(root: string): string | null {
+  const main = out('gh', ['api', `repos/${MERGE_REPO}/git/ref/heads/main`, '--jq', '.object.sha'], root)?.trim() ?? '';
+  if (!/^[0-9a-f]{40}$/.test(main)) return 'GitHub did not say what main is';
+  // --no-replace-objects: a replace ref would answer for main with another commit's files.
+  const tree = out('git', ['--no-replace-objects', '-c', 'core.quotePath=false', 'ls-tree', '-r', '-z', main, '--', ...TRUSTED], root);
+  if (tree === null) return `this clone does not hold main at ${main.slice(0, 7)}: git fetch origin main`;
   const held = new Map<string, string>();
   for (const line of tree.split('\0').filter(Boolean)) {
     const m = /^(\d+) (\w+) ([0-9a-f]{40})\t([^]+)$/.exec(line);
     if (!m || m[2] !== 'blob' || m[1] === '120000') return `main holds something at ${line.slice(0, 80)} that is not a plain file`;
     held.set(m[4], m[3]);
   }
-  // A main that lacks one of them is a main from before this rule, or a list that went stale.
   const gone = TRUSTED.find((t) => ![...held.keys()].some((f) => f === t || f.startsWith(`${t}/`)));
-  if (gone) return `main held no ${gone} where this branch left it: bring main in`;
-  for (const [file, sha] of held) {
-    const at = path.join(project, file);
-    if (!fs.lstatSync(at, { throwIfNoEntry: false })?.isFile() || blob(fs.readFileSync(at)) !== sha) return `${file} is not the file main had where this branch left it, so the merge is the PM's`;
+  if (gone) return `main holds no ${gone}, so the list in mergeRule.ts is stale`;
+  const here = new Set(TRUSTED.flatMap((t) => filesUnder(root, t)));
+  for (const file of new Set([...held.keys(), ...here])) {
+    if (NEVER_RUN.test(file)) continue;
+    const at = path.join(root, file);
+    // realpath: a linked folder holds the same bytes, and what they import is beside the link's target.
+    if (!held.has(file) || !here.has(file) || fs.realpathSync(at) !== at || blob(fs.readFileSync(at)) !== held.get(file)) {
+      return `${file} is not what main has now. If main moved on, bring it in; if this branch changes it, the merge is the PM's`;
+    }
   }
   return null;
+}
+
+/** Every path at or under one of TRUSTED, links included and never followed. */
+function filesUnder(root: string, rel: string): string[] {
+  const stat = fs.lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+  if (!stat) return [];
+  return stat.isDirectory() ? fs.readdirSync(path.join(root, rel)).flatMap((n) => filesUnder(root, `${rel}/${n}`)) : [rel];
 }
 
 /** git's own name for a file's bytes. */

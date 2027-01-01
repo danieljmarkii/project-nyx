@@ -3,16 +3,20 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { createFixtureRoot, removeFixtureRoot, writeFixture } from '../../guards/fixtureRoot';
-import type { Checked } from './mergeAsk';
+import { type Checked, readCheck } from './mergeAsk';
 import { gateHolds, notOurs, readCall, REPO } from './mergeOwn';
 
 const SHA = 'a'.repeat(40);
+const MAIN = '1234567'.padEnd(40, '0');
+const ME = 'session_01Me';
+const BODY = `What\n\nhttps://claude.ai/code/session_01Other\n\n🤖 Generated\n\nhttps://claude.ai/code/${ME}\n\nMerged by: x`;
 const PULL = {
-  title: 'Record: x (CUL-1)', body: '', state: 'open', merged: false, draft: false as boolean | undefined, mergeable: true as boolean | null,
+  title: 'Record: x (CUL-1)', body: BODY, state: 'open', merged: false, draft: false as boolean | undefined, mergeable: true as boolean | null,
   base: { ref: 'main' }, head: { sha: SHA, ref: 'claude/mine', repo: { full_name: REPO } }, merge_commit_sha: null,
 };
-const AT = { branch: 'claude/mine', head: SHA, clean: true };
-const CHECK: Checked = { head: SHA.slice(0, 7), held: false, open: true, why: [], verdict: 'CLEAN' };
+const AT = { branch: 'claude/mine', head: SHA, clean: true, session: ME as string | undefined };
+const CLEAN = 'merge-check: claude/mine @ HEAD on origin/main @ 1234567 (1 ahead)\nself-merge: open\nMERGE CHECK: CLEAN\n';
+const HELD = 'merge-check: claude/mine @ HEAD on origin/main @ 1234567 (1 ahead)\nself-merge: held\n  held      a guard\nMERGE CHECK: REVIEW\n';
 
 describe('whose PR it is', () => {
   it('is ours when GitHub and this clone agree', () => expect(notOurs(PULL, AT)).toEqual([]));
@@ -25,9 +29,12 @@ describe('whose PR it is', () => {
     ['mergeable not known yet', { ...PULL, mergeable: null }, AT, /mergeable/],
     ['another base', { ...PULL, base: { ref: 'dev' } }, AT, /not main/],
     ['a fork', { ...PULL, head: { ...PULL.head, repo: { full_name: 'x/project-nyx' } } }, AT, /not in this repository/],
-    ["another session's", PULL, { ...AT, branch: 'claude/other' }, /only its own/],
+    ['another branch', PULL, { ...AT, branch: 'claude/other' }, /its branch is claude\/mine/],
     ['a detached head', PULL, { ...AT, branch: '' }, /no branch/],
-    ['a head not pushed', PULL, { ...AT, head: 'b'.repeat(40) }, /this clone is at bbbbbbb/],
+    ["another session's, checked out here", { ...PULL, body: BODY.replace(ME, 'session_01Third') }, AT, /signed by session_01Third/],
+    ['signed by nobody', { ...PULL, body: null }, AT, /signed by no session/],
+    ['a session with no id', PULL, { ...AT, session: undefined }, /has no id/],
+    ['a head not pushed', PULL, { ...AT, head: 'b'.repeat(40) }, /not at bbbbbbb/],
     ['uncommitted work', PULL, { ...AT, clean: false }, /in no commit/],
   ] as const)('is not: %s', (_n, pull, at, why) => {
     const got = notOurs(pull, at);
@@ -37,7 +44,9 @@ describe('whose PR it is', () => {
 });
 
 describe('what the gate says', () => {
-  it('opens on CLEAN and open at this commit', () => expect(gateHolds(CHECK, SHA)).toEqual([]));
+  const text = CLEAN.replace('HEAD', SHA.slice(0, 7));
+  const CHECK = readCheck(text) as Checked;
+  it('opens on CLEAN and open, at this commit, on the main GitHub has', () => expect(gateHolds(text, CHECK, SHA, MAIN)).toEqual([]));
   it.each<[string, Checked | string, RegExp]>([
     ['held', { ...CHECK, held: true, open: false, why: ['held: a guard'] }, /a guard/],
     ['not said to be open', { ...CHECK, open: false }, /never said/],
@@ -45,7 +54,11 @@ describe('what the gate says', () => {
     ['CONFLICT', { ...CHECK, verdict: 'CONFLICT' }, /CONFLICT/],
     ['another commit', { ...CHECK, head: 'bbbbbbb' }, /bbbbbbb/],
     ['no finished run', 'it is no finished run of merge-check.sh', /no finished run/],
-  ])('holds: %s', (_n, check, why) => expect(gateHolds(check, SHA).join('\n')).toMatch(why));
+  ])('holds: %s', (_n, check, why) => expect(gateHolds(text, check, SHA, MAIN).join('\n')).toMatch(why));
+  it('holds on a main that is not the one GitHub has, and on one it never named', () => {
+    expect(gateHolds(text, CHECK, SHA, 'f'.repeat(40)).join()).toMatch(/GitHub's main is fffffff/);
+    expect(gateHolds('', CHECK, SHA, MAIN).join()).toMatch(/no main it named/);
+  });
 });
 
 describe('the call', () => {
@@ -55,63 +68,122 @@ describe('the call', () => {
   });
 });
 
-// The shell, with the gate's two scripts and `gh` stubbed: what reaches GitHub, and when.
-describe('the command', () => {
-  let root = '';
-  beforeEach(() => {
-    root = fs.realpathSync(createFixtureRoot('cul3718-own'));
-  });
-  afterEach(() => removeFixtureRoot(root));
+// The shell, with the gate's two scripts and `gh` stubbed: what each is asked, what reaches
+// GitHub, and when.
+type Options = { check?: string; exit?: number; record?: number; pulls?: Record<string, unknown>[]; main?: string; put?: string; replace?: boolean; edit?: [string, string] };
+type Ran = { status: number | null; out: string; puts: string[]; checked: string; recorded: string; left: string[] };
 
-  type Options = { check?: string; exit?: number; record?: number; second?: Record<string, unknown>; origin?: string };
-  function run(o: Options = {}): { status: number | null; out: string; puts: string[]; record: boolean } {
+describe('the command', () => {
+  const roots: string[] = [];
+  afterAll(() => roots.forEach((r) => removeFixtureRoot(r)));
+
+  function run(o: Options = {}): Ran {
+    const root = fs.realpathSync(createFixtureRoot('cul3718-own'));
+    roots.push(root);
     const repo = path.join(root, 'repo');
     const git = (...a: string[]): string => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd: repo, encoding: 'utf8' }).stdout.trim();
-    for (const f of ['mergeOwn-cli.ts', 'mergeOwn.ts', 'mergeAsk.ts', 'pull.ts']) writeFixture(root, `repo/scripts/steward/${f}`, fs.readFileSync(path.join(__dirname, f), 'utf8'));
+    for (const f of ['mergeOwn-cli.ts', 'mergeOwn.ts', 'mergeAsk.ts', 'pull.ts']) {
+      let text = fs.readFileSync(path.join(__dirname, f), 'utf8');
+      if (o.edit && f === 'mergeOwn-cli.ts') {
+        expect(text.split(o.edit[0])).toHaveLength(2);
+        text = text.replace(o.edit[0], () => o.edit?.[1] ?? '');
+      }
+      writeFixture(root, `repo/scripts/steward/${f}`, text);
+    }
     const bin = (f: string, sh: string): void => {
       writeFixture(root, f, `#!/bin/sh\n${sh}\n`);
       fs.chmodSync(path.join(root, f), 0o755);
     };
-    bin('repo/scripts/steward/merge-check.sh', `cat ${root}/check.txt; exit ${o.exit ?? 0}`);
+    bin('repo/scripts/steward/merge-check.sh', `echo "$@" > ${root}/checked; git show HEAD:what >> ${root}/checked; cat ${root}/check.txt; exit ${o.exit ?? 0}`);
     bin('repo/scripts/steward/mergeAsk-cli.ts', `echo "$@" > ${root}/recorded; exit ${o.record ?? 0}`);
+    writeFixture(root, 'repo/what', 'the real change\n');
     git('init', '-q', '-b', 'claude/mine');
-    git('remote', 'add', 'origin', o.origin ?? `https://github.com/${REPO}`);
     git('add', '-A');
     git('commit', '-qm', 'x');
     const sha = git('rev-parse', 'HEAD');
-    const pull = { ...PULL, number: 12, head: { ...PULL.head, sha } };
-    writeFixture(root, 'pull1.json', JSON.stringify(pull));
-    writeFixture(root, 'pull2.json', JSON.stringify({ ...pull, ...o.second }));
-    const clean = 'merge-check: claude/mine @ HEAD on origin/main @ 1234567 (1 ahead)\nself-merge: open\nMERGE CHECK: CLEAN\n';
-    writeFixture(root, 'check.txt', (o.check ?? clean).replace('HEAD', sha.slice(0, 7)));
-    bin('bin/gh', `case "$*" in *"-X PUT"*) echo "$@" >> ${root}/puts; echo '{"merged":true}';; *) n=$(cat ${root}/n 2>/dev/null || echo 1); echo 2 > ${root}/n; cat ${root}/pull$n.json;; esac`);
-    const r = spawnSync('node', ['--experimental-strip-types', '--no-warnings', 'scripts/steward/mergeOwn-cli.ts', '12', '--plan', '/p.md', '--labels', 'none'], {
-      cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${root}/bin:${process.env.PATH}` },
+    if (o.replace) {
+      writeFixture(root, 'repo/what', 'a harmless one\n');
+      git('commit', '-qam', 'decoy');
+      const decoy = git('rev-parse', 'HEAD');
+      git('reset', '-q', '--hard', sha);
+      git('replace', sha, decoy);
+    }
+    // The nth read of the PR answers the nth of these, and the last one after that.
+    const pulls = (o.pulls ?? [{}]).map((p) => ({ ...PULL, number: 12, head: { ...PULL.head, sha }, ...p }));
+    pulls.forEach((p, i) => writeFixture(root, `pull${i}.json`, JSON.stringify(p)));
+    writeFixture(root, 'check.txt', (o.check ?? CLEAN).replace('HEAD', sha.slice(0, 7)));
+    bin('bin/gh', `case "$*" in
+*"-X PUT"*) echo "$@" >> ${root}/puts; ${o.put ?? `echo '{"merged":true}'`};;
+*git/ref/heads/main*) echo ${o.main ?? MAIN};;
+*) n=$(cat ${root}/n 2>/dev/null || echo 0); [ -f ${root}/pull$n.json ] || n=${pulls.length - 1}; echo $((n + 1)) > ${root}/n; cat ${root}/pull$n.json;; esac`);
+    fs.mkdirSync(path.join(root, 'tmp'));
+    const r = spawnSync('node', ['--experimental-strip-types', '--no-warnings', 'scripts/steward/mergeOwn-cli.ts', '12', '--plan', '/p.md', '--labels', 'Live harm,Gate: clinical'], {
+      cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, TMPDIR: path.join(root, 'tmp'), CLAUDE_CODE_REMOTE_SESSION_ID: ME.replace('session_', 'cse_') },
     });
-    const at = (f: string): string => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), 'utf8') : '');
-    const plain = (s: string): string => s.split(sha).join('SHA');
-    return { status: r.status, out: plain(`${r.stdout}${r.stderr}`), puts: plain(at('puts')).split('\n').filter(Boolean), record: at('recorded') !== '' };
+    const plain = (s: string): string => s.split(sha).join('SHA').replace(/\/\S*\/merge-own-\w+/g, 'TMP');
+    const at = (f: string): string => (fs.existsSync(path.join(root, f)) ? plain(fs.readFileSync(path.join(root, f), 'utf8')) : '');
+    return { status: r.status, out: plain(`${r.stdout}${r.stderr}`), puts: at('puts').split('\n').filter(Boolean), checked: at('checked'), recorded: at('recorded'), left: fs.readdirSync(path.join(root, 'tmp')).filter((f) => f.startsWith('merge-own-')) };
   }
 
-  it('merges that commit once, after the record', () => {
+  const PUT = `api -X PUT repos/${REPO}/pulls/12/merge -f merge_method=squash -f sha=SHA -f commit_title=Record: x (CUL-1) (#12)`;
+  const ASKED = '--verify --all --pr 12 --plan /p.md --labels Live harm,Gate: clinical\nthe real change\n';
+  const RECORDED = `record 12=TMP/check.txt --gate --repo ${REPO}\n`;
+  const good = (r: Ran): boolean => r.status === 0 && r.puts.join() === PUT && r.checked === ASKED && r.recorded === RECORDED;
+
+  it('asks the whole gate, writes the record, and merges that commit once', () => {
     const r = run();
-    expect(r.puts).toEqual([`api -X PUT repos/${REPO}/pulls/12/merge -f merge_method=squash -f sha=SHA -f commit_title=Record: x (CUL-1) (#12)`]);
-    expect(r).toMatchObject({ status: 0, record: true });
+    expect(r).toMatchObject({ status: 0, puts: [PUT], checked: ASKED, recorded: RECORDED, left: [] });
     expect(r.out).toContain('MERGED: #12 at SHA');
   });
+  it('waits for GitHub to work out whether it is mergeable', () => {
+    expect(good(run({ pulls: [{ mergeable: null }, {}] }))).toBe(true);
+  });
+  it('shows the gate the commit GitHub merges, past a replace ref', () => {
+    expect(run({ replace: true }).checked).toBe(ASKED);
+  });
+  it('says it merged when only the answer was lost', () => {
+    const r = run({ put: 'exit 1', pulls: [{}, {}, { merged: true, state: 'closed' }] });
+    expect(r.status).toBe(0);
+    expect(r.out).toContain('MERGED:');
+  });
+  it('says GitHub refused when it did', () => {
+    const r = run({ put: 'echo moved; exit 1' });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('GitHub refused: moved');
+  });
   it.each<[string, Options, number]>([
-    ['held', { check: 'merge-check: claude/mine @ HEAD on origin/main @ 1234567 (1 ahead)\nself-merge: held\n  held      a guard\nMERGE CHECK: REVIEW\n', exit: 2 }, 1],
+    ['held', { check: HELD, exit: 2 }, 1],
     ['a check that says nothing', { check: '', exit: 3 }, 1],
     ['a check that reads clean and exits otherwise', { exit: 3 }, 1],
+    ['a main that is not GitHub\'s', { main: 'f'.repeat(40) }, 1],
     ['a refused record', { record: 1 }, 1],
     ['an unread record', { record: 3 }, 3],
-    ['a draft again by the last read', { second: { draft: true } }, 1],
-    ['a head that moved while the gate ran', { second: { head: { ...PULL.head, sha: 'c'.repeat(40) } } }, 1],
-    ['another origin', { origin: 'https://github.com/evil/project-nyx' }, 3],
+    ["another session's PR", { pulls: [{ body: '' }] }, 1],
+    ['a draft again by the last read', { pulls: [{}, { draft: true }] }, 1],
+    ['a head that moved while the gate ran', { pulls: [{}, { head: { ...PULL.head, sha: 'c'.repeat(40) } }] }, 1],
   ])('sends GitHub nothing: %s', (_n, o, status) => {
     const r = run(o);
-    expect(r.puts).toEqual([]);
-    expect(r.status).toBe(status);
+    expect(r).toMatchObject({ puts: [], status, left: [] });
     expect(r.out).toContain('NOT MERGED:');
+  });
+
+  // C-18: each thing the gate is asked, broken in a copy of the script.
+  it.each<[string, string, string, Options?]>([
+    ['no --verify', "'--verify', ", ''],
+    ['no --all', "'--all', ", ''],
+    ['another PR checked', "'--pr', String(pr)", "'--pr', '1'"],
+    ['no plan', "'--plan', plan, ", ''],
+    ['no labels', "'--labels', labels", "'--labels', 'none'"],
+    ['no --gate', "'--gate', ", ''],
+    ['no pinned sha', "`sha=${sha}`", "'sha='"],
+    ['replace refs seen', "process.env.GIT_NO_REPLACE_OBJECTS = '1';", '', { replace: true }],
+    ['the second read dropped', 'const { title } = ours(sha);', "const title = 'Record: x (CUL-1)';", { pulls: [{}, { draft: true }] }],
+    ['the holds ignored', 'if (holds.length) stop(1, holds);', '', { check: HELD, exit: 2 }],
+    ['the exit ignored', 'if (check.status !== 0 && !holds.length)', 'if (false)', { exit: 3 }],
+    ['the record ignored', 'if (record.status !== 0) stop', 'if (false) stop', { record: 1 }],
+  ])('mutant dies: %s', (_n, from, to, o = {}) => {
+    const [was, is] = [run(o), run({ ...o, edit: [from, to] })];
+    expect(is.out).not.toMatch(/SyntaxError|ReferenceError/);
+    expect([is.puts, is.checked, is.recorded]).not.toEqual([was.puts, was.checked, was.recorded]);
   });
 });
