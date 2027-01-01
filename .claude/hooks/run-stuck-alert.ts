@@ -175,35 +175,48 @@ const [verb, stateFile = '', sessionTitle = ''] = process.argv.slice(2);
 // Set by the test alone: the waits in milliseconds, or `none`.
 const waits = process.env.STUCK_ALERT_AGAIN_MS ? process.env.STUCK_ALERT_AGAIN_MS.split(',').map(Number).filter(Number.isFinite) : AGAIN_MS;
 
-/** Leaves that process, one a session: `mkdir` lets one in, and one that died is robbed. */
-function leaveOne(file: string, name: string): void {
+const isAlive = (pid: number): boolean => {
+  try {
+    return pid > 0 && process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+const pidIn = (file: string): number => {
+  try {
+    return Number(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return 0;
+  }
+};
+
+/** Leaves that process, one a session, named by the file that holds its id. Whether one is at work. */
+async function leaveOne(file: string, name: string): Promise<boolean> {
+  if (!waits.length) return false;
   const mine = `${file}.again`;
-  const since = fs.statSync(mine, { throwIfNoEntry: false })?.mtimeMs;
-  if (!waits.length || (since !== undefined && Date.now() - since < Math.max(...waits) + LOCK_STALE_MS)) return;
-  fs.rmSync(mine, { recursive: true, force: true });
-  fs.mkdirSync(mine);
-  spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(import.meta.dirname, 'run-stuck-alert.ts'), AGAIN, file, name], { detached: true, stdio: 'ignore' })
-    .on('error', () => fs.rmSync(mine, { recursive: true, force: true }))
-    .unref();
+  return locked(`${mine}.lock`, () => {
+    if (isAlive(pidIn(mine))) return true;
+    const left = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(import.meta.dirname, 'run-stuck-alert.ts'), AGAIN, file, name], { detached: true, stdio: 'ignore' });
+    left.on('error', (e) => log(`again NOT STARTED ${whyOf(e)}`));
+    left.unref();
+    if (!left.pid) return false;
+    fs.writeFileSync(mine, String(left.pid));
+    return true;
+  });
 }
 
 async function again(file: string, name: string): Promise<void> {
-  const mine = `${file}.again`;
-  try {
-    for (const wait of waits) {
-      fs.utimesSync(mine, new Date(), new Date());
-      await new Promise((go) => setTimeout(go, wait));
-      try {
-        return await sendDue(file, name, Date.now(), 'again');
-      } catch (e) {
-        log(`again FAILED ${whyOf(e)}`);
-      }
+  for (const wait of waits) {
+    await new Promise((go) => setTimeout(go, wait));
+    try {
+      await sendDue(file, name, Date.now(), 'again');
+      break;
+    } catch (e) {
+      log(`again FAILED ${whyOf(e)}`);
     }
-  } catch (e) {
-    log(`again ENDED ${whyOf(e)}`);
-  } finally {
-    fs.rmSync(mine, { recursive: true, force: true });
   }
+  const mine = `${file}.again`;
+  if (pidIn(mine) === process.pid) fs.rmSync(mine, { force: true });
 }
 
 async function main(): Promise<void> {
@@ -227,13 +240,14 @@ async function main(): Promise<void> {
   } catch (e) {
     const why = whyOf(e);
     log(`${event} FAILED ${why}`);
+    let left = false;
     try {
-      if (failed) leaveOne(failed.file, failed.name);
+      left = !!failed && (await leaveOne(failed.file, failed.name));
     } catch (x) {
       log(`${event} NOT TRIED AGAIN ${whyOf(x)}`);
     }
     // This event's plain stdout is read by the session, so a broken alert is not a silent one.
-    if (event === 'UserPromptSubmit') process.stdout.write(`The stuck session alert could not be set (${why.slice(0, 200)}). It is being tried again; until it is set, a freeze here is told to nobody. Say so in your next message.`);
+    if (event === 'UserPromptSubmit') process.stdout.write(`The stuck session alert could not be set (${why.slice(0, 200)}). ${left ? 'It is being tried again; until it is set, a freeze here is told to nobody.' : 'If this session freezes, nobody is told.'} Say so in your next message.`);
   }
 }
 

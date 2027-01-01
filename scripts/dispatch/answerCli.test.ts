@@ -133,28 +133,42 @@ describe('an ask a session made and never said', () => {
   const RUN = 'cd /repo; scripts/dispatch/answerCli.ts ask ruling "Fixture go" PR-07 /tmp/q.md';
   const first = saidLine(9, at(0), 'Hello', FIRST);
   const show = (...evs: object[]) => run(SELF, [first, ...listed(evs)], 'show', CHILD);
-  const NOTE = '/dispatch note · PR-07 · answerCli.ts printed a question here and this chat never showed it, so nobody can see or answer it';
+  const NOTE = '/dispatch note · PR-07 · answerCli.ts ask ran here and no whole ask block followed it in this chat, so nobody can answer one';
   const said = () => run(CHILD, null, 'ask', 'ruling', 'Fixture go', 'PR-07', body('a or b?')).text;
 
   it('is found by the command, and its session is told once', () => {
-    const told = { status: 0, text: `${CHILD}: it made an ask at ${at(1)} and never showed it, so nobody can answer it. send_message to it, this and nothing else:\n  ${NOTE}` };
-    expect(show(ran(1, 1, RUN))).toEqual(told);
+    const told = { status: 0, text: `${CHILD}: it ran an ask at ${at(1)} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:\n  ${NOTE}` };
+    const quiet = show(ran(1, 1, RUN));
+    expect(quiet.status).toBe(3);
+    expect(quiet.text).toContain('has said nothing since. In a minute, list_events');
+    expect(show(ran(1, 1, RUN), ran(3, 2, 'ls'))).toEqual(told);
     expect(show(ran(1, 1, RUN), saidEvent(2, at(2), 'I need your word on ask 7358.'))).toEqual(told);
     expect(checkMessage(NOTE)).toBe(null);
     const sent = callLines('list_events', { session_id: CHILD, message: NOTE }, 'ok', at(3)).map((l) => l.replace('__list_events', '__send_message'));
-    expect(run(SELF, [first, ...sent, ...listed([ran(1, 1, RUN)])], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: it made an ask at ${at(1)} and has not shown it since the note. Tell the PM to answer it in that session` });
+    expect(run(SELF, [first, ...sent, ...listed([ran(1, 1, RUN), saidEvent(2, at(2), 'Waiting.')])], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: it ran an ask at ${at(1)} and has shown no block since the note. Tell the PM to answer it in that session` });
   });
 
   it('is none once it is said, and is one again when a newer one is not', () => {
     const block = said();
     expect(show(ran(1, 1, RUN), saidEvent(2, at(2), block)).text).toContain('show the PM this, whole and unchanged');
-    expect(show(saidEvent(2, at(1), block), ran(1, 2, RUN)).text).toContain('never showed it');
+    expect(show(saidEvent(2, at(1), block), ran(1, 2, RUN), saidEvent(3, at(3), 'Waiting.')).text).toContain('showed no block after it');
+  });
+
+  it('never comes before an answer the PM has typed', () => {
+    const block = said();
+    const code = block.slice(6, 10);
+    const typed = [first, ...listed([saidEvent(1, at(1), block), ran(4, 20, RUN), saidEvent(5, at(21), 'Waiting.')]), saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`), ...readLines(SELF, webEvent(3, at(10), `answer ${code} b`))];
+    expect(run(SELF, typed, 'show', CHILD).text).toContain(`/dispatch note · PR-07 · answer ${code}: `);
+  });
+
+  it.each(['node --experimental-strip-types scripts/dispatch/answerCli.ts ask', 'B=$(scripts/dispatch/answerCli.ts ask', 'cd /repo && ./answerCli.ts ask'])('is found however it is run: %s', (how) => {
+    expect(show(ran(1, 1, `${how} ruling 'Fixture go' PR-07 q.md`), saidEvent(2, at(2), 'Waiting.')).text).toContain(NOTE);
   });
 
   it('is only one its own chat made, by the command itself', () => {
     const none = `${CHILD}: it prints no ask, so what it asks is answered in that session`;
-    for (const ev of [ran(1, 1, 'cat scripts/dispatch/answerCli.ts'), ran(1, 1, 'scripts/dispatch/answerCli.ts check a b c'), ran(1, 1, RUN, { parent_tool_use_id: 'toolu_1' }), saidEvent(1, at(1), RUN)]) expect(show(ev).text).toBe(none);
-    expect(show(ran(1, 1, 'scripts/dispatch/answerCli.ts ask plan "$P" "$ROW" q.md')).text).toMatch(/names no row\. Tell the PM to answer it in that session$/);
+    for (const ev of [ran(1, 1, 'echo "run answerCli.ts ask ruling x PR-07"'), ran(1, 1, 'cat scripts/dispatch/answerCli.ts'), ran(1, 1, 'scripts/dispatch/answerCli.ts check a b c'), ran(1, 1, RUN, { parent_tool_use_id: 'toolu_1' }), saidEvent(1, at(1), RUN)]) expect(show(ev).text).toBe(none);
+    expect(show(ran(1, 1, 'scripts/dispatch/answerCli.ts ask plan "$P" "$ROW" q.md'), saidEvent(2, at(2), 'Waiting.')).text).toMatch(/names no row\. Tell the PM to answer it in that session$/);
   });
 
   it('is what `ask` itself warns of, beside the block and not in it', () => {

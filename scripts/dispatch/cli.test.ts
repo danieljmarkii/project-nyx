@@ -408,7 +408,10 @@ describe('what holds a start, with a go or with none', () => {
       expect(board(over.text, 'Needs you')).not.toMatch(/PR-01/);
       expect(progress(facts({ ...f, ...x }), WITH_GO)).not.toContain('its session asks');
     }
-    // A bare title over a session that sent its last wake is over too.
+    // Another file of that number is still to be applied.
+    const twin = { ...f, prs: [merged('01'), pull('07', { files: ['supabase/migrations/140_b.sql'] })], sessions: { s1: 'blocked' }, needsAction: { s1: 'type `apply 140` in dispatch' } };
+    expect(plan(facts(twin), WITH_GO).text).toContain('type `apply 140` in dispatch');
+    // A bare title over a session that said it merged is over too.
     const ruling = { ...f, titles: { s1: 'Needs you · ruling · Fixture PR-01' }, sessions: { s1: 'completed' }, needsAction: { s1: null } };
     expect(plan(facts({ ...ruling, wakes: [] }), WITH_GO).text).toContain('Asked after its row merged');
     expect(plan(facts({ ...ruling, wakes: [{ session: 's1', kind: 'merged', at: '2026-12-24T17:40:00Z' }] }), WITH_GO).text).not.toContain('Asked after its row merged');
@@ -417,13 +420,16 @@ describe('what holds a start, with a go or with none', () => {
   // CUL-3703: eight of Record's 121 merges said nothing of who approved them, and nothing noticed.
   it('a merge that does not say who approved it is named, with one note to its session', () => {
     const SHA = 'a'.repeat(40);
-    const of = (over: Facts, pr: object = {}) => plan(facts({ prs: [merged('01', { mergedAt: '2026-12-24T17:30:00Z', body: 'Built.', ...pr })], launches: [started('01', 's1')], sessions: { s1: 'completed' }, needsAction: { s1: null }, titles: { s1: 'One' }, headShas: { 901: SHA }, notes: [], ...over }), WITH_GO).text;
+    const of = (over: Facts, pr: object = {}, record = WITH_GO) => plan(facts({ prs: [merged('01', { mergedAt: '2026-12-24T17:30:00Z', body: 'Built.', ...pr })], launches: [started('01', 's1')], sessions: { s1: 'completed' }, needsAction: { s1: null }, titles: { s1: 'One' }, headShas: { 901: SHA }, notes: [], ...over }), record).text;
     const NONE = ' - #901 merged and no `Merged by:` line says who approved it';
     const NOTE = `/dispatch note · PR-01 · #901 merged at aaaaaaa and its description has no Merged by line`;
     expect(of({})).toContain(`${NONE}: send_message to s1, once:\n    ${NOTE}\n`);
     expect(checkMessage(NOTE)).toBe(null);
-    // Sent once, and to nobody who is gone; with no list of those sent, none is printed.
-    for (const over of [{ notes: [{ session: 's1', sha: SHA, at: LATER }] }, { sessions: { s1: 'gone' } }, { notes: undefined }]) expect(of(over)).toContain(`${NONE}\n`);
+    // Sent once, and to nobody who is gone. A note about its checks, for the same commit, is another one.
+    expect(of({ sessions: { s1: 'gone' } })).toContain(`${NONE}\n`);
+    const sent = callLines('list_events', { session_id: 's1', message: NOTE }, 'ok', LATER).map((l) => l.replace('__list_events', '__send_message'));
+    expect(of({}, {}, [...WITH_GO, ...sent])).toContain(`${NONE}\n`);
+    expect(of({ notes: [{ session: 's1', sha: SHA, at: LATER }] })).toContain(NOTE);
     for (const who of ['session gate (self-merge: open)', 'PM word, typed in session_01A']) expect(of({}, { body: `x\n\nMerged by: ${who} · at ${SHA}\n` })).not.toContain('Merged by');
     // For another commit it says nothing of this one.
     expect(of({}, { body: `Merged by: session gate (self-merge: open) · at ${'b'.repeat(40)}` })).toContain(NONE);

@@ -111,8 +111,8 @@ export function promptLine(p: Prompt): string {
 // holds it, and the Board said "Needs you: nothing" over it. `launches`: the ones that landed. Its own
 // words say it, or the title it gives itself while it waits. Where neither says so and one of the two
 // facts was not read, it is `unread`: a missing fact is never "asks nothing". What asks for a merge or an
-// apply already done is over, and so is a waiting title with no words under it once the session has sent
-// its last wake (a child's last act), unless the platform says it is blocked.
+// apply already done is over. So is a waiting title with no words under it once the session has said it
+// merged (a child's last act), unless it names one not done, or the platform says it is blocked.
 export const WAITS_TITLE = /^\s*Needs you\b/;
 export type Later = { row: string; session: string; title: string; asks: string };
 export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'needsAction' | 'titles' | 'since'> & { wakes?: Wake[] }): { asked: Later[]; unread: string[] } {
@@ -125,8 +125,9 @@ export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'n
     const asks = isPast(said, input.since) ? '' : said;
     const title = input.titles?.[session] ?? '';
     const last = (input.wakes ?? []).filter((w) => w.session === session).sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0];
-    const ended = bucket !== 'blocked' && !!last && last.kind !== 'stopped' && session in input.needsAction;
-    const waits = WAITS_TITLE.test(title) && !ended && !isPast(titleAsks(title) ?? '', input.since);
+    const names = titleAsks(title);
+    const ended = bucket !== 'blocked' && last?.kind === 'merged' && session in input.needsAction;
+    const waits = WAITS_TITLE.test(title) && (names ? !isPast(names, input.since) : !ended);
     if (asks || waits) asked.push({ row: rowLabel(input.launches.find((l) => l.session === session)!), session, title: title || session, asks: asks || 'it does not say what' });
     else if (!bucket || !(session in input.needsAction) || !title) unread.push(session);
   }

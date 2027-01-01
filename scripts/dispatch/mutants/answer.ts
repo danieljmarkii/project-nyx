@@ -67,6 +67,8 @@ export const ANSWER: Mutant[] = [
   { check: 'an ask never said is found', file: F, from: 'export function asksUnsaid(rec: Pick<SessionRecord, \'events\'>, self: string): Unsaid[] {\n', to: 'export function asksUnsaid(rec: Pick<SessionRecord, \'events\'>, self: string): Unsaid[] {\n  if (self) return [];\n' },
   { check: 'one that was said is not', file: F, from: '.filter((u) => !asked.some((a) => a.session === u.session && ms(a.at) >= ms(u.at)))', to: '' },
   { check: 'an older one said does not hide it', file: F, from: 'a.session === u.session && ms(a.at) >= ms(u.at)', to: 'a.session === u.session' },
+  { check: 'an answer already typed goes first', file: 'answerCli.ts', from: "(!x || x.state === 'show' || x.state === 'waits') && unsaid", to: 'unsaid' },
+  { check: 'one it may be about to say is waited for', file: 'answerCli.ts', from: '      if (!on) (reads++', to: '      if (false) (reads++' },
   { check: 'its session is told once', file: 'answerCli.ts', from: 's.message.trim() === unsaidNote(row));', to: 'false);' },
   { check: 'the session is told the PM does not see it', file: 'answerCli.ts', from: '  process.stderr.write("The PM is not shown', to: '  if (false) process.stderr.write("The PM is not shown' },
   { check: 'no note goes out before the rules are back', file: 'answerCli.ts', from: '  if (left) end(3,', to: '  if (false) end(3,' },

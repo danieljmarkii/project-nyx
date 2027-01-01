@@ -362,7 +362,9 @@ function laterOf(f: Loaded, p: Plan) {
   return askedAfter({ launches: f.launches.filter((l) => l.project === p.alias && !going.has(l)), sessions: f.sessions, needsAction: f.needsAction ?? {}, titles: f.titles, since: sinceThen(f), wakes: f.wakes });
 }
 // The merges and the database changes that are done, whatever a session still says it waits for.
-const sinceThen = (f: Loaded): Since => ({ merged: f.prs.filter((x) => x.state === 'merged').map((x) => x.number), applied: f.mainMigrations.flatMap((x) => /(?:^|\/)(\d{3})_/.exec(x)?.[1] ?? []) });
+// A number an open pull request adds too is not known to be done: two can share one until the later renumbers.
+const numbersOf = (files: string[]) => files.flatMap((x) => /(?:^|\/)(\d{3})_/.exec(x)?.[1] ?? []);
+const sinceThen = (f: Loaded): Since => ({ merged: f.prs.filter((x) => x.state === 'merged').map((x) => x.number), applied: numbersOf(f.mainMigrations).filter((n) => !numbersOf(f.prs.filter((x) => x.state === 'open').flatMap((x) => (x.files ?? []).filter((y) => y.startsWith('supabase/migrations/')))).includes(n)) });
 
 // This project's merges since the last update, or in the last day, that do not say who approved them.
 function unrecordedLines(f: Loaded, p: Plan, short: boolean): string[] {
@@ -373,10 +375,12 @@ function unrecordedLines(f: Loaded, p: Plan, short: boolean): string[] {
   const { none, unread } = unrecorded(merged.map((x) => ({ number: x.number, body: x.body, head: f.headShas?.[x.number] })));
   const lines = none.flatMap((n) => {
     const l = own.find((x) => x.branch === merged.find((m) => m.number === n)!.headRef);
-    const told = f.notes?.some((x) => x.session === l?.session && !!x.sha && f.headShas![n].startsWith(x.sha.slice(0, 7)));
+    const note = l && `/dispatch note · ${rowLabel(l)} · #${n} merged at ${f.headShas![n].slice(0, 7)} and its description has no Merged by line`;
+    // By its own words: a note that its checks were over went out for the same commit.
+    const told = f.record?.sent.some((x) => x.session === l?.session && x.message.trim() === note);
     const says = `#${n} merged and no \`Merged by:\` line says who approved it`;
-    if (!l?.session || f.sessions[l.session] === 'gone' || !f.notes || told) return [` - ${says}`];
-    return short ? [` - ${says}; ${WITHHELD}`] : [` - ${says}: send_message to ${l.session}, once:`, `    /dispatch note · ${rowLabel(l)} · #${n} merged at ${f.headShas![n].slice(0, 7)} and its description has no Merged by line`];
+    if (!l?.session || f.sessions[l.session] === 'gone' || !f.record || told) return [` - ${says}`];
+    return short ? [` - ${says}; ${WITHHELD}`] : [` - ${says}: send_message to ${l.session}, once:`, `    ${note}`];
   });
   return [...lines, ...(unread.length ? [` - not read, so nobody knows who approved ${unread.map((n) => `#${n}`).join(', ')}: each one's \`body\`, and its head in \`headShas\``] : [])];
 }

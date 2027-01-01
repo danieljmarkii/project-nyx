@@ -32,13 +32,14 @@ export const PERMISSION: Mutant[] = [
   { check: 'and the number is still typed here', file: F, from: "${words ? `. ${words} itself is typed here, never there` : ''}", to: '' },
   // What is asked for is done already (CUL-3703).
   { check: 'a merge that is done is asked for by nobody', file: F, from: "const asks = isPast(said, input.since) ? '' : said;", to: 'const asks = said;' },
-  { check: 'nor by a title', file: F, from: " && !isPast(titleAsks(title) ?? '', input.since);", to: ';' },
+  { check: 'nor by a title', file: F, from: '!isPast(names, input.since)', to: 'true' },
   { check: 'nor as a prompt', file: F, from: '    if (isPast(text, input.since)) continue;\n', to: '' },
   { check: 'one that asks for more still asks', file: F, from: 'return isReady(rest) || /^(?:merge|apply (?:migration )?\\d{3})$/i.test(rest);', to: 'return true;' },
   { check: 'one that names no number is not known to be done', file: F, from: 'if (!named.length || !done) return false;', to: 'if (!done) return false;' },
   { check: 'nor is one that has not merged', file: F, from: 'if (!named.length || !done) return false;', to: 'if (!named.length) return false;' },
-  { check: 'a waiting title outlives no last wake', file: F, from: 'WAITS_TITLE.test(title) && !ended && ', to: 'WAITS_TITLE.test(title) && ' },
-  { check: 'a stop is no last wake', file: F, from: "last.kind !== 'stopped' && session in", to: 'session in' },
+  { check: 'a waiting title outlives no last wake', file: F, from: ' : !ended);', to: ' : true);' },
+  { check: 'a stop or a done is no such wake', file: F, from: "last?.kind === 'merged' && session in", to: '!!last && session in' },
+  { check: 'a merge still to come is asked for after it', file: F, from: '(names ? !isPast(names, input.since) : !ended)', to: '(!ended && !isPast(names ?? \'\', input.since))' },
   { check: 'a blocked session waits, whatever it sent', file: F, from: "const ended = bucket !== 'blocked' && ", to: 'const ended = ' },
   { check: 'nor is it over with its words unread', file: F, from: ' && session in input.needsAction;', to: ';' },
 ];

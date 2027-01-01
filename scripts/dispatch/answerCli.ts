@@ -78,12 +78,14 @@ if (command === 'show' && args.length) {
     if (page && page !== 'too large') {
       reads++;
       lines.push(`${session}: list_events · session_id ${session} · kinds ["assistant"] · limit ${page.limit}${page.before ? ` · before_id ${page.before}` : ''}, then run this again at once`);
-    } else if (unsaid.some((u) => u.session === session)) {
-      const { row, at } = unsaid.find((u) => u.session === session)!;
+    } else if ((!x || x.state === 'show' || x.state === 'waits') && unsaid.some((u) => u.session === session)) {
+      // An answer the PM has typed is passed on first, whatever that session ran since.
+      const { row, at, on } = unsaid.find((u) => u.session === session)!;
       const told = row && rec.sent.some((s) => s.session === session && s.message.trim() === unsaidNote(row));
-      if (!row) lines.push(`${session}: it made an ask at ${at} and never showed it, and its command names no row. Tell the PM to answer it in that session`);
-      else if (told) lines.push(`${session}: it made an ask at ${at} and has not shown it since the note. Tell the PM to answer it in that session`);
-      else lines.push(`${session}: it made an ask at ${at} and never showed it, so nobody can answer it. send_message to it, this and nothing else:`, `  ${unsaidNote(row)}`);
+      if (!on) (reads++, lines.push(`${session}: it ran an ask at ${at} and has said nothing since. In a minute, list_events · session_id ${session} · kinds ["assistant"] · limit 10, then run this again at once`));
+      else if (!row) lines.push(`${session}: it ran an ask at ${at} and showed no block after it, and its command names no row. Tell the PM to answer it in that session`);
+      else if (told) lines.push(`${session}: it ran an ask at ${at} and has shown no block since the note. Tell the PM to answer it in that session`);
+      else lines.push(`${session}: it ran an ask at ${at} and showed no block after it, so nobody can answer one. send_message to it, this and nothing else:`, `  ${unsaidNote(row)}`);
     } else if (!x) lines.push(`${session}: it prints no ask, so what it asks is answered in that session`);
     else if (x.state === 'shared') lines.push(`${session}: its ask shares the number ${x.ask.code} with another session's, so neither is answered here. Tell the PM to answer both in their own sessions`);
     else if (x.slip) lines.push(`${session}: ask ${x.ask.code} waits, and the PM answered a number no ask here has ("${x.why}"). Give them the number`);
