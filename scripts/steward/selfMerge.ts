@@ -125,9 +125,10 @@
 //     against main, that a fix between two looks is more than a token one, and that what failed is not back in other words (the reader is given
 //     every case; no text shows it: a word changed on the failed line itself, or its words in other punctuation (braces put
 //     round it, a string cut in two with a plus); a check a fix added that other words took the place
-//     of, or that went as its neighbours grew by as many words as it had; and an order turned back
-//     where one of the two lines stands more than once; and a comment in a language codeTokens.ts has
-//     no rule for, or after a string that runs over lines outside TypeScript, can count as code there,
+//     of, or that went as a line beside it grew, by one word even; an order turned back where one of
+//     the two lines stands more than once; a check moved below a line that does, or that its own fix
+//     also changed; and a comment in a language codeTokens.ts has
+//     no rule for, or after a stray quote or a string that runs over lines outside TypeScript, can count as code there,
 //     where only the line reading may still tell), and that no look was
 //     deleted with the next one's start rewritten are unread, and so is a `main` sha later than the one
 //     the reviewer was given. A fix that landed on main outside the product folders is not seen

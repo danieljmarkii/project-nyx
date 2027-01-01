@@ -1681,6 +1681,39 @@ describe('scripts/steward/merge-check.sh', () => {
         u.put(near('if (a && safe) go(x, 1);', 'p(1);', 'n(1);'));
         expect(u.run(u.from, two)).toContain('self-merge: open');
       });
+      it('as two lines turned back where one stands twice, or a line of main gone beside one that grew', () => {
+        const two = (x: string, y: string, last: string) => `${x}\n${y}\nz1();\nsave(a);\nend(${last});\n`;
+        const t = start('twice', two('save(a);', 'check(a);', '1'));
+        const one = t.put(two('check(a);', 'save(a);', '1'));
+        t.put(two('save(a);', 'check(a);', '2'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        const cut = (...l: string[]) => file(...l).replace("export const v2 = 'c';\n", '');
+        const u = start('grew-main', cut('a', 'b', 'c', 'd', 'e'));
+        const next = u.put(file('a', 'b', 'c', 'd', 'e2'));
+        u.put(cut('a', 'b and more of it', 'c', 'd', 'e3'));
+        expect(u.run(u.from, next)).toContain(failed(u.from));
+      });
+      it('and a comment only the line reading can tell is no fix', () => {
+        const Q = 'modules/x/A.swift';
+        const swift = (v: string, c: string, x = ' ') => `let a = "${v}"\nlet s = ${'"'.repeat(3)}\none\n${'"'.repeat(3)}${x}/* the "${c}" note */\n`;
+        const t = start('swift', file('a1', 'b', 'c', 'd', 'e'));
+        const from = t.put(swift('bad', 'x'), Q);
+        const one = t.put(swift('good', 'x'), Q);
+        for (const [c, x] of [['y', ' '], ['x', ';'], ['x', '{}'], ['x', '']]) {
+          t.put(swift('good', c, x), Q);
+          expect(t.run(from, one)).toContain(NO_CODE);
+        }
+        // Over a merge, the branch's own lines are the same ones, wherever they now stand.
+        const L = 'lib/fixed.ts';
+        const at2 = (...l: string[]) => l.map((x) => `${x}\n`).join('');
+        const u = start('own', file('a1', 'b', 'c', 'd', 'e'));
+        u.main({ [L]: at2('a();', 'b();') });
+        const had = u.put(at2('mine(); // one', 'a();', 'b();'), L);
+        const then = u.put('export const m = 2;\n', 'lib/moved.ts');
+        u.main({ 'lib/other.ts': 'export const o = 2;\n' });
+        u.put(at2('a();', 'mine(); // two', 'b();'), L);
+        expect(u.run(had, then)).toContain(NO_CODE);
+      });
       it('in a source file that holds a NUL', () => {
         const nul = (bad: string, last: string) => `export const k = "\0";\n${bad};\n${last};\n`;
         const t = start('nul', nul('bad()', 'f()'));

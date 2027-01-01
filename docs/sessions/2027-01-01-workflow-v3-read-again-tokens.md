@@ -33,7 +33,9 @@ The first version took 107 seconds on a wide branch. It read every other file ag
 
 The first build replaced the line by line reading. Its reader made up 6,121 cases and ran the old and new checks on each. The new one let through 256 that the old one held. The commonest: a fix puts `if (ok)` in front of a failed line, and the next round takes it off again. The failed line stands whole inside the longer one, so the new reading thought it had never left.
 
-So the old reading stayed and the new one went beside it. A second reader found nothing that got past the new check and not the old one. It did find all four ways still open in some other form, the plainest being a safety check taken out again after its own fix had changed the line beside it. Those were closed too. The fix for merges took code away: three attempts to work out whose change was whose had each been got round, so a file `main` edited is now no fix.
+So the old reading stayed and the new one went beside it. A second reader found nothing that got past the new check and not the old one. It did find all four ways still open in some other form, the plainest being a safety check taken out again after its own fix had changed the line beside it. The plain forms were closed too. The rarer ones are listed in the header of `selfMerge.ts`, and the nearest to ordinary is a safety check that goes while the line beside it gains a word. All of them are open on `main` as well. The fix for merges took code away: three attempts to work out whose change was whose had each been got round, so a file `main` edited is now no fix.
+
+A third, fresh reader then read only that fix and passed it: nothing quieter than `main`.
 
 On 18,301 made up cases since, the new check let through nothing the old one held, and held about one in seven that the old one let through.
 
