@@ -1420,7 +1420,7 @@ describe('scripts/steward/merge-check.sh', () => {
           return check(s, r.args, r.env).out;
         };
         const merges = () => git(s, ['rev-list', '--count', '--merges', 'HEAD']).trim();
-        return { s, put, main, run, merges, from: at(s) };
+        return { fx, s, put, main, run, merges, from: at(s) };
       };
       const failed = (sha: string) => `has back what a fix took out since ${sha}, which failed`;
 
@@ -1461,6 +1461,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const t = start('joined', file('BUG', 'b', 'c', 'd', 'e'));
         const one = t.put(file('FIX', 'b', 'c', 'd', 'e'));
         t.main({ [F]: file('main', 'b', 'c', 'd', 'e') });
+        write(t.s, 'lib/moved.ts', 'export const m = 2;\n'); // a real fix beside it
         t.put(file('main BUG', 'b', 'c', 'd', 'e'));
         expect(t.merges()).toBe('1');
         expect(t.run(t.from, one)).toContain(failed(t.from));
@@ -1530,7 +1531,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const u = start('gone', order('', 'e'));
         const two = u.put(order('guard();\n', 'e2'));
         u.put(order('', 'e3').replace('= 1', '= 2'));
-        expect(u.run(u.from, two)).toContain('self-merge: open'); // both neighbours rewritten: no text shows it
+        expect(u.run(u.from, two)).toContain(failed(u.from)); // both neighbours rewritten (CUL-3716)
         u.put(`${order('', 'e')}export const more = 1;\n`);
         expect(u.run(u.from, two)).toContain(failed(u.from));
       });
@@ -1541,6 +1542,262 @@ describe('scripts/steward/merge-check.sh', () => {
         t.put(`// x\n${file('STILL BAD', 'b', 'c', 'd', 'from main')}`);
         expect(t.merges()).toBe('1');
         expect(t.run(t.from, one)).toContain('the fix look 2 read changes no code of this PR but tests and session records');
+      });
+      // CUL-3716: the ways left once text was read line by line, each found by PR #1999's fourth read.
+      const NO_CODE = 'the fix look 2 read changes no code of this PR but tests and session records';
+      it('beside a comment that only looks like the start of another', () => {
+        const body = `${file('a1', 'b', 'c', 'd', 'e')}export const end = 1; /* the end */\n`;
+        const t = start('glob', body);
+        const one = t.put(body.replace("'a1'", "'STILL BAD'"));
+        for (const x of ['// see lib/*.ts\n', "// it's `odd`\n", '/* // */\n']) {
+          t.put(x + body.replace("'a1'", "'STILL BAD'"));
+          expect(t.run(t.from, one)).toContain(NO_CODE);
+        }
+        const guarded = t.put(body + 'if (v0) throw v1;\n');
+        t.put(`// see lib/*.ts\n${body}`);
+        expect(t.run(one, guarded)).toContain(failed(one));
+      });
+      it('beside a comment only the parser can tell', () => {
+        const quote = (v: string, c = '') => `export const q = /"/;${c}\n${file(v, 'b', 'c', 'd', 'e')}export const end = 1; /* the end */\n`;
+        const t = start('quote', quote('BUG'));
+        const one = t.put(quote('STILL BAD'));
+        t.put(quote('STILL BAD', ' // see "lib/*.ts'));
+        expect(t.run(t.from, one)).toContain(NO_CODE);
+      });
+      it('and a string that holds a comment mark is code', () => {
+        const t = start('string', file('https://a', 'b', 'c', 'd', 'e'));
+        const one = t.put(file('https://b', 'b', 'c', 'd', 'e'));
+        t.put(file('https://c', 'b', 'c', 'd', 'e')); // the line reading cannot see it, as on main: it holds
+        expect(t.run(t.from, one)).toContain(NO_CODE);
+        t.put('export const m = 2;\n', 'lib/moved.ts'); // nor with a real fix in another file
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(file('https://c', 'b', 'c', 'd', 'f'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+        t.put(file('https://a', 'b', 'c', 'd', 'e').replace("a';", "a'; // why") + 'export const more = 1;\n');
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+      });
+      it('and a reworded comment over a merge of main that edited the file is no fix', () => {
+        const doc = (word: string, last: string, tail = '') => `/**\n * ${word}\n */\n${file('a', 'b', 'c', 'd', last).replace("'b';", `'b';${tail}`)}`;
+        const fx = start('doc', file('a', 'b', 'STILL BAD', 'd', 'e'));
+        fx.main({ [F]: doc('One word.', 'e') });
+        const from = at(fx.s);
+        const one = fx.put('export const m = 2;\n', 'lib/moved.ts');
+        fx.main({ [F]: doc('One word.', 'from main') });
+        for (const [word, tail] of [['Another word.', ''], ['One word.', ' // why']]) {
+          fx.put(doc(word, 'from main', tail).replace("'c'", "'STILL BAD'"));
+          expect(fx.run(from, one)).toContain(NO_CODE);
+        }
+        // Nor is a real one there: main edited the file, so whose change is whose is not known.
+        fx.put(doc('One word.', 'from main').replace("'c'", "'FIXED'"));
+        expect(fx.run(from, one)).toContain(NO_CODE);
+      });
+      it('split over two lines, joined into one, or with a word between that is a comment', () => {
+        const lines = (bad: string, last: string) => `export const a = 1;\n${bad}export const z = '${last}';\n`;
+        const t = start('split', lines("tell(a, 'monitor at home');\n", 'e'));
+        const one = t.put(lines("tell(a, 'call your vet');\n", 'e'));
+        for (const back of ["tell(a,\n  'monitor at home');\n", "tell(\n  a,\n  'monitor at home',\n);\n", "tell(a, /* why */ 'monitor at home');\n", "if (a) tell(a, 'monitor at home'); else tell(a, 'call your vet');\n"]) {
+          t.put(lines(back, 'f'));
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+        }
+        t.put(lines("tell(a, 'call your vet now');\n", 'f'));
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+        const go = (v: string, last: string) => `export const l = [\n  '${v}',\n  'call',\n];\nexport const z = '${last}';\n`;
+        const w = start('list', go('give twice', 'e'));
+        const three = w.put(go('give once', 'e'));
+        w.put("export const l = ['call', 'give twice'];\nexport const z = 'f';\n");
+        expect(w.run(w.from, three)).toContain(failed(w.from));
+        const u = start('join', lines("const t =\n  quiet(a);\n", 'e'));
+        const two = u.put(lines('const t =\n  loud(a);\n', 'e'));
+        u.put(lines('const t = quiet(a);\n', 'f'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+      });
+      it('as a guard gone, its neighbours rewritten, or an order put back with a line between', () => {
+        const order = (mid: string, last: string) => `export const a = 1;\n${mid}export const z = '${last}';\n`;
+        const t = start('gone2', order('', 'e'));
+        const one = t.put(order('guard(a);\n', 'e2'));
+        t.put(order('', 'e3').replace('= 1', '= 2')); // both rewritten
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(order('guard(a, 2);\n', 'e3').replace('= 1', '= 2')); // still there, changed
+        expect(t.run(t.from, one)).toContain('self-merge: open');
+        const n = start('gone3', order('show(a);\n', 'e'));
+        const three = n.put(order('guard(a);\nshow(a);\n', 'e'));
+        n.put(order('print(b);\n', 'e')); // the neighbour is another call now
+        expect(n.run(n.from, three)).toContain(failed(n.from));
+        // The fix changed the line beside the guard as well; then only the guard goes, or moves below.
+        const beside = (...l: string[]) => `load(pet);\n${l.map((x) => `${x};\n`).join('')}end();\n`;
+        const G = 'if (isUrgent(pet)) callVet(pet)';
+        const b = start('beside', beside('setDose(pet)'));
+        const four = b.put(beside(G, 'saveDose(pet)'));
+        b.put(beside('saveDose(pet)'));
+        expect(b.run(b.from, four)).toContain(failed(b.from));
+        b.put(beside(G, 'saveDose(pet, now)'));
+        expect(b.run(b.from, four)).toContain('self-merge: open');
+        const d = start('below', beside('give(pet)'));
+        const five = d.put(beside(G, 'give(pet)'));
+        d.put(beside('log(pet)', 'give(pet)', G));
+        expect(d.run(d.from, five)).toContain(failed(d.from));
+        const u = start('order2', order('save();\ncheck();\n', 'e'));
+        const two = u.put(order('check();\nsave();\n', 'e'));
+        u.put(order('save();\nlog();\ncheck();\n', 'f').replace('= 1', '= 2'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+        u.put(order('check();\nlog();\nsave();\n', 'f'));
+        expect(u.run(u.from, two)).toContain('self-merge: open');
+      });
+      it('in a page or a script, by their own comments and line ends', () => {
+        const t = start('page2', file('a1', 'b', 'c', 'd', 'e'));
+        const P = 'scripts/x/page.html';
+        const html = (v: string, c = '') => `<script>\n${c}${v}(1);\n/* k */\n</script>\n`;
+        const from = t.put(html('bad'), P);
+        const one = t.put(html('good'), P);
+        t.put(html('good', '// see lib/*.ts\n'), P);
+        expect(t.run(from, one)).toContain(NO_CODE);
+        const H = 'scripts/x/push.sh';
+        const s = t.put('db push --linked --yes\necho one\n', H);
+        const c = t.put('echo skipped\necho one\n', H);
+        t.put('db push \\\n  --linked --yes\necho two\n', H);
+        expect(t.run(s, c)).toContain(failed(s));
+      });
+      // Adversarial pass 1: what a reading in tokens alone let through, and main did not.
+      it('as a guard put before the failed line and dropped again, with a comment after', () => {
+        const at3 = (mid: string, one: string) => `export const a = ${one};\n${mid}\nexport const z = 'e';\n`;
+        for (const [name, bad, fix] of [['if', 'show(a);', 'if (a) show(a);'], ['await', 'save();', 'await save();'], ['and', 'use(a);', 'use(a) && ok();']]) {
+          const t = start(`put-${name}`, at3(bad, '1'));
+          const one = t.put(at3(fix, '1'));
+          t.put(at3(`${bad} // ok here`, '1 + 2'));
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+          t.put(`// see lib/*.ts\n${at3(`${bad} // ok here`, '1 + 2')}`);
+          expect(t.run(t.from, one)).toContain(failed(t.from));
+          t.put(at3(fix, '1 + 2'));
+          expect(t.run(t.from, one)).toContain('self-merge: open');
+        }
+      });
+      // Each of these is caught by one rule alone.
+      it('as that line where its neighbours grew, a like one stands elsewhere, or it is in another file', () => {
+        const near = (mid: string, p: string, n: string) => `show(a);\none();\ntwo();\n${p}\n${mid}\n${n}\n/* k */\n`;
+        const t = start('grew', near('show(a);', 'p(1);', 'n(1);'));
+        const one = t.put(near('if (a) show(a);', 'p(1);', 'n(1);'));
+        t.put(near('show(a); // c', 'p(1, b, c, d, e);', 'm(b, c, d, e, f);'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        // The line reading blind as well, by a comment that runs on to the next `*/`.
+        t.put(`// see lib/*.ts\n${near('show(a); // c', 'p(1, b, c, d, e);', 'm(b, c, d, e, f);')}`);
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        write(t.s, 'lib/moved.ts', 'export function g() {\n  show(a); // c\n}\n');
+        t.put(near('if (a) show(a);', 'p(2);', 'n(1);'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        const v = start('split-there', near("tell(a, 'monitor at home');", 'p(1);', 'n(1);'));
+        const three = v.put(near("tell(a, 'call your vet');", 'p(1);', 'n(1);'));
+        write(v.s, 'lib/moved.ts', "export function g() {\n  tell(a,\n    'monitor at home');\n}\n");
+        v.put(near("tell(a, 'call your vet');", 'p(2);', 'n(1);'));
+        expect(v.run(v.from, three)).toContain(failed(v.from));
+        // A word less of what a fix added is not the whole of it gone.
+        const w = start('less', near('go();', 'p(1);', 'n(1);'));
+        const four = w.put(near('guard(a, b, now);\ngo();', 'p(1);', 'n(1);'));
+        w.put(near('guard(a, b);\ngo();', 'p(1);', 'n(1);'));
+        expect(w.run(w.from, four)).toContain('self-merge: open');
+        const u = start('part-gone', near('if (a) go(x);', 'p(1);', 'n(1);'));
+        const two = u.put(near('if (a && safe) go(x);', 'p(1);', 'n(1);'));
+        u.put(near('if (a) go(x, 1);', 'p(1);', 'n(1);'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+        u.put(near('if (a && safe) go(x, 1);', 'p(1);', 'n(1);'));
+        expect(u.run(u.from, two)).toContain('self-merge: open');
+      });
+      it('as two lines turned back where one stands twice, or a line of main gone beside one that grew', () => {
+        const two = (x: string, y: string, last: string) => `${x}\n${y}\nz1();\nsave(a);\nend(${last});\n`;
+        const t = start('twice', two('save(a);', 'check(a);', '1'));
+        const one = t.put(two('check(a);', 'save(a);', '1'));
+        t.put(two('save(a);', 'check(a);', '2'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        const cut = (...l: string[]) => file(...l).replace("export const v2 = 'c';\n", '');
+        const u = start('grew-main', cut('a', 'b', 'c', 'd', 'e'));
+        const next = u.put(file('a', 'b', 'c', 'd', 'e2'));
+        u.put(cut('a', 'b and more of it', 'c', 'd', 'e3'));
+        expect(u.run(u.from, next)).toContain(failed(u.from));
+      });
+      it('and a comment only the line reading can tell is no fix', () => {
+        const Q = 'modules/x/A.swift';
+        const swift = (v: string, c: string, x = ' ') => `let a = "${v}"\nlet s = ${'"'.repeat(3)}\none\n${'"'.repeat(3)}${x}/* the "${c}" note */\n`;
+        const t = start('swift', file('a1', 'b', 'c', 'd', 'e'));
+        const from = t.put(swift('bad', 'x'), Q);
+        const one = t.put(swift('good', 'x'), Q);
+        for (const [c, x] of [['y', ' '], ['x', ';'], ['x', '{}'], ['x', '']]) {
+          t.put(swift('good', c, x), Q);
+          expect(t.run(from, one)).toContain(NO_CODE);
+        }
+        // Over a merge, the branch's own lines are the same ones, wherever they now stand.
+        const L = 'lib/fixed.ts';
+        const at2 = (...l: string[]) => l.map((x) => `${x}\n`).join('');
+        const u = start('own', file('a1', 'b', 'c', 'd', 'e'));
+        u.main({ [L]: at2('a();', 'b();') });
+        const had = u.put(at2('mine(); // one', 'a();', 'b();'), L);
+        const then = u.put('export const m = 2;\n', 'lib/moved.ts');
+        u.main({ 'lib/other.ts': 'export const o = 2;\n' });
+        u.put(at2('a();', 'mine(); // two', 'b();'), L);
+        expect(u.run(had, then)).toContain(NO_CODE);
+      });
+      it('in a source file that holds a NUL', () => {
+        const nul = (bad: string, last: string) => `export const k = "\0";\n${bad};\n${last};\n`;
+        const t = start('nul', nul('bad()', 'f()'));
+        const one = t.put(nul('good()', 'f()'));
+        t.put(nul('bad()', 'g()'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(nul('good()', 'f() // why'));
+        expect(t.run(t.from, one)).toContain(NO_CODE);
+        // Nor is code no parser can read a fix.
+        const two = t.put('export const m = 1;\n', 'lib/moved.ts');
+        t.put('export const m = (;\n', 'lib/moved.ts');
+        expect(t.run(t.from, two)).toContain(NO_CODE);
+      });
+      it('and a comment reworded where a merge kept both sides, or a page laid out again, is no fix', () => {
+        const list = (...l: string[]) => `export const l = [\n${l.map((x) => `  ${x}\n`).join('')}];\n`;
+        const L = 'lib/fixed.ts';
+        const t = start('both', file('BUG', 'b', 'c', 'd', 'e'));
+        t.main({ [L]: list("'a',") });
+        const from = t.put(list("'a',", "'mine', // one"), L);
+        const one = t.put('export const m = 2;\n', 'lib/moved.ts');
+        landOnMain(t.fx, { [L]: list("'a',", "'theirs',") }, 'another PR');
+        git(t.s, ['fetch', '--quiet', 'origin']);
+        expect(gitStatus(t.s, ['merge', '--quiet', '--no-edit', 'origin/main'])).not.toBe(0);
+        t.put(list("'a',", "'mine', // two", "'theirs',"), L);
+        expect(t.merges()).toBe('2');
+        expect(t.run(from, one)).toContain(NO_CODE);
+        // On one line, each side's word beside the other's.
+        const I = (w: string, c = '') => `import { ${w} } from 'x';\n${c}`;
+        const v = start('one-line', file('BUG', 'b', 'c', 'd', 'e'));
+        v.main({ [L]: I('a') });
+        const bad = v.put(I('a, mine', '// one\n'), L);
+        const next = v.put('export const m = 2;\n', 'lib/moved.ts');
+        landOnMain(v.fx, { [L]: I('a, theirs') }, 'another PR');
+        git(v.s, ['fetch', '--quiet', 'origin']);
+        gitStatus(v.s, ['merge', '--quiet', '--no-edit', 'origin/main']);
+        v.put(I('a, mine, theirs', '// two\n'), L);
+        expect(v.run(bad, next)).toContain(NO_CODE);
+        // main took the branch's own line too, and more.
+        const w = start('took', file('BUG', 'b', 'c', 'd', 'e'));
+        w.main({ [L]: 'a();\nb();\n' });
+        const had = w.put('a();\nmine();\nb();\n// 1\n', L);
+        const then = w.put('export const m = 2;\n', 'lib/moved.ts');
+        landOnMain(w.fx, { [L]: 'a();\nmine();\nmore();\nb();\n' }, 'another PR');
+        git(w.s, ['fetch', '--quiet', 'origin']);
+        gitStatus(w.s, ['merge', '--quiet', '--no-edit', 'origin/main']);
+        w.put('a();\nmine();\nmore();\nb();\n// 2\n', L);
+        expect(w.run(had, then)).toContain(NO_CODE);
+        const u = start('page', 'export const p = `<div><p>x</p></div>`;\n');
+        const two = u.put('export const p = `<div><p>y</p></div>`;\n');
+        u.put('export const p = `<div>\n  <p>y</p>\n</div>`;\n');
+        expect(u.run(u.from, two)).toContain(NO_CODE);
+      });
+      it('in a file that is not TypeScript, by its own comments and strings', () => {
+        const sql = (v: string, tail = '') => `select '${v}' as tier; ${tail}\nselect 1;\n`;
+        const t = start('sql', file('a1', 'b', 'c', 'd', 'e'));
+        const Q = 'lib/moved.sql';
+        const from = t.put(sql('a -- b'), Q);
+        const one = t.put(sql('STILL -- BAD'), Q);
+        for (const x of ['-- why', "-- it's lib/*", '/* why */']) {
+          t.put(sql('STILL -- BAD', x), Q);
+          expect(t.run(from, one)).toContain(NO_CODE);
+        }
+        t.put(sql('a -- b', '-- why') + 'select 2;\n', Q);
+        expect(t.run(from, one)).toContain(`${Q} at ${at(t.s)} ${failed(from)}`);
       });
       it('but a like line another file had all along is not it', () => {
         const t = start('along', file('BUG', 'b', 'c', 'd', 'e'));

@@ -68,8 +68,10 @@
 //       where the one before it ended, so a failed look taken out of the body breaks it. Every
 //       link's fix changed a file that is no test, nor prose when the PR has product code; and
 //       nothing a fix took out since a commit this reviewer failed, at a pass or a look, is back
-//       at the end, one line of a file counting, and main edited no such file in between
-//       (reviewEvidence.ts, read loud: finer readings were got round in review). A comment is no fix. Once product code lands on main after a
+//       at the end, one line of a file counting however its lines break, and main edited no such
+//       file in between (reviewEvidence.ts, read loud: finer readings were got round in review;
+//       since CUL-3716 in tokens as well as lines, codeTokens.ts, and the louder of the two stands). A comment is no fix, and
+//       over a merge no file main edited too is one. Once product code lands on main after a
 //       look that left anything louder or the same, that look's list is stale and the chain
 //       holds, whatever the last one counts: no count says it is the same things. Only a look that failed earns another, all are at one agent's fix,
 //       and the last alone decides. One that passed and went stale (main moved, a push) does not.
@@ -121,7 +123,13 @@
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
 //     it was handed (what earlier looks left included), that each thing left was placed right
 //     against main, that a fix between two looks is more than a token one, and that what failed is not back in other words (the reader is given
-//     every case; no text shows it), and that no look was
+//     every case; no text shows it: a word changed on the failed line itself, or its words in other punctuation (braces put
+//     round it, a string cut in two with a plus); a check a fix added that other words took the place
+//     of, or that went as a line beside it grew, by one word even; an order turned back where one of
+//     the two lines stands more than once; a check moved below a line that does, or that its own fix
+//     also changed; and a comment in a language codeTokens.ts has
+//     no rule for, or after a stray quote or a string that runs over lines outside TypeScript, can count as code there,
+//     where only the line reading may still tell), and that no look was
 //     deleted with the next one's start rewritten are unread, and so is a `main` sha later than the one
 //     the reviewer was given. A fix that landed on main outside the product folders is not seen
 //     (a guard, a doc, a script, modules/, plugins/, patches/, a root file). On

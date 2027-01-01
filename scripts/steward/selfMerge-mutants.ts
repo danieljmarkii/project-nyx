@@ -24,6 +24,7 @@ const G = 'scripts/steward/guardChange.ts';
 const MC = 'scripts/steward/merge-check.sh';
 const CLI = 'scripts/steward/selfMerge-cli.ts';
 const EV = 'scripts/steward/reviewEvidence.ts';
+const TK = 'scripts/steward/codeTokens.ts';
 
 const MUTANTS: Mutant[] = [
   // Opens what must hold.
@@ -175,7 +176,28 @@ const MUTANTS: Mutant[] = [
   { check: 'nor a line one', file: EV, from: '.replace(/\\/\\/.*$/gm, \'\')', to: '' },
   { check: 'nor an empty pair of braces', file: EV, from: '.replace(/\\{\\s*\\}/g, \'\')', to: '' },
   { check: 'nor a space or a semicolon', file: EV, from: 'l.replace(/[\\s;]/g, \'\')', to: 'l.trim()' },
-  { check: 'nor one over a merge of main', file: EV, from: ' || ownCode(from.c, f) !== ownCode(to.c, f))', to: ' || true)' },
+  { check: 'nor one over a merge of main', file: EV, from: ' && ownCode(a, f) === ownCode(b, f)', to: ' && false' },
+  // CUL-3716: the reading in tokens, beside the lines.
+  { check: 'a run is found wherever its lines break', file: EV, from: 'n(c, run) < n(s, run) && (n(z, run) > n(c, run) || elsewhere(run))', to: 'false' },
+  { check: 'in another file too', file: EV, from: '(n(z, run) > n(c, run) || elsewhere(run))', to: '(n(z, run) > n(c, run))' },
+  { check: 'a guard gone is back, its neighbours rewritten', file: EV, from: 'return added.some(([from, to]) => {', to: 'return ([] as number[][]).some(([from, to]) => {' },
+  { check: 'nor a word of a line', file: EV, from: '...grown.filter((h) => h.a0 === h.a1).map((h) => [h.b0, h.b1]), ', to: '' },
+  { check: 'but not one said another way', file: EV, from: 'lost * 2 >= all && ', to: '' },
+  { check: 'the words put in go to the neighbours first', file: EV, from: 'total((x) => words(then, x.a0, x.a1)) - lost;', to: '0;' },
+  { check: 'an order put back is back, whatever is between', file: EV, from: 'if (!moved.length) return false;', to: 'return false;' },
+  { check: 'but not one kept', file: EV, from: 'side(c, u.run, r) === side(a, u.run, r)', to: 'side(c, u.run, r) !== 0' },
+  { check: 'each line is read by its tokens', file: EV, from: 'units(said(c, f) ?? [], \'line\').map((u) => u.run)', to: '[] as string[]' },
+  { check: 'a source file holding a NUL is text', file: EV, from: ' && !/\\.[cm]?[jt]sx?$/.test(f);', to: ';' },
+  { check: 'code that does not parse is no fix', file: EV, from: 'if (!x || !y || flow', to: 'if (flow' },
+  { check: 'a comment is no fix by its tokens either', file: EV, from: ' || flow(a, f) === flow(b, f)) return false;', to: ') return false;' },
+  { check: 'nor is a file main edited too, over a merge', file: EV, from: 'return !merged || blob(fork(a), f) === blob(fork(b), f);', to: 'return true;' },
+  { check: 'a file main left alone can be', file: EV, from: 'return !merged || blob(fork(a), f) === blob(fork(b), f);', to: 'return !merged;' },
+  { check: 'a check moved past what it checks is back', file: EV, from: 'return added.some((r) => before.some(', to: 'return false && added.some((r) => before.some(' },
+  { check: 'a whole line gone is, its neighbour changed with it', file: EV, from: 'n(c, u.run) > n(s, u.run)', to: 'false' },
+  { check: "a list's last comma says nothing", file: TK, from: '/^[ ,]$/.test(of[y - 1].t)', to: "of[y - 1].t === ' '" },
+  { check: 'a backslash joins two lines', file: TK, from: "text.replace(/\\\\\\n/g, '  ')", to: 'text' },
+  { check: 'a comment is told by the parser', file: TK, from: '/\\.[cm]?[jt]sx?$/.test(f) ? parsed(text, f)', to: 'false ? parsed(text, f)' },
+  { check: 'a comma before a closing bracket says nothing', file: TK, from: 'if (code && t === \',\' && next?.code && /^[)\\]}]$/.test(next.t)) continue;', to: '' },
   { check: 'what the first pass failed is read', file: S, from: '...own.filter((x) => x.verdict !== \'PASS\').map((x) => x.sha), ', to: '...own.slice(-1).map((x) => x.sha), ' },
   { check: 'one look alone reads as it did', file: S, from: 'looks.length > 1 ? new Set(readers) : []', to: 'new Set(readers)' },
   { check: 'two lines for one pass leave no round', file: S, from: 'x.pass === last.pass).length === 1;', to: 'x.pass === last.pass).length > 0;' },
