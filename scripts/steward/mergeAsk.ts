@@ -50,9 +50,9 @@ export function readCheck(out: string): Checked | string {
 const NO_PLAN = /^held: rule 10: no plan was passed/;
 // A look at a fix that failed with a round left: not the last one, `look 3 of 3` (CUL-3707).
 const ROUND = /^held: rule 10: the second look at \S+'s fix (?:ended|left) .*\(look (\d+) of (?!\1\))\d+\)$/;
-// A guard that was only added to waits for its reader, not the PM (CUL-3709), unless the PM is asked
+// A new guard waits for its reader, not the PM (CUL-3709), unless the PM is asked
 // anyway: then that read would clear nothing.
-const GUARD_READ = /^held: \S+: a guard test: (?:it was only added to, and the body has no|its `Guard:` line (?:read|compared with main at) )/;
+const GUARD_READ = /^held: \S+: a guard test: (?:it is new, or its comments alone changed, and the body has no|its `Guard:` line (?:read|compared with main at) )/;
 const FIRST: [RegExp, string][] = [
   [GUARD_READ, 'have a fresh adversarial-reviewer read that guard here, and write its line'],
   [/^held: \S+: a guard test: a `Guard:` line (?:the gate cannot read|names )/, 'write it in the form the steward skill §7 reads'],

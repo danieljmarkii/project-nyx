@@ -110,7 +110,7 @@ export function afterRounds(row: RecordRow, rounds: ('PASS' | 'FAIL')[]): SelfMe
  *  guards as they were (CUL-3709). Nothing else about it changes: the most the guard rule opens. */
 export function guardsRead(row: RecordRow): SelfMerge {
   const head = (row.input.head ?? '').slice(0, 9);
-  const lines = Object.keys(row.input.guards ?? {}).map((f) => `Guard: ${f} · adversarial-reviewer · PASS · at ${head} · main ${row.mainAt} · passes now: none · planted: each kind the issue names`);
+  const lines = Object.keys(row.input.guards ?? {}).map((f) => `Guard: ${f} · adversarial-reviewer · PASS · at ${head} · main ${row.mainAt} · passes now: none · planted: 4, caught: 4: each kind the issue names`);
   return judge({ ...row, input: { ...row.input, body: [row.input.body ?? '', ...lines].join('\n') } }, 'today', { guardsSince: { [row.mainAt]: [] } });
 }
 

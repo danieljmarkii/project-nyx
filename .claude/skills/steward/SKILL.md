@@ -90,11 +90,11 @@ Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · main
 
 **A look that fails goes round again by itself, twice at most**: fix what it found, in code, then a fresh look, given the whole fix since the review failed and all every look left. Its line goes under the last, its `<from>` that one's `<to>`. After a third fails, ask the PM, with the reviewer's sentence; sooner only when what is left takes a ruling (`mergeAsk-cli.ts` `--no-round <n>`). A PASS earns no other: a push or `main` moving after it is the PM's `merge`. Never delete a line, and tell a look nowhere else in the body.
 
-**A guard test that was only added to merges itself (CUL-3709)**, once a reader passes it. The check prints `a guard test: it was only added to`; any other reason is the PM's. Last before the merge, a fresh `adversarial-reviewer` gets its diff, `origin/main`'s sha and this:
+**A new guard test, or one whose comments alone changed, merges itself (CUL-3709)**, once a reader passes it. The check prints `a guard test: it is new`; any other reason is the PM's. Last before the merge, a fresh `adversarial-reviewer` gets its diff, `origin/main`'s sha and this:
 
-> In a scratch copy, break the app each way this guard catches on `main`, and run both versions. Does anything `main`'s catches pass now? Could what was added hide one: a skip, an exemption, a lower count, a change to what old cases read? Count what passes now, unsure included, and say what you planted.
+> In a scratch copy, break the app each way this guard should catch, and run it. What gets by? Does it change a file or anything another guard reads, or stand in for one weakened here? Count what `main`'s guards caught and pass now, unsure included, and what you planted and it caught.
 
-Its line, one a guard: `Guard: <file> · adversarial-reviewer · PASS|FAIL · at <sha> · main <sha> · passes now: none|<n> · planted: <what it broke to check>`, at the exact commit that merges. A push means a new read, its line in place of the PASS; a FAIL stays, and is the PM's.
+Its line, one a guard: `Guard: <file> · adversarial-reviewer · PASS|FAIL · at <sha> · main <sha> · passes now: none|<n> · planted: <n>, caught: <n>: <each thing planted>`, at the commit that merges. A push means a new read, its line in place of the PASS; a FAIL stays, and is the PM's.
 
 **The sequence:**
 

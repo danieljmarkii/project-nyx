@@ -85,11 +85,11 @@ describe('what is put right before anybody is asked', () => {
     expect(beforeAsking(check(["#7's head on GitHub is b1b2c3d, not the head checked (a1b2c3d): push yours; no typed merge clears it"]))).toHaveLength(1);
   });
 
-  // CUL-3709: a guard that was only added to waits for its reader, not for the PM.
+  // CUL-3709: a new guard waits for its reader, not for the PM.
   it('a guard nobody read, or read at another commit, is read before anybody is asked', () => {
     const at = { files: ['lib/a.ts', 'guards/x.test.ts'], plan: '**Files.** `lib/a.ts`, `guards/x.test.ts`\n\n**Reviews.** `code-reviewer`', afterReview: { abc1234: [] }, guards: { 'guards/x.test.ts': null }, guardsSince: { fff9999: ['guards/x.test.ts'] } };
     const PASS = 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1';
-    const line = (sha: string) => `Guard: guards/x.test.ts · adversarial-reviewer · PASS · at ${sha} · main fff9999 · passes now: none · planted: a cause in the strip`;
+    const line = (sha: string) => `Guard: guards/x.test.ts · adversarial-reviewer · PASS · at ${sha} · main fff9999 · passes now: none · planted: 1, caught: 1: a cause in the strip`;
     const first = (o: Partial<SelfMergeInput>) => beforeAsking(check(gate({ ...at, head: SHA, ...o })));
     expect(first({ body: PASS })).toEqual([expect.stringMatching(/^have a fresh adversarial-reviewer read that guard here.*has no `Guard:` line/)]);
     expect(first({ body: `${PASS}\n${line('abc1234')}` })).toEqual([expect.stringMatching(/^have a fresh .* read abc1234/)]);

@@ -379,10 +379,10 @@ function replayRecord(rows: RecordRow[]) {
   out.push(`| One round, a read and a fix, by the commit times of ${rows.filter((r) => r.roundMin !== undefined).length} | ${took.half} min; a quarter took ${took.quarter} or more |`);
   out.push(`| Of them, another reviewer had passed too, and reads each new fix again | ${round.filter((r) => [...decisive(reviewLines(r.input.body ?? '').lines).values()].some((l) => l.verdict === 'PASS')).length} |`);
   out.push(`| Added over the project, every one taking one round, or two | ${sum(round)} h, or ${2 * sum(round)} h, across sessions running side by side, checks and those other reads not counted |`);
-  // CUL-3709: a guard that was only added to goes to a reader. Each that changed, and why it holds.
+  // CUL-3709: a new guard goes to a reader. Each that changed, and why it holds.
   const guarded = rows.filter((r) => r.input.guards);
   const freed = guarded.filter((r) => judge(r, 'today').verdict === 'held' && guardsRead(r).verdict === 'open');
   out.push('', `Touched a guard (${guarded.length}), of which a reader could open ${freed.length}:`, '', '| PR | guard | what it did | with its reader |', '|---|---|---|---|');
-  for (const r of guarded) for (const [f, why] of Object.entries(r.input.guards ?? {})) out.push(`| #${r.pr} | ${f} | ${esc(why ?? 'only added to')} | ${guardsRead(r).verdict === 'open' ? 'opens' : 'held'} |`);
+  for (const r of guarded) for (const [f, why] of Object.entries(r.input.guards ?? {})) out.push(`| #${r.pr} | ${f} | ${esc(why ?? 'new, or its comments alone')} | ${guardsRead(r).verdict === 'open' ? 'opens' : 'held'} |`);
   console.log(out.join('\n'));
 }

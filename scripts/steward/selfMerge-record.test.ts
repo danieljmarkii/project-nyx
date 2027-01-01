@@ -105,22 +105,22 @@ describe('Record: fixed and read again', () => {
 // CUL-3709: 21 of the 118 touched a guard. Each was read by hand in the row's PR, its diff whole.
 describe('Record: the guards', () => {
   const touched = ROWS.filter((r) => r.input.files.some((f) => f.startsWith('guards/')));
-  const added = (r: RecordRow) => Object.values(r.input.guards ?? {}).every((why) => why === null);
+  const fresh = (r: RecordRow) => Object.values(r.input.guards ?? {}).every((why) => why === null);
   it('each of the 21 was compared with its guard on main', () => {
     expect(touched).toHaveLength(21);
     for (const r of touched) expect([r.pr, Object.keys(r.input.guards ?? {})]).toEqual([r.pr, r.input.files.filter((f) => f.startsWith('guards/'))]);
   });
-  it('three only added to theirs', () => {
-    expect(numbers(touched.filter(added))).toEqual([1875, 1883, 1941]);
+  it('three were new, and no other kept the code main had', () => {
+    expect(numbers(touched.filter(fresh))).toEqual([1875, 1883, 1941]);
   });
   // An entry more in a list of what may pass (#1891 and #1955 to #1961), a count from 9 to 7 (#1930),
   // a list let past a case that read one (#1899): a reader's PASS opens none of them.
   it('none that loosened one opens, its reader passing it or not', () => {
     for (const pr of [1887, 1888, 1891, 1899, 1930, 1955, 1956, 1961]) {
       const r = ROWS.find((x) => x.pr === pr) as RecordRow;
-      expect([pr, added(r), guardsRead(r).verdict]).toEqual([pr, false, 'held']);
+      expect([pr, fresh(r), guardsRead(r).verdict]).toEqual([pr, false, 'held']);
       const own = { ...r, input: { ...r.input, files: r.input.files.filter((f) => f.startsWith('guards/')) } };
-      expect([pr, guardsRead(own).reasons.join('\n')]).toEqual([pr, expect.stringMatching(/: a guard test: (line \d+ on main is gone or changed|it is over |it is not one placed)/)]);
+      expect([pr, guardsRead(own).reasons.join('\n')]).toEqual([pr, expect.stringMatching(/: a guard test: (line \d+ |it is over )/)]);
     }
   });
   it('a reader opens one, and with no line not even that', () => {

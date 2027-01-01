@@ -398,11 +398,11 @@ describe('A12: product paths open on their reviews and plan', () => {
   });
 
   // CUL-3709. What the change did to the guard is guardChange.test.ts's; this is the rule over it.
-  describe('rule 12: a guard that was only added to', () => {
+  describe('rule 12: a new guard, or one whose comments changed', () => {
     const G = 'guards/signalLastWord.test.ts';
     const HEAD = 'abc1234'.padEnd(40, '0');
     const line = (o: { file?: string; verdict?: string; at?: string; main?: string; now?: string; planted?: string } = {}) =>
-      `Guard: ${o.file ?? G} · adversarial-reviewer · ${o.verdict ?? 'PASS'} · at ${o.at ?? 'abc1234'} · main ${o.main ?? 'fff9999'} · passes now: ${o.now ?? 'none'} · planted: ${o.planted ?? 'a reader that never asks, a reader listed twice'}`;
+      `Guard: ${o.file ?? G} · adversarial-reviewer · ${o.verdict ?? 'PASS'} · at ${o.at ?? 'abc1234'} · main ${o.main ?? 'fff9999'} · passes now: ${o.now ?? 'none'} · planted: ${o.planted ?? '2, caught: 2: a reader that never asks, a reader listed twice'}`;
     const guard = (over: Partial<SelfMergeInput> = {}, lines = [line()]) =>
       selfMerge(reviewed({ files: [...files, G], plan: `${plan}\nAlso \`${G}\`.`, body: body(PASS2, ...lines), head: HEAD, guards: { [G]: null }, guardsSince: { fff9999: [] }, ...over }));
     const holds = (r: ReturnType<typeof selfMerge>, why: RegExp) => {
@@ -413,7 +413,7 @@ describe('A12: product paths open on their reviews and plan', () => {
     it('opens when its reader passed it at the commit that merges', () => {
       const r = guard();
       expect(r.reasons).toEqual([]);
-      expect(r.lifted).toContain(`${G}: a guard that was only added to, and its reader found nothing it caught on main passing now`);
+      expect(r.lifted).toContain(`${G}: a guard that is new, or changed in its comments alone, and its reader found nothing main caught passing now`);
     });
     it('a change the script half holds stays held whatever the line says', () => {
       holds(guard({ guards: { [G]: 'it is deleted, or moved' } }), /a guard test: it is deleted, or moved$/);
@@ -445,15 +445,9 @@ describe('A12: product paths open on their reviews and plan', () => {
       ['- ' + line()],
       ['**Guard:** ' + line().slice(7)],
       ['`' + line() + '`'],
-      [line({ planted: 'none' })],
-      [line({ planted: 'n/a' })],
-      [line({ planted: 'nothing was planted here' })],
-      [line({ planted: 'TODO: fill this in' })],
-      [line({ planted: 'two things' })],
-      [line({ planted: '<what it broke to check>' })],
+      ...['none', 'I did not plant anything in it', 'skipped, there was nothing to break', 'read only, tests were green', '0, caught: 0: nothing at all', '2: two causes', '2, caught: 2: <each thing planted>', '2, caught: 2: -'].map((planted) => [line({ planted })]),
       [`Guards: ${G} · FAIL`],
       [`Guard - ${G} · FAIL`],
-      [`${G}: FAIL, a case is gone`],
       [line({ now: '0' })],
       [line().replace('adversarial-reviewer', 'code-reviewer')],
       [line().replace(' · main fff9999', '')],
@@ -461,6 +455,13 @@ describe('A12: product paths open on their reviews and plan', () => {
     ])('a line in any other form holds: %s', (l) => {
       holds(guard({}, [l]), /a `Guard:` line the gate cannot read/);
       holds(guard({}, [line(), l]), /a `Guard:` line the gate cannot read/);
+    });
+    it('any other words that say it failed hold, and a run that passed is only prose', () => {
+      for (const l of ['| guards/signalLastWord.test.ts | fail |', '(signalLastWord.test.ts): FAIL', 'guards/signalLastWord.test.ts failed the read: two cases pass now that did not']) holds(guard({}, [line(), l]), /the body says it failed: /);
+      expect(guard({}, [line(), 'Ran `guards/signalLastWord.test.ts`: PASS.', '`guards/other.test.ts` fails on main.']).reasons).toEqual([]);
+    });
+    it('fewer caught than planted holds', () => {
+      holds(guard({}, [line({ planted: '3, caught: 2: a reader that never asks' })]), /caught 2 of the 3 planted$/);
     });
     it('and it answers to the plan and its reviews, alone in a PR too', () => {
       holds(guard({ plan }), /rule 11: outside the plan's files: guards\/signalLastWord/);
@@ -472,7 +473,7 @@ describe('A12: product paths open on their reviews and plan', () => {
     it('every guard a landing changes needs its own', () => {
       const H = 'guards/haptics.test.ts';
       const two = { files: [...files, G, H], plan: `${plan}\nAlso \`${G}\` and \`${H}\`.`, guards: { [G]: null, [H]: null } };
-      holds(guard(two), /^guards\/haptics\.test\.ts: a guard test: it was only added to, and the body has no/);
+      holds(guard(two), /^guards\/haptics\.test\.ts: a guard test: it is new, or its comments alone changed, and the body has no/);
       expect(guard(two, [line(), line({ file: H })]).reasons).toEqual([]);
     });
     it('never lifts a file of the gate, whatever it is handed', () => {
@@ -481,8 +482,8 @@ describe('A12: product paths open on their reviews and plan', () => {
     });
     it('reads the line as the steward skill writes it', () => {
       const form = /`(Guard: <file>[^`]*)`/.exec(fs.readFileSync(path.resolve(__dirname, '../../.claude/skills/steward/SKILL.md'), 'utf8'))?.[1] ?? '';
-      const l = form.replace('<file>', G).replace('PASS|FAIL', 'PASS').replace('<sha>', 'abc1234').replace('<sha>', 'fff9999').replace('none|<n>', 'none').replace(/<what[^>]*>/, 'one cause in the strip');
-      expect(guardLines(l)).toEqual({ lines: [{ file: G, verdict: 'PASS', at: 'abc1234', main: 'fff9999', passes: 0, planted: 'one cause in the strip' }], bad: [] });
+      const l = form.replace('<file>', G).replace('PASS|FAIL', 'PASS').replace('<sha>', 'abc1234').replace('<sha>', 'fff9999').replace('none|<n>', 'none').replace('<n>, caught: <n>', '3, caught: 3').replace(/<each[^>]*>/, 'one cause in the strip');
+      expect(guardLines(l)).toEqual({ lines: [{ file: G, verdict: 'PASS', at: 'abc1234', main: 'fff9999', passes: 0, planted: 3, caught: 3 }], bad: [] });
     });
   });
 

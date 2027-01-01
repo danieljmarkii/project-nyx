@@ -20,7 +20,7 @@
 //      and the PR is that one migration (plus its session record): `apply` is the word;
 //   5. CLAUDE.md, .claude/rules/ and .claude/agents/, every skill, the docs a reviewer or
 //      rule names as the standard (CUL-3002), every guard but the budget and filing ones and a
-//      guard that was only added to (rule 12),
+//      new one (rule 12),
 //      research briefs, a doc named for a clinical or privacy surface, code or data under
 //      docs/, and supabase/ outside functions and migrations: what future clinical work is
 //      held to, or what the list cannot place;
@@ -82,18 +82,19 @@
 //       body's `## Along the way`, or a test beside a named file in its folder, counts as
 //       named only when rule 10 found nothing (every named review PASS at the head, or
 //       tests only after it, or its FAIL answered by a second look).
-//   12. A GUARD THAT WAS ONLY ADDED TO (CUL-3709; PM, 2026-12-31, "Yes on all 4"). Every guard
-//       held whatever it changed: 21 of Record's 118 merges touched one. Now one in guards/ is
-//       lifted, and answers to rules 10 and 11 like product code, when both are true:
-//       - everything main has in it is still there, untouched, and nothing added can reach it
-//         (guardChange.ts). So a deleted guard, a case removed, skipped or edited, a list
-//         longer or shorter, and a changed number always hold, as do the guards over the gate,
-//         privacy, the database and money, and the helpers guards share;
+//   12. A NEW GUARD (CUL-3709; PM, 2026-12-31, "Yes on all 4"). Every guard held whatever it
+//       changed: 21 of Record's 118 merges touched one. Now one in guards/ is lifted, and answers
+//       to rules 10 and 11 like product code, when both are true:
+//       - it is new, or its comments alone changed (guardChange.ts). So a deleted guard, a case
+//         removed, skipped, edited or added, a list longer or shorter, and a changed number always
+//         hold, as do the guards over the gate, privacy, the database and money, and the helpers
+//         guards share;
 //       - a reader says so, on a line of its own for each guard, at the very commit that merges:
-//           Guard: <file> · adversarial-reviewer · PASS|FAIL · at <sha> · main <sha> · passes now: none|<n> · planted: <what it broke to check>
-//         `passes now` counts what the guard caught at that main and no longer does. Held: no
-//         line; any line for that guard that fails; a line that does not parse; a main that
-//         has changed that guard, or a helper, since.
+//           Guard: <file> · adversarial-reviewer · PASS|FAIL · at <sha> · main <sha> · passes now: none|<n> · planted: <n>, caught: <n>: <each thing planted>
+//         `passes now` counts what main's guards caught at that main and no longer do. Held: no
+//         line; any line for that guard that fails, or any other words that say it did; a line
+//         that does not parse; fewer caught than planted; a main that has changed that guard, or a
+//         helper, since.
 
 // THE 1.2.0 CHECKPOINT (the amendment's fix 1). The check after a self merged deploy
 // (CUL-2885) catches a function that stops answering, not one that answers wrongly, and
@@ -173,8 +174,8 @@ export type SelfMergeInput = {
   // Per commit the looks' reviewer failed: the files where what a later fix took out is back at
   // the last look's end, or may be, or why that could not be read. Read for two looks or more.
   back?: Record<string, string[] | string>;
-  // Per guard the landing changes: why it holds whatever a reader says, or null when it was only
-  // added to (guardChange.ts). A guard with no entry was not read, so it holds.
+  // Per guard the landing changes: why it holds whatever a reader says, or null when it is new or
+  // its comments alone changed (guardChange.ts). A guard with no entry was not read, so it holds.
   guards?: Record<string, string | null>;
   // Per main a `Guard:` line compared with: the files under guards/ main has changed since, or why
   // it could not be placed.
@@ -450,30 +451,28 @@ function lookGap(looks: LookLine[], failed: ReviewLine, lines: ReviewLine[], inp
   return since.length && look.louder + look.same ? `it placed what is left against main at ${look.main}, and main has changed ${since.slice(0, 4).join(', ')}${since.length > 4 ? `, and ${since.length - 4} more` : ''} since` : null;
 }
 
-// ---- 12. a guard that was only added to (CUL-3709) ------------------------------------------------
-export type GuardLine = { file: string; verdict: 'PASS' | 'FAIL'; at: string; main: string; passes: number; planted: string };
-const GUARD_LINE = /^Guard: (guards\/[\w.-]+) · adversarial-reviewer · (PASS|FAIL) · at ([0-9a-f]{7,40}) · main ([0-9a-f]{7,40}) · passes now: (none|[1-9]\d*) · planted: (\S.*)$/;
+// ---- 12. a new guard, or one whose comments changed (CUL-3709) -----------------------------------
+export type GuardLine = { file: string; verdict: 'PASS' | 'FAIL'; at: string; main: string; passes: number; planted: number; caught: number };
+const GUARD_LINE = /^Guard: (guards\/[\w.-]+) · adversarial-reviewer · (PASS|FAIL) · at ([0-9a-f]{7,40}) · main ([0-9a-f]{7,40}) · passes now: (none|[1-9]\d*) · planted: ([1-9]\d*), caught: (\d+): (\S.*)$/;
 
-// A slot left as the form has it, or that says nobody broke anything.
-const NOTHING = /^\W*(?:none|nothing|no|not|n\/?a|todo|tbd|nil|pending)\b|</i;
-
+// What was planted is a count, since no list of words tells "I did not plant anything" from a plant.
 /** Every `Guard:` line of a body; `bad` is each that opens with the word, whatever marks it, or
- *  gives a guard a verdict, and does not parse. One that names nothing planted is bad. */
+ *  says what passes now, and does not parse. */
 export function guardLines(body: string): { lines: GuardLine[]; bad: string[] } {
   const lines: GuardLine[] = [];
   const bad: string[] = [];
   for (const raw of body.split('\n')) {
     const l = raw.replace(/\r$/, '').trimEnd();
     const plain = unmarked(l);
-    if (!/^\W*(?:\d+\W+)?guards?\s*[:·—–-]/i.test(plain) && !(/\bguards?\b/i.test(l) && /passes now/i.test(plain)) && !(/(?<![\w/])guards\//.test(l) && /\b(?:PASS|FAIL|BROKEN)\b/.test(l))) continue;
+    if (!/^\W*(?:\d+\W+)?guards?\s*[:·—–-]/i.test(plain) && !(/\bguards?\b/i.test(l) && /passes now/i.test(plain))) continue;
     const m = GUARD_LINE.exec(l);
-    if (!m || NOTHING.test(m[6]) || (m[6].match(/[a-z]{2,}/gi) ?? []).length < 3) bad.push(l.trim());
-    else lines.push({ file: m[1], verdict: m[2] as GuardLine['verdict'], at: m[3], main: m[4], passes: count(m[5]), planted: m[6] });
+    if (!m || /<(?:what|each)\b/.test(m[8]) || !/[a-z]{3}/i.test(m[8])) bad.push(l.trim());
+    else lines.push({ file: m[1], verdict: m[2] as GuardLine['verdict'], at: m[3], main: m[4], passes: count(m[5]), planted: Number(m[6]), caught: Number(m[7]) });
   }
   return { lines, bad };
 }
 
-/** Why this guard holds, or null when it was only added to and a reader passed it here. */
+/** Why this guard holds, or null when it is new, or only its comments changed, and a reader passed it. */
 function guardGap(f: string, input: SelfMergeInput): string | null {
   const change = input.guards?.[f];
   if (change === undefined) return 'what changed in it was not read';
@@ -485,11 +484,15 @@ function guardGap(f: string, input: SelfMergeInput): string | null {
   const stray = lines.find((l) => !input.files.includes(l.file));
   if (stray) return `a \`Guard:\` line names ${stray.file}, which this does not change`;
   const own = lines.filter((l) => l.file === f);
-  if (!own.length) return 'it was only added to, and the body has no `Guard:` line for it';
+  const name = f.slice('guards/'.length);
+  const told = input.body.split('\n').find((l) => l.includes(name) && /\bfail|\bbroken\b/i.test(l) && !GUARD_LINE.test(l.trimEnd()));
+  if (told) return `the body says it failed: "${told.trim().slice(0, 120)}"`;
+  if (!own.length) return 'it is new, or its comments alone changed, and the body has no `Guard:` line for it';
   // Every line counts, so one that failed is never answered by another beside it.
   for (const l of own) {
     if (l.verdict !== 'PASS') return `its \`Guard:\` line ended ${l.verdict}`;
     if (l.passes) return `its \`Guard:\` line says ${l.passes} it caught on main pass now`;
+    if (l.caught !== l.planted) return `its \`Guard:\` line caught ${l.caught} of the ${l.planted} planted`;
     if (!input.head) return 'the commit that merges was not read';
     if (!input.head.startsWith(l.at)) return `its \`Guard:\` line read ${l.at}, and ${input.head.slice(0, 9)} is what merges`;
     const since = input.guardsSince?.[l.main];
@@ -626,7 +629,7 @@ export function selfMerge(input: SelfMergeInput): SelfMerge {
     const h = heldFile(f);
     if (h?.why === GUARD_HELD) {
       const gap = guardGap(f, input);
-      if (gap === null) lifted.push(`${f}: a guard that was only added to, and its reader found nothing it caught on main passing now`);
+      if (gap === null) lifted.push(`${f}: a guard that is new, or changed in its comments alone, and its reader found nothing main caught passing now`);
       else reasons.push(`${f}: ${GUARD_HELD}: ${gap}`);
       continue;
     }
