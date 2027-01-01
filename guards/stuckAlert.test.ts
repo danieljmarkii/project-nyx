@@ -288,6 +288,16 @@ describe('the shell', () => {
       expect(did()).toHaveLength(6); // two for each hook, and one round for the pair
     }, 20_000);
 
+    it('takes the place of one that was killed, and says it is trying only when it is', async () => {
+      fs.mkdirSync(path.join(root, 'stuck-alert'));
+      const dead = spawnSync('true').pid;
+      fs.writeFileSync(path.join(root, 'stuck-alert', 's.json.again'), String(dead));
+      expect(hook(at(ev('UserPromptSubmit')), 'exit 28', { STUCK_ALERT_AGAIN_MS: '1000' }).stdout).toContain('It is being tried again');
+      await until(() => !waiting());
+      expect(did()).toHaveLength(4);
+      expect(hook(at(ev('UserPromptSubmit')), 'exit 28').stdout).toContain('If this session freezes, nobody is told.');
+    }, 20_000);
+
     it('is let go when what it was for is over', async () => {
       hook(at(bash('PermissionRequest', 'a')), 'exit 28', { STUCK_ALERT_AGAIN_MS: '1500' });
       hook(at(ev('Stop')), YES);
