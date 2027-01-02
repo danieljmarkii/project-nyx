@@ -245,7 +245,9 @@ function movedPast(then: Token[], now: Token[], times: (at: 0 | 1 | 2, run: stri
  * What a fix added, as the stretches `added` of its tokens, and the end dropped with nothing in its
  * place. A whole line counts where the fix changed the line beside it too. Where a neighbour was
  * rewritten too, the new words are laid to the neighbours first: only more of them than the
- * neighbours lost can be the added code said another way.
+ * neighbours lost can be the added code said another way, and only when they come to half its words
+ * (over half, where all of it went). Fewer is a neighbour that grew: `give()` now `await give()`
+ * (CUL-3722).
  */
 function addedAndGone(then: Token[], now: Token[], added: number[][], on: Hunk[]): boolean {
   return added.some(([from, to]) => {
@@ -260,6 +262,7 @@ function addedAndGone(then: Token[], now: Token[], added: number[][], on: Hunk[]
     const near = on.slice(i, j + 1);
     const total = (of: (x: Hunk) => number) => near.reduce((sum, x) => sum + of(x), 0);
     const lost = total(inside);
-    return lost * 2 >= all && total((x) => words(now, x.b0, x.b1)) <= total((x) => words(then, x.a0, x.a1)) - lost;
+    const gain = total((x) => words(now, x.b0, x.b1)) - (total((x) => words(then, x.a0, x.a1)) - lost);
+    return lost * 2 >= all && (gain * 2 < all || (lost === all && gain * 2 === all));
   });
 }

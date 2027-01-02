@@ -1643,6 +1643,29 @@ describe('scripts/steward/merge-check.sh', () => {
         u.put(order('check();\nlog();\nsave();\n', 'f'));
         expect(u.run(u.from, two)).toContain('self-merge: open');
       });
+      // CUL-3722: one word more beside it, and a step taken out again was reported by nothing.
+      it('as a step gone, the line beside it a word longer', () => {
+        const dose = (...l: string[]) => `load(pet);\none(pet);\n${l.map((x) => `${x};\n`).join('')}end();\n`;
+        const G = 'if (isUrgent(pet)) return callVet(pet)';
+        const t = start('grew-word', dose('give(dose)'));
+        const one = t.put(dose(G, 'give(dose)'));
+        t.put(dose('await give(dose)'));
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        t.put(dose('const r = give(dose)')); // two words on six, still under half
+        expect(t.run(t.from, one)).toContain(failed(t.from));
+        // The step kept beside the longer line, or said another way, is not gone.
+        for (const kept of [G, 'if (isUrgent(pet)) return await callVet(pet)', 'if (needsVet(pet, now)) return phone(clinic)']) {
+          t.put(dose(kept, 'await give(dose)'));
+          expect(t.run(t.from, one)).toContain('self-merge: open');
+        }
+        // A step of two words, whole; one of them changed is the step still there.
+        const u = start('grew-two', dose('give(dose)'));
+        const two = u.put(dose('guard(a)', 'give(dose)'));
+        u.put(dose('await give(dose)'));
+        expect(u.run(u.from, two)).toContain(failed(u.from));
+        u.put(dose('guard(b)', 'give(dose)'));
+        expect(u.run(u.from, two)).toContain('self-merge: open');
+      });
       it('in a page or a script, by their own comments and line ends', () => {
         const t = start('page2', file('a1', 'b', 'c', 'd', 'e'));
         const P = 'scripts/x/page.html';
