@@ -70,7 +70,7 @@ describe('the call', () => {
 
 // The shell, with the gate's two scripts and `gh` stubbed: what each is asked, what reaches
 // GitHub, and when.
-type Options = { check?: string; exit?: number; record?: number; pulls?: Record<string, unknown>[]; main?: string; put?: string; replace?: boolean; graft?: boolean; attributes?: string; edit?: [string, string] };
+type Options = { check?: string; exit?: number; record?: number; pulls?: Record<string, unknown>[]; main?: string; put?: string; replace?: boolean; graft?: boolean; attributes?: string; hides?: 'ignored' | 'unseen' | 'user' | 'config'; edit?: [string, string] };
 type Ran = { status: number | null; out: string; puts: string[]; checked: string; recorded: string; left: string[] };
 
 describe('the command', () => {
@@ -94,9 +94,10 @@ describe('the command', () => {
       writeFixture(root, f, `#!/bin/sh\n${sh}\n`);
       fs.chmodSync(path.join(root, f), 0o755);
     };
-    bin('repo/scripts/steward/merge-check.sh', `echo "$@" > ${root}/checked; git show HEAD:what >> ${root}/checked; git rev-list --count HEAD >> ${root}/checked; cat ${root}/check.txt; exit ${o.exit ?? 0}`);
+    bin('repo/scripts/steward/merge-check.sh', `echo "$@" > ${root}/checked; git show HEAD:what >> ${root}/checked; git rev-list --count HEAD >> ${root}/checked 2>&1; git check-attr diff -- what >> ${root}/checked; cat ${root}/check.txt; exit ${o.exit ?? 0}`);
     bin('repo/scripts/steward/mergeAsk-cli.ts', `echo "$@" > ${root}/recorded; exit ${o.record ?? 0}`);
     writeFixture(root, 'repo/what', 'the real change\n');
+    if (o.hides === 'unseen') writeFixture(root, 'repo/.gitattributes', '*.png binary\n');
     git('init', '-q', '-b', 'claude/mine');
     git('add', '-A');
     git('commit', '-qm', 'x');
@@ -110,6 +111,22 @@ describe('the command', () => {
     }
     if (o.graft) writeFixture(root, 'repo/.git/info/grafts', `${sha} ${git('commit-tree', `${sha}^{tree}`, '-m', 'made up')}\n`);
     if (o.attributes !== undefined) writeFixture(root, 'repo/.git/info/attributes', o.attributes);
+    // Each place outside the commit that git takes attributes from, with the tree still clean.
+    const hide = '* -diff\n';
+    if (o.hides === 'ignored') {
+      writeFixture(root, 'repo/.git/info/exclude', '.gitattributes\n');
+      writeFixture(root, 'repo/.gitattributes', hide);
+    }
+    if (o.hides === 'unseen') {
+      git('update-index', '--skip-worktree', '.gitattributes');
+      writeFixture(root, 'repo/.gitattributes', hide);
+    }
+    if (o.hides === 'user') writeFixture(root, 'xdg/git/attributes', hide);
+    if (o.hides === 'config') {
+      writeFixture(root, 'mine', hide);
+      git('config', 'core.attributesFile', path.join(root, 'mine'));
+    }
+    if (o.hides && o.hides !== 'user') expect([git('status', '--porcelain'), git('check-attr', 'diff', '--', 'what')]).toEqual(['', 'what: diff: unset']);
     // The nth read of the PR answers the nth of these, and the last one after that.
     const pulls = (o.pulls ?? [{}]).map((p) => ({ ...PULL, number: 12, head: { ...PULL.head, sha }, ...p }));
     pulls.forEach((p, i) => writeFixture(root, `pull${i}.json`, JSON.stringify(p)));
@@ -120,7 +137,7 @@ describe('the command', () => {
 *) n=$(cat ${root}/n 2>/dev/null || echo 0); [ -f ${root}/pull$n.json ] || n=${pulls.length - 1}; echo $((n + 1)) > ${root}/n; cat ${root}/pull$n.json;; esac`);
     fs.mkdirSync(path.join(root, 'tmp'));
     const r = spawnSync('node', ['--experimental-strip-types', '--no-warnings', 'scripts/steward/mergeOwn-cli.ts', '12', '--plan', '/p.md', '--labels', 'Live harm,Gate: clinical'], {
-      cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, TMPDIR: path.join(root, 'tmp'), CLAUDE_CODE_REMOTE_SESSION_ID: ME.replace('session_', 'cse_') },
+      cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${root}/bin:${process.env.PATH}`, TMPDIR: path.join(root, 'tmp'), XDG_CONFIG_HOME: path.join(root, 'xdg'), CLAUDE_CODE_REMOTE_SESSION_ID: ME.replace('session_', 'cse_') },
     });
     const plain = (s: string): string => s.split(sha).join('SHA').replace(/\/\S*\/merge-own-\w+/g, 'TMP');
     const at = (f: string): string => (fs.existsSync(path.join(root, f)) ? plain(fs.readFileSync(path.join(root, f), 'utf8')) : '');
@@ -128,7 +145,7 @@ describe('the command', () => {
   }
 
   const PUT = `api -X PUT repos/${REPO}/pulls/12/merge -f merge_method=squash -f sha=SHA -f commit_title=Record: x (CUL-1) (#12)`;
-  const ASKED = '--verify --all --pr 12 --plan /p.md --labels Live harm,Gate: clinical\nthe real change\n1\n';
+  const ASKED = '--verify --all --pr 12 --plan /p.md --labels Live harm,Gate: clinical\nthe real change\n1\nwhat: diff: unspecified\n';
   const RECORDED = `record 12=TMP/check.txt --gate --repo ${REPO}\n`;
   const good = (r: Ran): boolean => r.status === 0 && r.puts.join() === PUT && r.checked === ASKED && r.recorded === RECORDED;
 
@@ -146,6 +163,9 @@ describe('the command', () => {
   it('shows the gate the history GitHub merges, past a graft', () => {
     expect(run({ graft: true }).checked).toBe(ASKED);
   });
+  it.each(['ignored', 'unseen', 'user', 'config'] as const)('reads attributes from the commit alone: %s', (hides) => {
+    expect(good(run({ hides }))).toBe(true);
+  });
   it('runs where the private attributes file is there and empty', () => {
     expect(good(run({ attributes: '' }))).toBe(true);
   });
@@ -157,12 +177,13 @@ describe('the command', () => {
   it('says GitHub refused when it did', () => {
     const r = run({ put: 'echo moved; exit 1' });
     expect(r.status).toBe(1);
-    expect(r.out).toContain('GitHub refused: moved');
+    expect(r.out).toMatch(/GitHub refused.*: moved/);
   });
   it('does not claim a merge of another commit', () => {
     const r = run({ put: 'exit 1', pulls: [{}, {}, { merged: true, head: { ...PULL.head, sha: 'd'.repeat(40) } }] });
     expect(r.status).toBe(1);
     expect(r.out).not.toContain('MERGED: #');
+    expect(r.out).toContain('it merged at ddddddd, and not by this call');
   });
   it.each<[string, Options, number]>([
     ['held', { check: HELD, exit: 2 }, 1],
@@ -192,6 +213,11 @@ describe('the command', () => {
     ['no pinned sha', "`sha=${sha}`", "'sha='"],
     ['replace refs seen', "process.env.GIT_NO_REPLACE_OBJECTS = '1';", '', { replace: true }],
     ['grafts seen', "process.env.GIT_GRAFT_FILE = '/dev/null';", '', { graft: true }],
+    ['attributes read from the tree', 'process.env.GIT_ATTR_SOURCE = sha;', '', { hides: 'ignored' }],
+    ['an edit git is told not to see', 'process.env.GIT_ATTR_SOURCE = sha;', '', { hides: 'unseen' }],
+    ["the user's attributes read", "set('core.attributesFile', '/dev/null');", '', { hides: 'user' }],
+    ["the config's attributes read", "set('core.attributesFile', '/dev/null');", '', { hides: 'config' }],
+    ['the graft advice printed', "set('advice.graftFileDeprecated', 'false');", ''],
     ['private attributes ignored', 'if (fs.existsSync(attributes) && ', 'if (false && ', { attributes: '* -diff\n' }],
     ['the second read dropped', 'const { title } = ours(sha);', "const title = 'Record: x (CUL-1)';", { pulls: [{}, { draft: true }] }],
     ['the holds ignored', 'if (holds.length) stop(1, holds);', '', { check: HELD, exit: 2 }],

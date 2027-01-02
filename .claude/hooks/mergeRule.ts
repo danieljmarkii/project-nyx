@@ -24,6 +24,8 @@
 //    shell profile, `env` in a local settings file).
 //  - Its own files. An edit to .claude/hooks asks the PM, and productionGate.ts's header lists
 //    the shell tricks that do not. One made that way, then put back, leaves no trace here.
+//  - The Monitor tool takes Bash's allow rules, and a Claude Code older than 2.1.314 may not
+//    hand its calls to a hook.
 //  - The plan and labels passed are the session's word, as for merge-check.sh.
 
 import { spawnSync } from 'node:child_process';

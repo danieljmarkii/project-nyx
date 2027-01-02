@@ -35,6 +35,13 @@ import { type Pull, readPull } from './pull.ts';
 // repository.
 process.env.GIT_NO_REPLACE_OBJECTS = '1';
 process.env.GIT_GRAFT_FILE = '/dev/null';
+/** One git setting, over the clone's own and the user's, beside any the environment already sets. */
+function set(key: string, value: string): void {
+  const n = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+  Object.assign(process.env, { [`GIT_CONFIG_KEY_${n}`]: key, [`GIT_CONFIG_VALUE_${n}`]: value, GIT_CONFIG_COUNT: String(n + 1) });
+}
+// Or git says on every call that grafts are old, and that can push a real error out of a message.
+set('advice.graftFileDeprecated', 'false');
 for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GH_HOST', 'GH_REPO']) delete process.env[k];
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-own-'));
@@ -74,12 +81,16 @@ function ours(head: string): Pull {
   return why.length ? stop(1, why) : pull;
 }
 
-// A clone's private attributes can hide a file's lines from every diff the gate reads, and no
-// variable turns them off.
+const sha = read('git', 'rev-parse', 'HEAD');
+// An attribute (`* -diff`) hides a file's lines from every diff the gate reads. So they come from
+// the commit that merges, never from a file beside it that git status does not show (git 2.43 or
+// later), nor from the user's or the machine's. One file is left that no setting turns off.
+process.env.GIT_ATTR_SOURCE = sha;
+process.env.GIT_ATTR_NOSYSTEM = '1';
+set('core.attributesFile', '/dev/null');
 const attributes = read('git', 'rev-parse', '--git-path', 'info/attributes');
 if (fs.existsSync(attributes) && fs.statSync(attributes).size > 0) stop(1, [`${attributes} changes how this clone reads files: look at it, and empty it`]);
 
-const sha = read('git', 'rev-parse', 'HEAD');
 ours(sha);
 
 const check = run(path.join(here, 'merge-check.sh'), ['--verify', '--all', '--pr', String(pr), '--plan', plan, '--labels', labels]);
@@ -103,6 +114,6 @@ if (merged.status !== 0) {
   // A lost answer is not a refusal: GitHub says which it was.
   const now = readPull(REPO, pr);
   if (typeof now === 'string') stop(3, [`the merge call failed (${merged.out.slice(0, 200)}) and #${pr} could not be read: look at it on GitHub`]);
-  if (!now.merged || now.head.sha !== sha) stop(1, [`GitHub refused: ${merged.out.slice(0, 300)}`]);
+  if (!now.merged || now.head.sha !== sha) stop(1, [now.merged ? `it merged at ${now.head.sha.slice(0, 7)}, and not by this call` : `GitHub refused, or has not said yet (run it again to see): ${merged.out.slice(0, 300)}`]);
 }
 console.log(`MERGED: #${pr} at ${sha}\n${merged.out}`);
