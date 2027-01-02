@@ -326,6 +326,10 @@ describe('CUL-2834: a louder ask starts the window again', () => {
     expect(contactLineFor(cat, [c('k', '2026-11-13', 'phone', at(2026, 11, 13, 19, 0))], TODAY, ANCHOR, null, NOW)).toBe(
       'You called the vet on Fri, Nov 13.',
     );
+    // A meal dated ahead of the clock calls now, from no instant the card can say (CUL-3617).
+    const ahead = { ...cat, lastGoodMealIso: new Date(NOW + 10 * 3_600_000).toISOString() } as SignalFinding;
+    expect(contactLineFor(ahead, call13, TODAY, ANCHOR, null, NOW)).toBeNull();
+    expect(contactLineFor({ ...ahead, species: 'dog' } as SignalFinding, call13, TODAY, ANCHOR, null, NOW)).toBe('You called the vet on Fri, Nov 13.');
     // Before the 24 hours are up the card has not firmed, so nothing moves.
     const early = new Date(2026, 10, 13, 12, 0).getTime();
     expect(contactLineFor(cat, call13, '2026-11-13', A('2026-11-13', at(2026, 11, 13, 11, 0)), null, early)).toBe('You called the vet today, 10:00 am.');

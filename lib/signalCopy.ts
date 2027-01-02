@@ -56,6 +56,7 @@ import {
   compareAsks,
   intakeAllRefused,
   intakeAllRefusedCallsToday,
+  callsOnMealAhead,
   intakeMeetsCatFloor,
   intakeSentenceAt,
   NO_GOOD_MEAL_CLAUSE,
@@ -1238,7 +1239,7 @@ export function evidenceText(
     // nights she refused and did not vomit: ratings are exception-only, so no rate is honest.
     const floorTail = !intakeMeetsCatFloor(finding, nowMs)
       ? ''
-      : noGoodMealChecked(finding) ? ` ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : ` Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.`;
+      : noGoodMealChecked(finding, nowMs) ? ` ${petName} ${NO_GOOD_MEAL_CLAUSE}, so ${FLOOR_ASK.inline}.` : ` Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.`;
     return i5
       ? `${i5} Only vomiting you saw is counted, each time measured from a meal you marked Refused.${floorTail}`
       : `${petName} vomited soon after turning down a meal. That's worth mentioning to your vet.${floorTail}`;
@@ -1247,7 +1248,7 @@ export function evidenceText(
     const food = finding.refusedFoodLabel ?? 'a food they normally finish';
     // CUL-2680: the mirror of phrasing.ts's floor sentence for this trigger.
     if (intakeMeetsCatFloor(finding, nowMs)) {
-      return `${petName} just turned down ${food}, which is normally eaten${noGoodMealChecked(finding) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`;
+      return `${petName} just turned down ${food}, which is normally eaten${noGoodMealChecked(finding, nowMs) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`;
     }
     return (
       `${petName} just turned down ${food}, which is normally eaten. Eating less can be an early sign ` +
@@ -1272,7 +1273,7 @@ export function evidenceText(
     // whatever the card's trigger. The mirror of phrasing.ts templateIntakeDecline.
     return (
       `${petName} has eaten less than usual for ${count(finding.daysBelowBaseline, 'day', 'days')}, ` +
-      `compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}${noGoodMealChecked(finding) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. ` +
+      `compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}${noGoodMealChecked(finding, nowMs) ? `, and ${NO_GOOD_MEAL_CLAUSE}` : ''}. ` +
       `Eating less can be an early sign something's off, so ${FLOOR_ASK.inline}.${i5Tail}`
     );
   }
@@ -2005,7 +2006,7 @@ export function sustainedRefusalOf(finding: SignalFinding): SustainedRefusalFact
 
 // The clock rule, its sentence and the order live in `lib/warningClock.ts`, which Ask imports too
 // (CUL-3505). Every phone caller keeps reading them from here.
-export { intakeAllRefused, intakeAllRefusedCallsToday, intakeMeetsCatFloor, intakeSentenceAt, NO_GOOD_MEAL_CLAUSE, warningKind };
+export { callsOnMealAhead, intakeAllRefused, intakeAllRefusedCallsToday, intakeMeetsCatFloor, intakeSentenceAt, NO_GOOD_MEAL_CLAUSE, warningKind };
 export { NO_GOOD_MEAL_HOURS, WARNING_URGENCY } from './warningClock';
 
 /** `intakeSentenceAt` over a list of cached rows, for a page that quotes the cached sentences
@@ -2025,7 +2026,8 @@ export function withIntakeSentencesAt<T extends { finding: SignalFinding; text: 
 /**
  * CUL-2604: how loud a non-incident safety card's ask is, inside its own lane: 0 is the lane's
  * softest ask. An intake card asking for a call today (an all-refused card, the sustained-refusal
- * floor) is 1 over "if it carries on"; a burden card's "today" is 1 over "soon"; a chronicity or
+ * floor) is 1 over "if it carries on", and a half when the call rests only on a meal dated ahead of the
+ * clock; a burden card's "today" is 1 over "soon"; a chronicity or
  * worsening tier counts up to `firm`. It never compares two lanes: `warningUrgency`
  * and then the lane order do that. The
  * spoken arrival re-speaks a card whose level rises (lib/signalSafetySpeech.ts), and the cross-pet
@@ -2034,7 +2036,9 @@ export function withIntakeSentencesAt<T extends { finding: SignalFinding; text: 
 export function safetyAskLevel(finding: SignalFinding, nowMs?: number): number {
   switch (finding.type) {
     case 'intake_decline':
-      return finding.trigger === 'sustained_refusal' || intakeMeetsCatFloor(finding, nowMs) ? 1 : 0;
+      if (finding.trigger === 'sustained_refusal') return 1;
+      // Of two copies of one card that both call, the one whose call will not lapse stands (CUL-3617).
+      return callsOnMealAhead(finding, nowMs) ? 0.5 : intakeMeetsCatFloor(finding, nowMs) ? 1 : 0;
     case 'symptom_burden':
       return finding.tier === 'today' ? 1 : 0;
     case 'symptom_chronicity':

@@ -49,7 +49,8 @@ export function worthRaisingChangesAtMs(findings: readonly SignalFinding[] | nul
   };
   for (const f of findings) {
     if (f.type === 'intake_decline') {
-      // Already on the floor (or a dog, which never is): nothing on this card moves.
+      // Already on the floor (or a dog, which never is): nothing on this card gets louder. One there for a
+      // meal dated ahead of the clock softens when the clock arrives, and the ceiling catches that.
       if (f.species === 'dog' || intakeMeetsCatFloor(f, nowMs)) continue;
       const anchor = f.lastGoodMealIso ? Date.parse(f.lastGoodMealIso) : Number.NaN;
       take(anchor + NO_GOOD_MEAL_HOURS * HOUR_MS);
