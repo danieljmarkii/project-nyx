@@ -22,7 +22,8 @@
       "Bash(git log *)",
       "Bash(git log)",
       "Bash(scripts/steward/merge-check.sh *)",
-      "Bash(scripts/steward/merge-check.sh)"
+      "Bash(scripts/steward/merge-check.sh)",
+      "Bash(scripts/steward/mergeOwn-cli.ts *)"
     ],
     "deny": [
       "Read(./.env)",
@@ -39,7 +40,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "mcp__.*__(apply_migration|execute_sql|deploy_edge_function|merge_branch|reset_branch|rebase_branch|delete_branch|pause_project|restore_project)|Write|Edit|MultiEdit|NotebookEdit|Bash",
+        "matcher": "mcp__.*__(apply_migration|execute_sql|deploy_edge_function|merge_branch|reset_branch|rebase_branch|delete_branch|pause_project|restore_project)|Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor",
         "hooks": [
           {
             "type": "command",
