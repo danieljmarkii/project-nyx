@@ -12,14 +12,14 @@
 //  - every file of the gate (TRUSTED) is, byte for byte, the one on main NOW, in its own place
 //    and with none added. So a branch cut before main tightened its gate brings main in first.
 //    GitHub says what main is: the clone's own `origin/main` is a name any session can move.
-//    Tests and fixtures are left out, since nothing here runs them.
+//    Tests, fixtures and the rollback ledger are left out, since nothing here runs them.
 //
 // It never approves. It refuses, or has no opinion and the allow rule stands.
 //
 // Blind spots, stated so they do not read as coverage:
 //  - A file swapped after this read and before the script ends, a minute or more, by a process
 //    already running.
-//  - What the gate runs from outside these files: node_modules, git's local config, the `gh`,
+//  - What the gate runs from outside these files: node_modules, git's config (the clone's and the user's), the `gh`,
 //    `git` and `node` on the PATH, and an environment set before the command (`NODE_OPTIONS`, a
 //    shell profile, `env` in a local settings file).
 //  - Its own files. An edit to .claude/hooks asks the PM, and productionGate.ts's header lists
@@ -39,7 +39,8 @@ import { classifyShell } from './shellRead.ts';
 export const MERGE_REPO = 'danieljmarkii/project-nyx';
 /** Everything mergeOwn-cli.ts runs, and this. guards/mergeRule.test.ts walks the imports. */
 export const TRUSTED = ['scripts/steward', 'scripts/kept', 'scripts/edge-deploy', 'scripts/deploy-edge.sh', '.claude/hooks', '.claude/settings.json'];
-const NEVER_RUN = /\.test\.ts$|^scripts\/steward\/fixtures\//;
+// A rollback adds its line to the ledger, which the gate reads from the commits and never from here.
+const NEVER_RUN = /\.test\.ts$|^scripts\/steward\/(?:fixtures\/|rollbacks\.json$)/;
 
 const NAMES = /mergeOwn-cli/i;
 // Inside double quotes only these can end the string or run something.

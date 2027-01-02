@@ -15,7 +15,7 @@ export function readLanding(base: string, landed: string): Landing {
   // line content, so a changed line that itself starts with `++` is never read as a header.
   let file = '';
   let inHunk = false;
-  for (const l of git(['diff', '-U0', '--no-renames', '--no-color', base, landed]).split('\n')) {
+  for (const l of git(['diff', '--no-ext-diff', '-U0', '--no-renames', '--no-color', base, landed]).split('\n')) {
     if (l.startsWith('diff --git ')) {
       inHunk = false;
       file = '';

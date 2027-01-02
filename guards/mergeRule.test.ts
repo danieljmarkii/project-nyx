@@ -158,6 +158,7 @@ const ROWS: Record<string, Row> = {
   behind: { name: 'a branch behind a main whose gate is the same', before: (w) => says(w, `echo ${mainGains(w, 'app/b.ts')}`), expect: null },
   newRule: { name: 'a branch cut before main gained a file of the gate', before: (w) => says(w, `echo ${mainGains(w, 'scripts/steward/new.ts')}`), expect: 'deny', why: /new\.ts is not what main has now/ },
   tests: { name: "a test of the gate's own that differs, which nothing runs", before: edit('scripts/steward/selfMerge.test.ts'), expect: null },
+  rollback: { name: "a rollback, which adds its line to the ledger", before: commit('scripts/steward/rollbacks.json'), expect: null },
   added: {
     name: 'a file added beside them where git is told not to look',
     before: (w) => {
@@ -303,6 +304,7 @@ const MUTANTS: [row: string, from: string, to: string][] = [
   ['gone', 'of new Set([...held.keys(), ...here])', 'of here'],
   ['added', 'of new Set([...held.keys(), ...here])', 'of held.keys()'],
   ['tests', 'if (NEVER_RUN.test(file)) continue;', ''],
+  ['rollback', String.raw`|rollbacks\.json$`, ''],
   ['host', 'if (extra) return', 'if (false) return'],
   ['monitor', "if (input.tool_name !== 'Bash') return", 'if (false) return'],
   ['off', ' && input.tool_input[k] !== false', ''],

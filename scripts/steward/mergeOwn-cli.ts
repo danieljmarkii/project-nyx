@@ -42,7 +42,7 @@ function set(key: string, value: string): void {
 }
 // Or git says on every call that grafts are old, and that can push a real error out of a message.
 set('advice.graftFileDeprecated', 'false');
-for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GH_HOST', 'GH_REPO']) delete process.env[k];
+for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_EXTERNAL_DIFF', 'GH_HOST', 'GH_REPO']) delete process.env[k];
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-own-'));
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
@@ -88,8 +88,10 @@ const sha = read('git', 'rev-parse', 'HEAD');
 process.env.GIT_ATTR_SOURCE = sha;
 process.env.GIT_ATTR_NOSYSTEM = '1';
 set('core.attributesFile', '/dev/null');
+set('core.bigFileThreshold', '512m'); // git's own default: a file past it has no lines in a diff
 const attributes = read('git', 'rev-parse', '--git-path', 'info/attributes');
-if (fs.existsSync(attributes) && fs.statSync(attributes).size > 0) stop(1, [`${attributes} changes how this clone reads files: look at it, and empty it`]);
+// Read, never measured: a link to a file under /proc has lines and a size of 0.
+if (fs.existsSync(attributes) && fs.readFileSync(attributes, 'utf8') !== '') stop(1, [`${attributes} changes how this clone reads files: look at it, and empty it`]);
 
 ours(sha);
 

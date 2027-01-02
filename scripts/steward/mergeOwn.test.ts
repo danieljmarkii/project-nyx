@@ -70,7 +70,7 @@ describe('the call', () => {
 
 // The shell, with the gate's two scripts and `gh` stubbed: what each is asked, what reaches
 // GitHub, and when.
-type Options = { check?: string; exit?: number; record?: number; pulls?: Record<string, unknown>[]; main?: string; put?: string; replace?: boolean; graft?: boolean; attributes?: string; hides?: 'ignored' | 'unseen' | 'user' | 'config'; edit?: [string, string] };
+type Options = { check?: string; exit?: number; record?: number; pulls?: Record<string, unknown>[]; main?: string; put?: string; replace?: boolean; graft?: boolean; attributes?: string; linked?: boolean; threshold?: boolean; hides?: 'ignored' | 'unseen' | 'user' | 'config'; edit?: [string, string] };
 type Ran = { status: number | null; out: string; puts: string[]; checked: string; recorded: string; left: string[] };
 
 describe('the command', () => {
@@ -94,7 +94,7 @@ describe('the command', () => {
       writeFixture(root, f, `#!/bin/sh\n${sh}\n`);
       fs.chmodSync(path.join(root, f), 0o755);
     };
-    bin('repo/scripts/steward/merge-check.sh', `echo "$@" > ${root}/checked; git show HEAD:what >> ${root}/checked; git rev-list --count HEAD >> ${root}/checked 2>&1; git check-attr diff -- what >> ${root}/checked; cat ${root}/check.txt; exit ${o.exit ?? 0}`);
+    bin('repo/scripts/steward/merge-check.sh', `echo "$@" > ${root}/checked; git show HEAD:what >> ${root}/checked; git rev-list --count HEAD >> ${root}/checked 2>&1; git check-attr diff -- what >> ${root}/checked; git config --type=int core.bigFileThreshold >> ${root}/checked; cat ${root}/check.txt; exit ${o.exit ?? 0}`);
     bin('repo/scripts/steward/mergeAsk-cli.ts', `echo "$@" > ${root}/recorded; exit ${o.record ?? 0}`);
     writeFixture(root, 'repo/what', 'the real change\n');
     if (o.hides === 'unseen') writeFixture(root, 'repo/.gitattributes', '*.png binary\n');
@@ -111,6 +111,8 @@ describe('the command', () => {
     }
     if (o.graft) writeFixture(root, 'repo/.git/info/grafts', `${sha} ${git('commit-tree', `${sha}^{tree}`, '-m', 'made up')}\n`);
     if (o.attributes !== undefined) writeFixture(root, 'repo/.git/info/attributes', o.attributes);
+    if (o.threshold) git('config', 'core.bigFileThreshold', '1');
+    if (o.linked) fs.symlinkSync('/proc/version', path.join(repo, '.git', 'info', 'attributes'));
     // Each place outside the commit that git takes attributes from, with the tree still clean.
     const hide = '* -diff\n';
     if (o.hides === 'ignored') {
@@ -145,7 +147,7 @@ describe('the command', () => {
   }
 
   const PUT = `api -X PUT repos/${REPO}/pulls/12/merge -f merge_method=squash -f sha=SHA -f commit_title=Record: x (CUL-1) (#12)`;
-  const ASKED = '--verify --all --pr 12 --plan /p.md --labels Live harm,Gate: clinical\nthe real change\n1\nwhat: diff: unspecified\n';
+  const ASKED = '--verify --all --pr 12 --plan /p.md --labels Live harm,Gate: clinical\nthe real change\n1\nwhat: diff: unspecified\n536870912\n';
   const RECORDED = `record 12=TMP/check.txt --gate --repo ${REPO}\n`;
   const good = (r: Ran): boolean => r.status === 0 && r.puts.join() === PUT && r.checked === ASKED && r.recorded === RECORDED;
 
@@ -165,6 +167,9 @@ describe('the command', () => {
   });
   it.each(['ignored', 'unseen', 'user', 'config'] as const)('reads attributes from the commit alone: %s', (hides) => {
     expect(good(run({ hides }))).toBe(true);
+  });
+  it('reads every file as lines, whatever size the clone calls big', () => {
+    expect(good(run({ threshold: true }))).toBe(true);
   });
   it('runs where the private attributes file is there and empty', () => {
     expect(good(run({ attributes: '' }))).toBe(true);
@@ -193,6 +198,7 @@ describe('the command', () => {
     ['a refused record', { record: 1 }, 1],
     ['an unread record', { record: 3 }, 3],
     ["another session's PR", { pulls: [{ body: '' }] }, 1],
+    ...(fs.existsSync('/proc/version') ? [['private attributes whose size reads 0', { linked: true }, 1] as [string, Options, number]] : []),
     ['private attributes that hide a diff', { attributes: '* -diff\n' }, 1],
     ['a draft again by the last read', { pulls: [{}, { draft: true }] }, 1],
     ['a head that moved while the gate ran', { pulls: [{}, { head: { ...PULL.head, sha: 'c'.repeat(40) } }] }, 1],
@@ -218,6 +224,7 @@ describe('the command', () => {
     ["the user's attributes read", "set('core.attributesFile', '/dev/null');", '', { hides: 'user' }],
     ["the config's attributes read", "set('core.attributesFile', '/dev/null');", '', { hides: 'config' }],
     ['the graft advice printed', "set('advice.graftFileDeprecated', 'false');", ''],
+    ["the clone's own size read", "set('core.bigFileThreshold', '512m');", '', { threshold: true }],
     ['private attributes ignored', 'if (fs.existsSync(attributes) && ', 'if (false && ', { attributes: '* -diff\n' }],
     ['the second read dropped', 'const { title } = ours(sha);', "const title = 'Record: x (CUL-1)';", { pulls: [{}, { draft: true }] }],
     ['the holds ignored', 'if (holds.length) stop(1, holds);', '', { check: HELD, exit: 2 }],
