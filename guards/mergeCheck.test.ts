@@ -1651,7 +1651,7 @@ describe('scripts/steward/merge-check.sh', () => {
         const one = t.put(dose(G, 'give(dose)'));
         t.put(dose('await give(dose)'));
         expect(t.run(t.from, one)).toContain(failed(t.from));
-        t.put(dose('give(dose, now)'));
+        t.put(dose('const r = give(dose)')); // two words on six, still under half
         expect(t.run(t.from, one)).toContain(failed(t.from));
         // The step kept beside the longer line, or said another way, is not gone.
         for (const kept of [G, 'if (isUrgent(pet)) return await callVet(pet)', 'if (needsVet(pet, now)) return phone(clinic)']) {

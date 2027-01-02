@@ -186,6 +186,7 @@ const MUTANTS: Mutant[] = [
   { check: 'the words put in go to the neighbours first', file: EV, from: '(total((x) => words(then, x.a0, x.a1)) - lost);', to: '0;' },
   // CUL-3722: a neighbour that grew is no other way to say the step.
   { check: 'a guard gone is back, the line beside it a word longer', file: EV, from: 'gain * 2 < all ||', to: 'gain <= 0 ||' },
+  { check: 'or two words longer, of six', file: EV, from: 'gain * 2 < all ||', to: 'gain * 5 < all ||' },
   { check: 'one of two words too', file: EV, from: ' || (lost === all && gain * 2 === all)', to: '' },
   { check: 'but not one half said another way', file: EV, from: 'lost === all && gain * 2', to: 'gain * 2' },
   { check: 'nor one said whole another way', file: EV, from: 'gain * 2 < all ||', to: 'gain < all ||' },
